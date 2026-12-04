@@ -215,15 +215,38 @@ void shapes_match_field_by_field() {
     assert(!program_hooks::shape_matches(s, {0, true, 768, 768}) && program_hooks::shape_matches(s, {0, true, 769, 769}));
 }
 
+void a_large_shader_does_not_match_a_curve_without_its_constants() {
+    const float find[] = {2.5f, 0.5f, 7.25f};
+    const auto t = table({curve(find, 3, &kIdentity[0][0], 4)});
+    // Synthetic, varied words are enough to saturate the old fixed-size summary.
+    std::vector<uint8_t> code(64 * 1024 + 3);
+    uint32_t word = 1;
+    for (size_t i = 0; i + sizeof word <= code.size(); i += sizeof word) {
+        word = word * 1664525u + 1013904223u;
+        std::memcpy(code.data() + i, &word, sizeof word);
+    }
+    for (const float constant : find) {
+        for (size_t i = 0; i + sizeof constant <= code.size(); i += sizeof constant)
+            assert(std::memcmp(code.data() + i, &constant, sizeof constant) != 0);
+    }
+    assert(!t->curve_for(program_hooks::Words::of(code.data(), code.size())));
+
+    // All constants still match when present, including a word immediately before a partial tail.
+    std::memcpy(code.data() + 4, &find[0], sizeof find[0]);
+    std::memcpy(code.data() + 16 * 1024, &find[1], sizeof find[1]);
+    std::memcpy(code.data() + code.size() - 7, &find[2], sizeof find[2]);
+    assert(t->curve_for(program_hooks::Words::of(code.data(), code.size())) == t->curves[0]);
+}
+
 void a_curve_takes_the_programs_that_hold_its_constants() {
     const float find[3] = {2.5f, 0.5f, 7.25f};
     const auto t = table({curve(find, 3, &kIdentity[0][0], 4)});
     assert(t->curves.size() == 1 && t->refused.empty() && t->curves_hash != 0);
     const auto& c = *t->curves[0];
     assert(c.find.size() == 3 && c.ops.size() == 16 && c.id == 77 && c.weights[1] == 0.6f);
-    // (the code's words at any byte: a program that holds all three, one that lacks one)
+    // (the code's 32-bit words: a program that holds all three, one that lacks one)
     std::vector<uint8_t> code(64, 0);
-    std::memcpy(&code[3], &find[0], 4), std::memcpy(&code[21], &find[1], 4), std::memcpy(&code[40], &find[2], 4);
+    std::memcpy(&code[4], &find[0], 4), std::memcpy(&code[20], &find[1], 4), std::memcpy(&code[40], &find[2], 4);
     assert(t->curve_for(program_hooks::Words::of(code.data(), code.size())) == t->curves[0]);
     std::memset(&code[40], 0, 4);
     assert(!t->curve_for(program_hooks::Words::of(code.data(), code.size())));
@@ -240,6 +263,44 @@ void a_curve_takes_the_programs_that_hold_its_constants() {
     const auto v = table({curve(find, 3, &other[0][0], 4)});
     assert(v->curves[0]->hash != c.hash && v->curves_hash != t->curves_hash);
     assert(table({})->curves_hash == 0);
+}
+
+void a_small_shader_does_not_shadow_a_later_matching_curve() {
+    const float missing[] = {2.5f, 0.5f}, present[] = {0.625f, 0.375f};
+    auto first = curve(missing, 2, &kIdentity[0][0], 4);
+    auto second = curve(present, 2, &kIdentity[0][0], 4);
+    ++second.id;
+    const auto t = table({first, second});
+    std::vector<uint8_t> code(1024);
+    uint32_t word = 395;
+    for (size_t i = 0; i < code.size(); i += sizeof word) {
+        word = word * 1664525u + 1013904223u;
+        std::memcpy(code.data() + i, &word, sizeof word);
+    }
+    std::memcpy(code.data() + 128, present, sizeof present);
+    // A filter below the former 4096-bit minimum falsely selects the earlier curve for these bytes.
+    assert(t->curve_for(program_hooks::Words::of(code.data(), code.size())) == t->curves[1]);
+}
+
+void an_unmatched_curve_warns_once_and_a_match_prevents_a_warning() {
+    const float find[] = {2.5f, 0.5f};
+    const auto t = table({curve(find, 2, &kIdentity[0][0], 4)});
+    const program_hooks::Words empty;
+    const auto& c = *t->curves[0];
+    assert(!c.take_unmatched_warning());
+    for (uint32_t i = 1; i < program_hooks::Curve::kUnmatchedLimit; ++i)
+        assert(!t->curve_for(empty));
+    assert(!c.take_unmatched_warning());
+    assert(!t->curve_for(empty));
+    assert(c.take_unmatched_warning());
+    assert(!c.take_unmatched_warning());
+
+    const auto matched = table({curve(find, 2, &kIdentity[0][0], 4)});
+    const auto words = program_hooks::Words::of(reinterpret_cast<const uint8_t*>(find), sizeof find);
+    assert(matched->curve_for(words) == matched->curves[0]);
+    for (uint32_t i = 0; i < program_hooks::Curve::kUnmatchedLimit; ++i)
+        assert(!matched->curve_for(empty));
+    assert(!matched->curves[0]->take_unmatched_warning());
 }
 
 void seen_counts_presents_and_carries_over() {
@@ -272,7 +333,10 @@ int main() {
     shapes_match_field_by_field();
     shape_bias_hooks_leave_programs_to_the_packed_state();
     one_history_a_program_with_its_options();
+    a_large_shader_does_not_match_a_curve_without_its_constants();
     a_curve_takes_the_programs_that_hold_its_constants();
+    a_small_shader_does_not_shadow_a_later_matching_curve();
+    an_unmatched_curve_warns_once_and_a_match_prevents_a_warning();
     seen_counts_presents_and_carries_over();
     return 0;
 }

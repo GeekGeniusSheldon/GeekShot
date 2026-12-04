@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -58,33 +59,40 @@ struct Constant {
     int32_t power = 1;
 };
 
-/// The 32-bit words a program's code holds, at any byte, as a set that may say yes wrongly but never no wrongly (a CURVE
-/// hook's find constants are looked for in it: a wrong yes costs that program only its own key and a pass that leaves it
-/// as it is)
-struct Words {
-    uint64_t bits[64]{};
-    static uint32_t mix(uint32_t w, uint32_t k) {
-        uint32_t h = (w ^ k) * 0x9e3779b1u;
-        return (h ^ (h >> 15)) & 4095u;
-    }
-    void add(uint32_t w) {
-        const uint32_t a = mix(w, 0), b = mix(w, 0x85ebca6bu);
-        bits[a >> 6] |= 1ull << (a & 63), bits[b >> 6] |= 1ull << (b & 63);
-    }
-    bool has(uint32_t w) const {
-        const uint32_t a = mix(w, 0), b = mix(w, 0x85ebca6bu);
-        return (bits[a >> 6] >> (a & 63) & 1) && (bits[b >> 6] >> (b & 63) & 1);
-    }
-    /// The words of n bytes at p, at every byte
+/// Membership summary for aligned 32-bit shader words. A false positive uses a new program key and translation;
+/// the IR pass still checks whether the program has the fit that the curve replaces.
+class Words {
+public:
     static Words of(const uint8_t* p, size_t n) {
         Words s;
-        for (size_t i = 0; i + 4 <= n; i++) {
+        const size_t count = n / sizeof(uint32_t);
+        if (!count) return s;
+        // Eight bits per input word, rounded up to a power of two. Preserve the old 4096-bit floor so a small shader
+        // cannot newly match an earlier curve and shadow a later one.
+        s.bits.resize(std::max<size_t>(64, std::bit_ceil((count + 7) / 8)));
+        for (size_t i = 0; i < count; ++i) {
             uint32_t w;
-            std::memcpy(&w, p + i, 4);
-            s.add(w);
+            std::memcpy(&w, p + i * sizeof w, sizeof w);
+            const size_t a = s.index(w, 0), b = s.index(w, 0x85ebca6bu);
+            s.bits[a >> 6] |= 1ull << (a & 63);
+            s.bits[b >> 6] |= 1ull << (b & 63);
         }
         return s;
     }
+
+    bool has(uint32_t w) const {
+        if (bits.empty()) return false;
+        const size_t a = index(w, 0), b = index(w, 0x85ebca6bu);
+        return (bits[a >> 6] & (1ull << (a & 63))) && (bits[b >> 6] & (1ull << (b & 63)));
+    }
+
+private:
+    size_t index(uint32_t w, uint32_t salt) const {
+        const uint32_t h = (w ^ salt) * 0x9e3779b1u;
+        return (h ^ (h >> 15)) & (bits.size() * 64 - 1);
+    }
+
+    std::vector<uint64_t> bits;
 };
 
 /// A CURVE hook: what a program must hold and how its channels are told apart, and the curve that replaces its colour
@@ -94,15 +102,34 @@ struct Curve {
     float weights[3]{};
     std::vector<uint32_t> ops;   // (GAME_CURVE_*, 4 words each)
     uint64_t hash = 0;           // (of find, weights and ops: in the key of every program it takes)
+    static constexpr uint32_t kUnmatchedLimit = 100000;
+
     /// Whether code holding words may be one this curve takes
     bool may_take(const Words& words) const {
-        for (const float f : find) {
+        const bool matches = std::all_of(find.begin(), find.end(), [&words](float f) {
             uint32_t w;
-            std::memcpy(&w, &f, 4);
-            if (!words.has(w)) return false;
+            std::memcpy(&w, &f, sizeof w);
+            return words.has(w);
+        });
+        const uint32_t state = probes.load(std::memory_order_relaxed);
+        if (!(state & kStopCounting)) {
+            if (matches) probes.fetch_or(kStopCounting, std::memory_order_relaxed);
+            else if (state < kUnmatchedLimit) probes.fetch_add(1, std::memory_order_relaxed);
         }
-        return true;
+        return matches;
     }
+
+    /// Called at present. Claim the diagnostic once if no program has matched this curve's words.
+    bool take_unmatched_warning() const {
+        uint32_t count = probes.load(std::memory_order_relaxed);
+        return count >= kUnmatchedLimit && !(count & kStopCounting)
+            && probes.compare_exchange_strong(count, count | kStopCounting, std::memory_order_relaxed);
+    }
+
+private:
+    // A match or a warning stops counting. An already-started increment cannot clear the stop bit.
+    static constexpr uint32_t kStopCounting = 1u << 31;
+    mutable std::atomic<uint32_t> probes{0};
 };
 
 /// A CURVE hook's limits: its find constants (2 to 16), and its operations

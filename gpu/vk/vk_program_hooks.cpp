@@ -45,6 +45,14 @@ void program_hooks_poll() {
         s->ago(presents_now, ago.data());
         host->game_programs_seen(s->keys().data(), ago.data(), (uint32_t)ago.size());
     }
+    if (const auto* table = program_hooks_now()) {
+        for (const auto& curve : table->curves) {
+            if (curve->take_unmatched_warning())
+                logf("vk: program hooks: generation %llu, curve %llu matched no shader words in %u checks",
+                     (unsigned long long)table->generation, (unsigned long long)curve->id,
+                     program_hooks::Curve::kUnmatchedLimit);
+        }
+    }
     const GameProgramHookList* l = host->game_program_hooks();
     const uint64_t gen = l ? l->generation : 0;
     if (gen == taken_gen && (ever || !gen)) return;

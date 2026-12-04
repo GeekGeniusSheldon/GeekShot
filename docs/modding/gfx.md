@@ -337,7 +337,9 @@ peak of the same buffer. The renderer replaces that colour with the curve's: a l
 `["imm", 0.5]` ..., at most 4096), each operand a value: 0 to 4 the scene's red, green and blue before the exposure, the
 exposure and the peak (at least 1), operation `i` value `5 + i`, its last three the colour. A program not of the shape
 is left as it is, and the log says why. The hdr system mod's PsychoV35 is one (`game/mods/hdr`, its Rust builds the
-list with `api::services::curve::CurveBuilder`).
+list with `api::services::curve::CurveBuilder`). Choose `find` constants that occur as aligned 32-bit immediate
+words in the fragment shader. The log reports when a curve reaches 100,000 shader checks without a candidate
+within the current generation of the hook list.
 
 An `afterDraw` effect is drawn only on a target that is one plain 2D image in B10G11R11 or RGBA16F the renderer can
 store into; on another, `info()` says why it is not drawn. A system mod (Rust) has the same calls on `ModApi::gfx()`.
