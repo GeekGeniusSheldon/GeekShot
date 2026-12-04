@@ -150,6 +150,8 @@ elements retain their usual placement, including the width limit on very wide sc
 | | Test microphone | Start/stop capture; the Microphone level line under it shows the level while it runs | Stopped |
 | | Microphone level | A live bar, shown while Test microphone runs: the level after the gain | |
 | Gameplay | Game speed | Per frame, Real time | Real time |
+| | Fast-forward trigger | Off, ZL, ZR, ZL + ZR, F2 | Off |
+| | Fast-forward speed | 150% to 400%, in steps of 50% | 200% |
 | | Pause in background | Off, On: the game stops while another window has the focus or its window is minimised (no picture, no sound, the processor and graphics card nearly idle) and goes on where it was when you come back. Turns Mute in background on and Controller in background off, and keeps them so while on | Off |
 | | Field of view | 50% to 150%, in steps of 5; applies immediately during gameplay | 100% (original) |
 | | Text speed | Normal, 2x, 4x, Instant | Normal |

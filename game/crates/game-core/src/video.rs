@@ -1040,6 +1040,8 @@ pub struct Present {
     pub per_frame: bool,
     /// The game's step object, when the lift has the frame-time hook.
     pub step_object: Option<u64>,
+    /// Fast-forward multiplier in percent (100 = normal, 150..400 = fast-forward).
+    pub fast_forward_pct: i32,
 }
 
 /// What one real-time step decided.
@@ -1234,15 +1236,24 @@ impl Realtime {
         // (Per frame advances a 60th of game time per frame; the other caps use wall time to keep normal speed: below
         // 60 (30, 45) not to run slow, above it not to run fast. The rate this wrote last, one over the cap, is ours from before the
         // cap came down)
+        // (Fast-forward, #2800: while the trigger is held the host hands a multiplier over 100%, and the frame's game time
+        // is the timed step's, scaled by it, even at the 60 cap in Per frame. Not held (100%), every path below is as
+        // before, so the parity runs, which never hold it, keep Per frame's exact 60th.)
+        let ff_active = p.fast_forward_pct > 100;
+        let ff_mult = if ff_active { f64::from(p.fast_forward_pct.clamp(150, 400)) / 100.0 } else { 1.0 };
         if p.per_frame && p.cap == CAP_CONSOLE {
-            out.seconds = Some(0);
-            if let Some(slot) = layout::NOMINAL_RATE.read(m)
-                && ((15..=60).contains(&slot) || (self.slot_set != 0 && slot == self.slot_set))
-            {
-                let _ = layout::NOMINAL_RATE.write(m, 60);
-                self.slot_set = 60;
+            // (held: skip the fixed 60th and go on to the timed step below, which scales the measured frame time)
+            let fixed_sixtieth = !ff_active;
+            if fixed_sixtieth {
+                out.seconds = Some(0);
+                if let Some(slot) = layout::NOMINAL_RATE.read(m)
+                    && ((15..=60).contains(&slot) || (self.slot_set != 0 && slot == self.slot_set))
+                {
+                    let _ = layout::NOMINAL_RATE.write(m, 60);
+                    self.slot_set = 60;
+                }
+                return;
             }
-            return;
         }
         let dt = (p.now_ns - self.last) as f64 / 1e9;
         self.last = p.now_ns;
@@ -1262,21 +1273,24 @@ impl Realtime {
         let sum: f64 = self.samples[..self.count].iter().sum();
         let mean = sum / self.count as f64;
         let timed = p.cap != CAP_CONSOLE && sw.fps_step && p.step_object.is_some();
+        // (fast-forward held takes the timed step at the 60 cap too, so the multiplier has a frame time to scale)
+        let timed = timed || (ff_active && sw.fps_step && p.step_object.is_some());
         out.seconds = Some(if timed {
             let shortest = 1.0 / f64::from(p.cap.max(240));
-            let secs = if mean > 4.0 / 60.0 {
+            let scaled = mean * ff_mult;
+            let secs = if scaled > 4.0 / 60.0 {
                 4.0 / 60.0
-            } else if mean < shortest {
+            } else if scaled < shortest {
                 shortest
             } else {
-                mean
+                scaled
             };
             (secs as f32).to_bits()
         } else {
             0
         });
         let top = if timed { 60 } else { p.cap as i32 };
-        let ratio = mean * 60.0;
+        let ratio = mean * ff_mult * 60.0;
         let Some(slot) = layout::NOMINAL_RATE.read(m) else { return };
         let ceiling = p.cap.max(60) as i32;
         if slot < 15 || (slot > ceiling && slot != self.slot_set) {
@@ -1299,6 +1313,13 @@ impl Realtime {
     }
 }
 
+static FAST_FORWARD_PERCENT: AtomicI32 = AtomicI32::new(100);
+
+/// Sets the active fast-forward multiplier in percent (100 = normal, 150..400 = held).
+pub fn set_fast_forward_percent(pct: i32) {
+    FAST_FORWARD_PERCENT.store(pct, Ordering::Relaxed);
+}
+
 static REALTIME: Mutex<Realtime> = Mutex::new(Realtime::new());
 
 /// The game presented a frame (`realtime_step`'s game part, from `hos_vi_native_presented`), at `now_ns` on the host
@@ -1312,7 +1333,14 @@ pub fn presented(now_ns: i64, cap: u32) {
     REAL_TIME.store(now.as_ref().is_none_or(|s| s.game_speed != 0), Ordering::Relaxed);
     set_camera_speed(now.as_ref().map_or(100, |s| s.camera_speed));
     let Some(module) = graphics_module() else { return };
-    let present = Present { now_ns, cap, module, per_frame: !real_time(), step_object: step_object() };
+    let present = Present {
+        now_ns,
+        cap,
+        module,
+        per_frame: !real_time(),
+        step_object: step_object(),
+        fast_forward_pct: FAST_FORWARD_PERCENT.load(Ordering::Relaxed),
+    };
     let stepped = lock(&REALTIME).step(&present, switches());
     if let Some(bits) = stepped.seconds {
         set_frame_seconds_bits(bits);
@@ -1556,7 +1584,7 @@ mod tests {
     fn per_frame_at_60_gives_the_game_its_own_step() {
         module_with(46, 60);
         let mut r = Realtime::new();
-        let p = Present { now_ns: 1, cap: 60, module: MODULE, per_frame: true, step_object: None };
+        let p = Present { now_ns: 1, cap: 60, module: MODULE, per_frame: true, step_object: None, fast_forward_pct: 100 };
         let out = r.step(&p, &Switches::default());
         assert_eq!(out.seconds, Some(0));
         assert_eq!(read_i32(MODULE + layout::NOMINAL_RATE.offset()), 60);
@@ -1568,7 +1596,7 @@ mod tests {
         let mut r = Realtime::new();
         let sw = Switches::default();
         let ms = 1_000_000;
-        let mut p = Present { now_ns: 1_000 * ms, cap: 60, module: MODULE, per_frame: false, step_object: None };
+        let mut p = Present { now_ns: 1_000 * ms, cap: 60, module: MODULE, per_frame: false, step_object: None, fast_forward_pct: 100 };
         assert_eq!(r.step(&p, &sw).seconds, None, "the first present: no frame time yet");
         for _ in 0..5 {
             p.now_ns += 20 * ms; // (50 fps)
@@ -1591,7 +1619,7 @@ mod tests {
         module_with(60, 60);
         let mut r = Realtime::new();
         let sw = Switches::default();
-        let mut p = Present { now_ns: 1, cap: 144, module: MODULE, per_frame: false, step_object: None };
+        let mut p = Present { now_ns: 1, cap: 144, module: MODULE, per_frame: false, step_object: None, fast_forward_pct: 100 };
         r.step(&p, &sw);
         assert_eq!(read_i32(MODULE + layout::LIMITER.offset()), 144);
         p.cap = 60;
@@ -1613,11 +1641,32 @@ mod tests {
         module_with(60, 60);
         let mut r = Realtime::new();
         let sw = Switches::default();
-        let p = Present { now_ns: 1, cap: 60, module: MODULE, per_frame: false, step_object: None };
+        let p = Present { now_ns: 1, cap: 60, module: MODULE, per_frame: false, step_object: None, fast_forward_pct: 100 };
         let first = r.step(&p, &sw).lines;
         assert!(!first.iter().any(|l| l.contains("pacing")), "off from the start: nothing to say: {first:?}");
         fake::write(MODULE + layout::PACING_MODE.offset(), &[3]);
         let lines = r.step(&p, &sw).lines;
         assert!(lines.iter().any(|l| l.contains("pacing (+0x24f bit 0) on")), "{lines:?}");
+    }
+
+    #[test]
+    fn fast_forward_scales_timed_step() {
+        module_with(60, 60);
+        let mut r = Realtime::new();
+        let sw = Switches::default();
+        let step_ms = 16_666_667i64;
+        let mut p = Present {
+            now_ns: 1_000_000_000,
+            cap: 60,
+            module: MODULE,
+            per_frame: true,
+            step_object: Some(PROBE),
+            fast_forward_pct: 200,
+        };
+        let _ = r.step(&p, &sw);
+        p.now_ns += step_ms;
+        let s = r.step(&p, &sw);
+        let secs = f32::from_bits(s.seconds.expect("timed step active"));
+        assert!((secs - (2.0 / 60.0)).abs() < 0.002, "expected ~2/60s at 200%, got {secs}");
     }
 }

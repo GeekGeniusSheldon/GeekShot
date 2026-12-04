@@ -931,5 +931,9 @@
  "Search results": "搜索结果",
  "Searching…": "搜索中…",
  "No setting matches.": "没有匹配的设置。",
- "%d more: type more to narrow them.": "还有 %d 项：继续输入以缩小范围。"
+ "%d more: type more to narrow them.": "还有 %d 项：继续输入以缩小范围。",
+ "Fast-forward trigger": "快进扳机",
+ "Fast-forward speed": "快进速度",
+ "Hold this trigger or key to speed up gameplay while held.": "按住此扳机或按键时，游戏会加速运行。",
+ "How fast gameplay runs while holding the fast-forward trigger.": "按住快进扳机时的游戏运行速度。"
 }

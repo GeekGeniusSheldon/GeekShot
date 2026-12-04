@@ -923,5 +923,9 @@
  "Search results": "Risultati",
  "Searching…": "Ricerca…",
  "No setting matches.": "Nessuna impostazione corrisponde.",
- "%d more: type more to narrow them.": "Altri %d: scrivi ancora per restringerli."
+ "%d more: type more to narrow them.": "Altri %d: scrivi ancora per restringerli.",
+ "Fast-forward trigger": "Grilletto avanti veloce",
+ "Fast-forward speed": "Velocità avanti veloce",
+ "Hold this trigger or key to speed up gameplay while held.": "Tieni premuto questo grilletto o tasto per accelerare il gioco finché lo tieni premuto.",
+ "How fast gameplay runs while holding the fast-forward trigger.": "Quanto velocemente scorre il gioco mentre tieni premuto il grilletto avanti veloce."
 }

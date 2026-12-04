@@ -3,7 +3,7 @@
 #pragma once
 #include <stdint.h>
 
-#define LS_SETTINGS_LAYOUT 0x79b1712ffa460cccull   /* the fields' hash: a snapshot of another is refused */
+#define LS_SETTINGS_LAYOUT 0xd7ce6cb0a3e03675ull   /* the fields' hash: a snapshot of another is refused */
 #define LS_SETTINGS_ID_BYTES 512
 
 /* The game's settings a native side reads, as the game holds them now: the renderer gets one at its start and at
@@ -77,6 +77,8 @@ typedef struct LsSettings {
     int32_t game_queue_priority;             /* game_queue_priority (developer: renderer, at the next start) */
     int32_t robust_buffers;                  /* robust_buffers (developer: renderer, at the next start) */
     int32_t game_speed;                      /* game_speed (gameplay: renderer, host) */
+    int32_t fast_forward_trigger;            /* fast_forward_trigger (gameplay: host) */
+    int32_t fast_forward_speed;              /* fast_forward_speed (gameplay: host) */
     int32_t pause_in_background;             /* pause_in_background (gameplay: renderer, host) */
     int32_t nfc_tag;                         /* nfc_tag (gameplay: renderer, host) */
     int32_t anisotropic_filtering;           /* anisotropic_filtering (graphics: renderer) */
@@ -329,6 +331,8 @@ typedef struct LsSettings {
     X(game_queue_priority, "game_queue_priority") \
     X(robust_buffers, "robust_buffers") \
     X(game_speed, "game_speed") \
+    X(fast_forward_trigger, "fast_forward_trigger") \
+    X(fast_forward_speed, "fast_forward_speed") \
     X(pause_in_background, "pause_in_background") \
     X(nfc_tag, "nfc_tag") \
     X(anisotropic_filtering, "anisotropic_filtering") \

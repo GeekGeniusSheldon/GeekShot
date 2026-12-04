@@ -74,6 +74,15 @@ pub extern "C" fn game_movie_seen_ns() -> i64 {
     game_core::video::movie_seen_ns().unwrap_or(0)
 }
 
+/// The fast-forward multiplier the host wants this frame, in percent: 100 when the Fast-forward trigger is off or not
+/// held, else the Fast-forward speed setting (150 to 400). The host calls it once per present, just before
+/// `game_presented`, so the real-time step that frame reads the new speed (`game_core::video::set_fast_forward_percent`).
+/// The present's thread.
+#[unsafe(no_mangle)]
+pub extern "C" fn game_set_fast_forward(percent: i32) {
+    game_core::video::set_fast_forward_percent(percent);
+}
+
 /// The game presented a frame, at `now_ns` on the host's clock, the host pacing at `cap` frames a second (after its
 /// own `fps_refresh`): the real-time step's game part (`realtime_step`: the Camera and Game speed rows read, the
 /// limiter, the engine's rate and the frame's seconds). The present's thread.

@@ -5,7 +5,7 @@
 //! hands to the renderer and the host.
 
 /// The fields' hash (`LS_SETTINGS_LAYOUT`): a snapshot of another layout is refused.
-pub const LAYOUT: u64 = 0x79b1712ffa460ccc;
+pub const LAYOUT: u64 = 0xd7ce6cb0a3e03675;
 /// The bytes of a device's id field, its NUL included.
 pub const ID_BYTES: usize = 512;
 
@@ -81,6 +81,8 @@ pub struct LsSettings {
     pub game_queue_priority: i32,
     pub robust_buffers: i32,
     pub game_speed: i32,
+    pub fast_forward_trigger: i32,
+    pub fast_forward_speed: i32,
     pub pause_in_background: i32,
     pub nfc_tag: i32,
     pub anisotropic_filtering: i32,
@@ -288,7 +290,7 @@ pub struct LsSettings {
 }
 
 /// Each setting the snapshot holds: (its key, its codec, its readers, restart).
-pub const SETTINGS: [(&str, &str, &[&str], bool); 262] = [
+pub const SETTINGS: [(&str, &str, &[&str], bool); 264] = [
     ("output_device", "device", &["host"], false),
     ("audio_output", "int", &["host"], true),
     ("microphone", "mic", &["host"], false),
@@ -350,6 +352,8 @@ pub const SETTINGS: [(&str, &str, &[&str], bool); 262] = [
     ("game_queue_priority", "int", &["renderer"], true),
     ("robust_buffers", "int", &["renderer"], true),
     ("game_speed", "int", &["renderer", "host"], false),
+    ("fast_forward_trigger", "int", &["host"], false),
+    ("fast_forward_speed", "int", &["host"], false),
     ("pause_in_background", "int", &["renderer", "host"], false),
     ("nfc_tag", "int", &["renderer", "host"], false),
     ("anisotropic_filtering", "int", &["renderer"], false),
@@ -625,6 +629,8 @@ impl LsSettings {
             game_queue_priority: 0,
             robust_buffers: 0,
             game_speed: 0,
+            fast_forward_trigger: 0,
+            fast_forward_speed: 0,
             pause_in_background: 0,
             nfc_tag: 0,
             anisotropic_filtering: 0,
@@ -897,6 +903,8 @@ impl LsSettings {
             "game_queue_priority" => self.game_queue_priority = v,
             "robust_buffers" => self.robust_buffers = v,
             "game_speed" => self.game_speed = v,
+            "fast_forward_trigger" => self.fast_forward_trigger = v,
+            "fast_forward_speed" => self.fast_forward_speed = v,
             "pause_in_background" => self.pause_in_background = v,
             "nfc_tag" => self.nfc_tag = v,
             "anisotropic_filtering" => self.anisotropic_filtering = v,
@@ -1167,6 +1175,8 @@ impl LsSettings {
             "game_queue_priority" => self.game_queue_priority,
             "robust_buffers" => self.robust_buffers,
             "game_speed" => self.game_speed,
+            "fast_forward_trigger" => self.fast_forward_trigger,
+            "fast_forward_speed" => self.fast_forward_speed,
             "pause_in_background" => self.pause_in_background,
             "nfc_tag" => self.nfc_tag,
             "anisotropic_filtering" => self.anisotropic_filtering,

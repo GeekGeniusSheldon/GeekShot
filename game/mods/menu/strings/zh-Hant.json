@@ -931,5 +931,9 @@
  "Search results": "搜尋結果",
  "Searching…": "搜尋中…",
  "No setting matches.": "沒有符合的設定。",
- "%d more: type more to narrow them.": "還有 %d 項：繼續輸入以縮小範圍。"
+ "%d more: type more to narrow them.": "還有 %d 項：繼續輸入以縮小範圍。",
+ "Fast-forward trigger": "快轉扳機",
+ "Fast-forward speed": "快轉速度",
+ "Hold this trigger or key to speed up gameplay while held.": "按住此扳機或按鍵時，遊戲會加速執行。",
+ "How fast gameplay runs while holding the fast-forward trigger.": "按住快轉扳機時的遊戲執行速度。"
 }

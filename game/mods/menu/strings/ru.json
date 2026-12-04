@@ -935,5 +935,9 @@
  "Search results": "Результаты поиска",
  "Searching…": "Поиск…",
  "No setting matches.": "Подходящих настроек нет.",
- "%d more: type more to narrow them.": "Ещё %d: введите больше, чтобы сузить список."
+ "%d more: type more to narrow them.": "Ещё %d: введите больше, чтобы сузить список.",
+ "Fast-forward trigger": "Курок ускорения",
+ "Fast-forward speed": "Скорость ускорения",
+ "Hold this trigger or key to speed up gameplay while held.": "Удерживайте этот курок или клавишу, чтобы ускорить игру, пока они нажаты.",
+ "How fast gameplay runs while holding the fast-forward trigger.": "Насколько быстро идёт игра, пока удерживается курок ускорения."
 }

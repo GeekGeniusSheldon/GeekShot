@@ -928,5 +928,9 @@
  "Search results": "Resultados",
  "Searching…": "Buscando…",
  "No setting matches.": "Ningún ajuste coincide.",
- "%d more: type more to narrow them.": "%d más: escribe más para acotarlos."
+ "%d more: type more to narrow them.": "%d más: escribe más para acotarlos.",
+ "Fast-forward trigger": "Gatillo de avance rápido",
+ "Fast-forward speed": "Velocidad de avance rápido",
+ "Hold this trigger or key to speed up gameplay while held.": "Mantén presionado este gatillo o tecla para acelerar el juego mientras lo sostienes.",
+ "How fast gameplay runs while holding the fast-forward trigger.": "Qué tan rápido corre el juego mientras mantienes presionado el gatillo de avance rápido."
 }

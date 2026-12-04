@@ -33,6 +33,34 @@ abi = ["renderer", "host"]
 place = { tab = "gameplay", before = "bug_report", order = 300 }
 
 [[settings]]
+id = "fast_forward_trigger"
+type = "choice"
+options = ["Off", "ZL", "ZR", "ZL + ZR", "F2"]
+default = 0
+label = "Fast-forward trigger"
+help = "Hold this trigger or key to speed up gameplay while held."
+store = "options"
+presetExempt = true
+abi = ["host"]
+place = { tab = "gameplay", after = "game_speed", order = 301 }
+
+[[settings]]
+id = "fast_forward_speed"
+type = "slider"
+min = 150
+max = 400
+step = 50
+default = 200
+unit = "%"
+label = "Fast-forward speed"
+help = "How fast gameplay runs while holding the fast-forward trigger."
+store = "options"
+presetExempt = true
+stopsAtEnds = true
+abi = ["host"]
+place = { tab = "gameplay", after = "fast_forward_trigger", order = 302 }
+
+[[settings]]
 id = "pause_in_background"
 type = "toggle"
 label = "Pause in background"

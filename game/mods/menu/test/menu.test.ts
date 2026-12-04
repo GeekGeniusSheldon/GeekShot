@@ -422,7 +422,8 @@ const PLACED: Record<string, readonly string[]> = {
     "microphone_gain", "test_microphone", "= microphone_level",
   ],
   gameplay: [
-    "game_speed", "pause_in_background", "field_of_view", "text_speed", "text_size", "skip_title_screen",
+    "game_speed", "fast_forward_trigger", "fast_forward_speed",
+    "pause_in_background", "field_of_view", "text_speed", "text_size", "skip_title_screen",
     "area_name_banner", "skip_opening", "> discord_settings", "bug_report", "restart", "quit", "# interface",
     "menu_size", "compact_menu", "menu_theme", "game_language", "menu_language",
   ],

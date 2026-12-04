@@ -399,6 +399,10 @@ static void realtime_step(int64_t now) {
                     (unsigned long long)*(uint64_t *)GP(m + 0xe20), *(uint32_t *)GP(m + 0xe2c), f[0], f[1], f[2], f[3]);
         }
     }
+    /* Fast-forward first: hand the game this frame's speed multiplier (100 = normal, else the held Fast-forward
+       speed, from nn_hid.c's trigger state) so the real-time step game_presented runs next already uses it. */
+    int hos_fast_forward_percent(void);
+    game_set_fast_forward(hos_fast_forward_percent());
     /* (the game's part: the Camera and Game speed rows read, the engine's frame limiter, its nominal rate and the frame's
        seconds: game/game.h game_presented, at the cap this present runs at) */
     game_presented(now, (uint32_t)fps_max());

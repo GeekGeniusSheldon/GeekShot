@@ -931,5 +931,9 @@
  "Search results": "検索結果",
  "Searching…": "検索中…",
  "No setting matches.": "一致する設定がありません。",
- "%d more: type more to narrow them.": "ほか%d件：入力を続けて絞り込んでください。"
+ "%d more: type more to narrow them.": "ほか%d件：入力を続けて絞り込んでください。",
+ "Fast-forward trigger": "早送りトリガー",
+ "Fast-forward speed": "早送り速度",
+ "Hold this trigger or key to speed up gameplay while held.": "このトリガーまたはキーを押している間、ゲームが速く進みます。",
+ "How fast gameplay runs while holding the fast-forward trigger.": "早送りトリガーを押している間のゲームの速さです。"
 }

@@ -924,5 +924,9 @@
  "Search results": "Résultats",
  "Searching…": "Recherche…",
  "No setting matches.": "Aucun réglage ne correspond.",
- "%d more: type more to narrow them.": "%d de plus : tapez davantage pour affiner."
+ "%d more: type more to narrow them.": "%d de plus : tapez davantage pour affiner.",
+ "Fast-forward trigger": "Gâchette d'avance rapide",
+ "Fast-forward speed": "Vitesse d'avance rapide",
+ "Hold this trigger or key to speed up gameplay while held.": "Maintenez cette gâchette ou touche pour accélérer le jeu tant qu'elle est enfoncée.",
+ "How fast gameplay runs while holding the fast-forward trigger.": "La vitesse du jeu tant que la gâchette d'avance rapide est maintenue."
 }

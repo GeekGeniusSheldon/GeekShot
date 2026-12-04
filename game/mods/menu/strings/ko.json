@@ -934,5 +934,9 @@
  "Search results": "검색 결과",
  "Searching…": "검색 중…",
  "No setting matches.": "일치하는 설정이 없습니다.",
- "%d more: type more to narrow them.": "%d개 더 있음: 더 입력해 좁히세요."
+ "%d more: type more to narrow them.": "%d개 더 있음: 더 입력해 좁히세요.",
+ "Fast-forward trigger": "빨리 감기 트리거",
+ "Fast-forward speed": "빨리 감기 속도",
+ "Hold this trigger or key to speed up gameplay while held.": "이 트리거나 키를 누르고 있는 동안 게임이 빨라집니다.",
+ "How fast gameplay runs while holding the fast-forward trigger.": "빨리 감기 트리거를 누르고 있는 동안의 게임 속도입니다."
 }

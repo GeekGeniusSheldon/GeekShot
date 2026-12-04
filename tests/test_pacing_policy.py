@@ -69,6 +69,11 @@ int64_t movie_seen_ns;
 int64_t game_movie_seen_ns() { return movie_seen_ns; }
 uint32_t presented_cap;
 void game_presented(int64_t, uint32_t cap) { presented_cap = cap; }
+// (fast-forward, #2800: nn_vi.c hands the game the held trigger's speed just before game_presented. Pacing does not
+// depend on it, so the trigger reads as not held (100%) and the game's side only records what it was handed.)
+int hos_fast_forward_percent() { return 100; }
+int32_t fast_forward_percent = 100;
+void game_set_fast_forward(int32_t percent) { fast_forward_percent = percent; }
 volatile int64_t hos_acquire_slept_ns;
 volatile int hos_fps_timing;
 void InterlockedAdd64(volatile int64_t*, int64_t) {}

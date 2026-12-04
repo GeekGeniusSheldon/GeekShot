@@ -1111,6 +1111,8 @@ int64_t game_movie_seen_ns(void);
 // The game presented a frame, at `now_ns` on the host's clock, the host pacing at `cap` frames a second (after its
 // own `fps_refresh`): the real-time step's game part (`realtime_step`: the Camera and Game speed rows read, the
 // limiter, the engine's rate and the frame's seconds). The present's thread.
+void game_set_fast_forward(int32_t percent);
+
 void game_presented(int64_t now_ns, uint32_t cap);
 
 // A setting's value now by its old number (`HOS_OPT_*`), for an input movie's recording of it: 1 with `*value`, 0 no

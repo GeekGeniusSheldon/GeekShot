@@ -922,5 +922,9 @@
  "Search results": "Wyniki wyszukiwania",
  "Searching…": "Szukanie…",
  "No setting matches.": "Brak pasujących ustawień.",
- "%d more: type more to narrow them.": "Jeszcze %d: pisz dalej, aby zawęzić."
+ "%d more: type more to narrow them.": "Jeszcze %d: pisz dalej, aby zawęzić.",
+ "Fast-forward trigger": "Spust przewijania",
+ "Fast-forward speed": "Szybkość przewijania",
+ "Hold this trigger or key to speed up gameplay while held.": "Przytrzymaj ten spust lub klawisz, aby przyspieszyć grę, dopóki go trzymasz.",
+ "How fast gameplay runs while holding the fast-forward trigger.": "Jak szybko działa gra, gdy przytrzymujesz spust przewijania."
 }

@@ -913,6 +913,46 @@ static int pads_in_background(const char *env, int menu) {
     return env ? !env_value_off(env) : menu != 0;
 }
 
+/* Fast-forward trigger/key state (#2800). Defined here, after pads_in_background(), so it can share the same
+   background-pad gate as read_input() and motion_counts() without a forward declaration.
+   Modes:
+   0 = Off, 1 = ZL, 2 = ZR, 3 = ZL + ZR, 4 = F2 key (VK_F2 = 0x71).
+   Returns 1 while the configured input is held, the menu/mods are not holding
+   input, and the input counts in the current window-focus state. */
+int hos_fast_forward_held(void) {
+    const int mode = HOS_SETTING(fast_forward_trigger, 0);
+    /* Suppress fast-forward while the menu or a mod owns input (replaces the
+       pre-mod-api rx_option(1, 0) check). */
+    if (mode <= 0 || hos_input_held()) return 0;
+    const int front = game_in_front();
+    /* F2 is a keyboard shortcut, so it only counts while the game window is in
+       front (avoid triggering fast-forward from another application). */
+    if (mode == 4) return front && key(0x71);
+    /* Controller triggers follow the same foreground / Controller-in-background
+       gate as read_input(); otherwise pad_raw_now retains stale bits from
+       before the window lost focus. */
+    if (!front && !pads_in_background(getenv("HOS_INPUT_BACKGROUND"), PADS_IN_BACKGROUND_SETTING))
+        return 0;
+    /* Load pad_after_menu atomically: read_input() updates it on the input
+       thread while this runs on the game thread, and no lock guards it
+       (pad_bind_lock was removed in #3108), so a plain read would be a data race. */
+    const uint64_t after_menu = __atomic_load_n(&pad_after_menu, __ATOMIC_RELAXED);
+    const uint64_t raw = (uint64_t)(uint32_t)pad_raw_now & ~(after_menu | hud_pad_mask());
+    switch (mode) {
+    case 1: return (raw & (1ULL << HOS_PAD_LTRIGGER)) != 0;
+    case 2: return (raw & (1ULL << HOS_PAD_RTRIGGER)) != 0;
+    case 3: return (raw & (1ULL << HOS_PAD_LTRIGGER)) != 0 && (raw & (1ULL << HOS_PAD_RTRIGGER)) != 0;
+    default: return 0;
+    }
+}
+
+/* Effective fast-forward speed multiplier in percent (100 = normal, 150..400 while held). */
+int hos_fast_forward_percent(void) {
+    if (!hos_fast_forward_held()) return 100;
+    const int pct = HOS_SETTING(fast_forward_speed, 200);
+    return pct >= 150 && pct <= 400 ? pct : 200;
+}
+
 /* (longshot) Whether a pad's motion counts: when its buttons do, with the game's window in front, or behind another
    window when the player asked for the pads there. Otherwise GetSixAxisSensorStates hands out the pad at rest, so a
    gyro moved while the player is in another window does not turn the camera. tests/test_motion_background.py */
@@ -1184,11 +1224,16 @@ static void read_input(uint64_t *buttons, uint64_t *taps, int32_t stick[4]) {
         down = pb;
         static int menu_was;
         const int menu = hos_input_held();
-        if (menu || menu_was) pad_after_menu |= (uint32_t)pad_raw_now;   /* (the first read after the close too) */
-        else pad_after_menu &= (uint32_t)pad_raw_now;
+        uint64_t next_after = __atomic_load_n(&pad_after_menu, __ATOMIC_RELAXED);
+        if (menu || menu_was) next_after |= (uint32_t)pad_raw_now;   /* (the first read after the close too) */
+        else next_after &= (uint32_t)pad_raw_now;
+        /* Publish pad_after_menu atomically so readers on other threads, such as
+           hos_fast_forward_held(), can inspect it without a data race (no lock
+           guards it since #3108 removed pad_bind_lock). */
+        __atomic_store_n(&pad_after_menu, next_after, __ATOMIC_RELAXED);
         menu_was = menu;
         if (!menu) {
-            *buttons |= pad_after_menu ? bound_pad_buttons(pad_raw_game & ~pad_after_menu) : pb;
+            *buttons |= next_after ? bound_pad_buttons(pad_raw_game & ~next_after) : pb;
             stick_max(stick, ps);
             sprint_now = pad_sprint_down();
         }

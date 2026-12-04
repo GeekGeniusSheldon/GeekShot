@@ -915,5 +915,9 @@
  "Search results": "Zoekresultaten",
  "Searching…": "Zoeken…",
  "No setting matches.": "Geen instelling gevonden.",
- "%d more: type more to narrow them.": "Nog %d: typ meer om te verfijnen."
+ "%d more: type more to narrow them.": "Nog %d: typ meer om te verfijnen.",
+ "Fast-forward trigger": "Vooruitspoeltrigger",
+ "Fast-forward speed": "Vooruitspoelsnelheid",
+ "Hold this trigger or key to speed up gameplay while held.": "Houd deze trigger of toets ingedrukt om het spel te versnellen zolang je hem vasthoudt.",
+ "How fast gameplay runs while holding the fast-forward trigger.": "Hoe snel het spel loopt terwijl je de vooruitspoeltrigger vasthoudt."
 }

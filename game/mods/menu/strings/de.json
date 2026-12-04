@@ -922,5 +922,9 @@
  "Search results": "Suchergebnisse",
  "Searching…": "Suche läuft…",
  "No setting matches.": "Keine passende Einstellung.",
- "%d more: type more to narrow them.": "%d weitere: Tippe mehr, um sie einzugrenzen."
+ "%d more: type more to narrow them.": "%d weitere: Tippe mehr, um sie einzugrenzen.",
+ "Fast-forward trigger": "Vorspul-Taste",
+ "Fast-forward speed": "Vorspul-Tempo",
+ "Hold this trigger or key to speed up gameplay while held.": "Halte diesen Trigger oder diese Taste gedrückt, um das Spiel zu beschleunigen, solange du sie hältst.",
+ "How fast gameplay runs while holding the fast-forward trigger.": "Wie schnell das Spiel läuft, während die Vorspul-Taste gehalten wird."
 }
