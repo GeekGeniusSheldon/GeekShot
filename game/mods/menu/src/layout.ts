@@ -114,11 +114,17 @@ export const PAGES: readonly Panel[] = [
     { link: "sim_turf_settings", opens: "sim_turf_settings", label: "Simulated turf", order: 1000,
       value: "sim_turf_actor_preset",
       help: "Opens the Simulated turf page: the grass drawn around Link, its renderer, preset, density, reach and where it fades." },
+    { link: "fog_settings", opens: "fog_settings", label: "Volumetric Fog", after: "sim_turf_settings",
+      help: "Opens the Volumetric Fog settings." },
   ] },
   { key: "graphics_accessibility", label: "Accessibility", from: { tab: "graphics", section: "accessibility" },
     entries: [] },
   { key: "graphics_gpu", label: "GPU and memory", from: { tab: "graphics", section: "gpu" }, entries: [] },
   { key: "developer", label: "Developer", from: { tab: "debug", section: "developer" }, entries: [] },
+  { key: "fog_settings", label: "Volumetric Fog", entries: [
+    { heading: "fog_ground", label: "Ground fog" },
+    { heading: "fog_sky", label: "Sky fog" },
+  ] },
   { key: "discord_settings", label: "Discord status", entries: [] },
   // (the bindings on two pages of their own, the keyboard's and the controller's (the grid of every input on one line
   //  did not fit); the Controls page keeps the general rows, and Reset to defaults and the toggles at its end)

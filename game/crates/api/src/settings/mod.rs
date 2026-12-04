@@ -21,6 +21,7 @@ pub const AREA_MODS: &[&str] = &[
     "system/audio",
     "system/controls",
     "system/developer",
+    "system/fog",
     "system/gameplay",
     "system/graphics",
     "system/interface",

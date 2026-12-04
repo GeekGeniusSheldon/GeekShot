@@ -12,7 +12,7 @@ use super::facts::Ctx;
 use super::when::{Names, Rule, Val};
 
 /// The area mods whose rows carry data.
-const MODS: [&str; 6] = ["graphics", "audio", "controls", "developer", "gameplay", "hdr"];
+const MODS: [&str; 7] = ["graphics", "audio", "controls", "developer", "fog", "gameplay", "hdr"];
 
 fn declared() -> HashMap<String, NativeUse> {
     use crate::manifest::{Reader, parse_toml};
@@ -63,6 +63,7 @@ impl At {
             value,
             status: Some(&self.s),
             caps: self.caps.as_ref(),
+            fog_area_loaded: false,
             dynamic_resolution: self.dynres,
             gyro: self.gyro,
             missing: self.missing,

@@ -1,0 +1,13 @@
+format = 1
+
+[[site]]
+name = "fog.paletteLinked"
+doc = "The environment palette's Ground and Sky fog resource links have been visited (x20 is the palette)"
+at = "before"
+shape = "event"
+thread = "worker"
+args = ["x20:ptr:palette"]
+signature_offset = 0xc0
+signature = "91012289 f9000bf7 a90267f4 910003e1 aa1303e0 a90057e8 52800448 a90327f6"
+guards = [{ offset = 0xf8, signature = "a9484ff4 a94757f6" }]
+builds.e0f3ccfa = { fn = "f_83451e40", offset = 0xf8 }

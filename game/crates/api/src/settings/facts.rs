@@ -127,6 +127,7 @@ pub fn known(name: &str) -> bool {
         || name == "gyro"
         || name == "missing"
         || name == "start.laptopApplied"
+        || name == "fog.areaLoaded"
         || name == "start.dynamicResolution"
         || name == "start.known"
         || name.strip_prefix("status.").is_some_and(|f| STATUS.contains(&f))
@@ -143,6 +144,8 @@ pub struct Ctx<'a> {
     pub status: Option<&'a LsRendererStatus>,
     /// This PC's capabilities.
     pub caps: Option<&'a LsCapabilities>,
+    /// A map is loaded, so an area fog profile can be edited.
+    pub fog_area_loaded: bool,
     /// Dynamic resolution's run value.
     pub dynamic_resolution: Option<bool>,
     /// The gyroscope's state.
@@ -281,6 +284,7 @@ impl Names for Ctx<'_> {
         }
         match name {
             "start.laptopApplied" => Some(Val::Int(0)),
+            "fog.areaLoaded" => Some(Val::Int(i64::from(self.fog_area_loaded))),
             "start.dynamicResolution" => self.dynamic_resolution.map(|d| Val::Int(i64::from(d))),
             "start.known" => Some(Val::Int(i64::from(self.dynamic_resolution.is_some()))),
             "gyro" => Some(Val::Int(i64::from(self.gyro))),

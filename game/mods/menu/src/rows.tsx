@@ -267,14 +267,30 @@ function SettingLineOf(props: RowProps): UiNode {
       const values = unit === null ? valuesOf(d, CHOICES) : null;
       if (unit === null && !values)
         return <ChoiceRow {...props} />;
+      const fog = d.page === "fog_settings";
+      const step = Math.max(d.step, 1);
+      const gamesValue = fog && s.value === d.default;
+      // Game's sits one step below zero, even when the saved sentinel is further away.
+      const slider = (
+        <Slider label={d.label} focusKey={d.key} autoFocus={focus} help={help} disabled={disabled}
+          value={gamesValue ? -step : s.value}
+          style={fog ? st.fogSlider : undefined}
+          min={fog ? -step : d.lo} max={d.hi} step={step} unit={fog ? undefined : (unit || undefined)}
+          displayScale={fog ? undefined : (d.displayScale ?? undefined)} options={values ? textsOf(d, values) : undefined}
+          commitOnRelease={d.flags.commitOnRelease || undefined}
+          onReset={() => set(d, d.default)}
+          onChange={(v) => set(d, fog && v < 0 ? d.default : Math.round(v))} />
+      );
+      if (fog) {
+        const number = (s.value * (d.displayScale ?? 1)).toFixed(1);
+        const value = gamesValue ? t("Game's") : unit === "x" ? `x${number}` : `${number}${unit ?? ""}`;
+        return <Field label={d.label}>
+          <Row gap="$space.2" align="center">{slider}<Text style={st.fogValue}>{value}</Text></Row>
+        </Field>;
+      }
       return (
         <Field label={d.label}>
-          <Slider label={d.label} focusKey={d.key} autoFocus={focus} help={help} disabled={disabled} value={s.value}
-            min={d.lo} max={d.hi} step={Math.max(d.step, 1)} unit={unit ? unit : undefined}
-            displayScale={d.displayScale ?? undefined} options={values ? textsOf(d, values) : undefined}
-            commitOnRelease={d.flags.commitOnRelease || undefined}
-            onReset={() => set(d, d.default)}
-            onChange={(v) => set(d, Math.round(v))} />
+          {slider}
         </Field>
       );
     }

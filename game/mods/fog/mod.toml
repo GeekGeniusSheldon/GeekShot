@@ -1,0 +1,361 @@
+#:schema https://longshot.magicbean.dev/schemas/mod.schema.json
+id = "system/fog"
+name = "Volumetric Fog"
+version = "1.0.0"
+description = "The presets and Custom controls for the game's Ground and Sky fog layers."
+author = "Longshot"
+license = "GPL-3.0-or-later"
+api = "0.1"
+permissions = []
+sites = ["fog.paletteLinked"]
+system = { enabled = "always", required = true }
+
+# Volumetric Fog. The game chooses a global or area profile; menu/fog.cpp takes the active values.
+[[settings]]
+id = "fog_volumetric_off"
+type = "toggle"
+label = "Disable volumetric fog"
+help = "Removes volumetric fog everywhere, including the dark fog at Lost Woods exits."
+default = false
+store = "options"
+presetExempt = true
+abi = ["renderer"]
+place = { tab = "fog_settings", order = 10 }
+
+[[settings]]
+id = "fog_preset"
+type = "choice"
+label = "Preset"
+help = "Less close Fog sets Ground scattering to 3.0. Custom shows both layers' controls."
+options = ["Game's", "Less close Fog", "Clear Ground", "Clear Sky", "Fully clear", "Custom"]
+default = 0
+store = "options"
+presetExempt = true
+abi = ["renderer"]
+place = { tab = "fog_settings", order = 20 }
+
+[[settings]]
+id = "fog_use_global_settings"
+type = "toggle"
+label = "Use global settings"
+help = "Off saves separate Custom values for each area."
+default = true
+store = "options"
+presetExempt = true
+shownIf = "fog_preset"
+shownIn = [5]
+place = { tab = "fog_settings", order = 30 }
+
+[[settings]]
+id = "fog_ground_enabled"
+type = "choice"
+label = "Layer enabled"
+help = "Game's uses the area's original state. Off removes the layer."
+options = ["Game's", "Off", "On"]
+default = 0
+first = -1
+store = "options"
+presetExempt = true
+abi = ["renderer"]
+shownIf = "fog_preset"
+shownIn = [5]
+lockedWhen = [{ when = "!fog_use_global_settings && !fog.areaLoaded", text = "Load an area." }]
+place = { tab = "fog_settings", section = "fog_ground", order = 40 }
+
+[[settings]]
+id = "fog_ground_near_density"
+type = "slider"
+label = "Near density multiplier"
+help = "Multiply the game's density by 0 to 20. 1 uses the game's density."
+min = -10
+max = 2000
+step = 10
+default = -10
+stopsAtEnds = true
+defaultText = "Game's"
+unit = "x"
+displayScale = 0.01
+store = "options"
+presetExempt = true
+abi = ["renderer"]
+shownIf = "fog_preset"
+shownIn = [5]
+lockedWhen = [{ when = "!fog_use_global_settings && !fog.areaLoaded", text = "Load an area." }]
+place = { tab = "fog_settings", section = "fog_ground", order = 50 }
+
+[[settings]]
+id = "fog_ground_far_density"
+type = "slider"
+label = "Far density multiplier"
+help = "Multiply the game's density by 0 to 20. 1 uses the game's density."
+min = -10
+max = 2000
+step = 10
+default = -10
+stopsAtEnds = true
+defaultText = "Game's"
+unit = "x"
+displayScale = 0.01
+store = "options"
+presetExempt = true
+abi = ["renderer"]
+shownIf = "fog_preset"
+shownIn = [5]
+lockedWhen = [{ when = "!fog_use_global_settings && !fog.areaLoaded", text = "Load an area." }]
+place = { tab = "fog_settings", section = "fog_ground", order = 60 }
+
+[[settings]]
+id = "fog_ground_noise"
+type = "slider"
+label = "Noise strength"
+help = "Scales the game's fog variation from 0% to 300%."
+min = -1
+max = 300
+default = -1
+stopsAtEnds = true
+defaultText = "Game's"
+unit = "%"
+store = "options"
+presetExempt = true
+abi = ["renderer"]
+shownIf = "fog_preset"
+shownIn = [5]
+lockedWhen = [{ when = "!fog_use_global_settings && !fog.areaLoaded", text = "Load an area." }]
+place = { tab = "fog_settings", section = "fog_ground", order = 70 }
+
+[[settings]]
+id = "fog_ground_scattering"
+type = "slider"
+label = "Scattering strength"
+help = "Changes haze and light shafts together from 0.0 to 5.0."
+min = -1
+max = 50
+default = -1
+stopsAtEnds = true
+defaultText = "Game's"
+displayScale = 0.1
+store = "options"
+presetExempt = true
+abi = ["renderer"]
+shownIf = "fog_preset"
+shownIn = [5]
+lockedWhen = [{ when = "!fog_use_global_settings && !fog.areaLoaded", text = "Load an area." }]
+place = { tab = "fog_settings", section = "fog_ground", order = 80 }
+
+[[settings]]
+id = "fog_ground_absorption"
+type = "slider"
+label = "Absorption"
+help = "Controls how much light the fog absorbs. High values can black out the scene."
+min = -11
+max = 30
+default = -11
+stopsAtEnds = true
+defaultText = "Game's"
+displayScale = 0.1
+store = "options"
+presetExempt = true
+abi = ["renderer"]
+shownIf = "fog_preset"
+shownIn = [5]
+lockedWhen = [{ when = "!fog_use_global_settings && !fog.areaLoaded", text = "Load an area." }]
+place = { tab = "fog_settings", section = "fog_ground", order = 90 }
+
+[[settings]]
+id = "fog_ground_emission"
+type = "slider"
+label = "Emission attenuation"
+help = "Higher values reduce the fog's glow."
+min = -1
+max = 50
+default = -1
+stopsAtEnds = true
+defaultText = "Game's"
+displayScale = 0.1
+store = "options"
+presetExempt = true
+abi = ["renderer"]
+shownIf = "fog_preset"
+shownIn = [5]
+lockedWhen = [{ when = "!fog_use_global_settings && !fog.areaLoaded", text = "Load an area." }]
+place = { tab = "fog_settings", section = "fog_ground", order = 100 }
+
+[[settings]]
+id = "fog_sky_enabled"
+type = "choice"
+label = "Layer enabled"
+help = "Game's uses the area's original state. Off removes the layer."
+options = ["Game's", "Off", "On"]
+default = 0
+first = -1
+store = "options"
+presetExempt = true
+abi = ["renderer"]
+shownIf = "fog_preset"
+shownIn = [5]
+lockedWhen = [{ when = "!fog_use_global_settings && !fog.areaLoaded", text = "Load an area." }]
+place = { tab = "fog_settings", section = "fog_sky", order = 110 }
+
+[[settings]]
+id = "fog_sky_near_density"
+type = "slider"
+label = "Near density multiplier"
+help = "Multiply the game's density by 0 to 20. 1 uses the game's density."
+min = -10
+max = 2000
+step = 10
+default = -10
+stopsAtEnds = true
+defaultText = "Game's"
+unit = "x"
+displayScale = 0.01
+store = "options"
+presetExempt = true
+abi = ["renderer"]
+shownIf = "fog_preset"
+shownIn = [5]
+lockedWhen = [{ when = "!fog_use_global_settings && !fog.areaLoaded", text = "Load an area." }]
+place = { tab = "fog_settings", section = "fog_sky", order = 120 }
+
+[[settings]]
+id = "fog_sky_far_density"
+type = "slider"
+label = "Far density multiplier"
+help = "Multiply the game's density by 0 to 20. 1 uses the game's density."
+min = -10
+max = 2000
+step = 10
+default = -10
+stopsAtEnds = true
+defaultText = "Game's"
+unit = "x"
+displayScale = 0.01
+store = "options"
+presetExempt = true
+abi = ["renderer"]
+shownIf = "fog_preset"
+shownIn = [5]
+lockedWhen = [{ when = "!fog_use_global_settings && !fog.areaLoaded", text = "Load an area." }]
+place = { tab = "fog_settings", section = "fog_sky", order = 130 }
+
+[[settings]]
+id = "fog_sky_noise"
+type = "slider"
+label = "Noise strength"
+help = "Scales the game's fog variation from 0% to 300%."
+min = -1
+max = 300
+default = -1
+stopsAtEnds = true
+defaultText = "Game's"
+unit = "%"
+store = "options"
+presetExempt = true
+abi = ["renderer"]
+shownIf = "fog_preset"
+shownIn = [5]
+lockedWhen = [{ when = "!fog_use_global_settings && !fog.areaLoaded", text = "Load an area." }]
+place = { tab = "fog_settings", section = "fog_sky", order = 140 }
+
+[[settings]]
+id = "fog_sky_scattering"
+type = "slider"
+label = "Scattering strength"
+help = "Changes haze and light shafts together from 0.0 to 5.0."
+min = -1
+max = 50
+default = -1
+stopsAtEnds = true
+defaultText = "Game's"
+displayScale = 0.1
+store = "options"
+presetExempt = true
+abi = ["renderer"]
+shownIf = "fog_preset"
+shownIn = [5]
+lockedWhen = [{ when = "!fog_use_global_settings && !fog.areaLoaded", text = "Load an area." }]
+place = { tab = "fog_settings", section = "fog_sky", order = 150 }
+
+[[settings]]
+id = "fog_sky_absorption"
+type = "slider"
+label = "Absorption"
+help = "Controls how much light the fog absorbs. High values can black out the scene."
+min = -11
+max = 30
+default = -11
+stopsAtEnds = true
+defaultText = "Game's"
+displayScale = 0.1
+store = "options"
+presetExempt = true
+abi = ["renderer"]
+shownIf = "fog_preset"
+shownIn = [5]
+lockedWhen = [{ when = "!fog_use_global_settings && !fog.areaLoaded", text = "Load an area." }]
+place = { tab = "fog_settings", section = "fog_sky", order = 160 }
+
+[[settings]]
+id = "fog_sky_emission"
+type = "slider"
+label = "Emission attenuation"
+help = "Higher values reduce the fog's glow."
+min = -1
+max = 50
+default = -1
+stopsAtEnds = true
+defaultText = "Game's"
+displayScale = 0.1
+store = "options"
+presetExempt = true
+abi = ["renderer"]
+shownIf = "fog_preset"
+shownIn = [5]
+lockedWhen = [{ when = "!fog_use_global_settings && !fog.areaLoaded", text = "Load an area." }]
+place = { tab = "fog_settings", section = "fog_sky", order = 170 }
+
+[[settings]]
+id = "fog_ground_rayleigh"
+type = "slider"
+label = "Rayleigh scattering"
+min = -1
+max = 50
+default = -1
+store = "options"
+hidden = true
+presetExempt = true
+abi = ["renderer"]
+
+[[settings]]
+id = "fog_reset_ground"
+type = "button"
+label = "Reset ground fog"
+help = "Restores the game's values for this layer."
+verb = "Reset"
+shownIf = "fog_preset"
+shownIn = [5]
+lockedWhen = [{ when = "!fog_use_global_settings && !fog.areaLoaded", text = "Load an area." }]
+place = { tab = "fog_settings", section = "fog_ground", order = 200 }
+
+[[settings]]
+id = "fog_sky_rayleigh"
+type = "slider"
+label = "Rayleigh scattering"
+min = -1
+max = 50
+default = -1
+store = "options"
+hidden = true
+presetExempt = true
+abi = ["renderer"]
+
+[[settings]]
+id = "fog_reset_sky"
+type = "button"
+label = "Reset sky fog"
+help = "Restores the game's values for this layer."
+verb = "Reset"
+shownIf = "fog_preset"
+shownIn = [5]
+lockedWhen = [{ when = "!fog_use_global_settings && !fog.areaLoaded", text = "Load an area." }]
+place = { tab = "fog_settings", section = "fog_sky", order = 200 }

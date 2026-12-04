@@ -1045,6 +1045,10 @@ char *game_control_mods(const char *request_json);
 // `lang` and `english` are null or NUL-ended strings.
 const char *game_engine_text(const char *lang, const char *english);
 
+// Take one pending fog palette address. Zero means the queue is empty. UINT64_MAX means a burst filled the queue
+// and the renderer should perform one bounded discovery pass.
+uint64_t game_fog_palette_next(void);
+
 // What the host's language is for `code`, a language none of the game's: 1 when a loading mod adds it, with the
 // game's language it is played in written to `out`; 2 when none does but its code's first parts are one of the
 // game's (`en-US-x-retold`: `en-US`), that one in `out`; 0 neither (nothing written).

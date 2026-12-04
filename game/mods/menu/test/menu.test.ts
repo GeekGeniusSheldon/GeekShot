@@ -9,7 +9,7 @@
 // questions asked first (the renderer's restart question and the Output resolution preview's countdown, from its
 // status), the Microphone level line, the bindings and what goes back to the game.
 
-import { BIND, MENU_OWN, RESOLUTION_PERCENT, UPSCALER, askingOf, fitHelp, isFullScaleUpscaler, laidOut,
+import { BIND, MENU_OWN, RESOLUTION_PERCENT, UPSCALER, askingOf, fitHelp, isFullScaleUpscaler, laidOut, pageLines,
   resolutionChoices, snapRenderResolution, swapOf, tabShown, upscalerEngines, upscalerLabels, valuesOf } from "../src/view.ts";
 import { textsOf } from "../src/shared.ts";
 import { PAGES, TABS } from "../src/layout.ts";
@@ -409,7 +409,7 @@ const PLACED: Record<string, readonly string[]> = {
   ],
   graphics_detail: [
     "anisotropic_filtering", "grass_distance", "shadow_resolution", "shadow_steady_fit", "tree_shadow_smoothing",
-    "tree_shadow_radius", "character_shadow_bias", "sun_shadow_bias", "> sim_turf_settings",
+    "tree_shadow_radius", "character_shadow_bias", "sun_shadow_bias", "> sim_turf_settings", "> fog_settings",
   ],
   graphics_accessibility: [
     "colour_vision",
@@ -510,6 +510,13 @@ const PLACED: Record<string, readonly string[]> = {
   sim_turf_settings: [
     "sim_turf_actor_renderer", "sim_turf_actor_preset", "sim_turf_actor_blades", "sim_turf_actor_reach",
     "sim_turf_actor_fade_start",
+  ],
+  fog_settings: [
+    "fog_volumetric_off", "fog_preset", "fog_use_global_settings", "# fog_ground",
+    "fog_ground_enabled", "fog_ground_near_density", "fog_ground_far_density", "fog_ground_noise",
+    "fog_ground_scattering", "fog_ground_absorption", "fog_ground_emission", "fog_reset_ground", "# fog_sky",
+    "fog_sky_enabled", "fog_sky_near_density", "fog_sky_far_density", "fog_sky_noise",
+    "fog_sky_scattering", "fog_sky_absorption", "fog_sky_emission", "fog_reset_sky",
   ],
   discord_settings: [
     "text", "image", "imageText", "appId", "modsMaySet",
@@ -675,8 +682,10 @@ export default {
     const decls = new Map(menuDecls(game).map((d) => [d.key, d]));
     const always = (k: string) => { const d = decls.get(k); return !!d && !d.needs && !d.shownIf && !d.choiceNeeds; };
     // (the Cheats page's and the inventory's rows all show with Enable cheats: a section of theirs with none shown is
-    //  left out, as any is)
-    for (const p of PANELS.filter((x) => x.key !== "cheats" && !x.key.startsWith("inv_"))) {
+    //  left out, as are the fog sections outside the Custom preset)
+    for (const p of PANELS) {
+      if (p.key === "cheats" || p.key.startsWith("inv_") || p.key === "fog_settings")
+        continue;
       const entries = panelOf(p.key).entries;
       entries.forEach((e, i) => {
         if (typeof e === "string" || !("heading" in e))
@@ -688,6 +697,61 @@ export default {
         assert.ok(rows.some(always) || (!rows.length && under.some((x) => typeof x !== "string" && "link" in x)),
           `${p.key}: the section ${e.label} has a row always shown`);
       });
+    }
+  },
+
+  "layout: Volumetric Fog shows its layer rows and headings only in Custom": async (game: Game, assert: Assert) => {
+    const decls = menuDecls(game);
+    const page = "fog_settings";
+    const placed = laidOut(decls as any, (x) => x, page);
+    const visible = (custom: boolean) => pageLines(placed, page, (key) => ({
+      value: key === "fog_preset" && custom ? 5 : 0,
+      shown: custom || !declOf(key)?.shownIf,
+      fixed: false, text: "", hint: "", locked: "",
+    })).map((line) => "heading" in line ? `# ${line.heading.key}` : line.row.key);
+
+    for (const key of PLACED.fog_settings.slice(2).filter((key) => !key.startsWith("#")))
+      assert.equal(declOf(key)?.shownIf, "fog_preset", `${key} is conditional on the fog preset`);
+    assert.deepEqual(visible(false), ["fog_volumetric_off", "fog_preset"]);
+    assert.deepEqual(visible(true), PLACED.fog_settings);
+  },
+
+  "layout: Custom fog sliders step from Game's through zero to numeric overrides": async (game: Game, assert: Assert) => {
+    // The fake host's systemSettings lists menu placement. Give its sliders their numeric declaration data.
+    const decls = menuDecls(game).map((d) => {
+      if (d.page !== "fog_settings" || d.kind !== "slider") return d;
+      const density = d.key.endsWith("_density");
+      const noise = d.key.endsWith("_noise");
+      const absorption = d.key.endsWith("_absorption");
+      const lo = density ? -10 : absorption ? -11 : -1;
+      return { ...d, lo, hi: density ? 2000 : noise ? 300 : absorption ? 30 : 50,
+        step: density ? 10 : 1, default: lo, unit: density ? "x" : noise ? "%" : undefined };
+    });
+    const sliders = decls.filter((d) => d.page === "fog_settings" && d.kind === "slider");
+    assert.equal(sliders.length, 12);
+    await started(game, decls);
+    game.menu.setRow("fog_preset", { value: 5 }).setRow("fog_use_global_settings", { value: 1 });
+    await showTabOf(game, "graphics");
+    await openLink(game, "graphics_detail");
+    await openLink(game, "fog_settings");
+
+    for (const d of sliders) {
+      const { kind, value } = input(game, d.key);
+      assert.equal(kind, "Slider", `${d.key} renders a slider`);
+      assert.equal(value, -d.step, `${d.key} starts one step to the left of zero`);
+    }
+    assert.ok(texts(game).filter((value) => value === "Game's").length >= sliders.length);
+
+    for (const [key, step, zero] of [["fog_ground_near_density", 10, "x0.0"], ["fog_ground_noise", 1, "0.0%"],
+      ["fog_ground_absorption", 1, "0.0"]] as const) {
+      await focusOn(game, key);
+      game.ui.nav("right");
+      await drawn(game);
+      assert.equal(input(game, key).value, 0, `one step on ${key} reaches zero`);
+      assert.ok(texts(game).includes(zero), `the menu displays ${zero}`);
+      game.ui.nav("right");
+      await drawn(game);
+      assert.equal(input(game, key).value, step, `a second step on ${key} sets ${step}`);
     }
   },
 
@@ -723,8 +787,9 @@ export default {
       "controls_page", "menu_shortcut", "controller", "motion", "keyboard_mouse"],
       "before and after a link, each in its order; a loop at the top's end");
     assert.deepEqual(keys("graphics"), ["quality_preset", "resolution", "dlss5_settings", "framegen", "screen", "vsync",
-      "crt_filter", "crt_lines", "more", "graphics_hdr", "graphics_post", "graphics_detail", "graphics_accessibility",
-      "graphics_gpu", "late"], "the page's top, its sections' ends in order (the headings are the layout's), a row after a row");
+      "crt_filter", "crt_lines", "more", "graphics_hdr", "graphics_post", "graphics_detail",
+      "graphics_accessibility", "graphics_gpu", "late"],
+      "the page's top, its sections' ends in order (the headings are the layout's), a row after a row");
     assert.deepEqual(keys("graphics_hdr"), ["hdr"], "a section a page holds: its rows on that page");
     assert.equal(out.find((d) => d.key === "crt_lines")?.section, "screen", "an anchored row in its anchor's section");
     assert.equal(out.find((d) => d.key === "late")?.section, "more", "a section the page has not: the page's end");

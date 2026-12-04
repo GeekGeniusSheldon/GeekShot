@@ -483,7 +483,7 @@ fn resolved(loader: &Loader, services: &Services) {
 pub fn frame(main: &MainThread, frame: u64) {
     let t = game_sites::cost::begin();
     // (a snapshot the game owes the renderer: before the mods' frame)
-    game_sites::cost_step!("settings_now", crate::settings_now::frame());
+    let fog_moved = game_sites::cost_step!("settings_now", crate::settings_now::frame());
     with(main, |main, rt| {
         let now = host_sys::time::now_ns();
         // (the frame's seconds as the game counts them, else the wall clock's, at most a tenth of a second)
@@ -504,6 +504,9 @@ pub fn frame(main: &MainThread, frame: u64) {
         if rt.services.inspect_wanted() {
             let view = game_sites::cost_step!("inspect", crate::inspect::view(&rt.loader, &rt.scripts));
             rt.services.inspect_set_view(view);
+        }
+        if fog_moved {
+            rt.services.refresh_menu_settings();
         }
         // (the workers' messages are delivered at the services' together step)
         game_sites::cost_step!("services", rt.services.frame(main, Phase::Acquire, frame, dt, &mut rt.scripts));

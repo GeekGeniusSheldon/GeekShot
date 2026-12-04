@@ -710,6 +710,7 @@ static const MkwVkHost vk_host = {
     .popouts_able = hos_display_popouts_able,
     .popouts = hos_display_popouts,
     .popout_show = hos_display_popout_show,   /* (version 94, longshot: the pop-out windows, the same files) */
+    .game_fog_palette_next = game_fog_palette_next,   /* (version 95: fog palette load notifications, game/game.h) */
 };
 
 static const MkwVkRenderer *vk;   /* the Vulkan back end, when it was chosen and started */

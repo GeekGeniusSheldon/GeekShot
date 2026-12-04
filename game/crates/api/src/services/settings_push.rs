@@ -56,6 +56,8 @@ pub(crate) enum Fact {
     MicTesting,
     /// The 3D's size at each Render resolution value (a hash of `render_size`).
     RenderSize,
+    /// A map is loaded for the area fog profile.
+    FogAreaLoaded,
     /// Dynamic resolution's run value.
     DynamicResolution,
     /// The controller the gamepad's inputs are named on.
@@ -98,6 +100,7 @@ fn fact_of(name: &str) -> Option<Fact> {
         "status.dlssEnvPreset" => DlssEnvPreset,
         "status.micTesting" => MicTesting,
         "status.renderSize" => RenderSize,
+        "fog.areaLoaded" => FogAreaLoaded,
         "start.dynamicResolution" | "start.known" => DynamicResolution,
         "gyro" => Gyro,
         _ => return None,
@@ -325,6 +328,7 @@ const ALL: [Fact; FACTS] = {
         DlssEnvPreset,
         MicTesting,
         RenderSize,
+        FogAreaLoaded,
         DynamicResolution,
         PromptFace,
         Gyro,
@@ -406,7 +410,7 @@ mod tests {
         thread_local! {
             static ALL: HashMap<String, crate::settings::NativeUse> = {
                 let mut all = HashMap::new();
-                for m in ["graphics", "audio", "controls", "developer", "gameplay", "hdr"] {
+                for m in ["graphics", "audio", "controls", "developer", "fog", "gameplay", "hdr"] {
                     let path = format!("{}/../../mods/{m}/mod.toml", env!("CARGO_MANIFEST_DIR"));
                     let man = parse_toml(&std::fs::read(path).expect("mod.toml"), Reader::System).expect(m);
                     all.extend(man.settings.into_iter().map(|s| (s.id, s.native)));
@@ -460,6 +464,7 @@ mod tests {
                 value: int(r),
                 status: Some(&st),
                 caps: None,
+                fog_area_loaded: false,
                 dynamic_resolution: None,
                 gyro: i32::try_from(f(Fact::Gyro)).unwrap_or(0),
                 missing: false,

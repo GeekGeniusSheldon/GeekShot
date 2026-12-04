@@ -471,6 +471,11 @@ impl Services {
         out
     }
 
+    /// Publish the menu's values again when the game selected a different area's fog profile.
+    pub fn refresh_menu_settings(&self) {
+        self.settings.borrow().publish_menu(&self.storage.borrow());
+    }
+
     /// The Mods tab's value of a setting of a mod's page, made on the main thread: `false` when it is not one of its
     /// values or not editable now (a save's only while a playthrough is open and its mod runs).
     pub fn menu_setting(&mut self, _main: &MainThread, id: &str, key: &str, json: Option<&str>) -> bool {

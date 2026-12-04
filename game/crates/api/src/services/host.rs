@@ -860,6 +860,14 @@ pub trait SettingsAtStart: Send + Sync {
     fn auto_count(&self) -> u32 {
         0
     }
+    /// Whether there is a loaded map whose local fog profile the player can edit.
+    fn fog_area_loaded(&self) -> bool {
+        false
+    }
+    /// A fog layer's Reset pressed. True if this is a fog reset button the game owns.
+    fn reset_fog_layer(&self, _key: &str) -> bool {
+        false
+    }
 }
 
 /// A mod's screen effect compiled from its GLSL (the `effect-compiler` crate): a fragment shader for Vulkan 1.0 that

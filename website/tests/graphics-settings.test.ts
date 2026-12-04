@@ -181,6 +181,16 @@ test('the Simulated turf link, the menu\'s own, has its card in the Detail secti
   assert.equal(setting.id, 'setting-simulated-turf');
 });
 
+test('the Volumetric Fog link follows Simulated turf in Graphics Detail', () => {
+  const rows = readMenuRows(menu);
+  const turf = rows.findIndex(row => row.key === 'sim_turf_settings');
+  assert(turf >= 0);
+  const link = rows[turf + 1];
+  assert.deepEqual([link.key, link.tab, link.section, link.name, link.link],
+    ['fog_settings', 'Graphics', 'graphics_detail', 'Volumetric Fog', true]);
+  assert.match(page, /^\| \| Volumetric Fog \| Opens volumetric-fog presets:.+Fully clear; Custom\./m);
+});
+
 test('DLSS FG through names both of its files and Frame generation as its conditions', () => {
   const setting = readGraphicsSettings(page, menu).flatMap(group => group.settings).find(setting => setting.name === 'DLSS FG through');
   assert.deepEqual(setting.badges, ["With Streamline's and NGX's DLSS FG files", 'While Frame generation is on']);

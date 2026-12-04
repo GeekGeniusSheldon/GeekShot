@@ -1161,6 +1161,7 @@ impl Services {
             value,
             status,
             caps,
+            fog_area_loaded: at.as_ref().is_some_and(|a| a.fog_area_loaded()),
             dynamic_resolution: at.as_ref().and_then(|a| a.dynamic_resolution()),
             gyro,
             missing,
@@ -1304,6 +1305,7 @@ impl Services {
         // (the Play recording rows: read live only while the menu shows them)
         f[Fact::Live as usize] = if link::menu_open() { i64::try_from(sv.steps).unwrap_or(0) } else { 0 };
         drop(sv);
+        f[Fact::FogAreaLoaded as usize] = i64::from(at.as_ref().is_some_and(|a| a.fog_area_loaded()));
         f[Fact::DynamicResolution as usize] = at.and_then(|a| a.dynamic_resolution()).map_or(-1, i64::from);
         f[Fact::PromptFace as usize] = i64::from(self.prompt_face());
         f[Fact::Gyro as usize] = i64::from(host_sys::input::gyro_status());
@@ -1656,6 +1658,9 @@ impl SettingsHostApi for Services {
         } else if key == "bindings_reset" && self.hosts().at_start.is_some_and(|a| a.reset_controls()) {
             // (the Controls page's Reset to defaults: the game owns the bindings)
             self.binds_moved();
+            promise.resolve(Value::Bool(true));
+        } else if self.hosts().at_start.is_some_and(|a| a.reset_fog_layer(key)) {
+            self.refresh_menu_settings();
             promise.resolve(Value::Bool(true));
         } else if let Some((row, button)) = self
             .service_row(key)

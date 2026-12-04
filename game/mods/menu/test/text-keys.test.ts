@@ -24,7 +24,7 @@ type Assert = any;
 const STRINGS: Record<string, Record<string, unknown>> = { "de": s_de, "es": s_es, "es-419": s_es_419, "fr": s_fr, "it": s_it, "ja": s_ja, "ko": s_ko, "nl": s_nl, "pl": s_pl, "pt-BR": s_pt_BR, "ru": s_ru, "zh-Hans": s_zh_Hans, "zh-Hant": s_zh_Hant };
 
 /** The area mods whose rows' labels the menu translates (a system mod's own texts are its own strings'). */
-const AREAS = new Set(["audio", "controls", "developer", "gameplay", "graphics", "interface"].map((a) => `system/${a}`));
+const AREAS = new Set(["audio", "controls", "developer", "fog", "gameplay", "graphics", "interface"].map((a) => `system/${a}`));
 
 /** Keys no strings file has, and why: each looked at when it is added. */
 const UNTRANSLATED: Record<string, string> = {

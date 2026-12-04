@@ -268,6 +268,11 @@ pub fn decode(d: &SettingDecl, v: &Value) -> Result<String, String> {
 /// A choice's or a slider's line value `n` as its text, `Err` when it is past the choices (the setting's first and
 /// one a choice; a choice whose options the PC fills in has no end known here) or the slider's ends.
 fn in_range(d: &SettingDecl, n: i64) -> Result<String, String> {
+    if matches!(d.kind, SettingKind::Slider { .. })
+        && let Some(field) = crate::fog_profiles::get(&d.key)
+    {
+        return Ok(field.normalized(n));
+    }
     match &d.kind {
         SettingKind::Slider { lo, hi, .. } if !(*lo..=*hi).contains(&n) => Err(format!("{n} is not from {lo} to {hi}")),
         SettingKind::Choice { choices, .. } => {

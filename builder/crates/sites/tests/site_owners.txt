@@ -266,3 +266,4 @@ items.inventoryFrameWidget	core
 items.inventoryCursorWidget	core
 light.boxAcquired	core
 ui.listSetup	system/widescreen
+fog.paletteLinked	system/fog
