@@ -353,6 +353,12 @@ WIRED = {
     "HOS_NATIVE_OCC_RASTER": "game/crates/occ-raster/src/lib.rs",
     # (read at each nn::os::YieldThread; nothing is kept between two yields)
     "HOS_OS_YIELD": "host/hos_thread.c",
+    # (read at each present: the frame's step from its place in the display queue or from the call's time; the 5-frame mean
+    # takes either, and the display queue is kept the same way both)
+    "HOS_STEP_SHOWN": "host/nn_vi.c",
+    # (the renderer's, through MkwVkHost.ab_value: read at each present on the presenter thread; off, the line is let go
+    # (present_pace::due with no period) and starts again from the next present when back on)
+    "RX_VK_PRESENT_PACE": "gpu/vk/vk_replay.cpp",
     # (read at each recording's start: when off, gpu_buffer_bind skips the 8-entry pool-span cache, tex_desc_memo wipes
     # on reg_gen changes, and update_ubo_descriptors resolves every slot; flipping between recordings is safe because
     # gpu_bind_stamp moves on every submission and lazy slot-version checks still catch stale entries)

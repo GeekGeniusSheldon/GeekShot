@@ -454,15 +454,26 @@ void hos_vi_native_presented(const int64_t phases[4]) {
         if (ms) hos_sleep_ns(ms * 1000000LL);
     }
     const int64_t now = hos_now_ns();
-    realtime_step(now);   /* (first: it reads the menu's cap, fps_refresh) */
+    fps_refresh();   /* (the menu's cap, in play: this present and the pacing after it run at it) */
     const int64_t period = 1000000000LL / fps_max() * present_interval;
     /* (behind by more than a frame: the next one is paced from now, with no burst to catch up) */
     next_frame_at = next_frame_at && now - next_frame_at < period ? next_frame_at + period : now + period;
+    int64_t shown;
     {   /* (the display queue: this frame is shown one interval after the last, or now when the display waits) */
         const int64_t n = shown_count, last = n ? shown_at[(n - 1) & 15] : 0;
-        shown_at[n & 15] = last + period > now ? last + period : now;
+        shown = shown_at[n & 15] = last + period > now ? last + period : now;
         shown_count = n + 1;
     }
+    /* (longshot) The game's step follows this frame's place in the display queue, not the present call's time: the call
+       comes a varying time after the acquire that held the game to its cap, and those times made the step uneven by as
+       much, while the pictures went out evenly (the renderer's present pacer, gpu/vk/present_pace.h, puts them on the
+       same line). Held to its cap, every frame now steps exactly one period; a frame later than its place steps by its
+       own time, as before. Not with HOS_NO_PACING, where nothing holds the game to the queue.
+       HOS_STEP_SHOWN=0 (HOS_AB may flip it): the present call's time, as before */
+    static int no_pacing = -1, step_shown = -1;
+    if (no_pacing < 0) no_pacing = env_on("HOS_NO_PACING");
+    if (step_shown < 0) step_shown = env_on_or("HOS_STEP_SHOWN", 1);
+    realtime_step(!no_pacing && hos_ab_value("HOS_STEP_SHOWN", step_shown) ? shown : now);
     const int64_t n = InterlockedIncrement64(&presents);
     present_trace(n, now, phases);
     {   /* HOS_MKW_INTERVAL=<0|1|2>: the interval MKW's pacer is held at, through its own override (+0x210, any

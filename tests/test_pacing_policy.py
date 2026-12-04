@@ -49,6 +49,8 @@ void hos_log(const char*, ...) {}
 void game_phase_run(GamePhase, uint64_t) {}   // (game/phases.h, through vk_api.h's game/game.h: nothing added here)
 void hos_background_pause_point() {}   // (host/background_pause.c: Pause in background, never held here)
 void hos_sleep_ns(int64_t ns) { slept_ns = ns; }
+int hos_ab_value(const char*, int normal) { return normal; }   // (host/hos.h: no HOS_AB run here)
+static void realtime_step(int64_t now);   // (nn_vi.c's, cut in below: the display queue's step calls it)
 bool per_frame = false;
 int setting_value(const char* field, int fallback) {
     if (!std::strcmp(field, "frame_rate_cap")) return opts.fps_cap;

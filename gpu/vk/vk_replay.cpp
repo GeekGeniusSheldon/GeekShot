@@ -77,6 +77,7 @@
 #include "submit_retry.h"    // (longshot, #1879: a submit refused for want of memory made again)
 #include "shader_recompiler/backend/spirv/mma_layout.h"   // (graphics_table_loads, mesh_fallback_pages: replay_start)
 #include "menu/settings_apply.h"   // (settings_start: the hidden settings read once below)
+#include "present_pace.h"   // (the present pacer without frame generation: presenter_loop)
 #include "vk_work.h"   // (after the others: counts the commands that do GPU work, for full_barrier)
 
 namespace mkwvk {
@@ -7747,6 +7748,10 @@ void present_finish(VkResult res, bool on_presenter) {
 // - Acquire ahead (on by default: acquire_ahead_wanted): after a game frame's present that came back
 //   VK_SUCCESS, the next present's image is asked for here, with a timeout of 0 and presenter.mu held, before the presenter
 //   says it is done; present_image takes it after its drain.
+// - The present pacer (present_pace.h, pace_present): with Frame pacing on, at a frame rate cap and without frame
+//   generation, the present waits for its slot on an even line after the copy's fence. The next hand-over waits for it as
+//   for a present that blocks: at most a period, the game never further ahead than before.
+int display_refresh_mhz();   // (vk_main.cpp: the window's display's refresh, mHz, 0 when not known)
 namespace {
 struct Presenter {
     std::mutex mu;
@@ -7758,6 +7763,9 @@ struct Presenter {
     uint64_t reflex_id = 0;          // (NVIDIA Reflex's present id for it, 0 none: present_out)
     uint64_t antilag_id = 0;         // (AMD Anti-Lag 2's frame index for it, 0 none: present_out)
     uint64_t generation = 0;         // (dev.swapchain_generation of swapchain)
+    int64_t game_at = 0;             // (when the game's thread presented the frame, bh_now's clock, 0 not known: the pacer's)
+    int64_t game_wait = 0;           // (and how long that thread then waited in its present: the pacer's)
+    int64_t pace_period = 0;         // (the pacer's period for this frame, pace_cap_period at the hand-over: 0 none)
     bool ahead = false;              // (acquire ahead after it: present_image's present_acquire_ahead; a drain that gave up clears it)
     OutputTrialFrame trial;
     int64_t copy_done_at = 0;        // (fps_clock() when the presenter's wait for it ended: the FPS counter's Breakdown)
@@ -7781,6 +7789,56 @@ bool presenter_wait_copy(VkFence done) {
     if (told++ < 4) logf("vk: presenter thread: a frame's copy not done in 4 s: its present not made");
     return false;
 }
+/// (longshot) The present pacer's state, the presenter thread's alone: its line, and the presents' intervals against the
+/// cap's period for the log (every present at a cap, paced or not: the A/B's measure)
+struct Pace {
+    present_pace::Line line;
+    HANDLE timer = nullptr;
+    int64_t last_out = 0;
+    int gaps = 0, even = 0;   // (intervals counted, and those within 0.75 ms of the period)
+    int lag_n = 0;            // (presents whose game present is known, and their time from it to ready)
+    int64_t lag_ns = 0;
+};
+Pace pace;
+int64_t pace_clock() {
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+/// The cap's period, ns: 0 uncapped, with frame generation (its display thread paces its own presents) or under FIFO at a
+/// cap the display's refresh already holds (V-Sync paces there). Read at the hand-over, on the thread that presents
+/// (present_image reads framegen_on there too), and handed to the presenter with the frame: the presenter thread reads
+/// none of the settings it depends on (opts.framegen, which the settings' applier writes)
+int64_t pace_cap_period() {
+    const int cap = menu_fps_cap();
+    if (cap <= 0 || framegen_on()) return 0;
+    if (dev.swap_mode == VK_PRESENT_MODE_FIFO_KHR) {
+        const int mhz = display_refresh_mhz();
+        if (mhz <= 0 || mhz < cap * 1050) return 0;
+    }
+    return 1000000000LL / cap;
+}
+/// Waits for the present's slot (present_pace.h): with Frame pacing on and RX_VK_PRESENT_PACE not 0 (HOS_AB may flip it),
+/// else at once. On a high-resolution timer to 1 ms before the slot, then yielding: the system timer woke up to 20 ms late
+/// (vk_framegen.cpp wait_until_near)
+void pace_present(int64_t game_at, int64_t game_wait, int64_t period) {
+    static const char* env_text = getenv("RX_VK_PRESENT_PACE");
+    static const int env = !(env_text && env_value_off(env_text));
+    const bool on = period && settings_now().frame_pacing && (host && host->ab_value ? host->ab_value("RX_VK_PRESENT_PACE", env) : env);
+    const int64_t now = pace_clock();
+    if (game_at && game_at <= now) pace.lag_n++, pace.lag_ns += now - game_at;
+    const int64_t at = present_pace::due(pace.line, now, game_at, game_wait, on ? period : 0);
+    if (at - now > 1000000) {
+        if (!pace.timer) pace.timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+        LARGE_INTEGER d;
+        d.QuadPart = -std::max<int64_t>(1, (at - now - 1000000) / 100);   // (relative, 100 ns units)
+        if (pace.timer && SetWaitableTimerEx(pace.timer, &d, 0, nullptr, nullptr, nullptr, 0)) WaitForSingleObject(pace.timer, INFINITE);
+        else std::this_thread::sleep_for(std::chrono::nanoseconds(at - now - 1000000));
+    }
+    while (pace_clock() < at) SwitchToThread();
+    const int64_t out = pace_clock();
+    if (period && pace.last_out && out - pace.last_out < 4 * period)
+        pace.gaps++, pace.even += std::llabs(out - pace.last_out - period) <= 750000;
+    pace.last_out = out;
+}
 void presenter_loop() {
     SetThreadDescription(GetCurrentThread(), L"mkw_vk presenter");
     // (RX_VK_RECORDER_PARTS: its fence is the copy's, submitted before the hand-off, and its present needs no part: it never waits
@@ -7803,6 +7861,7 @@ void presenter_loop() {
         const uint64_t reflex_id = presenter.reflex_id;
         const uint64_t antilag_id = presenter.antilag_id;
         const uint64_t generation = presenter.generation;
+        const int64_t game_at = presenter.game_at, game_wait = presenter.game_wait, pace_period = presenter.pace_period;
         const OutputTrialFrame trial = presenter.trial;
         lk.unlock();
         const auto t0 = std::chrono::steady_clock::now();
@@ -7813,6 +7872,8 @@ void presenter_loop() {
             std::lock_guard g(presenter.mu);
             presenter.copy_done_at = at;
         }
+        if (copied) pace_present(game_at, game_wait, pace_period);   // (the FPS counter's Breakdown: the pacing's, after the copy's end)
+        const auto t1p = std::chrono::steady_clock::now();
         VkResult res = VK_NOT_READY;
         double shown_ms = -1;
         if (copied) {
@@ -7872,9 +7933,21 @@ void presenter_loop() {
             static int n, shown_n;
             const auto t2 = std::chrono::steady_clock::now();
             fence_ms += std::chrono::duration<double, std::milli>(t1 - t0).count();
-            present_ms += std::chrono::duration<double, std::milli>(t2 - t1).count() - std::max(shown_ms, 0.0);
+            present_ms += std::chrono::duration<double, std::milli>(t2 - t1p).count() - std::max(shown_ms, 0.0);
             if (shown_ms >= 0) shown_sum += shown_ms, shown_n++;
             if (++n % 600 == 0) {
+                present_pace::Line& l = pace.line;
+                if (pace.gaps)
+                    logf("vk: present pacer: %d of 600 paced (%d waited, %.2f ms on average), %d late (%d a period or more), "
+                         "stopped %d times%s, %d let go (the game's thread held in its present); %.1f %% of %d intervals within 0.75 ms "
+                         "of the cap's period; ready %.2f ms after "
+                         "the game's present (%d of 600 without one), the slots %.2f ms after their place (Frame pacing, "
+                         "RX_VK_PRESENT_PACE=0: off)",
+                         l.paced, l.waited, l.waited ? l.wait_ns / 1e6 / l.waited : 0.0, l.came_late, l.restarts, l.stops,
+                         l.off ? ", off now" : "", l.let_go, 100.0 * pace.even / pace.gaps, pace.gaps,
+                         pace.lag_n ? pace.lag_ns / 1e6 / pace.lag_n : 0.0, 600 - pace.lag_n, l.offset / 1e6);
+                l.paced = l.waited = l.came_late = l.restarts = l.stops = l.let_go = 0, l.wait_ns = 0;
+                pace.gaps = pace.even = pace.lag_n = 0, pace.lag_ns = 0;
                 if (shown_n)
                     logf("vk: presenter thread: the copy's fence %.2f ms, the present %.2f ms, shown %.2f ms after it (%d of 600)",
                          fence_ms / 600, present_ms / 600, shown_sum / shown_n, shown_n);
@@ -7946,6 +8019,9 @@ void present_hand_off(uint32_t index, VkFence done, uint64_t reflex_id, uint64_t
     presenter.generation = dev.swapchain_generation, presenter.ahead = present_acquire_ahead;
     presenter.trial = trial;
     presenter.copy_done_at = 0;
+    presenter.game_at = present_shown_at;   // (do_present's, on this thread: the game's present of this frame)
+    presenter.game_wait = present_shown_wait;
+    presenter.pace_period = pace_cap_period();
     presenter.cv.notify_all();
 }
 }  // namespace
