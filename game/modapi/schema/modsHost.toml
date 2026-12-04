@@ -195,7 +195,9 @@ name = "edit"
 since = "0.1"
 permission = "mods.host"
 contexts = ["mod"]
-doc = """One of the tab's other edits, by `op`: `move` (`{ id, up }`), `accept` (`{ id }`: its code's warning accepted), \
+doc = """One of the tab's other edits, by `op`: `move` (`{ id, up }`: a place up or down), `moveTo` (`{ id, to }`: to the \
+place of the mod `to`, those between moved one toward where it was; a mod of Longshot's own stays first, and nothing \
+moves to or past it), `accept` (`{ id }`: its code's warning accepted), \
 `restart` (`{ id }`: Start again), `setting` (`{ id, key, value }`: null its default; the debug page's key is \
 `$debugKey`), `permission` (`{ id, name, on }`), `command` (`{ id, command, args }`: args an object, null each its \
 default; anything else is refused), `hud` (`{ id, key, place }`: `own`, a region's name or `hidden`), `answer` (`{ serial, allow }`: the \

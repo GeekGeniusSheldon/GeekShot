@@ -83,6 +83,8 @@ struct Presents {
     compacts: u32,
     /// The themes' generation the UI was last given (`api::themes::generation`).
     themes: u64,
+    /// The menu's language the UI was last given: its text sizes follow it.
+    language: String,
     /// The player's asks for Modern dark back, as last acted on (`Output::theme_resets`).
     theme_resets: u32,
 }
@@ -198,6 +200,13 @@ pub unsafe extern "C" fn game_ui_present(
         msgs.push(Msg::Themes(api::themes::list()));
     }
     p.startup.tick(startup.as_ref(), &mut |m| msgs.push(m));
+    if let Some(v) = startup.as_ref() {
+        let code = host_sys::settings_link::c_text(&v.menu_lang[..]);
+        if !code.is_empty() && code != p.language {
+            p.language.clone_from(&code);
+            msgs.push(Msg::Language(code));
+        }
+    }
     // (where the menu's page goes: in the frame's card, its tabs and its power menu in the banner, the page's room
     //  ending at the hint bar's top; compact, when the player's is)
     let mut inp = inp;

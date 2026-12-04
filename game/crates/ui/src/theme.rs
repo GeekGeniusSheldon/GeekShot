@@ -58,7 +58,14 @@ struct Sizes {
     row: f32,
     tab: f32,
     icon: f32,
+    /// The menu's language writes long words: `text` is scaled ([`Theme::for_language`]).
+    long_words: bool,
 }
+
+/// The menu languages whose words are long, so that labels often do not fit their rows at the theme's sizes.
+const LONG_WORDS: [&str; 9] = ["de", "es", "es-419", "fr", "it", "nl", "pl", "pt-BR", "ru"];
+/// What every text size is multiplied by in one of them.
+const LONG_WORDS_SCALE: f32 = 0.9;
 
 /// A theme as its file says it.
 #[derive(Debug, Clone, PartialEq)]
@@ -192,6 +199,25 @@ pub fn parse(text: &str) -> Result<Parsed, String> {
 }
 
 impl Theme {
+    /// The theme as the menu shows it in the language `code`: its `$text.*` sizes (and the engine's own texts, by
+    /// [`Theme::text_scale`]) a little smaller where the words are long.
+    #[must_use]
+    pub fn for_language(mut self, code: &str) -> Theme {
+        if LONG_WORDS.contains(&code) && !self.sizes.long_words {
+            self.sizes.long_words = true;
+            for t in &mut self.sizes.text {
+                *t *= LONG_WORDS_SCALE;
+            }
+        }
+        self
+    }
+
+    /// What the language multiplies text sizes by: for a text whose size is not a `$text.*` token's.
+    #[must_use]
+    pub fn text_scale(&self) -> f32 {
+        if self.sizes.long_words { LONG_WORDS_SCALE } else { 1.0 }
+    }
+
     /// Modern dark as compiled in, generation 0: what the permission prompt and the mods' warnings are drawn in, which
     /// no mod's theme or file changes.
     #[must_use]
@@ -342,5 +368,19 @@ mod tests {
             let e = parse(text).unwrap_err();
             assert!(e.contains(why), "{text:?}: {e}");
         }
+    }
+
+    #[test]
+    fn long_worded_languages_get_smaller_text() {
+        let plain = Theme::default();
+        let body = plain.size(SizeToken::TextBody);
+        let german = plain.clone().for_language("de");
+        assert!(
+            (german.size(SizeToken::TextBody) - body * 0.9).abs() < 0.01 && (german.text_scale() - 0.9).abs() < 0.01
+        );
+        assert!(german.clone().for_language("de") == german, "once, however often asked");
+        assert!(
+            plain.clone().for_language("en") == plain && plain.for_language("ja").size(SizeToken::TextBody) == body
+        );
     }
 }

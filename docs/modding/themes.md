@@ -35,6 +35,10 @@ space = [0, 3, 6, 9, 12, 18, 24, 36, 48]
 text = { body = 24 }
 ```
 
+In a menu language whose words are long (German, Spanish, French, Italian, Dutch, Polish, Portuguese, Russian), the
+engine shows every `$text.*` size, and its own tab, list and title texts, at 0.9 of the theme's, so labels fit their
+rows. A size a mod writes as a number is its own.
+
 **What a theme leaves out comes from Modern dark.** To start from a whole theme, copy one of the built-in three, which
 are the menu system mod's own files:
 [modern-dark](../../game/mods/menu/themes/modern-dark.theme.toml) (every value, each said),

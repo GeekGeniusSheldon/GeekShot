@@ -266,7 +266,7 @@ composition of the primitives and `styles()` a mod could write itself, its look 
 of a control is its behaviour alone. [ui-gallery](examples/ui-gallery) shows every one of them, to try with the mouse,
 the keys and the controller in each theme: `BuiltinTheme` ([above](#the-built-in-theme)), `Row`, `Column`, `Stack` (its first child in the flow, the rest over it), `Grid` (`columns`),
 `Spacer`, `Divider`, `Section` (`title`: a heading's rows, its title small in the accent; `rule`: a line under it; its title a row that shuts and opens it, a chevron at its end, that turns, its rows eased by their height and not there while it is shut (they cost nothing; they are drawn whole before they are eased in), shut for the session by `id` or title; `shut`: shut until the player opens it; `value`: a muted text on its title row, seen while it is shut; a click on the title leaves the focus where it was; `collapsible={false}` for a fixed one; a page's focus starts at its first row, the title over it reached by Up),
-`Card` (`over`: the Insert menu's card over the live game, `compact` for its clearer one), `Badge` (`tone`), `Progress`, `Button` (`variant`: `"secondary"`, a settings row's action drawn as the inputs' well across its room; `"primary"`, an important action in the accent), `Checkbox` (on or off, the launcher's checkbox, with a `label` a whole row that a click anywhere checks; `labelled={false}`: the box alone, as in a `compact` Field), `Choice` (one of `options` by its index: Left and Right step through them with the keys and the pad, A or a click opens them as a dropdown), `Slider` (a number along a track, its value at its end), `Keybind` (a key, or with `pad` a controller button, the player binds), `TextInput` (typed in the engine, the IME's too; `onSubmit` on Enter), `Tabs` (`titles` and a panel each), `Field` (a label and a control in the menu's row: every
+`Card` (`over`: the Insert menu's card over the live game, `compact` for its clearer one), `Badge` (`tone`), `Progress`, `Button` (`variant`: `"secondary"`, a settings row's action drawn as the inputs' well across its room; `"primary"`, an important action in the accent; `"ghost"`, no cell until the focus or the pointer is on it), `Checkbox` (on or off, the launcher's checkbox, with a `label` a whole row that a click anywhere checks; `labelled={false}`: the box alone, as in a `compact` Field), `Choice` (one of `options` by its index: Left and Right step through them with the keys and the pad, A or a click opens them as a dropdown), `Slider` (a number along a track, its value at its end), `Keybind` (a key, or with `pad` a controller button, the player binds), `TextInput` (typed in the engine, the IME's too; `onSubmit` on Enter), `Tabs` (`titles` and a panel each), `Field` (a label and a control in the menu's row: every
 Field's control one width, 55% of the row and at least 280, its label the rest on one line; `compact`: the control as wide as it is, the label taking all the rest (a labelled `Checkbox` is such a row); with no label, the control
 across the row, from the labels' start to the controls' end), `Link` (a link to another page or a row's own action: a
 well across the row, its label, an optional muted `value` and a chevron; `inline` for a row
@@ -274,6 +274,7 @@ the mod lays out itself), `Page` and `PageBody` (a page whole, and its rows scro
 `PickList` (one value of a few, each a button of its own under headings, the current one checked and focused:
 a picker page), `SearchField`, `ScreenKeyboard` and `searchItems` ([a search](#a-search)), `Checklist` (what a player has, a row each under headings: a checkbox, a count's slider or a level's
 `Choice`; [below](#picker-pages-and-checklists)),
+`ReorderList` (a list the player puts in order, [below](#a-list-the-player-puts-in-order)),
 `SettingRow` (one of the mod's [declared settings](settings.md) as its standard row, bound to its value) and
 `HelpLine` (the `label` and `help` of the control the player is at in its window, as the Insert menu's help card shows
 them for a hosted page: a Box's `onHelp` hears them as they change). The Insert
@@ -285,6 +286,42 @@ Each control is one focus stop the keys and the pad reach with Up and Down. A se
 under the control (a choice's verb in the Insert menu is a link row: a well across the row, a chevron at its
 end), never beside a `Slider` or a `Choice`: there Left and Right change the value, so a button beside one is reached
 only by the pointer. `game.ui.reachable()` (Testing it, below) checks a page for such a control.
+
+## A list the player puts in order
+
+`ReorderList` draws a row an item, each with a drag handle before it. The player drags a row by its handle, or, with the
+focus in a row, grabs it with Ctrl+Space or the controller's Y, moves it with Up and Down, drops it with Enter, Space or
+Y, and puts it back with Esc or B. `onReorder(from, to)` says where a row was dropped: give `items` in that order then.
+The rows stay where they were dropped for up to 1.5 s while you do, and go back if you do not (a move you refuse).
+`words` are what the controller bar says, in your mod's language; `disabled`, or one item alone, shows no handles. Give
+`keyOf` a key that stays with its item.
+
+```tsx
+import { useState } from "longshot/ui";
+import { Link, ReorderList } from "longshot/ui/kit";
+
+function Playlist({ songs }: { songs: readonly string[] }) {
+  const [order, setOrder] = useState(songs);
+  const move = (from: number, to: number) => {
+    const next = [...order];
+    next.splice(to, 0, ...next.splice(from, 1));
+    setOrder(next);
+  };
+  return (
+    <ReorderList items={order} keyOf={(song) => song} onReorder={move}
+      render={(song) => <Link label={song} />}
+      words={{ grab: "Move", move: "Move", drop: "Drop", cancel: "Cancel" }} />
+  );
+}
+```
+
+For a look of your own, build it from the engine's part: a `Box` with `onReorder` is such a list, its children the items
+(down, with one gap between them), and a `Box` with `part="handle"` inside an item is its handle. `onReorder` is called
+with `{ from, to }`, and `onGrab` with the index of the item held (-1: none), to draw it raised. The engine draws the
+held item over the others, which make way, follows the pointer, scrolls the list's `Scroll` at its edges and keeps a row
+moved by the keys in view. A `"grab"` hint (`hints`) names the key by the player's input: Ctrl+Space, or Y with a
+controller. A controller's Y reaches only a page the Insert menu hosts; a `Window` of your own has the keys and the
+pointer.
 
 ## Picker pages and checklists
 
@@ -561,9 +598,11 @@ break the order, which is the layout's.
 | `tree()` | the mod's mounted roots as the game has them: each `{ mod, root, surface, closed, node }`, a node `{ id, kind, text, value, children }` (`text` a Text's, `value` an input's) |
 | `layout(target)` | a node's laid-out box (`{ x, y, width, height }`, virtual px): what its `onLayout` hears |
 | `press(target)` | the player presses a `Pressable` (or a kit control) by its text or a query |
-| `nav(dir)` | the player's arrow or D-pad (`"up"`, `"down"`, `"left"`, `"right"`): the focus moves as in the game |
+| `nav(dir)` | the player's arrow or D-pad (`"up"`, `"down"`, `"left"`, `"right"`): the focus moves as in the game; `"confirm"`, `"back"` and `"compact"` its A, B and Y |
+| `reorder(target, to)` | the player moves the list item `target` is in to place `to` (from 0), drawn or not |
+| `drag(target, onto)` | the player presses the left button on `target` (a list's handle), drags to `onto` and lets go |
 | `nodes(surface?)`, `find(query)`, `findAll(query)`, `query(query)`, `text(node?)` | every node shown (each with its `mod`, `root`, `surface` and `parent`), those a query matches (a text, a RegExp, or `{ kind, text, focusKey, label, title, name, of, props }`; `within` a node), and the text under a node or of every root |
-| `click(target)`, `change(target, value)`, `activate(target)`, `submit(target, text)`, `reset(target)`, `type(text)`, `key(vk)` | the player clicks a node, gives a control a value at once (a Slider's number, a Tabs' tab, a List's row, a TextInput's text), presses it (wherever it is scrolled), submits a field, asks for its default (Delete), types, presses a key |
+| `click(target)`, `change(target, value)`, `activate(target)`, `submit(target, text)`, `reset(target)`, `type(text)`, `key(vk)` | the player clicks a node, gives a control a value at once (a Slider's number, a Tabs' tab, a List's row, a TextInput's text), presses it (wherever it is scrolled), submits a field, asks for its default (Delete), types, presses a key (`key(vk, { ctrl: true })` with Ctrl held) |
 | `focused()` | `{ window, control, pointer }`: the window with the input (its root's id, null: the game has it), the focused control, and whether the last input was the pointer's |
 | `reachable(options?)` | `{ reached, missed }`: the enabled controls the focus reaches from where it is by Up, Down, Left and Right as the player's keys and pad move it (Left and Right not tried on a Slider, Choice, Compare or Tabs, which they change; nothing pressed, no frame passed); `surface` to keep to one surface, `focusKeyOnly` for the controls with a `focusKey`. A test that `missed` is empty on each page is a test that a pad player can get to every control |
 | `hover(target)`, `hovered()` | the pointer moved onto a node (null: off every window), and the control it hovers (its `hover` state), or null |
@@ -736,7 +775,9 @@ cut by a pillar in front (`"depth"`), at 16:9 and on an ultrawide.
 A `Slot` is a place other mods (and this one) fill: `<Slot name="sidebar" />` in the owner's tree, and
 `mount(el, { surface: "slot", mod: "owner/mod", name: "sidebar" })` in theirs. The slot is as wide as its parent gives
 it and as tall as what fills it; each filler is laid out in its width and drawn in its place, its controls in the
-owner's window's focus, its events the filler's own. `<ModPage of="some/mod" />` is a slot that mod's settings page fills
+owner's window's focus, its events the filler's own. A control that newly asks for the focus (`autoFocus`) in a system
+mod's filler of a slot in the window's own tree takes it from the window's controls too (the Mods tab, where the menu's
+search leads; not while a text is typed, and not from a filler of a filler's slot). Another mod's filler takes none. `<ModPage of="some/mod" />` is a slot that mod's settings page fills
 (the Mods tab's page of a mod that draws its own).
 
 ## Hooks

@@ -207,7 +207,8 @@ impl Loader {
             .collect();
         for r in &mut self.rows {
             let manifest = manifest_exefs.contains(&r.id);
-            if !matches!(r.kind, RowKind::Files { exefs: true, .. }) && !manifest {
+            // (a converted copy's original has no code of its own in the build's lists)
+            if r.copied || (!matches!(r.kind, RowKind::Files { exefs: true, .. }) && !manifest) {
                 continue;
             }
             let dir = r.path.join("exefs");
@@ -242,6 +243,7 @@ impl Loader {
                             "built into the game behind a switch: off"
                         }
                     }
+                    None if r.enabled && r.asks => "not applied: it waits for the player to accept it",
                     None if r.enabled => "not in the game yet: it is applied when the game is built again",
                     None => "not applied: its mod is off",
                     Some(ExefsKind::Code | ExefsKind::Data) => "built into the game",

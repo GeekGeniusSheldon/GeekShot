@@ -100,9 +100,8 @@ pub trait GameFiles: Sync {
     /// The game's code modules into `exefs` (made again from nothing), checked: every module one, the supported build.
     /// The game's own name and icon kept in `staging` (the finish's folder, laid out as the game folder).
     fn read_exefs(&self, game: &GameSource, exefs: &Path, staging: &Path, r: &Reporter) -> Result<GameRead>;
-    /// The mods' ExeFS patches for this build: `profile`'s manifest mods' (the Mod API's layer gives them), each file's
-    /// kind, those that would stop a hook site (`tables`) refused; a mod in the emulators' layout in its `mods/` said
-    /// (`mod_needs_import`), never read.
+    /// The mods' ExeFS patches for this build: `profile`'s code mods' (the Mod API's layer gives them), each file's
+    /// kind, those that would stop a hook site (`tables`) refused.
     fn patches(&self, exefs: &Path, profile: Option<&Path>, tables: &Path, r: &Reporter) -> Result<Patches>;
     /// The image written into `image` (`image.bin`, `image.json`, each only when it changed): the modules laid out,
     /// patched, relocated and bound; `hle`, the symbols the host implements.

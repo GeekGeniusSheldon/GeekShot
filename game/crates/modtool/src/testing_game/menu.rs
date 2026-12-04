@@ -616,6 +616,7 @@ impl ModsTabHost for FakeModsTab {
         let s = match e {
             Edit::Switch { id, on } => format!("switch {id} {}", if on { "on" } else { "off" }),
             Edit::Move { id, up } => format!("move {id} {}", if up { "up" } else { "down" }),
+            Edit::MoveTo { id, to } => format!("move {id} to {to}"),
             Edit::Setting { id, key, json } => format!("setting {id} {key} {}", json.as_deref().unwrap_or("null")),
             Edit::Permission { id, name, on } => format!("permission {id} {name} {}", if on { "on" } else { "off" }),
             Edit::ProfileChanged => "profileChanged".to_owned(),
@@ -675,7 +676,9 @@ fn status_of(name: &str) -> PageStatus {
 /// `game.modsTab.put(tab)`: the tab from now on. Each mod `{ id, name?, enabled?, system?, required?, live?, detail?,
 /// note?, listNoted?, folder? (the id's last part by default), warning?, asks?, build?, dependents?, cheatsFolder?, page?: { state?, status?, version?, author?, canRestart?,
 /// changes? } }` (a mod with a page by default); and `changed`, `rebuild`, `listBad`, `builder`, `safeStart`, `reload: { paths,
-/// busy, why }`, `cheats: [{ name, folder, note?, kind, on }]`, `keybinds: [{ modId, action, label, key?, pad?, setting? }]`.
+/// busy, why }`, `cheats: [{ name, folder, note?, kind, on }]`, `keybinds: [{ modId, action, label, key?, pad?, setting? }]`,
+/// `commands: [{ modId, id, label, help? }]` (no arguments) and `hud: [{ modId, key, label }]` (at its mod's own place). A
+/// page's `settings` are declarations as `game.menu.declare`'s (no `page`), each at its default, `editable` unless false.
 pub fn put(a: &J) -> Result<J, String> {
     bump();
     let b = |v: &J, k: &str| v.get(k).and_then(J::as_bool);
@@ -704,7 +707,7 @@ pub fn put(a: &J) -> Result<J, String> {
                     status: status_of(&text(&p, "status")),
                     live,
                     can_restart: b(&p, "canRestart").unwrap_or(false),
-                    settings: Vec::new(),
+                    settings: page_settings(&p)?,
                     debug_key: None,
                     // (each { name, granted?, optional?, names? }: its words and risk the schema's)
                     permissions: p
@@ -780,6 +783,32 @@ pub fn put(a: &J) -> Result<J, String> {
                     clashes: Vec::new(),
                 })
                 .collect(),
+            commands: a
+                .get("commands")
+                .and_then(J::as_array)
+                .into_iter()
+                .flatten()
+                .map(|c| api::services::shared::Command {
+                    mod_id: text(c, "modId"),
+                    id: text(c, "id"),
+                    label: text(c, "label"),
+                    help: text(c, "help"),
+                    args: Vec::new(),
+                })
+                .collect(),
+            hud: a
+                .get("hud")
+                .and_then(J::as_array)
+                .into_iter()
+                .flatten()
+                .map(|h| api::services::shared::HudRoot {
+                    mod_id: text(h, "modId"),
+                    key: text(h, "key"),
+                    label: text(h, "label"),
+                    region: 0,
+                    place: api::services::shared::HudPlace { region: None, hidden: false },
+                })
+                .collect(),
             ..Default::default()
         },
         ..TabSnapshot::default()
@@ -804,6 +833,23 @@ pub fn put(a: &J) -> Result<J, String> {
         t.cheats = cheats;
     });
     Ok(J::Null)
+}
+
+/// A test's page's `settings` as the tab's rows.
+fn page_settings(page: &J) -> Result<Vec<api::settings::SettingRow>, String> {
+    let mut out = Vec::new();
+    for d in page.get("settings").and_then(J::as_array).into_iter().flatten() {
+        let mut x = setting_of(d)?;
+        x.as_object_mut().map(|o| o.remove("place"));
+        let spec = api::manifest::setting::read(&x, true).map_err(|e| format!("modsTab.put: {e}"))?;
+        out.push(api::settings::SettingRow {
+            value: spec.default.to_string(),
+            is_default: true,
+            editable: d.get("editable").and_then(J::as_bool).unwrap_or(true),
+            spec,
+        });
+    }
+    Ok(out)
 }
 
 /// What the mod asked of the tab, in order, since the last look.

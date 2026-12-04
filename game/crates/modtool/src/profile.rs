@@ -815,6 +815,28 @@ pub fn code_of(files: &Files, manifest: &ModManifest) -> Result<Vec<(String, Vec
     Ok(out)
 }
 
+/// The mod of the emulators' layout `id` in the profile at `profile` that brings code (`code_mods::find`'s), as the
+/// trust commands read a mod: an entry for it, what it is and its `"from"`. It has no `mod.toml`: its manifest is made
+/// here, its folder's name with the permission `exefs`, and its content hash is its code's, in bare hex. `None` when `id` is no such
+/// mod.
+pub fn plain_mod(profile: &Path, id: &str) -> Result<Option<(Entry, ModInfo, String)>> {
+    let Some(m) = code_mods::find(profile, None)
+        .into_iter()
+        .find(|m| m.id == id && m.place == code_mods::Place::Folder && !code_mods::has_manifest(&m.path))
+    else {
+        return Ok(None);
+    };
+    let text = b"id = \"local/plain\"\nname = \"plain\"\nversion = \"1.0.0\"\npermissions = [\"exefs\"]\n";
+    let mut manifest = manifest::parse_toml(text, Reader::Player)
+        .map_err(|e| ProfileError::Unreadable { path: m.path.clone(), why: e.to_string() })?;
+    manifest.id = m.id.clone();
+    manifest.name = m.path.file_name().map_or_else(|| m.id.clone(), |n| n.to_string_lossy().into_owned());
+    let entry = Entry::new(&m.id, &Pin::Manual { path: format!("mods/{}", m.rel) }, true);
+    // (bare hex, as every mod's content hash is: a launcher takes no other for `--sha256`)
+    let content_hash = api::loader::code_hash(&m.files).trim_start_matches("sha256:").to_owned();
+    Ok(Some((entry, ModInfo { manifest, content_hash, code: m.files }, m.from)))
+}
+
 /// A mod's manifest, content hash and code files.
 pub fn inspect(files: &Files) -> Result<ModInfo> {
     let manifest = manifest_of(files)?;

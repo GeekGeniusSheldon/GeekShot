@@ -291,7 +291,7 @@ class MenuI18nTests(unittest.TestCase):
                 self.assertIn(translated["Custom output size"], hint)
 
     def test_colour_vision_modes_translated(self):
-        texts = ("Colour vision correction", "Protan (red-green)",
+        texts = ("Colour vision", "Protan (red-green)",
                  "Deutan (red-green)", "Tritan (blue-yellow)",
                  "Recolours the picture for red-green or blue-yellow colour vision deficiency. Changes apply immediately.")
         self.assertTrue(set(texts) <= self.menu)

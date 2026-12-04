@@ -139,6 +139,8 @@ const s = styles({
     background: "$surfaceSunken", borderColor: "$border",
     press: { background: "$hover", color: "$ink" },
   },
+  // (ghost: no cell of its own until the focus or the pointer is on it)
+  buttonGhost: { background: "transparent", borderColor: "transparent" },
   // (primary: an important action, the accent's fill)
   buttonPrimary: { background: "$accent", borderColor: "$accent", color: "$accentInk", hover: { background: "$accent" } },
   label: { textWrapMode: "noWrap" },
@@ -226,8 +228,17 @@ const s = styles({
   // (a SearchField: its field the room left beside the keyboard's button; the on-screen keyboard under them)
   search: { flexDirection: "column", gap: "$space.2", flexShrink: 0, size: { width: "100%" } },
   searchRow: { flexDirection: "row", alignItems: "center", gap: "$space.2", size: { width: "100%" } },
-  searchIcon: { color: "$muted", fontSize: "$icon", flexShrink: 0 },
+  searchIcon: { color: "$muted", fontSize: 20, flexShrink: 0 },
   searchText: { flexGrow: 1, flexShrink: 1, minSize: { width: 0 } },
+  // (a search's field: lower than a row, no frame but while the focus is on it, its text at the start beside the icon)
+  searchInput: {
+    textAlign: "start", minSize: { width: 0, height: 40 }, fontSize: "$text.small", background: "transparent", borderColor: "transparent",
+    hover: { borderColor: "transparent", background: "$hover" }, focus: { borderColor: "$focus" },
+  },
+  searchButton: {
+    minSize: { height: 40 }, padding: { left: "$space.3", right: "$space.3", top: "$space.1", bottom: "$space.1" },
+    fontSize: "$text.small",
+  },
   keys: { flexDirection: "column", gap: "$space.1", flexShrink: 0, size: { width: "100%" } },
   keyRow: { flexDirection: "row", justifyContent: "center", gap: "$space.1" },
   keyCap: {
@@ -237,6 +248,25 @@ const s = styles({
     focus: { background: "$hover" }, press: { background: "$accent", color: "$accentInk" },
   },
   keyWide: { flexGrow: 3, maxSize: { width: 216 } },
+  // (a ReorderList: its items down, each its handle then its row; the held one raised, its edge lit. The edge is there
+  //  at every time, so holding an item moves nothing)
+  reorder: { flexDirection: "column", gap: "$space.3" },
+  reorderItem: {
+    flexDirection: "row", alignItems: "center", gap: "$space.1", border: 2, borderColor: "transparent",
+    borderRadius: "$radius",
+  },
+  reorderHeld: {
+    background: "$surfaceRaised", borderColor: "$focus",
+    boxShadow: { x: 0, y: 6, blur: 14, spread: 0, color: "$shadow" },
+  },
+  reorderHandle: {
+    flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 4, alignSelf: "stretch",
+    flexShrink: 0, size: { width: 36 },
+  },
+  reorderDots: { flexDirection: "row", gap: 4 },
+  reorderDot: { size: { width: 4, height: 4 }, borderRadius: 2, background: "$muted" },
+  reorderDotHeld: { background: "$focus" },
+  reorderBody: { flexDirection: "column", flexGrow: 1, flexShrink: 1, minSize: { width: 0 } },
 });
 
 /** A style ref given after the kit's own, as an array the host takes: the kit's first, the mod's winning */
@@ -547,14 +577,16 @@ export function Progress(p: {
 export function Button(p: {
   onPress?: () => void; disabled?: boolean; label?: string; help?: string; focusKey?: string; autoFocus?: boolean;
   onFocus?: () => void; onBlur?: () => void; onReset?: () => void; style?: StyleRef; children?: UiNode;
-  /** "secondary": the inputs' well across its room (a settings row's action); "primary": an important action. */
-  variant?: "default" | "secondary" | "primary";
+  /** "secondary": the inputs' well across its room (a settings row's action); "primary": an important action;
+   *  "ghost": no cell until the focus or the pointer is on it (a small action beside something else). */
+  variant?: "default" | "secondary" | "primary" | "ghost";
 }): UiNode {
   const label = typeof p.children === "string" || typeof p.children === "number"
     ? <Text style={s.label}>{p.children}</Text> : p.children;
   return (
     <Pressable style={withStyle(p.variant === "secondary" ? [s.button, s.buttonSecondary]
-      : p.variant === "primary" ? [s.button, s.buttonPrimary] : s.button, p.style)} onPress={p.onPress} disabled={p.disabled} label={p.label}
+      : p.variant === "primary" ? [s.button, s.buttonPrimary]
+      : p.variant === "ghost" ? [s.button, s.buttonGhost] : s.button, p.style)} onPress={p.onPress} disabled={p.disabled} label={p.label}
       help={p.help} focusKey={p.focusKey} autoFocus={p.autoFocus} onFocus={p.onFocus} onBlur={p.onBlur}
       onReset={p.onReset}>
       {label}
@@ -929,10 +961,11 @@ export function SearchField(p: {
       <Box style={s.searchRow}>
         <Icon name="search" style={s.searchIcon} />
         <Box style={s.searchText}>
-          <TextInput label={p.label} help={p.help} focusKey={base} value={p.value} placeholder={p.placeholder}
-            maxLength={64} onChange={p.onChange} onSubmit={p.onSubmit} />
+          <TextInput style={s.searchInput} label={p.label} help={p.help} focusKey={base} value={p.value}
+            placeholder={p.placeholder} maxLength={64} onChange={p.onChange} onSubmit={p.onSubmit} />
         </Box>
-        <Button label={p.keyboardLabel} help={p.keyboardLabel} focusKey={`${base}:keys`} onPress={() => setKeys(!keys)}>
+        <Button variant="ghost" style={s.searchButton} label={p.keyboardLabel} help={p.keyboardLabel} focusKey={`${base}:keys`}
+          onPress={() => setKeys(!keys)}>
           ABC
         </Button>
       </Box>
@@ -999,4 +1032,51 @@ export function searchItems<T extends { readonly label: string; readonly keyword
       ranks[label.startsWith(whole) ? 0 : has(label) ? 1 : has(named) ? 2 : 3]!.push(item);
   }
   return ranks.flat();
+}
+
+// (a handle's six dots)
+const Grip = memo(function Grip(p: { held: boolean }): UiNode {
+  const dot = [s.reorderDot, p.held ? s.reorderDotHeld : null];
+  return (
+    <Box style={s.reorderHandle} part="handle">
+      {[0, 1, 2].map((row) => <Box key={row} style={s.reorderDots}><Box style={dot} /><Box style={dot} /></Box>)}
+    </Box>
+  );
+});
+
+/** A list the player puts in order, a row each with a drag handle before it. The pointer drags a row by its handle; with
+ *  the focus in a row, Ctrl+Space or the controller's Y grabs it, Up and Down move it, Enter, Space or Y drop it and
+ *  Esc or B put it back (the UI's own: a Box's onReorder). onReorder(from, to) once a row is dropped at another place:
+ *  give `items` in that order then (the rows stay where they were dropped for a moment, and go back if you do not).
+ *  `words`: what the controller bar says, in the mod's language. `disabled` (or one item alone): no handles */
+export function ReorderList<T>(p: {
+  items: readonly T[]; keyOf: (item: T) => string; render: (item: T, index: number) => UiNode;
+  onReorder: (from: number, to: number) => void;
+  words: { readonly grab: string; readonly move: string; readonly drop: string; readonly cancel: string };
+  disabled?: boolean; style?: StyleRef;
+}): UiNode {
+  const [grabbed, setGrabbed] = useState(-1);
+  const on = !p.disabled && p.items.length > 1;
+  // (turned off while a row is held: the engine ends the hold, and no one is left to tell)
+  useEffect(() => { if (!on) setGrabbed(-1); }, [on]);
+  const idle: readonly Hint[] = [{ action: "grab", label: p.words.grab }];
+  const holding: readonly Hint[] = [
+    { action: "updown", label: p.words.move }, { action: "confirm", label: p.words.drop },
+    { action: "back", label: p.words.cancel }, { action: "grab", label: p.words.drop },
+  ];
+  return (
+    <Box style={withStyle(s.reorder, p.style)} onGrab={on ? setGrabbed : undefined}
+      onReorder={on ? (m: { from: number; to: number }) => p.onReorder(m.from, m.to) : undefined}>
+      {p.items.map((item, i) => {
+        const held = on && grabbed === i;
+        return (
+          <Box key={p.keyOf(item)} style={held ? [s.reorderItem, s.reorderHeld] : s.reorderItem}
+            hints={on ? held ? holding : idle : undefined}>
+            {on ? <Grip held={held} /> : null}
+            <Box style={s.reorderBody}>{p.render(item, i)}</Box>
+          </Box>
+        );
+      })}
+    </Box>
+  );
 }

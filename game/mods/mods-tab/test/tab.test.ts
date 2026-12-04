@@ -181,7 +181,7 @@ export default {
     assert.deepEqual(game.modsTab.edits(), ["restartToApply"]);
   },
 
-  "a mod's page, its cheats, Move in the list, and Back to the line that opened it": async (game: Game, assert: Assert) => {
+  "a mod's page, its cheats, and Back to the line that opened it": async (game: Game, assert: Assert) => {
     await start(game, { mods: MODS, cheats: [
       { name: "Infinite", folder: "cheats", kind: 0 },
       { name: "Moon Jump", folder: "cheats", kind: 1, on: false },
@@ -190,14 +190,40 @@ export default {
     assert.equal(key(game, "@back").props.label, "Back");
     await press(game, "@cheat:1");
     assert.deepEqual(game.modsTab.edits(), ["cheat 1 on"]);
-    await press(game, "@move");
-    await press(game, "local/cheats:up");
-    assert.deepEqual(game.modsTab.edits(), ["move local/cheats up"]);
-    await press(game, "@back");   // (Put down)
-    assert.equal(key(game, "local/cheats").props.autoFocus, true, "the line it was put down on");
-    await press(game, "local/heart-log");
+    assert.equal(all(game, "Move in the list").length, 0, "no button moves a mod: its line does, in the list");
     await press(game, "@back");
-    assert.ok(key(game, "local/heart-log"), "Back to the list");
+    assert.ok(key(game, "local/cheats"), "Back to the list");
+  },
+
+  "the player's mods are put in order from their lines; Longshot's own are not": async (game: Game,
+    assert: Assert) => {
+    // (the keys, the pad and the drag are the kit's ReorderList's: docs/modding/examples/ui-gallery tests them)
+    await start(game, { mods: MODS });
+    await press(game, "@section:@builtin");
+    const handles = () => all(game, { kind: "Box" }).filter((n: any) => n.props?.part === "handle");
+    assert.equal(handles().length, 3, "one a mod of the player's own");
+    assert.match(key(game, "local/heart-log").props.help, /Drag its handle/);
+    assert.doesNotMatch(key(game, "system/settings").props.help, /Drag its handle/);
+    const move = async (k: string, to: number) => {
+      game.ui.reorder(key(game, k), to);
+      await drawn(game);
+    };
+    await move("local/heart-log", 2);
+    assert.deepEqual(game.modsTab.edits(), ["move local/heart-log to local/cheats"]);
+    await move("local/cheats", 0);
+    assert.deepEqual(game.modsTab.edits(), ["move local/cheats to local/heart-log"]);
+    assert.throws(() => game.ui.reorder(key(game, "local/lib"), 3), /no such place/, "never among Longshot's");
+    assert.throws(() => game.ui.reorder(key(game, "system/settings"), 0), /not in a list/);
+  },
+
+  "nothing to move in a safe start, or with one mod": async (game: Game, assert: Assert) => {
+    const handles = () => all(game, { kind: "Box" }).filter((n: any) => n.props?.part === "handle");
+    await start(game, { mods: MODS, safeStart: 2 });
+    assert.equal(handles().length, 0, "read-only");
+    assert.doesNotMatch(key(game, "local/heart-log").props.help, /Drag its handle/);
+    game.modsTab.put({ mods: MODS.slice(0, 2) });
+    await drawn(game);
+    assert.equal(handles().length, 0, "one mod of the player's own");
   },
 
   "About: the mod's ID, its label not said twice, no note that says its state again": async (game: Game, assert: Assert) => {
@@ -210,10 +236,10 @@ export default {
       return texts.slice(texts.indexOf("About") + 1);
     };
     await press(game, "local/a");
-    assert.deepEqual(facts(), ["ID", "local/a", "Version", "1.0.0", "State", "Running.", "Has", "Built into Longshot.", "Move in the list"]);
+    assert.deepEqual(facts(), ["ID", "local/a", "Version", "1.0.0", "State", "Running.", "Has", "Built into Longshot."]);
     await press(game, "@back");
     await press(game, "local/b");
-    assert.deepEqual(facts().slice(0, -1), ["ID", "local/b", "Version", "1.0.0", "State", "Running.", "Has", "A script, sites (a package).",
+    assert.deepEqual(facts(), ["ID", "local/b", "Version", "1.0.0", "State", "Running.", "Has", "A script, sites (a package).",
       "Notes", "It waits for a file."]);
   },
 

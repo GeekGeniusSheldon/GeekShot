@@ -262,8 +262,36 @@ impl FakeUi {
                 Ok(J::Null)
             }
             "key" => {
-                let vk = a.as_u64().and_then(|v| u16::try_from(v).ok()).ok_or("game.ui.key(vk): a virtual-key code")?;
-                self.tick(&Input { keys: vec![vk], ..Input::default() });
+                // (a code, or { vk, ctrl } with Ctrl held)
+                let (vk, flags) = match a {
+                    J::Object(o) => (o.get("vk"), if o.get("ctrl") == Some(&J::Bool(true)) { flag::CTRL } else { 0 }),
+                    v => (Some(v), 0),
+                };
+                let vk = vk
+                    .and_then(J::as_u64)
+                    .and_then(|v| u16::try_from(v).ok())
+                    .ok_or("game.ui.key(vk): a virtual-key code")?;
+                self.tick(&Input { keys: vec![vk], flags, ..Input::default() });
+                Ok(J::Null)
+            }
+            // (the player presses on one node, drags to another's middle and lets go: { target, onto })
+            // (the player moves the item a node is in to another place of its list, drawn or not: { target, to })
+            "reorder" => {
+                let key = self.target(&a["target"])?;
+                let to = a["to"].as_u64().and_then(|v| usize::try_from(v).ok());
+                let to = to.ok_or("game.ui.reorder(target, to): a place, from 0")?;
+                if !with(|g| g.core.reorder_now(key, to)) {
+                    return Err("game.ui.reorder: not in a list that can be put in order, or no such place".into());
+                }
+                self.tick(&Input::default());
+                Ok(J::Null)
+            }
+            "drag" => {
+                let at = |t: &J| {
+                    let key = self.target(t)?;
+                    with(|g| g.core.middle_of(key)).ok_or_else(|| "game.ui.drag: it is not drawn".to_string())
+                };
+                self.drag(at(&a["target"])?, at(&a["onto"])?);
                 Ok(J::Null)
             }
             // (a control given a value by the player at once: { target, value })

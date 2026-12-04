@@ -341,6 +341,46 @@ fn a_slot_is_filled_by_another_mods_root_and_the_focus_walks_into_it() {
     assert_eq!(slot[3], 30.0, "as tall as what fills it");
 }
 
+/// A control the filler of a window's slot newly asks the focus for (the Mods tab's, led there by the menu's search)
+/// takes it from the window's own control; one already asking does not take it back. Another mod's filler takes none.
+#[test]
+fn a_fillers_new_autofocus_takes_the_focus_from_its_windows_control() {
+    fillers_autofocus("system/other", true);
+    fillers_autofocus("other", false);
+}
+
+fn fillers_autofocus(filler: &str, takes: bool) {
+    let mut u = Ui::new();
+    u.commit(json!([["create", 1, "Window", {"title": "W"}],
+        ["create", 2, "Pressable", {"onPress": true}], ["create", 3, "Slot", {"name": "body"}],
+        ["style", 1, {"size": {"width": 120, "height": 40}}], ["set", 2, {"style": 1}],
+        ["insert", 1, 2, 0], ["insert", 1, 3, 0], ["mount", 1, "window", {"focus": true}]]));
+    let hash = format!("{:x}", crate::ops::slot_hash("test", "body"));
+    let mut other = Shadow::default();
+    let b = json!([["style", 1, {"size": {"height": 30}}], ["style", 2, {"flexDirection": "column"}],
+        ["create", 5, "Box", {"style": 2}],
+        ["create", 6, "Pressable", {"onPress": true, "style": 1}], ["insert", 5, 6, 0],
+        ["mount", 5, "slot", {"hash": hash}]]);
+    let mut send = |u: &mut Ui, b: serde_json::Value| {
+        let changes = other.commit(&b, ALL, &|_| Ok(())).unwrap();
+        u.core.apply(Msg::Batch { mod_serial: 2, id: Arc::from(filler), name: Arc::from("Other"), changes });
+        for _ in 0..3 {
+            u.tick(&Input::default());
+        }
+    };
+    send(&mut u, b);
+    assert_eq!(u.core.focused().1, Some((1, 2)), "the window's own");
+    send(&mut u, json!([["set", 6, {"autoFocus": true}]]));
+    if !takes {
+        assert_eq!(u.core.focused().1, Some((1, 2)), "another mod's filler takes nothing");
+        return;
+    }
+    assert_eq!(u.core.focused().1, Some((2, 6)), "the filler's, newly asking");
+    u.tick(&Input { nav: navb::UP, ..Input::default() });
+    send(&mut u, json!([["set", 6, {"label": "again"}]]));
+    assert_eq!(u.core.focused().1, Some((1, 2)), "still asking, not newly: the focus stays");
+}
+
 /// A slot's epoch moved on (its host chose it again: a tab chosen again) tells each root filling it, onOpen at its root.
 #[test]
 fn a_slots_epoch_moved_on_opens_its_filler_again() {
@@ -1541,12 +1581,12 @@ fn a_click_at_the_hosted_pages_top_is_its_rows_and_opens_its_dropdown() {
 fn tab_titles_take_their_texts_width_and_scroll_to_the_selected_one_when_they_pass_the_strip() {
     let mut f = crate::text::Fonts::new();
     let titles: Vec<Arc<str>> = ["NFC", "A much longer title", "Mods"].into_iter().map(Arc::from).collect();
-    let (c, _) = paint::tab_cells(&mut f, &titles, 0, [0.0, 2000.0], 1.0, true, false, 0.0);
+    let (c, _) = paint::tab_cells(&mut f, &titles, 0, [0.0, 2000.0], 1.0, true, false, 0.0, 1.0);
     let w = |c: [f32; 2]| c[1] - c[0];
     assert!(w(c[1]) > w(c[0]) * 2.0, "as wide as its text: {c:?}");
     assert!((c[0][0] - (2000.0 - c[2][1])).abs() < 1.0, "the group centred: {c:?}");
     // (a strip narrower than them: the last selected shows whole, the first scrolled out)
-    let (c, _) = paint::tab_cells(&mut f, &titles, 2, [0.0, 300.0], 1.0, true, false, 0.0);
+    let (c, _) = paint::tab_cells(&mut f, &titles, 2, [0.0, 300.0], 1.0, true, false, 0.0, 1.0);
     assert!(c[2][0] >= 0.0 && c[2][1] <= 300.5, "the selected one in view: {c:?}");
     assert!(c[0][0] < 0.0);
 }
@@ -1556,17 +1596,17 @@ fn switching_tabs_moves_no_tab_title_whether_they_fit_tight_or_scroll() {
     let mut f = crate::text::Fonts::new();
     let titles: Vec<Arc<str>> =
         ["General", "Graphics", "Audio", "Controls", "Mods"].into_iter().map(Arc::from).collect();
-    let (wide, _) = paint::tab_cells(&mut f, &titles, 0, [0.0, 4000.0], 1.0, true, false, 0.0);
+    let (wide, _) = paint::tab_cells(&mut f, &titles, 0, [0.0, 4000.0], 1.0, true, false, 0.0, 1.0);
     let natural = wide[4][1] - wide[0][0];
     // (they fit; they fit only with less room either side; they pass the strip and scroll)
     for (case, room) in [4000.0, natural - 40.0, natural * 0.5].into_iter().enumerate() {
-        let (first, mut off) = paint::tab_cells(&mut f, &titles, 0, [0.0, room], 1.0, true, false, 0.0);
+        let (first, mut off) = paint::tab_cells(&mut f, &titles, 0, [0.0, room], 1.0, true, false, 0.0, 1.0);
         if case == 1 {
             assert!(first[0][0] >= 0.0 && first[4][1] <= room + 0.5, "less room either side, no scroll: {first:?}");
         }
         let mut cells = first.clone();
         for sel in 1..5 {
-            let (c, o) = paint::tab_cells(&mut f, &titles, sel, [0.0, room], 1.0, true, false, off);
+            let (c, o) = paint::tab_cells(&mut f, &titles, sel, [0.0, room], 1.0, true, false, off, 1.0);
             let whole = cells[sel][0] >= -0.5 && cells[sel][1] <= room + 0.5;
             if whole {
                 assert_eq!(c, cells, "tab {sel} was in view: nothing moves (room {room})");
@@ -1576,8 +1616,8 @@ fn switching_tabs_moves_no_tab_title_whether_they_fit_tight_or_scroll() {
             (cells, off) = (c, o);
         }
         // (back to the first and on to the second: the second, whole in view, moves nothing)
-        let (c, o) = paint::tab_cells(&mut f, &titles, 0, [0.0, room], 1.0, true, false, off);
-        let (d, _) = paint::tab_cells(&mut f, &titles, 1, [0.0, room], 1.0, true, false, o);
+        let (c, o) = paint::tab_cells(&mut f, &titles, 0, [0.0, room], 1.0, true, false, off, 1.0);
+        let (d, _) = paint::tab_cells(&mut f, &titles, 1, [0.0, room], 1.0, true, false, o, 1.0);
         if c[1][0] >= -0.5 && c[1][1] <= room + 0.5 {
             assert_eq!(c, d, "room {room}");
         }
@@ -2711,4 +2751,197 @@ fn a_slots_filler_inside_a_scroll_scrolls_to_the_focus() {
         "the focused row {r:?} is in view; scrolled {:?}",
         u.core.scroll_of((1, 2))
     );
+}
+
+/// A reorderable list in a window: a Box (10) with onReorder and onGrab, four items (11 to 14) 400 x 40 with 4
+/// between, each a drag handle (21 to 24) and a Pressable (31 to 34).
+fn reorderable() -> Ui {
+    let mut u = Ui::new();
+    let mut batch = vec![
+        json!(["style", 1, {"flexDirection": "column", "gap": 4, "size": {"width": 400}}]),
+        json!(["style", 2, {"flexDirection": "row", "size": {"height": 40}}]),
+        json!(["style", 3, {"size": {"width": 40}}]),
+        json!(["style", 4, {"flexGrow": 1}]),
+        json!(["create", 1, "Window", {"title": "W", "onClose": true}]),
+        json!(["create", 10, "Box", {"style": 1, "onReorder": true, "onGrab": true,
+            "hints": [{"action": "grab", "label": "Move"}]}]),
+        json!(["insert", 1, 10, 0]),
+    ];
+    for i in 0..4 {
+        batch.extend([
+            json!(["create", 11 + i, "Box", {"style": 2}]),
+            json!(["create", 21 + i, "Box", {"style": 3, "part": "handle"}]),
+            json!(["create", 31 + i, "Pressable", {"style": 4, "onPress": true}]),
+            json!(["insert", 11 + i, 21 + i, 0]),
+            json!(["insert", 11 + i, 31 + i, 0]),
+            json!(["insert", 10, 11 + i, 0]),
+        ]);
+    }
+    batch.push(json!(["mount", 1, "window", {"focus": true}]));
+    u.commit(Value::Array(batch));
+    u.tick(&Input::default());
+    u.core.take_events();
+    u
+}
+
+/// The reorder events since the last call: each grab's item, each drop's places.
+fn moves(u: &mut Ui) -> Vec<(Ev, Payload)> {
+    let evs = u.core.take_events();
+    evs.into_iter().filter(|e| matches!(e.kind, Ev::Grab | Ev::Reorder)).map(|e| (e.kind, e.payload)).collect()
+}
+
+fn held(i: i32) -> (Ev, Payload) {
+    (Ev::Grab, Payload::Number(f64::from(i)))
+}
+
+fn placed(from: u32, to: u32) -> (Ev, Payload) {
+    (Ev::Reorder, Payload::Places(from, to))
+}
+
+/// Frames until the items are where they are going.
+fn settle(u: &mut Ui) {
+    for _ in 0..12 {
+        u.tick(&Input { dt: 0.1, ..Input::default() });
+    }
+}
+
+/// How far below the first item each item shows (its Pressable's top), by id.
+fn tops(u: &Ui) -> Vec<f32> {
+    let first = u.core.layout_of(1, 10).unwrap()[1];
+    (31..35).map(|k| (u.core.hit((1, k)).unwrap().rect[1] - first).round()).collect()
+}
+
+#[test]
+fn an_item_is_grabbed_moved_and_dropped_by_the_keys() {
+    let mut u = reorderable();
+    let ctrl_space = Input { keys: vec![0x20], flags: flag::CTRL, ..Input::default() };
+    let nav = |n: u32| Input { nav: n, ..Input::default() };
+    assert_eq!(u.core.focused().1, Some((1, 31)));
+    u.tick(&ctrl_space);
+    assert_eq!(moves(&mut u), [held(0)]);
+    u.tick(&nav(navb::DOWN));
+    u.tick(&nav(navb::DOWN));
+    u.tick(&nav(navb::LEFT));
+    settle(&mut u);
+    assert_eq!(tops(&u), [88.0, 0.0, 44.0, 132.0], "the others made way");
+    assert_eq!(u.core.focused().1, Some((1, 31)), "the focus stays on the held item");
+    assert!(moves(&mut u).is_empty(), "nothing told until it is dropped");
+    u.tick(&nav(navb::CONFIRM));
+    let evs = u.core.take_events();
+    assert!(!evs.iter().any(|e| e.kind == Ev::Press), "the Enter that dropped pressed nothing");
+    let told: Vec<_> = evs.into_iter().filter(|e| matches!(e.kind, Ev::Grab | Ev::Reorder)).collect();
+    assert_eq!(told.into_iter().map(|e| (e.kind, e.payload)).collect::<Vec<_>>(), [placed(0, 2), held(-1)]);
+    // (shown dropped until the mod gives its children in that order, then as they are laid out)
+    u.tick(&Input::default());
+    assert_eq!(tops(&u), [88.0, 0.0, 44.0, 132.0]);
+    u.commit(json!([["insert", 10, 11, 14]]));
+    u.tick(&Input::default());
+    assert_eq!(tops(&u), [88.0, 0.0, 44.0, 132.0], "laid out there now, no offsets");
+    assert!(u.core.widgets.reorder.is_none());
+    assert_eq!(u.core.focused().1, Some((1, 31)));
+    // (Space drops too, and Up moves)
+    u.tick(&ctrl_space);
+    u.tick(&nav(navb::UP));
+    u.tick(&Input { keys: vec![0x20], ..Input::default() });
+    assert_eq!(moves(&mut u), [held(2), placed(2, 1), held(-1)]);
+    // (a mod that never takes the order: the items go back)
+    for _ in 0..20 {
+        u.tick(&Input { dt: 0.1, ..Input::default() });
+    }
+    assert!(u.core.widgets.reorder.is_none());
+    assert_eq!(tops(&u), [88.0, 0.0, 44.0, 132.0]);
+}
+
+#[test]
+fn the_controllers_y_grabs_and_back_puts_it_back() {
+    let mut u = reorderable();
+    let pad = |n: u32| Input { nav: n, flags: flag::PAD, ..Input::default() };
+    u.tick(&pad(navb::DOWN));
+    assert_eq!(u.core.hints().unwrap()[0].action.name(), "compact", "the pad's Y");
+    u.tick(&Input { nav: navb::UP, ..Input::default() });
+    assert_eq!(u.core.hints().unwrap()[0].key_name.as_deref(), Some("Ctrl+Space"));
+    // (the keyboard's compact key is no grab)
+    u.tick(&Input { nav: navb::COMPACT, ..Input::default() });
+    assert!(moves(&mut u).is_empty());
+    u.tick(&pad(navb::COMPACT));
+    u.tick(&pad(navb::DOWN));
+    u.tick(&pad(navb::BACK));
+    assert_eq!(moves(&mut u), [held(0), held(-1)]);
+    assert_eq!(u.core.focused().0, Some((1, 1)), "Back put it back, and closed nothing");
+    settle(&mut u);
+    assert_eq!(tops(&u), [0.0, 44.0, 88.0, 132.0]);
+    // (Y drops too)
+    u.tick(&pad(navb::COMPACT));
+    u.tick(&pad(navb::DOWN));
+    u.tick(&pad(navb::COMPACT));
+    assert_eq!(moves(&mut u), [held(0), placed(0, 1), held(-1)]);
+}
+
+#[test]
+fn an_item_is_dragged_by_its_handle() {
+    let mut u = reorderable();
+    let middle = |u: &Ui, id: u32| u.core.middle_of((1, id)).unwrap();
+    let at = |p: [f32; 2], pressed, released, buttons| Input {
+        flags: flag::POINTER_IN,
+        pointer: p,
+        pressed,
+        released,
+        buttons,
+        dt: 0.1,
+        ..Input::default()
+    };
+    let from = middle(&u, 22);
+    u.tick(&at(from, 0, 0, 0));
+    assert_eq!(u.core.output().cursor, crate::input::cursor::MOVE, "over a handle");
+    u.tick(&at(from, button::LEFT, 0, button::LEFT));
+    assert_eq!(u.core.focused().1, Some((1, 32)), "the focus on its item");
+    assert_eq!(moves(&mut u), [held(1)]);
+    let to = [from[0], from[1] + 60.0];
+    u.tick(&at(to, 0, 0, button::LEFT));
+    settle_held(&mut u, to);
+    assert_eq!(tops(&u), [0.0, 104.0, 44.0, 132.0], "under the pointer, the one passed moved up");
+    u.tick(&at(to, 0, button::LEFT, 0));
+    assert_eq!(moves(&mut u), [placed(1, 2), held(-1)]);
+    settle(&mut u);
+    // (dragged far past the end: it stays in its list; Esc puts it back)
+    u.commit(json!([["insert", 10, 12, 14]]));
+    u.tick(&Input::default());
+    let from = middle(&u, 21);
+    u.tick(&at(from, button::LEFT, 0, button::LEFT));
+    let far = [from[0], from[1] + 900.0];
+    u.tick(&at(far, 0, 0, button::LEFT));
+    assert_eq!(tops(&u)[0], 132.0, "no further than the last place");
+    u.tick(&Input { nav: navb::BACK, keys: vec![0x1B], ..at(far, 0, 0, button::LEFT) });
+    u.tick(&at(far, 0, button::LEFT, 0));
+    assert_eq!(moves(&mut u), [held(0), held(-1)]);
+    // (a click on a handle moves nothing)
+    settle(&mut u);
+    let p = middle(&u, 23);
+    u.tick(&at(p, button::LEFT, 0, button::LEFT));
+    u.tick(&at(p, 0, button::LEFT, 0));
+    assert_eq!(moves(&mut u), [held(1), held(-1)], "item 13, second since the mod's new order");
+}
+
+/// Frames with the pointer holding at `p` until the others have made way.
+fn settle_held(u: &mut Ui, p: [f32; 2]) {
+    for _ in 0..12 {
+        u.tick(&Input { flags: flag::POINTER_IN, pointer: p, buttons: button::LEFT, dt: 0.1, ..Input::default() });
+    }
+}
+
+#[test]
+fn a_hold_ends_when_the_list_changes_and_a_list_without_on_reorder_has_none() {
+    let mut u = reorderable();
+    let ctrl_space = Input { keys: vec![0x20], flags: flag::CTRL, ..Input::default() };
+    u.tick(&ctrl_space);
+    u.commit(json!([["remove", 14]]));
+    u.tick(&Input::default());
+    assert_eq!(moves(&mut u), [held(0), held(-1)]);
+    u.commit(json!([["set", 10, {"onReorder": null}]]));
+    u.tick(&Input::default());
+    u.tick(&ctrl_space);
+    assert!(moves(&mut u).is_empty());
+    let p = u.core.middle_of((1, 31)).unwrap();
+    u.tick(&Input { flags: flag::POINTER_IN, pointer: [p[0] - 200.0, p[1]], ..Input::default() });
+    assert!(u.core.widgets.reorder.is_none());
 }

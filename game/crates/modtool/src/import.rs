@@ -1,5 +1,5 @@
 //! `import`: a mod in the emulators' layout (a folder with `romfs/`, `exefs/` or `cheats/` and no manifest)
-//! converted once into a manifest mod, so the loader, the stamp and the builder see one kind of mod.
+//! converted into a manifest mod, for who wants one (it plays without: `code_mods::plain_code` is its code).
 //!
 //! The folder `<name>` becomes `<profile>/mods/local~<slug>/` with:
 //!

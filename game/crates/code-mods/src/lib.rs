@@ -5,7 +5,10 @@
 //! A profile's mods are found in three places, by one walk and one list read:
 //!
 //! - **folders** under the profile's `mods/` ([`walk`]): a folder with a `mod.toml` is a manifest mod; one of the
-//!   emulators' layout (`romfs`, `exefs`, `cheats`, or a patch set in `exefs_patches/`) is not;
+//!   emulators' layout (`romfs`, `exefs`, `cheats`, or a patch set in `exefs_patches/`) is not, but the patch files
+//!   and code modules in its `exefs/` are code all the same: a mod `local/<its path>` ([`plain_id`]) with the
+//!   permission `exefs`, no `mod.toml` needed. One whose id a manifest mod has is left out (a
+//!   converted copy under another id takes its place only while it brings the code: [`patch_hash`]);
 //! - **packages** there (`.lsmod`, a `.zip` with `mod.toml` at its root), read whole from the file (never from the
 //!   unpacked copy in `modcache/`, which the game may write);
 //! - **pins**: `profile.json`'s entries with a `"version"` and a `"hash"` and no `"path"` ([`pin_wanted`]), read in
@@ -580,15 +583,47 @@ impl CodeMod {
     }
 }
 
+/// The code files of a mod of the emulators' layout: its `exefs/` patch files and code modules, nothing else (a
+/// `sites.toml` is a manifest mod's alone).
+#[must_use]
+pub fn plain_code(m: &dyn ModRead) -> Vec<(String, Vec<u8>)> {
+    let mut files = code_files(m, true);
+    files.retain(|(n, _)| n != SITES);
+    files
+}
+
+/// Whether `dir` is a manifest mod's folder, as [`walk`] tells one: its `mod.toml` a plain file (a link or a folder of
+/// that name makes none).
+#[must_use]
+pub fn has_manifest(dir: &Path) -> bool {
+    Fs.kind(&dir.join(mod_manifest::NAME)) == Some(Kind::File)
+}
+
+/// The hash of the patch files and code modules among `files`: what a mod of the emulators' layout and its converted
+/// copy share, whatever `sites.toml` the copy gained. `None` without any.
+#[must_use]
+pub fn patch_hash(files: &[(String, Vec<u8>)]) -> Option<String> {
+    let patches: Vec<(String, Vec<u8>)> = files.iter().filter(|(n, _)| n != SITES).cloned().collect();
+    (!patches.is_empty()).then(|| code_hash(&patches))
+}
+
+/// The id of a mod of the emulators' layout at `rel` from the mods folder: `local/<rel>`.
+#[must_use]
+pub fn plain_id(rel: &str) -> String {
+    format!("local/{rel}")
+}
+
 /// Every manifest mod of the profile at `profile` as the game finds it ([`walk`] of its `mods/`, its packages, then
 /// the pins of its `profile.json` from the store at `store`), copies of one id merged ([`replaces`]), each with its
-/// code files. A copy whose manifest cannot be read, or sits where its id does not say, is left out (the game holds
-/// it with why and builds nothing of it).
+/// code files, and every mod of the emulators' layout there that brings code ([`plain_id`]). A copy whose manifest
+/// cannot be read, or sits where its id does not say, is left out (the game holds it with why and builds nothing of
+/// it).
 #[must_use]
 pub fn find(profile: &Path, store: Option<&Path>) -> Vec<CodeMod> {
     let layout = profile_mods::Layout::new(profile);
     let root = profile_mods::mods(&layout);
     let mut out: Vec<CodeMod> = Vec::new();
+    let mut plain: Vec<CodeMod> = Vec::new();
     let add = |m: CodeMod, out: &mut Vec<CodeMod>| match out.iter().position(|o| o.id == m.id) {
         None => out.push(m),
         Some(k) if replaces(out[k].place, m.place) => out[k] = m,
@@ -625,17 +660,46 @@ pub fn find(profile: &Path, store: Option<&Path>) -> Vec<CodeMod> {
                         &mut out,
                     );
                 }
+                What::Folder { exefs: true, .. } => {
+                    let m = InTree { tree: &Fs, dir: &s.path };
+                    let files = plain_code(&m);
+                    if files.is_empty() {
+                        continue;
+                    }
+                    let from = from_content(&m);
+                    plain.push(CodeMod {
+                        id: plain_id(&s.rel),
+                        rel: s.rel,
+                        place: Place::Folder,
+                        path: s.path,
+                        permissions: vec![EXEFS.to_owned()],
+                        files,
+                        from,
+                    });
+                }
                 What::Folder { .. } | What::Off => {}
             }
         }
     }
-    let Some(store_dir) = store else { return out };
-    let Ok(list) = profile_mods::read(&layout.file()) else { return out };
+    if let Some(store_dir) = store
+        && let Ok(list) = profile_mods::read(&layout.file())
+    {
+        add_pins(&mut out, store_dir, &list);
+    }
+    // (one id, one mod: `mods/foo` beside its converted copy `mods/local~foo`. A copy under another id holding the
+    // same patches is the builder's and the game's to choose between: it depends on their switches and acceptances)
+    plain.retain(|m| !out.iter().any(|o| o.id == m.id));
+    out.append(&mut plain);
+    out
+}
+
+/// The pins of the profile's list for ids no mod in `out` has, read from the store at `store_dir`.
+fn add_pins(out: &mut Vec<CodeMod>, store_dir: &Path, list: &profile_mods::Profile) {
     let store = mod_store::Store::at(store_dir);
     let string = |e: &profile_mods::ModEntry, k: &str| {
         e.extra.iter().find(|(n, _)| n == k).and_then(|(_, v)| serde_json::from_str::<String>(v).ok())
     };
-    for e in profile_mods::ProfileMods::mods(&list) {
+    for e in profile_mods::ProfileMods::mods(list) {
         let has_path = e.extra.iter().any(|(n, _)| n == "path");
         let Some((version, hash)) =
             pin_wanted(has_path, string(&e, "version").as_deref(), string(&e, "hash").as_deref())
@@ -661,7 +725,6 @@ pub fn find(profile: &Path, store: Option<&Path>) -> Vec<CodeMod> {
         let from = from_source(&id, &files.record().source.url);
         out.push(CodeMod { rel: id.clone(), id, place: Place::Pin, path, permissions, files: code, from });
     }
-    out
 }
 
 #[cfg(test)]

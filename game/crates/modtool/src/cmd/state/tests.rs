@@ -80,6 +80,22 @@ fn by_id<'a>(mods: &'a Value, id: &str) -> &'a Value {
     mods["mods"].as_array().unwrap().iter().find(|m| m["id"] == id).unwrap_or_else(|| panic!("{id} in {mods}"))
 }
 
+/// A launcher's steps for an emulator mod's code, on what `installed` says alone: a warning to show, the permissions
+/// listed, 64 hex digits to name to `allow --yes`, and nothing left to ask after.
+#[test]
+fn a_launcher_accepts_an_emulator_mods_code_from_what_installed_says() {
+    let (_s, b) = fixture("state-plain-allow");
+    let row = by_id(&result(&b, &["installed"]), "local/old").clone();
+    assert_eq!((row["kind"].as_str(), row["trust"]["asks"].as_bool()), (Some("files"), Some(true)), "{row}");
+    assert!(row["warning"].as_str().is_some_and(|w| !w.is_empty()), "{row}");
+    assert!(row["trust"]["unsafe"]["required"].is_array(), "{row}");
+    let hash = row["sha256"].as_str().expect("a hash to name");
+    assert!(hash.len() == 64 && hash.bytes().all(|c| c.is_ascii_hexdigit()), "{hash}");
+    let _ = result(&b, &["allow", "local/old", "--yes", "--sha256", hash]);
+    let row = by_id(&result(&b, &["installed"]), "local/old").clone();
+    assert_eq!(row["trust"]["asks"], false, "{row}");
+}
+
 #[test]
 fn installed_shows_every_mod_as_the_game_reads_it() {
     let (_s, b) = fixture("state-installed");

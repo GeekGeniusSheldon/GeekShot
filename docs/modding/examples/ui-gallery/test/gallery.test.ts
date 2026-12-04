@@ -50,6 +50,46 @@ export default {
     assert.ok(game.ui.text().includes(help), `the focused Choice's help: ${game.ui.text()}`);
   },
 
+  "a list is put in order by the keys, the pad and its handles": async (game, assert) => {
+    await focusWindow(game);
+    const row = (name: string) => game.ui.find({ focusKey: `order:${name}` });
+    for (let i = 0; i < 30 && game.ui.focused().control !== row("First").id; i++) {
+      game.ui.nav("down");
+      await game.frames(1);
+    }
+    await game.frames(30);   // (the page scrolled to it)
+    const shows = async (order: string) => {
+      await game.frames(30);
+      assert.ok(game.ui.text().includes(order), `the order is ${order}: ${game.ui.text()}`);
+    };
+    // (Ctrl+Space grabs, Down moves, Enter drops)
+    game.ui.key(0x20, { ctrl: true });
+    await game.frames(2);
+    assert.deepEqual(game.ui.hints().map((h) => h.label), ["Move", "Drop", "Cancel", "Drop"], "held: its hints");
+    game.ui.nav("down");
+    game.ui.nav("confirm");
+    await shows("Second, First, Third");
+    assert.equal(game.ui.focused().control, row("First").id, "the focus stays on it");
+    // (the pad's Y, then B: put back)
+    game.ui.nav("compact");
+    game.ui.nav("down");
+    game.ui.nav("back");
+    await shows("Second, First, Third");
+    // (the pad's Y, Up, Y)
+    game.ui.nav("compact");
+    game.ui.nav("up");
+    game.ui.nav("compact");
+    await shows("First, Second, Third");
+    // (the third dragged by its handle onto the first; the focus walked to it first, so the page shows it)
+    game.ui.nav("down");
+    game.ui.nav("down");
+    await game.frames(30);
+    const handles = game.ui.findAll({ kind: "Box" }).filter((n) => n.props?.part === "handle");
+    assert.equal(handles.length, 3);
+    game.ui.drag(handles[2]!, row("First"));
+    await shows("Third, First, Second");
+  },
+
   "it draws in each theme": async (game, assert) => {
     for (const theme of [0, 1, 2] as const) {
       game.ui.theme(theme);

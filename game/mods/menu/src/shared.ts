@@ -7,6 +7,7 @@ import { t } from "longshot/i18n";
 import log from "longshot/log";
 import { laidOut } from "./view.ts";
 import type { Asking, View } from "./view.ts";
+import type { ModsPlace } from "./mods.ts";
 
 export const st = styles({
   /** (as tall as the room left, and no taller: what scrolls inside it scrolls) */
@@ -43,8 +44,8 @@ export type Go = (a: Act) => void;
 export type Act = { kind: "tab"; tab: number } | { kind: "open"; id: string; label: string } | { kind: "back" }
   | { kind: "ask"; asking: Asking } | { kind: "answered" }
   | { kind: "search"; query: string; submitted?: boolean }
-  /** A search's result: its tab and page, the control to focus there. */
-  | { kind: "goto"; tab: number; page: View["page"]; target: string };
+  /** A search's result: its tab and page, the control to focus there; the Mods tab's: what system/mods-tab is told. */
+  | { kind: "goto"; tab: number; page: View["page"]; target: string; mods?: ModsPlace };
 
 /** The texts of a row's values: its own choices (the text of `lo` onwards, by value: a value left out of the list,
  *  one not pickable, keeps the others' texts in place), else the game's. */

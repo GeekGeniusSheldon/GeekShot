@@ -18,7 +18,7 @@ builds = ["*"]
 [[settings]]
 id = "colour_vision"
 type = "choice"
-label = "Colour vision correction"
+label = "Colour vision"
 help = "Recolours the picture for red-green or blue-yellow colour vision deficiency. Changes apply immediately."
 options = ["Off", "Protan (red-green)", "Deutan (red-green)", "Tritan (blue-yellow)"]
 default = 0

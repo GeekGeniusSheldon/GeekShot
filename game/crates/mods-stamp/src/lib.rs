@@ -21,7 +21,8 @@
 //!
 //! A manifest mod's code is taken only when the player accepted it as it is now (its hash in the trust file), unless
 //! it is observe-only ([`observe_only`]: its sites hook only the game's own, as events, and it asks for no more than
-//! `hooks.observe`), which asks for no acceptance; a mod of the emulators' layout asks nothing.
+//! `hooks.observe`), which asks for no acceptance. A mod of the emulators' layout with code is taken as a manifest mod
+//! is (both callers say [`Found::manifest`] for it).
 
 mod sha;
 

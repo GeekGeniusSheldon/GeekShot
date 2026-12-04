@@ -7,7 +7,6 @@
 //! - [`checks`]: what a dump must be before a build starts (the modules, the supported build, the romfs's files, links,
 //!   paths in the game folder), and `check`'s answer;
 //! - [`patches`]: the mods' ExeFS patches, collected, listed and refused where they would stop a hook site;
-//! - [`mod_layout`]: the mods in a profile left in the emulators' layout, which need importing as manifest mods;
 //! - [`title`]: the game's own name and icon;
 //! - [`disk`]: free space, and whether a folder is on a hard drive.
 //!
@@ -17,7 +16,6 @@ pub mod checks;
 pub mod code_mods;
 pub mod disk;
 mod le;
-pub mod mod_layout;
 pub mod modules;
 pub mod nso;
 pub mod nup;

@@ -1063,8 +1063,8 @@ void game_set_confined(int on);
 // `why` is NULL or a NUL-terminated string readable for the call.
 void game_set_held_why(const char *why);
 
-// The sandbox off or partial, from the host's sandbox (`hos_sandbox_note`): copied, at most 1 KB; NULL or "" when it
-// confined the game whole. Any thread.
+// A partial sandbox, from the host's sandbox (`hos_sandbox_note`): copied, at most 1 KB; NULL or "" when it confined the
+// game whole, or is off. Any thread.
 //
 // # Safety
 // `note` is NULL or a NUL-terminated string readable for the call.

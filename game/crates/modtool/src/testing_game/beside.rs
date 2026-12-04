@@ -786,8 +786,13 @@ fn add_mod(g: &mut Game, a: &J, before: bool) -> Result<J, String> {
         .ok_or_else(|| format!("addMod(\"{dir}\"): {}: no mod.toml", root.display()))?;
     let path = file.path.clone();
     let text = file.json().map_err(|e| format!("addMod(\"{dir}\"): {e}"))?;
-    let m = api::manifest::parse(&text, api::manifest::Reader::Player)
-        .map_err(|e| format!("addMod(\"{dir}\"): {}: {e}", path.display()))?;
+    // (one of Longshot's own system mods may run another beside it, read as the game reads its own)
+    let reader = if g.system && g.root.parent().is_some_and(|mods| root.parent() == Some(mods)) {
+        api::manifest::Reader::System
+    } else {
+        api::manifest::Reader::Player
+    };
+    let m = api::manifest::parse(&text, reader).map_err(|e| format!("addMod(\"{dir}\"): {}: {e}", path.display()))?;
     if is_mod(g, &m.id) {
         return Err(format!("addMod(\"{dir}\"): the game has a mod {} already", m.id));
     }

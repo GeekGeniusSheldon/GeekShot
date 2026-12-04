@@ -212,6 +212,22 @@ other values of a picker are not listed.
 A change heard (`profileChanged`, `stateChanged`) is read once at the next frame; what did not change keeps its objects,
 so only a changed line is drawn again.
 
+## The menu's search
+
+`system/menu` (`src/search.tsx`) searches its own rows and links (`view.ts` `searchPart`) and what the Mods tab holds
+(`mods.ts` `modEntries`, from `longshot/mods-host`'s `tab()`, for which it holds `mods.host`): each mod by name and id,
+its permissions line and settings, the cheats, keybinds, commands, HUD roots and the list's lines to those pages. A mod's
+setting or key that is a row of the menu is listed as that row alone (`searchIndex`; Longshot's own mods' once every
+page is read). The work is a step a frame: the tab read, then at most 40 of its entries made searchable a frame, then a
+page at a time; a `stateChanged` or `profileChanged` while it searches has the tab read again.
+
+A result on the Mods tab chooses that tab and emits the menu's [event](../../modding/mods-together.md#events-between-mods)
+`goto` (`system/menu:goto`), `{ page, focus }`: `page` is `system/mods-tab`'s page (`{ kind: "list" | "keybinds" |
+"commands" | "hud" }` or `{ kind: "mod", id }`) and `focus` the focus key of the control on it. Only the menu can emit
+it; any mod can hear it. `system/mods-tab` shows the page with that control's `autoFocus` set for 30 frames, opening a
+shut `Section` round it. Back then goes up the Mods tab's pages as from any of them. The focus keys are the Mods tab's
+own: `mods.ts` and `system/mods-tab`'s `main.tsx` change together.
+
 ## Hosting: the menu's frame
 
 The Insert menu hosts `system/menu`'s page as its body on the mods' UI: `vk_menu.cpp`'s `draw_options` asks

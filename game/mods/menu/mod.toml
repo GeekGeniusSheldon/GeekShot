@@ -7,7 +7,9 @@ license = "GPL-3.0-or-later"
 api = "0.1"
 runtime = "js"
 entry = "src/main.tsx"
-permissions = ["settings.host", "ui.settings", "ui.window"]
+# mods.host: the search reads the Mods tab's data (`tab()`, its two events) to find mods and what they hold; the menu
+# calls none of its edits.
+permissions = ["settings.host", "mods.host", "ui.settings", "ui.window"]
 system = { enabled = "always", required = true }
 # The three built-in Menu themes, the ones to copy for a theme of your own (docs/modding/themes.md).
 themes = ["themes/modern-dark.theme.toml", "themes/classic.theme.toml", "themes/modern-blue.theme.toml"]

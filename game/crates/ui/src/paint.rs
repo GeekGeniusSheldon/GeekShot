@@ -16,6 +16,7 @@ use crate::ops::{Action, Fit, Kind, NodeProps, want};
 use crate::style::{Color, ColorToken, Direction, Theme};
 use crate::text::{self, Editor, Fonts, TextAlign, TextStyle};
 use crate::widgets::{Key, Widgets, list_range};
+use parley::Alignment;
 
 /// A control the input can reach, where it was drawn.
 #[derive(Debug, Clone)]
@@ -349,7 +350,15 @@ impl P<'_, '_> {
             let text = rect(cell[0] + pad, cell[1], cell[2] - pad - mark - pad * 0.5, cell[3]);
             let ink = col(if chosen { ColorToken::AccentInk } else { ColorToken::Ink });
             let o = o.to_string();
-            self.label(&o, text, 24.0, if chosen { 700.0 } else { 400.0 }, ink, TextAlign::Start, cut);
+            self.label(
+                &o,
+                text,
+                24.0 * theme.text_scale(),
+                if chosen { 700.0 } else { 400.0 },
+                ink,
+                TextAlign::Start,
+                cut,
+            );
             if chosen {
                 let m = rect(cell[2] - pad - mark, cell[1], cell[2] - pad, cell[3]);
                 self.icon("check", m, col(ColorToken::AccentInk), cut);
@@ -365,13 +374,21 @@ impl P<'_, '_> {
         }
     }
 
+    /// How far down the reorder under way shows node `id`, virtual px, when it is one of its items.
+    fn held_shift(&self, id: u32) -> Option<f32> {
+        let r = self.cx.widgets.reorder.as_ref().filter(|r| r.list.0 == self.doc.serial)?;
+        r.items.iter().position(|i| *i == id).and_then(|i| r.shift.get(i).copied())
+    }
+
     /// A node and its children, moved and scaled as its `translate` and `scale` say (an animation's now, if it
     /// animates).
     fn node(&mut self, i: usize, shift: [f32; 2], alpha: f32, clip: u32, scrollers: &[Key]) {
         let Some(n) = self.lay.nodes.get(i) else { return };
         let look = self.cx.looks.get(&(self.doc.serial, n.id)).map(|a| a.out);
         let vis = &n.computed.visual;
-        let (tr, sc) = look.map_or((vis.translate, vis.scale), |l| (l.translate(), l.scale()));
+        let (mut tr, sc) = look.map_or((vis.translate, vis.scale), |l| (l.translate(), l.scale()));
+        // (an item of a reorderable list held or making way: moved down by the hold's offset, its hits with it)
+        tr[1] += self.held_shift(n.id).unwrap_or(0.0);
         if tr == [0.0, 0.0] && (sc - 1.0).abs() < 1e-6 {
             self.body(i, shift, alpha, clip, scrollers, look);
             return;
@@ -509,7 +526,9 @@ impl P<'_, '_> {
         //  focus, faint under the pointer; the focus wins where they meet)
         let highlight = fade(theme.color(Color::Token(ColorToken::Focus)), a * if focused { 1.0 } else { 0.45 });
         let col = |t: ColorToken| fade(theme.color(Color::Token(t)), a);
-        if self.inert == 0 && (kind.focusable() || matches!(kind, Kind::Scroll | Kind::List | Kind::Canvas)) {
+        // (a reorderable list's drag handle is a hit too: the pointer takes it)
+        let handle = props.part == Some(crate::ops::Part::Handle);
+        if self.inert == 0 && (kind.focusable() || matches!(kind, Kind::Scroll | Kind::List | Kind::Canvas) || handle) {
             let mut visible = r;
             for sid in scrollers {
                 if let Some(h) = self.out.hits.iter().find(|h| (h.serial, h.id) == *sid) {
@@ -532,7 +551,8 @@ impl P<'_, '_> {
             let room = bar_room(b.1, s);
             let sel = usize::try_from(self.cx.widgets.tab_of(key, &props)).unwrap_or(0);
             let prev = self.cx.widgets.tab_off.get(&key).copied().unwrap_or(0.0);
-            let (cells, off) = tab_cells(self.cx.fonts, &props.options, sel, room, s, true, rtl, prev);
+            let (cells, off) =
+                tab_cells(self.cx.fonts, &props.options, sel, room, s, true, rtl, prev, self.cx.theme.text_scale());
             self.out.tab_offs.push((id, off));
             let x0 = cells.iter().map(|c| c[0]).fold(f32::INFINITY, f32::min).max(room[0]);
             let x1 = cells.iter().map(|c| c[1]).fold(f32::NEG_INFINITY, f32::max).min(room[1]);
@@ -671,15 +691,14 @@ impl P<'_, '_> {
                         (value, ink)
                     };
                     let t = t.to_string();
-                    self.label(
-                        &t,
-                        tr,
-                        inh.font_size,
-                        inh.font_weight,
-                        c2,
-                        TextAlign::Center, // (editing, the caret's line starts at the start; at rest, a value is centred as a Choice's)
-                        cut,
-                    );
+                    // (editing, the caret's line starts at the start; at rest, centred as a Choice's value, unless its
+                    //  own style's textAlign says otherwise)
+                    let align = match c.text.align {
+                        Some(Alignment::Start | Alignment::Left) => TextAlign::Start,
+                        Some(Alignment::End | Alignment::Right) => TextAlign::End,
+                        _ => TextAlign::Center,
+                    };
+                    self.label(&t, tr, inh.font_size, inh.font_weight, c2, align, cut);
                 }
             }
             Kind::ButtonPrompt => {
@@ -722,7 +741,15 @@ impl P<'_, '_> {
                 let title =
                     self.cx.title.clone().or_else(|| props.title.as_deref().map(str::to_string)).unwrap_or_default();
                 let tb = rect(bar[0] + pad, bar[1], bar[2] - bar[3] + bar[1] - pad, bar[3]);
-                self.label(&title, tb, 27.0, 700.0, col(ColorToken::InkBright), TextAlign::Start, clip);
+                self.label(
+                    &title,
+                    tb,
+                    27.0 * theme.text_scale(),
+                    700.0,
+                    col(ColorToken::InkBright),
+                    TextAlign::Start,
+                    clip,
+                );
                 let close = rect(bar[2] - (bar[3] - bar[1]), bar[1], bar[2], bar[3]);
                 self.label("\u{00D7}", close, 32.0, 400.0, col(ColorToken::Muted), TextAlign::Center, clip);
             }
@@ -759,8 +786,17 @@ impl P<'_, '_> {
                     Some((c, _)) => c.clone(),
                     None => {
                         let prev = self.cx.widgets.tab_off.get(&key).copied().unwrap_or(0.0);
-                        let (cells, off) =
-                            tab_cells(self.cx.fonts, &props.options, sel, [inside[0], inside[2]], s, false, rtl, prev);
+                        let (cells, off) = tab_cells(
+                            self.cx.fonts,
+                            &props.options,
+                            sel,
+                            [inside[0], inside[2]],
+                            s,
+                            false,
+                            rtl,
+                            prev,
+                            theme.text_scale(),
+                        );
                         self.out.tab_offs.push((id, off));
                         cells
                     }
@@ -786,7 +822,15 @@ impl P<'_, '_> {
                     self.shape(cell, fill, rr, ([ring; 4], col(ColorToken::Focus)), clip);
                     let tc = col(if on { ColorToken::Ink } else { ColorToken::Sand });
                     let t = t.to_string();
-                    self.label(&t, cell, TAB_TEXT, if on { 700.0 } else { 400.0 }, tc, TextAlign::Center, clip);
+                    self.label(
+                        &t,
+                        cell,
+                        TAB_TEXT * theme.text_scale(),
+                        if on { 700.0 } else { 400.0 },
+                        tc,
+                        TextAlign::Center,
+                        clip,
+                    );
                 }
                 if bar.is_some() {
                     std::mem::swap(&mut self.out.list, &mut self.out.bar);
@@ -860,6 +904,15 @@ impl P<'_, '_> {
             return;
         }
         self.inert += u32::from(props.inert);
+        // (the item held in a reorderable list over its siblings: painted last)
+        let mut kids = kids;
+        if let Some(r) = self.cx.widgets.reorder.as_ref().filter(|r| r.list == key)
+            && let Some(held) = r.items.get(r.from)
+            && let Some(at) = kids.iter().position(|k| self.lay.nodes.get(*k).is_some_and(|n| n.id == *held))
+        {
+            let k = kids.remove(at);
+            kids.push(k);
+        }
         for k in kids {
             self.node(k, shift2, a, cut, &inner);
         }
@@ -1022,9 +1075,10 @@ pub fn tab_cells(
     centre: bool,
     rtl: bool,
     prev: f32,
+    scale: f32,
 ) -> (Vec<[f32; 2]>, f32) {
     let st = TextStyle {
-        size: TAB_TEXT,
+        size: TAB_TEXT * scale,
         weight: 700.0,
         line_height: 1.2,
         wrap: false,

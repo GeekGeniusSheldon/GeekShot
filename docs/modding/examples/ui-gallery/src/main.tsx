@@ -5,8 +5,8 @@
 import { Text, Window, mount, useState } from "longshot/ui";
 import {
   Badge, Button, Card, Checkbox, Checklist, Choice, Column, Divider, Fact, Field, Grid, HelpLine, Keybind, Link, Note,
-  Page, PageBody, Pages, PickList, Progress, Row, SearchField, Section, SettingRow, Slider, Spacer, Stack, SubPage, Tabs,
-  TextInput, searchItems,
+  Page, PageBody, Pages, PickList, Progress, ReorderList, Row, SearchField, Section, SettingRow, Slider, Spacer, Stack,
+  SubPage, Tabs, TextInput, searchItems,
 } from "longshot/ui/kit";
 
 const QUALITY = ["Low", "Medium", "High", "Ultra"];
@@ -37,6 +37,24 @@ function Pack() {
   );
 }
 
+/** A list put in order: by its handles, or grabbed with Ctrl+Space or the controller's Y. */
+function Order() {
+  const [order, setOrder] = useState<readonly string[]>(["First", "Second", "Third"]);
+  const move = (from: number, to: number) => {
+    const next = [...order];
+    next.splice(to, 0, ...next.splice(from, 1));
+    setOrder(next);
+  };
+  return (
+    <Section title="Order" id="order">
+      <ReorderList items={order} keyOf={(name) => name} onReorder={move}
+        render={(name) => <Link label={name} focusKey={`order:${name}`} inline />}
+        words={{ grab: "Move", move: "Move", drop: "Drop", cancel: "Cancel" }} />
+      <Note tone="muted" small>{order.join(", ")}</Note>
+    </Section>
+  );
+}
+
 function Controls() {
   const [on, setOn] = useState(true);
   const [quality, setQuality] = useState(1);
@@ -51,6 +69,7 @@ function Controls() {
         <Row>
           <Button focusKey="default" onPress={() => setPresses(presses + 1)}>Pressed {presses}</Button>
           <Button variant="primary" onPress={() => setPresses(0)}>Primary: reset</Button>
+          <Button variant="ghost">Ghost</Button>
           <Button disabled>Disabled</Button>
         </Row>
         <Field label="Secondary"><Button variant="secondary" help="A row's action.">Open the folder</Button></Field>
@@ -81,6 +100,7 @@ function Controls() {
         </Field>
         <SettingRow id="loud" />
       </Section>
+      <Order />
     </>
   );
 }

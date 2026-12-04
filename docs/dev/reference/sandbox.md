@@ -793,9 +793,10 @@ RomFS folder or an image from elsewhere, the `.nup` when no handle carries it), 
 refused it ends at once (exit 72, the path on its error output), and the start with it: it is never started again
 unconfined (move the game to an NTFS drive, or leave `HOS_SANDBOX` unset).
 
-**The Mods tab says when the sandbox is off or partial**, on its first line, in the log's words
-(`hos_sandbox_note`, `game_set_sandbox_note`, the tab's `sandbox`): off (the default), not confined and why
-(its script mods held), or files on a drive with no permissions left unprotected. Nothing when the game is confined whole.
+**The Mods tab says when a sandbox asked for is partial**, on its first line, in the log's words
+(`hos_sandbox_note`, `game_set_sandbox_note`, the tab's `sandbox`): not confined and why (its script mods held), or files
+on a drive with no permissions left unprotected. Nothing when the game is confined whole, or when the sandbox is off (the
+default: the log's `sandbox: off` line says so).
 
 **A headset is not given on Windows yet.** The OpenXR loader (`openxr_loader.dll`, shipped beside the game) and a runtime
 installed in Program Files are readable, and the active runtime is named under `HKLM`. But a runtime in a Steam library

@@ -62,7 +62,7 @@ from (`not_the_same_nup` otherwise: build again). See [the romfs, read in place]
 
 | Option | What it does |
 |---|---|
-| `--profile <id \| dir>` | (`build`) The [profile](#play-the-version-folder-and-the-profile): the settings given (`--game`, `--language`, `--accept-licenses`, `--prepare-shaders`, `--streamline`, and `--upscaler` for standalone builds) written into its `profile.json` (each kept from the file when not given; a new one needs `--game`), then its game folder beside the program (`builds/default/`) made current as play makes it (`build_driver::play::ensure_built`: [play](#play)): built, built again, its shaders alone prepared, or nothing (a `done` event, `seconds` 0), with its mods (its manifest mods; one in an emulator's layout in its `mods/` said, `mod_needs_import`, and left out), the stamp the fast check compares recorded. It holds the profile as play does ([one copy per profile](#one-copy-per-profile)) |
+| `--profile <id \| dir>` | (`build`) The [profile](#play-the-version-folder-and-the-profile): the settings given (`--game`, `--language`, `--accept-licenses`, `--prepare-shaders`, `--streamline`, and `--upscaler` for standalone builds) written into its `profile.json` (each kept from the file when not given; a new one needs `--game`), then its game folder beside the program (`builds/default/`) made current as play makes it (`build_driver::play::ensure_built`: [play](#play)): built, built again, its shaders alone prepared, or nothing (a `done` event, `seconds` 0), with its mods, the stamp the fast check compares recorded. It holds the profile as play does ([one copy per profile](#one-copy-per-profile)) |
 | `--prepare-shaders on\|off` | (`build`) The profile's `prepare_shaders`: `off` leaves the shader preparation to the game's first start |
 | `--streamline on\|off` | (`build`) The profile's `streamline`: `on`, its Windows builds with `dlss` take NVIDIA Streamline's runtime once the profile holds the receipt of NVIDIA's licenses for it ([the upscalers' runtimes](#the-upscalers-runtimes)) |
 | `--send-build-statistics` | (`build`, play) The player's yes, which a launcher passes: each build's end sent, with no log |
@@ -957,8 +957,8 @@ no such tool (a checkout without `tools/`), or for a developer who sets `LONGSHO
 | `LONGSHOT_SDL_DIR=<dir>` | `SDL2.dll` and `SDL3.dll` to put beside a Windows game (`tools/sdl`; else the tree's `third_party/sdl2`) |
 | `LONGSHOT_BUILDER_EXE=<path>` (`dev`: `--builder-exe`) | Given by a launcher: `longshot_version.txt` names the builder that made the folder |
 
-**The read stage** takes the profile's manifest mods' ExeFS patches (the Mod API's layer gives them; [mods](mods.md#one-mod-format)), and
-says a mod left in an emulator's layout in its `mods/` (`mod_needs_import`), never reading it. The
+**The read stage** takes the ExeFS patches of the profile's code mods (the Mod API's layer gives them;
+[mods](mods.md#two-mod-formats)). The
 shader preparation runs the game without the builder's own environment (its `LONGSHOT_*` switches, the tools'
 libraries on the search path), but with `LONGSHOT_SHADER_STORE`, so it prepares in the store the game plays with.
 

@@ -40,6 +40,43 @@ pub enum Drag {
     Scroll(Key, f32, f32),
     /// The open dropdown's scrollbar thumb, likewise.
     PopupBar(f32, f32),
+    /// A reorderable list's item by its handle ([`Reorder`]).
+    Reorder,
+}
+
+/// An item of a reorderable list held by the player (the pointer or the keys), or let go and waiting for the mod to put
+/// its children in the new order. `core::reorder` moves it; the painter shows each item `shift` down from its place.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Reorder {
+    /// The list: the Box with `onReorder`.
+    pub list: Key,
+    /// Its children as the item was taken: a change of them ends the hold.
+    pub children: Vec<u32>,
+    /// Those laid out, in order: the items.
+    pub items: Vec<u32>,
+    /// The held item's index.
+    pub from: usize,
+    /// The index it would take now.
+    pub to: usize,
+    /// The pointer holding it.
+    pub pointer: Option<ReorderPointer>,
+    /// Each item's offset now, virtual px down.
+    pub shift: Vec<f32>,
+    /// Let go: seconds left of the wait for the mod's new order.
+    pub released: Option<f32>,
+    /// Some item is still sliding to its place.
+    pub easing: bool,
+}
+
+/// Where the pointer took a held item.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ReorderPointer {
+    /// The pointer's y then, target px.
+    pub y: f32,
+    /// The Scroll the list is in, and its offset then, virtual px.
+    pub scroll: Option<(Key, f32)>,
+    /// It moved far enough to be a drag.
+    pub moved: bool,
 }
 
 /// Every behaviour state.
@@ -73,6 +110,8 @@ pub struct Widgets {
     pub easing: HashMap<Key, crate::scroll::ScrollMotion>,
     /// The Choice open as a dropdown (the pointer's), and its list.
     pub popup: Option<Popup>,
+    /// The reorderable list's item held or just let go.
+    pub reorder: Option<Reorder>,
 }
 
 /// A Choice opened as a dropdown: its control, how far its list is scrolled (virtual px) and where that eases to, and
@@ -211,6 +250,9 @@ impl Widgets {
         }
         if self.listening.is_some_and(|k| k.0 == serial) {
             self.listening = None;
+        }
+        if self.reorder.as_ref().is_some_and(|r| r.list.0 == serial) {
+            self.reorder = None;
         }
         self.drag = None;
     }

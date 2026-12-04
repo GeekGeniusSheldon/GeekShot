@@ -12,8 +12,8 @@
 //!                        settings.ini there is read into it once by the game; RecompLauncher's launcher.ini there
 //!                        read over it at each start ([`SETTINGS_LAUNCHER`])
 //!   saves/               the saves alone: save/<uid>/slot_NN/, save-work/
-//!   mods/                its mods, manifest mods alone (a folder with mod.toml each; one in an emulator's layout is
-//!                        imported first: `Longshot.exe mod import`)
+//!   mods/                its mods: a folder or package with mod.toml each, or a folder in the emulators' layout
+//!                        (romfs, exefs, cheats)
 //! ```
 //!
 //! What is here: [`Profile`], `profile.json` read and written keeping every key it does not know as it is, in its

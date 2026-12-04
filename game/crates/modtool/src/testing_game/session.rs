@@ -706,9 +706,11 @@ impl Session {
     ) -> Side {
         let names: Vec<&str> = grants.iter().map(String::as_str).collect();
         let list = serde_json::to_string(&names).unwrap_or_else(|_| "[]".into());
-        self.services.perms.get_mut().listed(id.as_str(), Some(list.as_str()), false);
+        // (a system mod added beside a system mod: with every permission it lists, as the game runs its own)
+        let system = id.as_str().starts_with("system/");
+        self.services.perms.get_mut().listed(id.as_str(), Some(list.as_str()), system);
         self.services.set_mod_root(id, Some(root.clone()));
-        self.services.mod_starting(&self.main, id, m, &Grants::from_names(names.iter().copied()), false);
+        self.services.mod_starting(&self.main, id, m, &Grants::from_names(names.iter().copied()), system);
         for (key, json) in settings {
             self.services.menu_setting(&self.main, id.as_str(), &key, Some(json.as_str()));
         }
@@ -718,7 +720,7 @@ impl Session {
             return Side::Failed(e);
         }
         let Some(entry) = m.entry.clone() else { return Side::Running };
-        let sm = ScriptMod { id: id.clone(), root, entry, system: false };
+        let sm = ScriptMod { id: id.clone(), root, entry, system };
         match self.scripts.start(&self.main, &mut self.services, &sm) {
             Ok(()) => Side::Running,
             Err(e) => {

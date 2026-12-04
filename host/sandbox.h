@@ -24,9 +24,9 @@ int hos_sandbox_lets_scripts(void);
    it (a sysctl, an AppArmor profile, a newer kernel); "" when one may start. host/hos_main.c hands it to the game side
    (game/game.h game_set_held_why), whose Mods tab and log say it */
 const char *hos_sandbox_held_why(void);
-/* (once hos_sandbox_start has run) the sandbox off or partial, in words, for the Mods tab's first line (game/game.h
-   game_set_sandbox_note) and the log: turned off (HOS_SANDBOX=0), not confined and why, or (Windows) files on a drive with
-   no permissions left unprotected from mods; "" when the game is confined whole */
+/* (once hos_sandbox_start has run) a sandbox asked for that is partial, in words, for the Mods tab's first line
+   (game/game.h game_set_sandbox_note): not confined and why, or (Windows) files on a drive with no permissions left
+   unprotected from mods; "" when the game is confined whole, or the sandbox is off (the default) */
 const char *hos_sandbox_note(void);
 #ifdef _WIN32
 /* (Windows, any time: before hos_sandbox_start too) whether this process runs inside an AppContainer: the confined game the

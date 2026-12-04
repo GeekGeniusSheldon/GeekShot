@@ -255,9 +255,10 @@ declare module "longshot/ui" {
 
   /** What every primitive takes. */
   /** A hint for the host's controller bar: what the player presses (its glyph or key cap by the input's mode) and
-   *  what it does; "key" names its key (keyName: "F", "Space"). */
+   *  what it does; "key" names its key (keyName: "F", "Space"); "grab" is a reorderable list's, shown as Ctrl+Space,
+   *  or with the controller as its Y. */
   export interface Hint {
-    action: "confirm" | "back" | "updown" | "leftright" | "tabs" | "key" | "compact";
+    action: "confirm" | "back" | "updown" | "leftright" | "tabs" | "key" | "compact" | "grab";
     label: string;
     keyName?: string;
   }
@@ -305,12 +306,20 @@ declare module "longshot/ui" {
    *  are drawn, and take no focus and no pointer (a Section's shut rows). page: its name (128 bytes) as a page: the Scroll
    *  it is in keeps where it was scrolled on it, and it the control focused last in it (by its focusKey), while the game
    *  runs; another page in the same Scroll starts at its own place. */
-  /** part: what it is of the SliderBase it is in, "track" or "fill". */
+  /** part: what it is of the SliderBase it is in, "track" or "fill"; or "handle", the drag handle of the item it is in,
+   *  in a list with onReorder. */
+  /** onReorder: the box is a list the player puts in order, its children the items. The pointer drags an item by its
+   *  handle (part "handle"); with the focus in an item, Ctrl+Space or the controller's Y grabs it, Up and Down move it,
+   *  Enter, Space or Y drop it, Esc or B put it back. Told once an item is dropped at another place; give the children
+   *  in the new order then (they are shown there meanwhile, for 1.5 s at most). onGrab: the index of the item held, -1
+   *  when none: for its look. The kit's ReorderList does all of it. */
   /** builtinTheme: it and everything in it is drawn in the built-in theme (Modern dark as Longshot ships it), whatever
    *  Menu theme the player chose: for a warning or a question no mod's theme may hide. Give it a background of its own
    *  (the kit's BuiltinTheme does). */
   export function Box(props: NodeProps & ChildrenProps & {
-    focusRow?: boolean; onOpen?: () => void; density?: number; inert?: boolean; page?: string; part?: "track" | "fill"; builtinTheme?: boolean;
+    focusRow?: boolean; onOpen?: () => void; density?: number; inert?: boolean; page?: string;
+    part?: "track" | "fill" | "handle"; builtinTheme?: boolean;
+    onReorder?: (move: { from: number; to: number }) => void; onGrab?: (item: number) => void;
     /** The label and help of the control the player is at in this root (the focused one, or with the pointer the one
      *  under it), as they change; both "" for none. The kit's HelpLine shows them. */
     onHelp?: (help: { label: string; help: string }) => void;
@@ -601,8 +610,8 @@ declare module "longshot/ui/kit" {
     onPress?: () => void; disabled?: boolean; label?: string; help?: string; focusKey?: string; autoFocus?: boolean;
     onFocus?: () => void; onBlur?: () => void; onReset?: () => void; style?: StyleRef; children?: UiNode;
     /** "secondary": the inputs' well across its room (a settings row's action, as a Choice looks); "primary": an
-     *  important action, the accent's fill. */
-    variant?: "default" | "secondary" | "primary";
+     *  important action, the accent's fill; "ghost": no cell until the focus or the pointer is on it. */
+    variant?: "default" | "secondary" | "primary" | "ghost";
   }): UiNode;
   /** On or off as a checkbox; with a label, a settings row that is the control whole: a click anywhere on it (its
    *  label, the room between, the box) checks it once, and the pointer lights the row. labelled false: the box alone,
@@ -662,6 +671,14 @@ declare module "longshot/ui/kit" {
   export function Checklist(props: {
     sections: readonly { readonly title?: string; readonly id?: string; readonly items: readonly ChecklistItem[] }[];
     onChange?: (key: string, value: number) => void }): UiNode;
+  /** A list the player puts in order, a drag handle before each row: dragged by its handle, or, with the focus in a
+   *  row, grabbed by Ctrl+Space or the controller's Y, moved by Up and Down, dropped by Enter, Space or Y, put back by
+   *  Esc or B. onReorder(from, to): give `items` in that order then. words: the controller bar's, in the mod's language.
+   *  disabled (or one item alone): no handles. */
+  export function ReorderList<T>(props: { items: readonly T[]; keyOf: (item: T) => string;
+    render: (item: T, index: number) => UiNode; onReorder: (from: number, to: number) => void;
+    words: { readonly grab: string; readonly move: string; readonly drop: string; readonly cancel: string };
+    disabled?: boolean; style?: StyleRef }): UiNode;
   /** The help of the control the player is at in its window (the focused one, or the one under the pointer): its
    *  label and its help, muted, as the Insert menu's help card shows them for a hosted page; `placeholder` while none
    *  has help. */

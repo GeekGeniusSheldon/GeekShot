@@ -94,11 +94,12 @@ pub fn collect(mods: &[patches::Mod], log: &mut dyn FnMut(String)) -> Vec<Module
     let mut total = 0u64;
     for (name, path, _) in mods.iter().filter(|m| m.2) {
         let dir = path.join("exefs");
+        let present = patches::exefs_files(path);
         for file in NAMES.iter().chain(REPLACED.iter()) {
-            let p = dir.join(file);
-            if !p.is_file() {
+            if !present.iter().any(|n| n == file) {
                 continue;
             }
+            let p = dir.join(file);
             let len = std::fs::metadata(&p).map(|m| m.len()).unwrap_or(u64::MAX);
             let raw = if len > FILE_MAX { Vec::new() } else { std::fs::read(&p).unwrap_or_default() };
             let note = if REPLACED.contains(file) {
@@ -175,7 +176,7 @@ pub fn mods_with_modules(mods: &[patches::Mod]) -> std::collections::BTreeSet<St
 
 /// Whether `dir` (a mod's folder) has a code module file.
 pub fn has_modules(dir: &Path) -> bool {
-    NAMES.iter().any(|n| dir.join("exefs").join(n).is_file())
+    patches::exefs_files(dir).iter().any(|f| NAMES.contains(&f.as_str()))
 }
 
 #[cfg(test)]

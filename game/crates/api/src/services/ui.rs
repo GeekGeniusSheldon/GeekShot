@@ -170,6 +170,9 @@ fn payload(p: &Payload) -> Value {
         Payload::Range(f, l) => {
             Value::Record(vec![("first".into(), Value::Int(i64::from(*f))), ("last".into(), Value::Int(i64::from(*l)))])
         }
+        Payload::Places(f, t) => {
+            Value::Record(vec![("from".into(), Value::Int(i64::from(*f))), ("to".into(), Value::Int(i64::from(*t)))])
+        }
     }
 }
 

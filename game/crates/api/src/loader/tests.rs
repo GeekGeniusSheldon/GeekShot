@@ -850,6 +850,35 @@ fn a_change_of_the_order_or_a_switch_asks_for_a_restart_until_it_is_undone() {
 }
 
 #[test]
+fn a_move_takes_another_mods_place_and_no_system_mods() {
+    let disk = Arc::new(MemDisk::new());
+    for name in ["a", "b", "c"] {
+        files_mod(&disk, name);
+    }
+    disk.make_dirs(Path::new("/u"));
+    let main = MainThread::for_tests();
+    let mut services = Services::for_tests(Arc::clone(&disk) as Arc<dyn Disk>);
+    let mut l = Loader::new(config(&disk, &[]));
+    l.start(&main, &mut services);
+    let mut s = Scripts::default();
+    let order = |l: &Loader| l.tab().snapshot(false).rows.iter().map(|r| r.id.clone()).collect::<Vec<_>>();
+    let mut go = |l: &mut Loader, id: &str, to: &str| {
+        l.tab().edit(Edit::MoveTo { id: id.into(), to: to.into() });
+        l.frame(&main, &mut services, &mut s);
+        order(l)
+    };
+    assert_eq!(go(&mut l, "local/a", "local/c"), ["local/b", "local/c", "local/a"]);
+    assert_ne!(l.changed(), 0, "the order applies at the next start");
+    assert_eq!(go(&mut l, "local/a", "local/b"), ["local/a", "local/b", "local/c"], "and back up");
+    assert_eq!(l.changed(), 0);
+    // (a row made a system mod's: it is not moved, and nothing moves to or past it)
+    l.rows[0].system = true;
+    assert_eq!(go(&mut l, "local/c", "local/a"), ["local/a", "local/b", "local/c"]);
+    assert_eq!(go(&mut l, "local/a", "local/c"), ["local/a", "local/b", "local/c"]);
+    assert_eq!(go(&mut l, "local/c", "local/b"), ["local/a", "local/c", "local/b"]);
+}
+
+#[test]
 fn no_mods_folder_publishes_an_empty_tab() {
     let disk = Arc::new(MemDisk::new());
     let mut l = Loader::new(config(&disk, &[]));
@@ -860,8 +889,8 @@ fn no_mods_folder_publishes_an_empty_tab() {
     assert!(disk.get("/g/modcache/mods_json.txt").is_none(), "nothing written into the game folder");
 }
 
-/// A switch of the build's table names a mod by its id: no `local/` guessed in front of a folder's name, and only a
-/// manifest mod is a switch (the builder takes no other mod's ExeFS patches).
+/// A switch of the build's table names a mod by its id: no `local/` guessed in front of a folder's name, and a mod of
+/// the emulators' layout is on only once its code is accepted.
 #[test]
 fn a_switch_names_a_mod_by_its_id() {
     let disk = Arc::new(MemDisk::new());
@@ -872,7 +901,7 @@ fn a_switch_names_a_mod_by_its_id() {
     l.scan();
     assert!(l.switch_on("a/plain"), "a manifest mod that is on");
     assert!(!l.switch_on("fps"), "a folder's name is no id");
-    assert!(!l.switch_on("local/fps"), "a mod of the emulators' layout is no switch");
+    assert!(!l.switch_on("local/fps"), "its code not accepted: off");
     assert!(!l.switch_on("a/gone"), "a mod no longer in the mods folder is off");
 }
 
@@ -1896,6 +1925,85 @@ fn a_manifest_mods_exefs_is_its_code_under_the_permission_exefs() {
     assert_eq!(l.rows()[0].exefs.as_ref().map(|e| e.built), Some(1));
 }
 
+/// A mod of the emulators' layout with patches: it asks, is not held (its RomFS files work), waits for no build
+/// before the player's yes, and after it is stamped and waits for one.
+#[test]
+fn an_emulator_mods_patches_wait_for_the_players_yes_and_its_files_do_not() {
+    let disk = Arc::new(MemDisk::new());
+    disk.put("/p/mods/fps/exefs/E0.ips", "PATCHEOF");
+    disk.put("/p/mods/fps/romfs/a.bin", "a");
+    let start = |disk: &Arc<MemDisk>| {
+        let mut l = Loader::new(config(disk, &[]));
+        l.scan();
+        l
+    };
+    let l = start(&disk);
+    let row = l.tab().snapshot(false).rows[0].clone();
+    assert!(row.asks && !row.build && !row.warning.is_empty());
+    assert!(l.rows()[0].held.is_none() && l.rebuild_needed().is_empty() && !l.switch_on("local/fps"));
+    assert!(l.mods_stamp().mods.is_empty());
+    let hash = code_hash(&[("exefs/E0.ips".to_owned(), b"PATCHEOF".to_vec())]);
+    let from = l.from_of("local/fps").expect("bound to a copy").to_owned();
+    disk.put(
+        "/p/trust.json",
+        format!("{{\"mods\":[{{\"id\":\"local/fps\",\"from\":\"{from}\",\"accepted\":\"{hash}\"}}]}}"),
+    );
+    let l = start(&disk);
+    let row = l.tab().snapshot(false).rows[0].clone();
+    assert!(!row.asks && row.build, "accepted: it waits for a build");
+    assert_eq!(l.mods_stamp().mods.len(), 1);
+    assert!(l.switch_on("local/fps"));
+}
+
+/// `mods/fps` beside its converted copy `mods/local~fps`: both would be `local/fps`, and the copy alone is a row, so
+/// the player's yes reaches it.
+#[test]
+fn a_converted_copy_under_its_originals_id_is_the_one_row() {
+    let disk = Arc::new(MemDisk::new());
+    disk.put("/p/mods/fps/exefs/E0.ips", "PATCHEOF");
+    disk.put(
+        "/p/mods/local~fps/mod.toml",
+        "id = \"local/fps\"\nname = \"fps\"\nversion = \"1.0.0\"\npermissions = [\"exefs\"]\n",
+    );
+    disk.put("/p/mods/local~fps/exefs/E0.ips", "PATCHEOF");
+    let mut l = Loader::new(config(&disk, &[]));
+    l.scan();
+    let ids: Vec<&str> = l.rows().iter().map(|r| r.id.as_str()).collect();
+    assert_eq!(ids, ["local/fps"]);
+    assert!(l.rows()[0].is_manifest() && l.rows()[0].asks && !l.rows()[0].copied);
+}
+
+/// A converted copy under another id takes its original's place only while it brings the code: not accepted or off,
+/// the original is its own mod still.
+#[test]
+fn a_converted_copy_replaces_its_original_only_while_it_brings_the_code() {
+    let disk = Arc::new(MemDisk::new());
+    disk.put("/p/mods/My Mod/exefs/E0.ips", "PATCHEOF");
+    disk.put(
+        "/p/mods/local~my-mod/mod.toml",
+        "id = \"local/my-mod\"\nname = \"m\"\nversion = \"1.0.0\"\npermissions = [\"exefs\"]\n",
+    );
+    disk.put("/p/mods/local~my-mod/exefs/E0.ips", "PATCHEOF");
+    let start = |disk: &Arc<MemDisk>| {
+        let mut l = Loader::new(config(disk, &[]));
+        l.scan();
+        l
+    };
+    let original = |l: &Loader| l.rows()[l.row("local/My Mod").unwrap()].clone();
+    let l = start(&disk);
+    assert!(original(&l).asks && !original(&l).copied, "not accepted");
+    let hash = code_hash(&[("exefs/E0.ips".to_owned(), b"PATCHEOF".to_vec())]);
+    let from = l.from_of("local/my-mod").expect("bound to a copy").to_owned();
+    disk.put(
+        "/p/trust.json",
+        format!("{{\"mods\":[{{\"id\":\"local/my-mod\",\"from\":\"{from}\",\"accepted\":\"{hash}\"}}]}}"),
+    );
+    disk.put("/p/profile.json", "{\"v\":1,\"mods\":[{\"id\":\"local/my-mod\",\"on\":true}]}");
+    assert!(original(&start(&disk)).copied, "the copy on and accepted");
+    disk.put("/p/profile.json", "{\"v\":1,\"mods\":[{\"id\":\"local/my-mod\",\"on\":false}]}");
+    assert!(!original(&start(&disk)).copied, "the copy off");
+}
+
 #[test]
 fn a_mods_code_modules_are_built_in_wait_or_are_left_out_as_the_build_says() {
     let disk = Arc::new(MemDisk::new());
@@ -2154,8 +2262,10 @@ fn the_mods_tab_asks_for_a_restart_through_the_builder_only_for_code_that_waits_
     let l = started(&[switch("local/data", false), switch("a/hook", false), switch("local/swcode", true)]);
     assert!(l.rebuild_needed().is_empty(), "{:?}", l.rebuild_needed());
     assert_ne!(l.changed(), 0, "the restart question");
-    // (code patches turned on: they wait for a build)
+    // (code patches turned on: they wait for the player's yes, and then for a build)
     let l = started(&[switch("local/code", true)]);
+    assert!(l.rebuild_needed().is_empty(), "{:?}", l.rebuild_needed());
+    let l = started(&[switch("local/code", true), Edit::Accept { id: "local/code".into() }]);
     assert_eq!(l.rebuild_needed(), ["local/code"]);
     assert_ne!(l.changed(), 0, "the restart question");
     assert_eq!(l.tab().snapshot(false).rebuild, ["local/code"]);

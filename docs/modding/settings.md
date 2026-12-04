@@ -342,7 +342,7 @@ has one more row after its own, the game's: **Sound volume** (0 to 100%), how lo
 more, the game's too: **Open debug page**, a keybind with no key until the player sets one, kept in the mod's settings
 store as `$debugKey` (not longshot_options.ini; for a mod that asks for `ui.settings`), which opens the page in play; the
 mod cannot read it either. Then its own settings page, when it mounts one, and "About": its version and author, its
-state, its files and notes, **Start again** for a mod stopped by its faults or whose start failed, **Move in the list**,
+state, its files and notes, **Start again** for a mod stopped by its faults or whose start failed,
 and last, while it has a debug page mounted, **Debug**, which opens it. A mod's cheats are on its page, under Cheats, before About (a folder of the emulators' layout: a mod with
 `mod.toml` brings none).
 Its help box shows who made it and what its script costs a frame (the last frame's and the average). The Permissions page lists the permissions the mod needs, then those it may ask for: each a

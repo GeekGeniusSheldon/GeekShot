@@ -7,10 +7,9 @@
 //! is then translated from the patched instructions, and the image holds the patched data. The game lists what was
 //! applied in the Insert menu's Mods tab (the game's loader, api::loader::exefs, reads `exefs_patches.txt`: [`write_list`]).
 //!
-//! The mods are manifest mods, the one mod format (a folder with `mod.toml` in a profile's `mods/`): the Mod API's
-//! layer finds them, with their order and switches, and hands [`collect`] their folders; a mod's patch files are its
-//! `exefs/*.ips` and `*.pchtxt`. A mod in the emulators' layout (bare `romfs/`, `exefs/` and `cheats/` folders) is
-//! never read here: `Longshot.exe mod import` turns it into a manifest mod once ([`crate::mod_layout`]). Where two files
+//! The mods are the profile's code mods, manifest mods and mods in the emulators' layout alike: the Mod API's layer
+//! finds them, with their order and switches, and hands [`collect`] their folders; a mod's patch files are its
+//! `exefs/*.ips` and `*.pchtxt`. Where two files
 //! write one byte the later wins. A file is for the game when its build id is main's: an IPS
 //! file's name, a pchtxt's `@nsobid` (trailing zeros may be left out). IPS offsets count the NSO header (0x100 bytes)
 //! before main's image; a pchtxt offset adds its `@flag offset_shift` first; a pchtxt line applies between `@enabled`
@@ -45,19 +44,24 @@ pub fn fnv32(data: &[u8]) -> u32 {
 /// and whether it is on. The Mod API's layer makes them, from a profile's manifest mods.
 pub type Mod = (String, PathBuf, bool);
 
+/// The plain files directly in a mod's `exefs/`, by their names as written: what the code a player accepts is read
+/// from (`code_mods::code_files`), so the build takes nothing the acceptance did not hash (a link, an `exefs/` that is
+/// one, a name that is not UTF-8, a module's name in other case).
+pub fn exefs_files(mod_path: &Path) -> Vec<String> {
+    let m = code_mods::InTree { tree: &code_mods::Fs, dir: mod_path };
+    if code_mods::ModRead::kind(&m, "exefs") != Some(code_mods::Kind::Dir) {
+        return Vec::new();
+    }
+    code_mods::ModRead::list(&m, "exefs")
+        .into_iter()
+        .filter(|(_, k)| *k == code_mods::Kind::File)
+        .map(|(n, _)| n)
+        .collect()
+}
+
 /// The `.ips` and `.pchtxt` files of a mod's exefs folder, by name.
 pub fn patch_files(mod_path: &Path) -> Vec<String> {
-    let d = mod_path.join("exefs");
-    let Ok(listing) = std::fs::read_dir(&d) else { return Vec::new() };
-    let mut names: Vec<String> = listing
-        .flatten()
-        .filter(|e| e.path().is_file())
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter(|n| {
-            let l = n.to_lowercase();
-            l.ends_with(".ips") || l.ends_with(".pchtxt")
-        })
-        .collect();
+    let mut names: Vec<String> = exefs_files(mod_path).into_iter().filter(|n| code_mods::patch_name(n)).collect();
     names.sort();
     names
 }

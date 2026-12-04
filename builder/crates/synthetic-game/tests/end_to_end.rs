@@ -18,8 +18,8 @@
 //! Then the program players start, as `build_driver::play` plays it: a version folder whose profile names the .nup,
 //! built through the fast check's update into `builds/default/`, the game started with its profile; a stand-in for the
 //! Mods tab's ask (`restart` with `build` over its channel, then a normal exit) built again and started again; then a second play that the fast
-//! check lets start at once. The profile's mods are the manifest mods alone: one left in the emulators' layout in its
-//! `mods/` is said by the update (`mod_needs_import`) and not built in.
+//! check lets start at once. A mod in the emulators' layout in the profile's
+//! `mods/` whose code nobody accepted is left out of the build, with why.
 //!
 //! It needs the pinned clang (the checkout's tools.lock tools at tools/, `mise run tools`, `longshot-builder dev tools install .
 //! --system linux-x64`, which the synthetic tree takes as its own; else LONGSHOT_LLVM, EMSDK or the PATH, as
@@ -450,11 +450,11 @@ fn the_synthetic_game_builds_runs_and_builds_again_one_unit() {
     let played = bp::play(&version, &profile, &p, "e2e", &args, &env, &mut host, &mut |s, t| checks.push((s, t)));
     let said = host.events.take();
     assert_eq!(played, bp::Played::Exited(0), "{said:#?}");
-    let import: Vec<&serde_json::Value> =
-        said.iter().filter(|e| e["type"] == "warning" && e["code"] == "mod_needs_import").collect();
-    assert_eq!(import.len(), 2, "said by each update: {said:#?}");
-    let text = import[0]["text"].as_str().unwrap();
-    assert!(text.contains("old-mod") && !text.contains("owner.new") && text.contains("mod import"), "{text}");
+    assert!(
+        said.iter()
+            .any(|e| e["text"].as_str().is_some_and(|t| t.contains("local/old-mod") && t.contains("not accepted"))),
+        "the unaccepted mod is said: {said:#?}"
+    );
     assert!(
         said.iter().all(|e| !e["text"].as_str().is_some_and(|t| t.contains("ExeFS patches:"))),
         "the old mod's patch built in: {said:#?}"

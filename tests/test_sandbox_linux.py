@@ -121,6 +121,7 @@ APPLY_DRIVER = r"""
 
 int hos_sandbox_start(int argc, char **argv);
 const char *hos_sandbox_held_why(void);
+const char *hos_sandbox_note(void);
 const char *hos_sandbox_said(void);
 const char *hos_user_dir;   /* (host/nn_fs.c's: the user folder main() chose before the sandbox, T_USER_DIR here) */
 /* (host/nn_fs.c's: the profile's saves/, chosen and made before the sandbox; T_SAVE_DIR here, made by the case) */
@@ -257,6 +258,7 @@ int main(int argc, char **argv) {
     printf("result %d confined %d\n", r, hos_sandbox_confined());
     printf("scripts %d\n", hos_sandbox_lets_scripts());
     printf("held %s\n", hos_sandbox_held_why());
+    printf("note %s\n", hos_sandbox_note());
     printf("mesa %s\n", getenv("MESA_SHADER_CACHE_DIR") ? getenv("MESA_SHADER_CACHE_DIR") : "-");
     printf("dbus %s\n", getenv("DBUS_SESSION_BUS_ADDRESS") ? getenv("DBUS_SESSION_BUS_ADDRESS") : "-");
     for (const char *s = hos_sandbox_said(); *s;) {
@@ -570,7 +572,7 @@ def apply(exe, tmp, abi=9, sandbox="1", extra=None, no_user=False, no_profile=Fa
     env["MESA_SHADER_CACHE_DIR"] = str(home / ".cache/longshot/mesa")
     env.update(extra or {})
     out = run(exe, *(() if no_user else ("--user", str(user))), env=env)
-    rules, said, info = [], [], {"restrict": [], "seccomp": [], "builder": [], "dbus": [], "trust": [], "scripts": [], "mesa": [],
+    rules, said, info = [], [], {"restrict": [], "seccomp": [], "builder": [], "dbus": [], "trust": [], "scripts": [], "note": [], "mesa": [],
                                  "ruleset": [], "private": [], "bind": [], "held": [], "order": []}
     for line in out:
         word, _, rest = line.partition(" ")
@@ -611,10 +613,16 @@ def test_apply(cc, tmp_root):
     check(not rules and not info["ruleset"] and not info["restrict"], "the game adds no Landlock rule of its own: %r" % rules)
     check(info["result"] == "0 confined 1" and info["scripts"] == ["1"] and info["seccomp"], "ABI 9: confined, scripts let")
     check(any("confined by the builder (Landlock ABI 9)" in s for s in said), "said: the builder confined it")
+    # off, the default: the Mods tab gets no line (nothing is held, and the player chose nothing)
+    for value in (None, "0"):
+        rules, said, info, _ = apply(exe, fresh(), sandbox=value)
+        check(info["result"] == "0 confined 0" and info["note"] == [""] and any(s.startswith("sandbox: off") for s in said),
+              "HOS_SANDBOX=%s: off in the log, no note: %r" % (value, info["note"]))
     # the builder's word without the kernel's: files open, seccomp, scripts held
     rules, said, info, _ = apply(exe, fresh(), trust=True, extra={"T_SAID_LANDLOCK": "9"})
     check(info["result"] == "0 confined 0" and info["scripts"] == ["0"] and not info["restrict"],
           "the builder's word alone is never taken: files open, the network closed, scripts held")
+    check(info["note"][0].startswith("Sandbox: not confined whole"), "asked to confine and could not: the note: %r" % info["note"])
     # no word from the builder: the same, and strict refuses
     rules, said, info, _ = apply(exe, fresh(), trust=True)
     check(info["result"] == "0 confined 0" and not rules, "not confined by the builder: files open, seccomp")

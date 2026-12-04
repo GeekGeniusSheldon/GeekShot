@@ -89,7 +89,7 @@ def check_sources(framegen, main_cpp, dlss, menu, replay):
     mode, mult_row = setting("frame_generation"), setting("frame_generation_multiplier")
     assert mode and mode.get("options") == ["Off", "Auto", "Fixed"], "Frame generation: Off, Auto or Fixed"
     assert mult_row and mult_row.get("choiceTop") == "dlssFgMost" and (mult_row["min"], mult_row["max"]) == (2, 8), \
-        "Frame generation multiplier: 2x to 8x, its top DLSS FG's"
+        "Frame gen. multiplier: 2x to 8x, its top DLSS FG's"
     decl = (ROOT / "game/crates/api/src/settings/decl.rs").read_text(encoding="utf-8")
     assert '"dlssFgMost" if dlss_fg_most > 0 => Some((dlss_fg_most + 1).clamp(2, 8)),' in decl, \
         "choice_top: DLSS FG's top is the runtime's most + 1, none while not known"

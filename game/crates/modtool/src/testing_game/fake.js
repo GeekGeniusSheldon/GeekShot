@@ -591,7 +591,11 @@
       color: (text) => call("ui.color", text),
       nav: (dir) => { call("ui.nav", dir); },
       type: (text) => { call("ui.type", text); },
-      key: (vk) => { call("ui.key", vk); },
+      key: (vk, held) => { call("ui.key", held?.ctrl ? { vk, ctrl: true } : vk); },
+      /** The player moves the item target is in to place `to` (from 0) of its list, as a grab and a drop do. */
+      reorder: (target, to) => { call("ui.reorder", { target: uiTarget(target), to }); },
+      /** The player presses the left button on target's middle, drags to onto's and lets go. */
+      drag: (target, onto) => { call("ui.drag", { target: uiTarget(target), onto: uiTarget(onto) }); },
       focused: () => call("ui.focused"),
       /** The controls the focus reaches by Up, Down, Left and Right from where it is (Left and Right not on a Slider, a
        *  Choice or a Tabs, which they change): { reached, missed }, each the enabled controls of the roots shown (a

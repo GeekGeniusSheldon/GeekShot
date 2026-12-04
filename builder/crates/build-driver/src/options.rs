@@ -250,8 +250,8 @@ pub struct BuildOptions {
     pub compile_shaders: Option<CompileShaders>,
     /// Prepare the shaders after the build (the built game, `--prepare-shaders`).
     pub prepare_shaders: bool,
-    /// The profile whose mods the build takes (crate::play::options: play's, `build --profile`'s): its manifest mods,
-    /// the Mod API's layer's to read, and the mods in the emulators' layout in its `mods/`, said (`mod_needs_import`).
+    /// The profile whose mods the build takes (crate::play::options: play's, `build --profile`'s): its code mods,
+    /// the Mod API's layer's to read.
     /// Not kept in the record: an update names it again.
     pub profile: Option<PathBuf>,
     /// A second log file, besides the work folder's.

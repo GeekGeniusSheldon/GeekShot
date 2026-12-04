@@ -1829,7 +1829,7 @@
 
   const HANDLER_OF = { press: "onPress", change: "onChange", submit: "onSubmit", focus: "onFocus", blur: "onBlur",
     close: "onClose", layout: "onLayout", move: "onMove", resize: "onResize", pointer: "onPointer", open: "onOpen",
-    reset: "onReset", range: "onRange", help: "onHelp" };
+    reset: "onReset", range: "onRange", help: "onHelp", reorder: "onReorder", grab: "onGrab" };
 
   /** The host's events of the last frame: [[nodeId, eventName, payload], ...], each to the handler it holds */
   function onEvents(list) {

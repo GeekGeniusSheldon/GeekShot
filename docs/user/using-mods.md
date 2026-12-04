@@ -81,8 +81,8 @@ hold:
   ```
 
   Most mods made for emulators already come in this layout: unpack them into `mods` as they are. Their deeper layouts
-  work too, such as `mods/contents/<title id>/<name>/romfs`. One with an `exefs` folder is imported first
-  ([below](#mods-that-change-the-games-code)).
+  work too, such as `mods/contents/<title id>/<name>/romfs`. One with an `exefs` folder changes the game's code, which
+  you are asked to accept ([below](#mods-that-change-the-games-code)).
 
 **A mod you copy into `mods` yourself starts off**, whatever its layout: switch it on in the Mods tab
 ([below](#turn-a-mod-on-or-off)) and it stays on. The first time Longshot goes through a profile's mods, those already
@@ -131,8 +131,11 @@ are not carried over. Set them again on the Mods tab once.
 
 ## When two mods change the same file
 
-The one lower in the Mods tab's list wins. On a mod's page (Enter on its line), **Move in the list** picks it up, and Up
-and Down move it; the new order applies at the next start. Until you move something, the list is in the order of the mods' paths inside
+The one lower in the Mods tab's list wins. To move one of your mods, drag it by the handle at the start of its line. With
+the keyboard or a controller, go to its line and press <kbd>Ctrl</kbd>+<kbd>Space</kbd> (the controller's Y) to grab
+it, move it with Up and Down, and drop it with <kbd>Enter</kbd> or <kbd>Space</kbd> (A or Y); <kbd>Esc</kbd> (B) puts it
+back. The new order applies at the next start. Longshot's own mods keep their place. While the focus is on one of your
+mods, the controller's Y moves it instead of making the menu compact. Until you move something, the list is in the order of the mods' paths inside
 `mods`, ignoring case, so numbering the folders (`01-...`, `02-...`) still sets it: here `02-new-music` wins over
 `01-hd-textures` for any file they both have. Files that only one mod has are used either way, and the tab says
 how many of a mod's files a lower mod takes.
@@ -172,20 +175,17 @@ Open `longshot_log.txt` in the game folder's `logs` folder after a start:
 
 Some mods have an `exefs` folder with patch files (`.ips`, `.pchtxt`): a new menu page, a gameplay change, a frame
 rate patch. Longshot builds the game's code ahead of time, so such a patch is not read at a start: it goes in when the
-game is built, and only from a Longshot mod (a folder with `mod.toml` in your profile's `mods` folder). A mod made for
-emulators is imported once, which makes it a Longshot mod:
+game is built. An emulator mod's patches need nothing converted: put its folder in your profile's `mods` folder as it
+is.
 
-```text
-Longshot.exe mod import <the mod's folder>
-```
-
-1. **Import the mod.** A mod left in an emulator's layout in your profile's `mods` folder (`romfs`, `exefs` or
-   `cheats` folders and no `mod.toml`) is left out: Longshot says so at each start, naming it, until it is imported.
-2. **Start Longshot.** It builds the patches of the mods that are on into the game. Only the game code the patches
-   change is rebuilt, so this takes seconds to a minute or two.
+1. **Switch the mod on** and **accept its code** when asked (the Mods tab, the launcher's Mods page, or
+   `Longshot.exe mod allow local/<its folder>`). You are asked again if its code files change. Its `romfs` files and
+   cheats work without this; only its code waits.
+2. **Start Longshot.** It builds the accepted patches of the mods that are on into the game. Only the game code the
+   patches change is rebuilt, so this takes seconds to a minute or two.
 3. The Mods tab says for each mod whether its patches are built into the game.
 
-A mod in a game folder's `mods` folder is not loaded at all: put it in your profile's `mods` folder, and import it.
+A mod in a game folder's `mods` folder is not loaded at all: put it in your profile's `mods` folder.
 
 The build notes which mods' code it built in, so the builder can tell when your mods need another build. When the
 builder started the game and you turn on, or accept, a mod in the Mods tab whose code waits for a build, the restart

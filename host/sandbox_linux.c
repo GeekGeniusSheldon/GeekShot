@@ -97,6 +97,7 @@ struct sbx_fprog { unsigned short len; SbxBpf *filter; };
 static char said[32 << 10];
 static size_t said_n;
 static int confined, network_closed, lets_scripts;
+static int off;                  /* the sandbox not asked for (the default): nothing for the Mods tab to say */
 static SbxPrivate priv;          /* what became of the private folders (below ABI 9) */
 static char held_why[2048];      /* why a player's script mod is held, "" when it is not: hos_sandbox_held_why */
 
@@ -116,7 +117,7 @@ int hos_sandbox_confined(void) { return confined; }
 int hos_sandbox_lets_scripts(void) { return lets_scripts; }
 const char *hos_sandbox_held_why(void) { return lets_scripts ? "" : held_why; }
 const char *hos_sandbox_note(void) {
-    return lets_scripts ? "" : "Sandbox: not confined whole on this system, and a player's script mods are held (the log's "
+    return off || lets_scripts ? "" : "Sandbox: not confined whole on this system, and a player's script mods are held (the log's "
                                "sandbox lines say why; HOS_SANDBOX=0 turns the sandbox off)";
 }
 #ifdef HOS_SANDBOX_TEST
@@ -348,7 +349,8 @@ int hos_sandbox_start(int argc, char **argv) {
     if (g > 1) game[g - 1] = 0;
     else snprintf(game, sizeof game, ".");
 
-    if (!sbx_should_confine(mode)) {
+    off = !sbx_should_confine(mode);
+    if (off) {
         say("sandbox: off (HOS_SANDBOX=%s): the game runs with everything its user can do, and so do a player's script mods "
             "(HOS_SANDBOX=1 turns it on)", value ? value : "unset");
         return 0;

@@ -172,6 +172,13 @@ pub enum Edit {
         /// Up (else down).
         up: bool,
     },
+    /// A row moved to another's place, the rows between moved one toward where it was.
+    MoveTo {
+        /// The row.
+        id: String,
+        /// The row whose place it takes.
+        to: String,
+    },
     /// A setting's value set (`None`: its default again).
     Setting {
         /// The mod.
@@ -386,7 +393,7 @@ pub(super) fn row_of(l: &Loader, i: usize, services: Option<&Services>) -> TabRo
     } else {
         String::new()
     };
-    let exefs_waits = r.enabled && r.exefs.as_ref().is_some_and(|e| e.waiting > 0);
+    let exefs_waits = r.enabled && !r.asks && r.exefs.as_ref().is_some_and(|e| e.waiting > 0);
     TabRow {
         id: r.id.clone(),
         detail,

@@ -3,23 +3,21 @@
 The player page is [using mods](../../user/using-mods.md). This page is the loader's contract: what counts as a mod,
 which file wins, and what the loader does not do.
 
-## One mod format
+## Two mod formats
 
-A Longshot mod is a **manifest mod**: a folder with `mod.toml` in a profile's `mods/` (the Mod API's; the
-[profile](profiles.md) the game plays). A mod made for emulators, in their layout (bare `romfs/`, `exefs/` and
-`cheats/` folders, `local/<name>/`, `contents/<title id>/<name>/`, IPS files in `exefs/`), is converted **once, at
-import**, into a manifest mod in `<profile>/mods/`: `Longshot.exe mod import <folder>` (the Mod API's modtool `import`).
-Nothing else reads that layout from a profile:
+A **manifest mod** is a folder with `mod.toml` in a profile's `mods/` (the Mod API's; the [profile](profiles.md) the
+game plays). A mod made for emulators keeps **their layout** (bare `romfs/`, `exefs/` and `cheats/` folders,
+`local/<name>/`, `contents/<title id>/<name>/`) and needs no conversion:
 
-- **The builder** builds in the ExeFS patches of the profile's manifest mods alone (the Mod API's layer gives them to
-  the read stage: `build_driver::read::manifest_mods`, `game_files::patches::collect`). A folder in an emulator's layout
-  in `<profile>/mods/`, up to four deep, with no `mod.toml` (`game_files::mod_layout::needing_import`) is never read:
-  a build or an update of the profile says it with the warning `mod_needs_import`, and so does play at each start
-  (an event with `--output json`, a line on stderr, a message that does not wait with `--output user`), naming the
-  folders and `Longshot.exe mod import` ([events](build-events.md#codes)).
-- **The game's loader** below (`api::loader`) also takes a folder of the emulators' layout (`romfs`, `exefs`, `cheats`)
-  for its RomFS files and cheats; such a mod's ExeFS patches are not built in, and the Mods tab says they are not in
-  the game.
+- **Its RomFS files and cheats** are the game's loader's (`api::loader`), below.
+- **Its code** (the patch files and code modules in `exefs/`) makes it a code mod `local/<its path>`, with the
+  permission `exefs` (`code_mods::find` and `plain_code`, the builder's and the game's one rule). Like a manifest mod's,
+  it is built in only once the player accepted it as it is now (`trust.json`; the Mods tab or `mod allow`); until
+  then the rest of the mod loads. A `sites.toml` in such a folder is not read.
+- **A converted copy** (`Longshot.exe mod import <folder>`, still there for who wants a manifest mod) takes the original's place in the build while it
+  brings the code (switched on, accepted, the same patch files and modules byte for byte), so the patches are applied
+  once. Off or not accepted, the original stays a mod of its own. A folder already named as its copy's slug shares the
+  copy's id, and the copy alone is the mod.
 
 | Code | What it does |
 |---|---|
@@ -28,8 +26,7 @@ Nothing else reads that layout from a profile:
 | [`host/nn_fs.c`](../../../host/nn_fs.c) | Asks `hos_mods_romfs` for every RomFS open, and lists mod-only entries in a folder (`hos_mods_dir_extras`) |
 | [`host/prompts.c`](../../../host/prompts.c) | Merges the button prompts' entries into the last mod's own size table when no merged table is served |
 | [`game/mods/cheats`](../../../game/mods/cheats) | The cheats system mod: runs the mods' Atmosphere cheats |
-| [`builder/crates/game-files/src/patches.rs`](../../../builder/crates/game-files/src/patches.rs) | Reads the manifest mods' ExeFS patches at build time (build-driver's `clashes.rs` refuses those that would stop a hook site); the image (`builder/crates/image`'s `build`) writes them into `main` before it is relocated and lifted |
-| [`builder/crates/game-files/src/mod_layout.rs`](../../../builder/crates/game-files/src/mod_layout.rs) | Finds the mods left in an emulator's layout in a profile's `mods/`, for the `mod_needs_import` warning |
+| [`builder/crates/game-files/src/patches.rs`](../../../builder/crates/game-files/src/patches.rs) | Reads the code mods' ExeFS patches at build time (build-driver's `clashes.rs` refuses those that would stop a hook site); the image (`builder/crates/image`'s `build`) writes them into `main` before it is relocated and lifted |
 | `game/mods/mods-tab` | The Insert menu's Mods tab, a TypeScript system mod over `longshot/mods-host` (`game/crates/longshot-game/src/mods_host.rs`): the loader's rows, its edits by id |
 
 ## What a mod is (the game's loader, the emulators' layout)
@@ -39,8 +36,7 @@ the game's RomFS; the game still has to understand them. The loader reads no man
 type, and no host code runs from a mod.
 
 - **ExeFS patches** (`exefs/*.ips`, IPS32, `exefs/*.pchtxt`) are applied when the game is built, since its code is
-  compiled ahead of time, and only a manifest mod's ([one mod format](#one-mod-format)): a mod in this layout has
-  them built in once it is imported. The build's read stage reads the patches of the mods that are on (and of mods off,
+  compiled ahead of time, once the player accepted them ([two mod formats](#two-mod-formats)). The build's read stage reads the patches of the mods that are on (and of mods off,
   behind a switch the game sets at its start: `exefs_switch.txt`, `game_files::switches`; a function a switched mod's
   code changes is translated for each state of its switches, [switching a code mod](builder.md#switching-a-code-mod))
   and writes them into `main` before it relocates it, the lift translates the patched code, and `exefs_patches.txt` in the game folder lists what

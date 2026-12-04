@@ -53,15 +53,15 @@ pub unsafe extern "C" fn game_set_held_why(why: *const std::ffi::c_char) {
 
 static SANDBOX_NOTE: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
 
-/// The sandbox off or partial, in words, as the host's sandbox said it (`game_set_sandbox_note`); empty when it confined
-/// the game whole.
+/// A sandbox asked for that is partial, in words, as the host's sandbox said it (`game_set_sandbox_note`); empty when it
+/// confined the game whole, or is off.
 #[must_use]
 pub fn sandbox_note() -> String {
     SANDBOX_NOTE.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
 }
 
-/// The sandbox off or partial, from the host's sandbox (`hos_sandbox_note`): copied, at most 1 KB; NULL or "" when it
-/// confined the game whole. Any thread.
+/// A partial sandbox, from the host's sandbox (`hos_sandbox_note`): copied, at most 1 KB; NULL or "" when it confined the
+/// game whole, or is off. Any thread.
 ///
 /// # Safety
 /// `note` is NULL or a NUL-terminated string readable for the call.

@@ -73,7 +73,7 @@ hints = [
 [[settings]]
 id = "hud_health_x"
 type = "slider"
-label = "Hearts and magic horizontal"
+label = "Hearts and magic X"
 help = "Move left or right as a share of the picture's width."
 min = -15
 max = 15
@@ -88,7 +88,7 @@ shownIf = "hud_layout"
 [[settings]]
 id = "hud_health_y"
 type = "slider"
-label = "Hearts and magic vertical"
+label = "Hearts and magic Y"
 help = "Move down or up as a share of the picture's height."
 min = -15
 max = 15
@@ -118,7 +118,7 @@ shownIf = "hud_layout"
 [[settings]]
 id = "hud_buttons_x"
 type = "slider"
-label = "Action and item buttons horizontal"
+label = "Item buttons X"
 help = "Move left or right as a share of the picture's width."
 min = -15
 max = 15
@@ -133,7 +133,7 @@ shownIf = "hud_layout"
 [[settings]]
 id = "hud_buttons_y"
 type = "slider"
-label = "Action and item buttons vertical"
+label = "Item buttons Y"
 help = "Move down or up as a share of the picture's height."
 min = -15
 max = 15
@@ -148,7 +148,7 @@ shownIf = "hud_layout"
 [[settings]]
 id = "hud_buttons_scale"
 type = "slider"
-label = "Action and item buttons size"
+label = "Item buttons size"
 help = "Resize the action prompts and equipped item buttons."
 min = 75
 max = 125

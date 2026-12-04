@@ -6,6 +6,7 @@
 import type { SettingsHostDecl, SettingsHostRow } from "longshot/settings-host";
 import { OWN, PAGES, PICK_VALUES, TABS } from "./layout.ts";
 import type { Panel } from "./layout.ts";
+import type { ModsEntry, ModsPlace } from "./mods.ts";
 
 /** The `mod` of a declaration the menu makes itself (a tab, a page, a heading, a link, one of its own lines). */
 export const MENU_OWN = "@menu";
@@ -350,11 +351,13 @@ export function pickOf(id: string): { readonly page: string; readonly button: st
 export const BIND_PAGES: Readonly<Record<string, "keys" | "pad">> = { controls_keys: "keys", controls_pad: "pad" };
 
 /** The tabs' and pages' declarations a search reads: each tab's and page's own, once (the Keyboard and Controller
- *  pages' are the Controls page's; a page of a tab's section is its tab's). */
+ *  pages' are the Controls page's; a page of a tab's section is its tab's). Not the Mods tab's, which has none: what
+ *  the search finds there is mods.ts's. */
 export const SEARCHED: readonly string[] = [...new Set([...TABS, ...PAGES]
   .filter((p) => p.key !== "mods" && !BIND_PAGES[p.key]).map((p) => p.from?.tab ?? p.key))];
 
-/** A setting a search can find, and the tab's or page's it is on (searchIndex says where that is). */
+/** A setting a search can find, and the tab's or page's it is on (searchIndex says where that is), or a thing of the
+ *  Mods tab's (`mods`; its panel, heading and focus ""). */
 export interface Found {
   /** Its key (a result's, once). */
   readonly id: string;
@@ -367,6 +370,7 @@ export interface Found {
   readonly heading: string;
   /** The focus key of its input there. */
   readonly focus: string;
+  readonly mods?: ModsEntry;
 }
 
 /** Where a result is. */
@@ -376,12 +380,25 @@ export interface Place {
   readonly page: View["page"];
   /** Its tab, pages and heading, in the menu's language ("Graphics › HDR"). */
   readonly path: string;
+  /** The Mods tab's: the page and control system/mods-tab is told to show. */
+  readonly to?: ModsPlace;
 }
 
 /** What a search takes of one page it reads (SEARCHED): its rows and links, and where its links lead. */
 export interface SearchPart {
   readonly entries: readonly Found[];
   readonly links: readonly { readonly opens: string; readonly panel: string; readonly label: string }[];
+  /** `<mod>:<key>` of every setting declared on those pages, shown or not: the Mods tab's entry for one is left out. */
+  readonly declared?: readonly string[];
+}
+
+/** Some of the Mods tab's entries as a part of the index. */
+export function modsPart(entries: readonly ModsEntry[]): SearchPart {
+  return {
+    entries: entries.map((e) => ({ id: e.id, label: e.label, help: e.help, keywords: e.keywords, panel: "", heading: "",
+      focus: "", mods: e })),
+    links: [],
+  };
 }
 
 /** The rows and links of the page `source` (SEARCHED), from its declarations laid out: those shown (as the pages show
@@ -412,12 +429,15 @@ export function searchPart(source: string, decls: readonly SettingsHostDecl[],
         heading: binds ? "" : heading, focus: row.kind === "binding" ? `${row.key}:key${BIND.keys[0]}` : row.key });
     }
   }
-  return { entries, links };
+  return { entries, links,
+    declared: decls.filter((d) => d.mod !== MENU_OWN).map((d) => `${d.mod}:${d.key}`) };
 }
 
 /** Every row and link a search can find in the pages read (`parts`), those on a page a shown link leads to, and where
- *  each is. `tr` puts the tabs' titles in the menu's language. */
-export function searchIndex(parts: readonly SearchPart[], tr: (english: string) => string):
+ *  each is, with the Mods tab's entries (modsPart): not one that is a setting a page read declares, and Longshot's own
+ *  mods' only once `whole` (every page read: until then which of them are rows is not known). `tr` puts the tabs'
+ *  titles in the menu's language. */
+export function searchIndex(parts: readonly SearchPart[], tr: (english: string) => string, whole = true):
   { readonly items: readonly Found[]; readonly placeOf: (f: Found) => Place } {
   const parent = new Map<string, { readonly panel: string; readonly label: string }>();
   for (const part of parts)
@@ -441,10 +461,20 @@ export function searchIndex(parts: readonly SearchPart[], tr: (english: string) 
     return way;
   };
   const places = new Map<Found, Place>();
+  const declared = new Set<string>();
+  for (const part of parts)
+    for (const row of part.declared ?? [])
+      declared.add(row);
+  const listed = (e: Found) => e.mods
+    ? (whole || !e.mods.late) && !(e.mods.row !== undefined && declared.has(e.mods.row))
+    : wayTo(e.panel) !== null;
+  const modsTab = TABS.findIndex((x) => x.key === MODS_TAB);
   return {
-    items: parts.flatMap((part) => part.entries.filter((e) => wayTo(e.panel) !== null)),
+    items: parts.flatMap((part) => part.entries.filter(listed)),
     placeOf: (f) => {
       let place = places.get(f);
+      if (!place && f.mods)
+        places.set(f, place = { tab: modsTab, page: null, path: f.mods.path, to: f.mods.to });
       if (!place) {
         const at = wayTo(f.panel)!;
         places.set(f, place = { tab: at.tab,
@@ -536,8 +566,8 @@ export function upscalerLabels(d: SettingsHostDecl, values: readonly number[], t
   return texts.map((text, i) => upscalerRuns(d, values[i]!) ? text : say("%s (not available)", [text]));
 }
 
-/** The Upscaler (`dlss`) row's values as it lists them: the engines alone (the game's own, DLSS, FSR 3.1, FSR 4, Off,
- *  XeSS, GSR 2), each that runs here (`d.notPickable` leaves out the others, but the engine of `now`). DLAA, FSR 4's and XeSS's
+/** The Upscaler (`dlss`) row's values as it lists them: Off first, then the engines alone (the game's own, DLSS,
+ *  FSR 3.1, FSR 4, XeSS, GSR 2), each that runs here (`d.notPickable` leaves out the others, but the engine of `now`). DLAA, FSR 4's and XeSS's
  *  native AA are their engine's 100% on the Render resolution row, so the row shows their engine while they run. */
 export function upscalerEngines(d: SettingsHostDecl, now: number): number[] {
   const engine = upscalerEngine(now);
@@ -549,7 +579,8 @@ export function upscalerEngines(d: SettingsHostDecl, now: number): number[] {
     if (v === engine || upscalerRuns(d, v))
       out.push(v);
   }
-  return out;
+  // (Off is shown first; the values keep their numbers)
+  return [...out.filter((v) => v === UPSCALER.OFF), ...out.filter((v) => v !== UPSCALER.OFF)];
 }
 
 /** Supported fixed `resolution` INI stop values for `upscaler` in strictly ascending scale order. */

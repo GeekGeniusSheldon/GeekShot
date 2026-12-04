@@ -150,6 +150,10 @@ fn checked(asked: &Asked, names: &[String]) -> Result<Vec<String>, OpError> {
 /// The profile's entry of `id` and what its files are now. A source mod's files must be its release's (the content
 /// hash its entry pins): a store copy that changed is refused.
 fn read(cx: &BuilderCx<'_>, dir: &Path, id: &str) -> Result<Asked, OpError> {
+    // (a mod of the emulators' layout needs no entry and has no mod.toml)
+    if let Some((entry, info, from)) = profile::plain_mod(dir, id)? {
+        return Ok(Asked { entry, info, source: None, from });
+    }
     let p = Profile::read(dir)?;
     let entry =
         p.entry(id).cloned().ok_or_else(|| OpError::new("not_found", format!("{id} is not a mod of this profile")))?;

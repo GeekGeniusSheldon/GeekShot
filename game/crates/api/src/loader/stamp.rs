@@ -4,8 +4,8 @@
 //!
 //! The facts are the scan's: each manifest mod's code files and hash ([`Loader::code_status`]'s), the trust file's
 //! acceptances, `profile.json`'s order and switches, and the build's switch table (`exefs_switch.txt`). `mods-stamp` makes
-//! the list from them as the builder's `game_files::code_mods::stamp` does from its own. Only manifest mods count, as
-//! the builder builds no other: a mod of the emulators' layout still loads as before, but no build takes its code.
+//! the list from them as the builder's `game_files::code_mods::stamp` does from its own. A mod of the emulators' layout
+//! with code counts as a manifest mod does (its code under the player's acceptance).
 
 use mods_stamp::{Choices, Found, Stamp};
 
@@ -28,25 +28,23 @@ impl Loader {
         mods_stamp::stamp(&found, Choices { list: &list, switches: &switches, broken: self.list_bad })
     }
 
-    /// Row `i` as the stamp takes it: a manifest mod with code (not a system mod). A mod of the emulators' layout is
-    /// never in it: the builder neither stamps nor builds one.
+    /// Row `i` as the stamp takes it: a manifest mod (not a system mod), or a mod of the emulators' layout with code.
     fn stamp_found(&self, i: usize) -> Option<Found> {
         let r = &self.rows[i];
-        match r.kind {
-            RowKind::Manifest { .. } if !r.system => {
-                let files = self.code_files(i);
-                let accepted = self.trusted(&r.id).and_then(|e| e.string("accepted")).flatten();
-                let names: Vec<String> = files.iter().map(|(n, _)| n.clone()).collect();
-                Some(Found {
-                    id: r.id.clone(),
-                    manifest: true,
-                    code_hash: (!files.is_empty()).then(|| code_hash(&files)),
-                    accepted,
-                    observe_only: self.observe_only(i, &names),
-                    files: names,
-                })
-            }
-            _ => None,
+        let plain = !r.is_manifest() && r.code_hash.is_some();
+        if r.system || !(plain || matches!(r.kind, RowKind::Manifest { .. })) {
+            return None;
         }
+        let files = self.code_files(i);
+        let accepted = self.trusted(&r.id).and_then(|e| e.string("accepted")).flatten();
+        let names: Vec<String> = files.iter().map(|(n, _)| n.clone()).collect();
+        Some(Found {
+            id: r.id.clone(),
+            manifest: true,
+            code_hash: (!files.is_empty()).then(|| code_hash(&files)),
+            accepted,
+            observe_only: self.observe_only(i, &names),
+            files: names,
+        })
     }
 }

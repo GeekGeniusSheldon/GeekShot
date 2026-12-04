@@ -114,7 +114,7 @@ max = 8
 step = 1
 default = 2
 unit = "x"
-label = "Frame generation multiplier"
+label = "Frame gen. multiplier"
 help = "How many total frames are shown for each of the game's when Frame generation is Fixed. With NVIDIA DLSS Frame Generation it stops at what NVIDIA's runtime makes on this GPU: 6x on an RTX 50, 2x on an RTX 40."
 store = "options"
 presetExempt = true
@@ -258,8 +258,8 @@ hintWhen = [
 ]
 type = "choice"
 options = ["45", "30", "60 (the console's)", "90", "120", "144", "165", "240", "Uncapped", "Custom", "40", "48", "50", "72", "80", "100", "180"]
-# (the list: strict ascending FPS, then Uncapped and Custom; the values keep their INI numbers -2..14)
-shownOrder = [1, 10, 0, 11, 12, 2, 13, 14, 3, 15, 4, 5, 6, 16, 7, 8, 9]
+# (the list: Uncapped, then strict ascending FPS, then Custom; the values keep their INI numbers -2..14)
+shownOrder = [8, 1, 10, 0, 11, 12, 2, 13, 14, 3, 15, 4, 5, 6, 16, 7, 9]
 default = 2
 first = -2
 label = "Game frame rate cap"
@@ -628,6 +628,9 @@ id = "skip_upscaler_wait"
 switch = "HOS_FRAME_SKIP_TAIL"
 type = "toggle"
 default = true
+# (every upscaler but Off, 6: with none there is no upscale to leave behind; "Game's own", 0, is one)
+shownIf = "dlss"
+shownIn = [1, 2, 3, 4, 5, 7, 8, 9, 0]
 label = "Skip Upscaler Wait"
 help = "The game starts its next frame while the upscaler finishes the last one. Changes at once. May increase FPS when using upscalers."
 store = "options"
@@ -670,7 +673,7 @@ hints = [
   "Recommended floor: keeps the picture sharp while giving the GPU room in heavy scenes.",
 ]
 default = 2
-label = "Dynamic resolution minimum"
+label = "Dynamic res. min."
 help = "Lowest 3D resolution Dynamic resolution can drop to when the GPU is busy."
 store = "options"
 presetExempt = true

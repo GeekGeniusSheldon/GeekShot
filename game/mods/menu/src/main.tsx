@@ -7,7 +7,8 @@
 // with a question (`confirm`) asks it first in the page's stead; an input of a binding another control uses asks first
 // too (Rebind or Cancel). The game's own questions (Restart Needed, the Output resolution preview's Keep changes? and
 // its countdown) and the Microphone level line are drawn from its status (questions.tsx, rows.tsx). The Mods tab's body
-// is a slot the Mods tab system mod (system/mods-tab) fills. Back presses the page's "@back" (or "@no") control, else
+// is a slot the Mods tab system mod (system/mods-tab) fills; a search's result there is told to it as the menu's event
+// `goto` (mods.ts's ModsPlace). Back presses the page's "@back" (or "@no") control, else
 // the menu goes back itself; "@close:" controls close the menu. About: about.tsx.
 // TSX, compiled by the game as it loads it.
 
@@ -17,12 +18,14 @@ import {
 import type { UiNode } from "longshot/ui";
 import { Link, Page, PageBody, Pages, SubPage, Tabs } from "longshot/ui/kit";
 import * as host from "longshot/settings-host";
+import { event } from "longshot/mods";
 import type { SettingsHostDecl, SettingsHostRow } from "longshot/settings-host";
 import { showing, useDecls, useMenu, useRows, useStatus, useStatusOf } from "longshot/settings-host/store";
 import { t } from "longshot/i18n";
 import log from "longshot/log";
 import { BIND_PAGES, MODS_SLOT, MODS_TAB, SHOWN_WITH_ROWS, START, isChecklist, pageKeys, pickOf, sourceOf, tabShown } from "./view.ts";
 import type { View } from "./view.ts";
+import type { ModsPlace } from "./mods.ts";
 import { TABS } from "./layout.ts";
 import { lay, st } from "./shared.ts";
 import type { Act, Go } from "./shared.ts";
@@ -40,9 +43,13 @@ function step(v: View, a: Act): View {
     case "answered": return { ...v, asking: null };
     // (what is typed is search.tsx's: the same view, unless a search's result or a question was in it)
     case "search": return v.target || v.asking ? { ...v, target: undefined, asking: null } : v;
-    case "goto": return { tab: a.tab, page: a.page, asking: null, again: v.again, target: a.target };
+    // (the Mods tab's control is system/mods-tab's to focus)
+    case "goto": return { tab: a.tab, page: a.page, asking: null, again: v.again, target: a.mods ? undefined : a.target };
   }
 }
+
+/** The menu's event `goto`, heard by system/mods-tab (`system/menu:goto`). */
+const modsGoto = event<ModsPlace>("goto");
 
 /** The page whose declarations a page shows (the Keyboard and Controller pages: the Controls page's). */
 const readOf = (page: string) => (BIND_PAGES[page] ? "controls_page" : sourceOf(pickOf(page)?.page ?? page));
@@ -67,8 +74,11 @@ const own = styles({
   rows: { flexDirection: "column", gap: "$space.1", flexShrink: 0 },
   /** The search at the top of the Mods tab's scroll, where a page's rows have theirs. */
   modsSearch: {
-    flexDirection: "column", gap: "$space.1", flexShrink: 0, padding: { left: "$space.4", right: "$space.4", top: 24 },
+    flexDirection: "column", gap: "$space.1", flexShrink: 0,
+    padding: { left: "$space.4", right: "$space.4", top: "$space.2" },
   },
+  /** A page with the search at its top: less room over it than a page's first row has. */
+  searched: { padding: { top: "$space.2" } },
 });
 
 /** The banner's power menu: Restart and Quit (the Gameplay tab's rows were), each as its row presses it, its question
@@ -130,7 +140,7 @@ function SettingsPageOf({ page, tab, label, shown, open, go, end, target, search
       onPress={() => go({ kind: "open", id: ABOUT, label: t("About") })} />
   ) : null;
   return (
-    <PageBody page={page}>
+    <PageBody page={page} style={search ? own.searched : undefined}>
       {search ? <TabSearch on={search.on} go={go} /> : null}
       {/* (the page stays drawn under the results, hidden, so it is there at once when the search ends) */}
       <Box style={search?.searching ? own.gone : own.rows}>
@@ -204,6 +214,8 @@ function Menu() {
       setSearch(a.query, a.submitted);
     else if (a.kind === "tab" || a.kind === "goto")
       setSearch("");
+    if (a.kind === "goto" && a.mods)
+      modsGoto.emit(a.mods);
     dispatch(a);
   }, []);
   const searching = useSearching();

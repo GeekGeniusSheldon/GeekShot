@@ -326,6 +326,8 @@ pub struct Row {
     pub code_hash: Option<String>,
     /// Its code waits for the player to accept its warning (the Mods tab's [`Edit::Accept`]).
     pub asks: bool,
+    /// A mod of the emulators' layout whose code a manifest mod holds (its converted copy): built with that one.
+    pub copied: bool,
     /// Its code is observe-only (`mods_stamp::observe_only`): taken with no acceptance and no warning, never asked
     /// again when it changes.
     pub observe_only: bool,
@@ -335,7 +337,7 @@ pub struct Row {
     /// permissions service at the first acquire phase.
     listed_granted: Option<String>,
     /// What its entry in the trust file must say in its `"from"` to count ([`Loader::copy_from`]; `None`: no entry
-    /// counts, a system mod or one of the emulators' layout).
+    /// counts, a system mod or one of the emulators' layout without code).
     from: Option<String>,
     chosen: Option<usize>,
     reason: Option<OffReason>,
@@ -390,6 +392,7 @@ impl Row {
             modules: Vec::new(),
             code_hash: None,
             asks: false,
+            copied: false,
             observe_only: false,
             waits_build: false,
             listed_granted: None,
@@ -590,7 +593,9 @@ const KEY_PRIME: u64 = 0x0000_0100_0000_01b3;
 /// ([`Row::waits_build`]), ExeFS patch files of it not in the build's list, or a code module of it the build has not
 /// taken (a mod built in behind a switch, or with its patches built in, waits for nothing).
 fn waits_for_build(r: &Row) -> bool {
+    // (code the player has not accepted waits for them, not for a build)
     r.enabled
+        && !r.asks
         && (r.waits_build
             || r.exefs.as_ref().is_some_and(|e| e.waiting > 0)
             || r.modules.iter().any(|m| m.state == ModuleBuilt::Waits))
@@ -759,14 +764,15 @@ impl Loader {
         &self.rows
     }
 
-    /// Whether the mod a switch of the build's table names ([`switch`]: a manifest mod's id, the only mods whose
-    /// ExeFS patches the builder takes) is on at this start: its patches' bytes are set then. A mod no longer in the
-    /// mods folder is off, and so is an id the table names that is no manifest mod's.
+    /// Whether the mod a switch of the build's table names ([`switch`]: its id) is on at this start: its patches'
+    /// bytes are set then. A mod no longer in the mods folder is off, and so is a mod of the emulators' layout whose
+    /// code the player has not accepted as it is now.
     #[must_use]
     pub fn switch_on(&self, id: &str) -> bool {
         self.row(id).is_some_and(|i| {
             let r = &self.rows[i];
-            r.is_manifest() && r.start_enabled && r.held.is_none()
+            let taken = r.is_manifest() || (r.code_hash.is_some() && !r.asks);
+            taken && r.start_enabled && r.held.is_none()
         })
     }
 
@@ -937,8 +943,13 @@ impl Loader {
             .filter(|l| !l.starts_with('#'))
             .map(|l| l.split('\t').collect())
             .collect();
-        for i in 0..self.rows.len() {
-            if !matches!(self.rows[i].kind, RowKind::Manifest { .. }) || self.rows[i].system {
+        // (the manifest mods first: a mod of the emulators' layout is left to a copy of its patches that brings them,
+        // switched on and accepted, as the builder chooses: `game_files::code_mods::ordered`)
+        let mut order: Vec<usize> = (0..self.rows.len()).collect();
+        order.sort_by_key(|&i| !self.rows[i].is_manifest());
+        let mut brought: Vec<String> = Vec::new();
+        for i in order {
+            if self.rows[i].system || !(self.rows[i].is_manifest() || self.plain_code_row(i)) {
                 continue;
             }
             let files = self.code_files(i);
@@ -947,11 +958,22 @@ impl Loader {
             }
             let hash = code_hash(&files);
             let id = self.rows[i].id.clone();
+            let plain = !self.rows[i].is_manifest();
+            let patches = code_mods::patch_hash(&files);
+            if plain && patches.as_ref().is_some_and(|h| brought.contains(h)) {
+                log(&format!("mods: {id}: another mod brings the same code (its converted copy): built with that one"));
+                self.rows[i].copied = true;
+                continue;
+            }
             // (an observe-only mod's code asks nothing: its sites can only watch the game's own as events)
             let names: Vec<String> = files.iter().map(|(n, _)| n.clone()).collect();
             let observe_only = self.observe_only(i, &names);
             let accepted = observe_only
                 || self.trusted(&id).and_then(|e| e.string("accepted")).flatten().is_some_and(|a| a == hash);
+            // (never a development mod's: the builder does not see it)
+            if !plain && accepted && self.rows[i].enabled && !self.rows[i].dev {
+                brought.extend(patches);
+            }
             let mine: Vec<&Vec<&str>> = built.iter().filter(|f| f.len() >= 4 && f[0] == id && f[1] == hash).collect();
             let has_sites = files.iter().any(|(n, _)| n == "sites.toml");
             let sites_in = !has_sites || !mine.is_empty();
@@ -965,11 +987,16 @@ impl Loader {
                 .find(|f| f[2] == "*" || f.last().is_some_and(|n| !n.is_empty()))
                 .map(|f| (f[2] == "*", f.last().map_or("", |n| n.trim()).to_owned()));
             let r = &mut self.rows[i];
-            // (its code is the start's: its switch never takes effect while the game runs)
-            r.fixed = true;
             r.observe_only = observe_only;
             r.asks = !accepted;
+            r.code_hash = Some(hash);
             r.waits_build = accepted && !(sites_in && patches_in);
+            // (a mod of the emulators' layout is not held: its RomFS files and cheats work without its code)
+            if plain {
+                continue;
+            }
+            // (its code is the start's: its switch never takes effect while the game runs)
+            r.fixed = true;
             if r.asks {
                 r.held = Some("its own code changes the game's code: it waits for the player to accept its warning in the Mods tab".into());
             } else if r.waits_build {
@@ -981,8 +1008,15 @@ impl Loader {
                     format!("not available for your game version: {note}")
                 });
             }
-            r.code_hash = Some(hash);
         }
+    }
+
+    /// Whether row `i` is a player's mod of the emulators' layout in the profile's `mods/` that may bring code: the
+    /// builder builds those it finds there (`code_mods::find`), never a development mod's folder or one whose
+    /// `mod.toml` cannot be read.
+    fn plain_code_row(&self, i: usize) -> bool {
+        let r = &self.rows[i];
+        matches!(r.kind, RowKind::Files { exefs: true, .. }) && !r.dev && !has_manifest_file(&*self.cfg.disk, &r.path)
     }
 
     /// Whether row `i`, a manifest mod with code files `files` (names), is observe-only (`mods_stamp::observe_only` of
@@ -998,6 +1032,10 @@ impl Loader {
     /// `code_mods::exefs_read`).
     fn code_files(&self, i: usize) -> Vec<(String, Vec<u8>)> {
         let r = &self.rows[i];
+        if !r.is_manifest() {
+            let tree = exefs::DiskTree(&*self.cfg.disk);
+            return code_mods::plain_code(&code_mods::InTree { tree: &tree, dir: &r.path });
+        }
         let place = match r.kind {
             RowKind::Manifest { package: true } => code_mods::Place::Package,
             _ if self.pinned(&r.path) => code_mods::Place::Pin,
@@ -1673,6 +1711,21 @@ impl Loader {
     /// One row per manifest id: a folder wins over a package of its id (its files are the ones served), else the first
     /// found stands for it. Every copy stays found, for the resolver.
     fn merge_ids(&mut self) {
+        // (a mod of the emulators' layout that brings code under an id a manifest mod has, `mods/foo` beside its
+        // converted copy: the manifest mod is the one, as the builder reads them)
+        let taken: Vec<String> = self.rows.iter().filter(|r| r.is_manifest() && !r.dev).map(|r| r.id.clone()).collect();
+        let disk = Arc::clone(&self.cfg.disk);
+        self.rows.retain(|r| {
+            let tree = exefs::DiskTree(&*disk);
+            let twin = !r.is_manifest()
+                && !r.dev
+                && taken.contains(&r.id)
+                && !code_mods::plain_code(&code_mods::InTree { tree: &tree, dir: &r.path }).is_empty();
+            if twin {
+                log(&format!("mods: {}: another mod has its id (its converted copy): left out", r.id));
+            }
+            !twin
+        });
         let mut out: Vec<Row> = Vec::with_capacity(self.rows.len());
         for r in std::mem::take(&mut self.rows) {
             let dup = if r.is_manifest() { out.iter().position(|o| o.is_manifest() && o.id == r.id) } else { None };
@@ -1695,11 +1748,11 @@ impl Loader {
 
     /// The `"from"` that binds the trust file's entry of row `i` to its copy (`trust::entry`), read by the game itself:
     /// a mod from the store by its record's source and its id (`code_mods::from_source`), a folder or a package by its
-    /// content (`code_mods::from_content`). `None` for a system mod, a mod of the emulators' layout, and a pin whose
-    /// record cannot be read: no entry counts for it.
+    /// content (`code_mods::from_content`). `None` for a system mod, a mod of the emulators' layout without code, and a
+    /// pin whose record cannot be read: no entry counts for it.
     fn copy_from(&self, i: usize) -> Option<String> {
         let r = &self.rows[i];
-        if r.system || !matches!(r.kind, RowKind::Manifest { .. }) {
+        if r.system || !(r.is_manifest() || self.plain_code_row(i)) {
             return None;
         }
         if let Some(source) = self.cfg.disk.pin_source(&r.path) {
@@ -2866,6 +2919,10 @@ impl Loader {
                     self.edit_one(main, services, i, if up { 2 } else { 3 });
                 }
             }
+            Edit::MoveTo { id, to } => match (self.row(&id), self.row(&to)) {
+                (Some(i), Some(j)) => self.move_to(i, j),
+                _ => log(&format!("mods: the Mods tab's move of {id} is dropped: no such mod now")),
+            },
             Edit::Setting { id, key, json } => {
                 if !services.menu_setting(main, &id, &key, json.as_deref()) {
                     log(&format!(
@@ -2909,6 +2966,19 @@ impl Loader {
 
     /// The menu's change of row `i`: op 0 off, 1 on, 2 up a place, 3 down a place; kept in `profile.json` at once. A
     /// script mod turned on that lacks a grant waits for the player's answer to the prompt.
+    /// Row `i` moved to row `j`'s place, the rows between moved one toward where it was. A system mod stays first and
+    /// in its place: neither it nor a row past it moves.
+    fn move_to(&mut self, i: usize, j: usize) {
+        let between = &self.rows[i.min(j)..=i.max(j)];
+        if i == j || self.rows[i].gone || between.iter().any(|r| r.system) {
+            return;
+        }
+        let row = self.rows.remove(i);
+        log(&format!("mods: {} moved {} (at the next start)", row.id, if j < i { "up" } else { "down" }));
+        self.rows.insert(j, row);
+        self.write_state();
+    }
+
     fn edit_one(&mut self, _main: &MainThread, services: &mut Services, i: usize, op: u8) {
         let r = &self.rows[i];
         if r.gone {
