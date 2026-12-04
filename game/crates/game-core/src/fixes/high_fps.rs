@@ -51,7 +51,7 @@
 //!   game then asks it for no vertical speed, that update gets the rest of a 60 fps step's rise.
 //! - **The cloth's time below 60 fps** (f_81b3aa48): the cloth steps a 60th a frame whatever the frame, so at 18 fps
 //!   Link's cap swings far out. While the frame step is over 1 the step context's time is multiplied by it.
-//! - **The cloth's solves above 60 fps** (f_81b47080, `HOS_FPS_CLOTH_60`, on by default; `=0` disables): each solve steps a 60th,
+//! - **The cloth's solves above 60 fps** (f_81b47080, `HOS_FPS_CLOTH_60=1`, off by default, #3160): each solve steps a 60th,
 //!   so above 60 fps running it every frame advances cloth physics faster than real time (exaggerating hair and clothing
 //!   sway in cutscenes at ~130 fps, #2987; at 240 fps four solves ran where the console makes one, holding King Zora's
 //!   robe at about 55 fps). On a frame whose step is under 1 the job solves only when the game clock has crossed a whole
@@ -1040,14 +1040,13 @@ pub fn cloth_seconds(seconds_bits: u32, step_bits: u32) -> u32 {
 static CLOTH: SpinCell<4> = SpinCell::new();
 
 /// f_81b47080's head, the cloth's solve job (`hos_game_cloth_solve`): `step_bits` the game's frame step. `false`: the
-/// job returns at once, the cloth held this frame. `HOS_FPS_CLOTH_60` (on by default; `=0` disables): at most 60 solves
-/// a second above a cap of 60 so Havok cloth does not run faster than real time (#2987).
+/// job returns at once, the cloth held this frame. `HOS_FPS_CLOTH_60=1` (by the switches' rule): at most 60 solves a
+/// second above a cap of 60.
 #[must_use]
 pub fn cloth_solve(step_bits: u32) -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    // Default ON: Havok's cloth solver always advances by 1/60 s per solve, so
-    // running every frame above 60 FPS exaggerates hair/clothing sway (#2987).
-    let on = *ON.get_or_init(|| switch_on_or("HOS_FPS_CLOTH_60", true));
+    // Off by default: held frames make Link's hair and clothes jitter (#3160).
+    let on = *ON.get_or_init(|| switch_on("HOS_FPS_CLOTH_60"));
     let t = timed();
     if !on || !t {
         // (off, or a cap of 60: every job solves, and nothing shared is touched)
