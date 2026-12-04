@@ -3653,7 +3653,23 @@ bool take_capture(std::unique_ptr<Capture> c, uint64_t value, uint64_t completed
         // RX_VK_MIRROR_MB=1024 on an 8 GB card it is most of a capture's 2.4-3 ms, six submits a frame)
         if (wait) {
             const auto tw = std::chrono::steady_clock::now();
-            vk_timeline_wait(wait);
+            // (HOS_FRAME_SKIP_TAIL: the newest part that writes back the pages copied again below (wb_parts: at a capture's take
+            // the submissions before it are recorded whole, so a page's last note is its last writer), when every one has one: one
+            // written in place has none, and waits for its submission. The submission's end would be its upscale's and its HUD's,
+            // the tail the frame limiter no longer waits for)
+            uint64_t part = 0;
+            if (skip_tail_on()) {
+                std::lock_guard wk(wb_pages_mu);
+                size_t d = 0;
+                for (size_t k = 0; k < c->late.size(); k++) {
+                    const uint32_t i = c->late[k];
+                    if (d < deferred.size() && deferred[d] == i) { d++; continue; }
+                    const uint64_t pp = wb_parts.get(c->pages[i]);
+                    if (!pp) { part = 0; break; }
+                    part = std::max(part, pp);
+                }
+            }
+            if (!part || vk_part_or_next_wait(part, 250000000ull) != 1) vk_timeline_wait(wait);
             st_tk_late += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tw).count();
             st_late_wait_ns.fetch_add(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - tw).count(),
                                       std::memory_order_relaxed);   // (longshot: the frame trace's late_wait_ms)
@@ -8246,4 +8262,5 @@ void memory_capture_peek(int64_t* pages, int64_t* pools) {
     }
     *pools = (int64_t)seen.size();
 }
+bool memory_mirrors_on() { return mirror_on(); }
 } // namespace mkwvk

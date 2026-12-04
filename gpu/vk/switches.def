@@ -914,6 +914,7 @@ GONE(RX_VK_ZERO_HOLES, "2026-11-16", "it does nothing: the all-zero check always
 GONE(RX_VK_ZERO_UPLOAD, "2026-11-16", "it does nothing: all-zero textures of 32 MB or more are always cleared on the GPU")
 SETTING(HOS_AUDIO_CHANNELS, "system/audio:audio_output")
 SETTING(HOS_CORES, "system/thread-settings:host_cores")
+SETTING(HOS_FRAME_SKIP_TAIL, "system/graphics:skip_upscaler_wait")
 SETTING(HOS_FULLSCREEN, "system/graphics:fullscreen")
 SETTING(HOS_GUEST_MEMFD, "system/memory-settings:guest_memfd")
 SETTING(HOS_HANDHELD, "system/graphics:handheld_profile")

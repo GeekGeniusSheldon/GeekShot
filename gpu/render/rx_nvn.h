@@ -247,6 +247,7 @@ uint64_t rx_nvn_fence_q(uint64_t queue);   /* (longshot) a fence of one queue */
 uint64_t rx_nvn_pushed(void);
 uint64_t rx_nvn_replayed(void);
 int rx_nvn_wait(uint64_t fence, uint64_t timeout_ns);
+int rx_nvn_skip_tail_wait(uint64_t fence, uint64_t timeout_ns);   /* (HOS_FRAME_SKIP_TAIL: -1 without the Vulkan renderer) */
 /* (the threaded web build) waits while a render target writeback not in guest memory yet will write [p, p + n): the
    game's memcpy reads the targets it copies with the CPU through this, so fences need not wait for them */
 void rx_wait_writebacks_reading(const void *p, uint64_t n);

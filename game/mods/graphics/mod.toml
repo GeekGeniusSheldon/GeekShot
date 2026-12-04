@@ -624,6 +624,18 @@ abi = ["renderer"]
 place = { tab = "graphics", after = "handheld_profile", order = 30 }
 
 [[settings]]
+id = "skip_upscaler_wait"
+switch = "HOS_FRAME_SKIP_TAIL"
+type = "toggle"
+default = true
+label = "Skip Upscaler Wait"
+help = "The game starts its next frame while the upscaler finishes the last one. Changes at once. May increase FPS when using upscalers."
+store = "options"
+presetExempt = true
+abi = ["renderer"]
+place = { tab = "graphics", after = "handheld_profile", order = 34 }
+
+[[settings]]
 id = "dynamic_resolution"
 hintWhen = [
   { when = "!start.known" },

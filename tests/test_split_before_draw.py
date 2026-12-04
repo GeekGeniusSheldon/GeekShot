@@ -71,6 +71,20 @@ def main():
         if op in head[head.index("part_end_wanted") :]:
             raise SystemExit("replay() ends a part before a " + op + ": a part would begin with it")
 
+    # the frame limiter's part before the upscale (HOS_FRAME_SKIP_TAIL) ends before a dispatch: the switch is off wherever a
+    # part may end only before a plain draw
+    tail = block(replay, "bool skip_tail_on() {")
+    need("skip_tail_on", tail, ["const bool draws_only = part_ends_before_draw();", "&& !draws_only;"])
+    before = block(replay, "void skip_tail_before_dispatch(VkCommandBuffer& cmd, const NvnState& s) {")
+    need("skip_tail_before_dispatch", before, ["if (!s.has_prog || !skip_tail_on()) return;"])
+
+    # the frame limiter's part before the upscale (HOS_FRAME_SKIP_TAIL) ends before a dispatch: the switch is off wherever a
+    # part may end only before a plain draw
+    tail = block(replay, "bool skip_tail_on() {")
+    need("skip_tail_on", tail, ["const bool draws_only = part_ends_before_draw();", "&& !draws_only;"])
+    before = block(replay, "void skip_tail_before_dispatch(VkCommandBuffer& cmd, const NvnState& s) {")
+    need("skip_tail_before_dispatch", before, ["if (!s.has_prog || !skip_tail_on()) return;"])
+
     # a submission starts with no end asked for (both places a submission's first recording is begun)
     if replay.count("rec_parts = 0, part_work = 0, part_end_wanted = false;") != 2:
         raise SystemExit("a submission's start no longer takes back the part's end asked for in the one before")

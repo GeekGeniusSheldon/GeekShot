@@ -407,6 +407,9 @@ unsafe extern "C" {
     /// `present.eventPoll and present.eventPollLoop`, the game's present poll answered at once with the render thread, else
     /// the call made.
     pub fn hos_site_present_event_poll(c: *mut Ctx) -> c_int;
+    /// `frame.limiterWait`, the game's frame limiter's wait for the frame before: up to its upscale with HOS_FRAME_SKIP_TAIL, else
+    /// the call made.
+    pub fn hos_site_frame_limiter_wait(c: *mut Ctx) -> c_int;
     /// `present.pollSleep`, the next sleep counted as the present poll's.
     pub fn hos_site_present_poll_sleep(c: *mut Ctx) -> c_int;
     /// `present.queueWait`, the presentation thread's idle wait watched.

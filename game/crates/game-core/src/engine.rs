@@ -157,6 +157,7 @@ fn features() -> Vec<EngineCallback> {
         // ---- the present and the output preview's window swap: the host's C, which keeps their state ----
         EngineCallback { site: "present.eventPoll", handler: Handler::C(host_sys::sites::present_event_poll()) },
         EngineCallback { site: "present.eventPollLoop", handler: Handler::C(host_sys::sites::present_event_poll()) },
+        EngineCallback { site: "frame.limiterWait", handler: Handler::C(host_sys::sites::frame_limiter_wait()) },
         EngineCallback { site: "present.pollSleep", handler: Handler::C(host_sys::sites::present_poll_sleep()) },
         EngineCallback { site: "present.queueWait", handler: Handler::C(host_sys::sites::present_queue_wait()) },
         EngineCallback { site: "present.preAcquire", handler: Handler::C(host_sys::sites::present_pre_acquire()) },

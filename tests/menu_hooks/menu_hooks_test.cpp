@@ -60,6 +60,7 @@ unsigned upscalers_available() { return hooks::available; }
 uint64_t device_vram_bytes() { return hooks::vram; }
 void drs_reset() { hooks::drs_resets++; }
 void samplers_changed() { hooks::sampler_changes++; }
+std::atomic<int> skip_tail_want{1};   // (vk_replay.cpp: the Skip Upscaler Wait row as the upscaler applier publishes it)
 void temporal_reset_failure() { hooks::failures_reset++; }
 void fsr4_set_model(Fsr4Model model) { hooks::fsr4_model = model; }
 void menu_game_set(const char* key, int value) { hooks::game_sets.emplace_back(key, value); }

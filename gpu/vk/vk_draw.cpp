@@ -12140,6 +12140,14 @@ static bool typed_upscale(VkCommandBuffer cmd, VkImageView input_view, VkImageVi
 }
 /// (longshot) AMD FSR 3.1 in place of the gameplay upscale network (vk_fsr3.cpp), and its frame interpolation's inputs from it
 /// (vk_fsr3_inputs.cpp): the same dispatches as temporal_stand_in below, found the same way. true: FSR 3.1 wrote the output
+/// (longshot) A gameplay upscale by its program, as fsr3_stand_in and temporal_stand_in find it before they look at its
+/// textures: the known networks by their keys, the others by their shape (one texture sampled into one image, cooperative matrix)
+static bool upscale_program(const Program& p) {
+    if (p.stages.empty()) return false;
+    const Stage& st = p.stages[0];
+    return gameplay_network(p.key) || (st.info.uses_cooperative_matrix && st.info.texture_descriptors.size() == 1 &&
+                                       st.info.image_descriptors.size() == 1);
+}
 bool fsr3_stand_in(VkCommandBuffer cmd, const NvnState& s, const Program& p) {
     if (p.stages.empty() || !fsr3_inputs::wanted()) return false;
     const Stage& st = p.stages[0];
@@ -14667,6 +14675,8 @@ void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t
     Texture* scene_in = nullptr;
     VkFormat scene_format = VK_FORMAT_UNDEFINED;
     Texture* const picture = upscale_picture(s, p, &picture_level, &scene_in, &scene_format);
+    // (HOS_FRAME_SKIP_TAIL: the upscale's program, for the replay's part before its next dispatch)
+    if (s.has_prog && skip_tail_on() && upscale_program(p)) skip_tail_note_upscale(s.prog.serial, s.prog.sd[0].data);
     world_depth_at(cmd, s, p);   // (longshot: the mods' World roots' depth test, before an upscaler takes the dispatch)
     if (picture && fx_any() && fx_run(cmd, MKWVK_FX_BEFORE_UPSCALE, scene_in, scene_format))
         bound().reset();   // (the effects bound pipelines of their own; the dispatch's descriptors are pushed again: fx_run)

@@ -1287,6 +1287,37 @@ int hos_site_present_event_poll(Ctx *A64_NOESC c) {
     hos_game_icall(c, c->x[8]);
     return 0;
 }
+/* (longshot) frame.limiterWait (replace of the game's frame limiter's `blr x8` to nvnSyncWait, once a frame, x0 the frame before's
+   sync): with the Skip Upscaler Wait row on (HOS_FRAME_SKIP_TAIL) that frame counts as done once the GPU has finished it up
+   to its gameplay upscale; the renderer says where that does not hold, the row off included (gpu/vk/vk_replay.cpp
+   skip_tail_wait: -1), and then the call is made as the game made it. */
+int hos_site_frame_limiter_wait(Ctx *A64_NOESC c) {
+    const nvn_sync *s = c->x[0] ? (const nvn_sync *)P(0) : NULL;
+    if (s && s->fenced) {
+        if (s->fenced == 1 && s->fence > rx_nvn_fence()) held_flush();   /* (as nvnSyncWait: a wait flushes what it waits for) */
+        if (!rx_nvn_wait(s->fence, 0)) {
+            const int r0 = rx_nvn_skip_tail_wait(s->fence, 0);
+            if (r0 == 1) { RET(NVN_SYNC_WAIT_RESULT_CONDITION_SATISFIED); return 0; }
+            if (r0 == 0) {
+                const int away = hos_vcore_away();
+                const int64_t t0 = hos_now_ns();
+                const int r = rx_nvn_skip_tail_wait(s->fence, U64(1));
+                if (away) hos_vcore_back();
+                if (r >= 0) {
+                    wait_note(r ? 0 : 1, t0);
+                    RET(r ? NVN_SYNC_WAIT_RESULT_CONDITION_SATISFIED : NVN_SYNC_WAIT_RESULT_TIMEOUT_EXPIRED);
+                    return 0;
+                }
+                /* (the wait as before after a part of it spent: the game's call gets what is left of its timeout, an
+                   endless one, as the frame limiter's, stays endless) */
+                const uint64_t t = U64(1), spent = (uint64_t)(hos_now_ns() - t0);
+                if (t != UINT64_MAX) c->x[1] = t > spent ? t - spent : 0;
+            }
+        }
+    }
+    hos_game_icall(c, c->x[8]);
+    return 0;
+}
 NV(nvnEventSignal) {
     const nvn_event *e = (const nvn_event *)P(0);
     {   /* (the CPU's signals, 40 then every 5000: what the GPU's waits above wait for) */

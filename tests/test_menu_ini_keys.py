@@ -180,6 +180,7 @@ FROZEN = {   # (a key: the value its row saves, as players' files hold them)
     "skip_cinematics": "&opts.skip_cinematics",
     "skip_opening": "&opts.skip_opening",
     "skip_title_screen": "&opts.skip_title",
+    "skip_upscaler_wait": "&opts.skip_upscaler_wait",
     "sprint": "&opts.sprint",
     "stick_dead_zone": "&opts.stick_dead_zone",
     "stick_range": "&opts.stick_range",   # (#1349: new, the Stick range row)

@@ -895,6 +895,9 @@ uint64_t rx_nvn_fence(void) { return vk ? vk->nvn_fence() : wgr_nvn_fence(); }
 uint64_t rx_nvn_fence_q(uint64_t queue) { return vk && vk->nvn_fence_q ? vk->nvn_fence_q(queue) : rx_nvn_fence(); }
 uint64_t rx_nvn_pushed(void) { return vk ? vk->nvn_pushed() : wgr_nvn_pushed(); }
 uint64_t rx_nvn_replayed(void) { return vk ? vk->nvn_replayed() : wgr_nvn_replayed(); }
+int rx_nvn_skip_tail_wait(uint64_t fence, uint64_t timeout_ns) {
+    return vk && vk->nvn_skip_tail_wait ? vk->nvn_skip_tail_wait(fence, timeout_ns) : -1;
+}
 int rx_nvn_wait(uint64_t fence, uint64_t timeout_ns) {
     return vk ? vk->nvn_wait(fence, timeout_ns) : wgr_nvn_wait(fence, timeout_ns);
 }

@@ -143,6 +143,7 @@ render.fixedScaleApply	core
 render.fixedScaleFlags	core
 present.eventPoll	core
 present.eventPollLoop	core
+frame.limiterWait	core
 present.pollSleep	core
 present.queueWait	core
 present.preAcquire	core

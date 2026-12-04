@@ -1892,6 +1892,18 @@ signature = "b94166c8 8b081ae0 f9400308 d63f0100 7100041f"   # (ldr w8, [x22, #0
 builds.e0f3ccfa = { fn = "f_805902c0", offset = 0x26c }
 
 [[site]]
+name = "frame.limiterWait"
+engine = "hos_site_frame_limiter_wait"
+doc = "The frame limiter waits for the frame before's GPU work (blr x8, nvnSyncWait; x0 the sync, x1 the timeout): the callback waits"
+at = "replace"
+shape = "data"
+thread = "serial"
+args = ["x0:ptr:sync", "x1:u64:timeout", "x8:ptr:syncWait"]
+signature_offset = 0xa0
+signature = "8b090d0a 7100093f 9a883148 f9400100 90000008/9f00001f 9103c108 f9400108 d63f0100"   # (add x10, x8, x9, lsl #3; cmp w9, #2; csel x8, x10, x8, lo; ldr x0, [x8]; adrp x8, *; add x8, x8, #0xf0; ldr x8, [x8]; blr x8)
+builds.e0f3ccfa = { fn = "f_8042cd20", offset = 0xbc }
+
+[[site]]
 name = "present.pollSleep"
 engine = "hos_site_present_poll_sleep"
 doc = "The present's poll is about to sleep a step (bl SleepThread; x0 the time span): its sleep is the present poll's"
