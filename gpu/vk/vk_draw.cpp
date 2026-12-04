@@ -3392,6 +3392,19 @@ void state_list_prepare(void (*progress)(size_t done, size_t total), bool open_s
         remove(precompile_built_path().c_str());
         logf("vk: state list: %zu pipelines not noted before: the next start builds them into the pipeline cache", added);
     }
+    // (longshot) The programs read in above were for the notes, and nothing uses them from here to play where the start loads at
+    // the game's create calls: its warm pass borrows each program it builds (precompile_warm). Kept, they held their modules'
+    // SPIR-V for the session, ~3 GB of a 16 GB PC's memory in the start that prepares the shaders, and no create call loaded
+    // them (vk_progcache.cpp program_cache_give_back). RX_VK_LOAD=start builds its notes from the programs in memory
+    // (precompile_run, program_find): there they stay. RX_VK_STATE_GIVE_BACK=0: kept, as before
+    static const bool give_back = env_on_or("RX_VK_STATE_GIVE_BACK", 1);
+    if (give_back && programs_load_at_create()) {
+        const ProgramsGivenBack back = program_cache_give_back(keys);
+        logf("vk: state list: %zu of its programs let go again, their records back in the program cache's list (%zu shader modules, "
+             "%.0f MB of SPIR-V; %zu stay in memory: the mesh fallback's, and variants no record names): the game's create calls "
+             "load them (RX_VK_STATE_GIVE_BACK=0: kept for the session, as before)", back.programs, back.modules,
+             back.code_bytes / 1048576.0, back.kept);
+    }
     if (open_seed && !env_on("RX_VK_SEED_CHECK")) seed_close();
 }
 
@@ -13288,13 +13301,27 @@ void precompile_at_create(void (*progress)(size_t done, size_t total)) {
             const auto list = pass->notes_of.find(p.key);
             if (!p.compute && list != pass->notes_of.end()) {
                 if (!in) in = fopen(pass->notes_path.c_str(), "rb");
+                size_t built = 0, left = 0;
                 for (const NoteRef& r : list->second) {
-                    if (r.variant != p.variant || !pipe_note_at(in, r.at, note.get()) || !note_key_holds(p, *note)) continue;
+                    if (r.variant != p.variant) continue;
+                    if (!pipe_note_at(in, r.at, note.get())) {
+                        left++;
+                        continue;
+                    }
+                    if (!note_key_holds(p, *note)) continue;
                     bool cold = false;
                     // (from the caches alone, as a load at a create call: what none has is made when it is first drawn)
-                    if (const VkPipeline pl = pipeline_from_caches(p, *note, &cold)) pass->kept_pipes += pipeline_keep_ready(r.key, pl);
-                    else pass->kept_cold++;
+                    if (const VkPipeline pl = pipeline_from_caches(p, *note, &cold)) pass->kept_pipes += pipeline_keep_ready(r.key, pl), built++;
+                    else pass->kept_cold++, left++;
                 }
+                // (longshot) Every noted pipeline of the variant made here: its vertex and fragment modules have done their
+                // work, as those of a program loaded at its create call (vk_programs.cpp load_work), and
+                // program_cache_drop_modules may let them go after this pass (pipeline_cache_play: Linux with 20 GB of RAM or
+                // less; nothing reads the note elsewhere), remade from the file if play builds another state of it. They were
+                // kept for the session at every start: 2,291 mesh fallback programs on a Steam Machine, 269 MB of SPIR-V in the
+                // driver's heap (4,372 modules let go there, their compute stages'; the 4,582 others stayed). One with a note
+                // that did not read or a pipeline in no cache keeps them for that pipeline's first draw
+                if (built && !left) program_cache_note_built(p);
             }
             pass->done++;
         }

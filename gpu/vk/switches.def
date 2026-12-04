@@ -637,6 +637,7 @@ SW(RX_VK_SSBO_STRETCH, attempt, bool, "off", "Binds a single read-only storage b
 SW(RX_VK_SSBO_WIDE, attempt, int, "0: off", "Binds single storage buffers from their base to the pool's end, at most that many MB.")
 SW(RX_VK_STAGING_BURST_S, tune, int, "2 s", "Sets how long recently used staging arenas stay, up to 256 MB, whatever the keep limit; 0 turns that off.")
 SW(RX_VK_START_DELAY, diag, int, "no delay", "Sleeps that many seconds before the replay starts, to imitate a long first start.")
+SW(RX_VK_STATE_GIVE_BACK, kill, bool, "on: where programs are loaded at the game's create calls, the programs a start read in to note the state lists' pipelines are let go again once noted, their records back in the program cache's list", "=0 (or off, false, no) keeps them in memory for the session with their shader modules, as before (about 3 GB in the start that prepares the shaders).")
 SW(RX_VK_STREAM_MB, tune, int, "1 MB", "Size in MB of each recording's first stream buffer.")
 SW(RX_VK_SUBMIT_DELAY_US, diag, int, "0: no delay", "Spins for that many microseconds before each submit is replayed, to test for data arriving late.")
 SW(RX_VK_SUBMIT_RETRY, kill, bool, "on: a submit the driver refuses for want of memory (VK_ERROR_OUT_OF_DEVICE_MEMORY or OUT_OF_HOST_MEMORY) is made again after the GPU's earlier work finished, up to 3 tries, and the next present frees the idle staging arenas and the image reaper's queue (#1879)", "=0 drops the refused submit, as before: its work never runs.")

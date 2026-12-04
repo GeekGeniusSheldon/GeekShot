@@ -12,8 +12,9 @@ nearly full and earlyoom killed the process. Checked here without a GPU or game:
 - imports_give_back() acts once per sample, trims spare capture buffers to 32 MB and unpins idle unmirrored guest-pool imports
   for the shortfall less dead_import_bytes and evicted_import_bytes;
 - pipeline_cache_play() on Linux (<= 20 GB RAM or under pressure) drops ready programs' VkShaderModules whose pipelines were
-  built in the precompile (remade from longshot_programs.bin by program_cache_complete_graphics when play builds a new pipeline
-  variant), then runs malloc_trim(0).
+  built in the precompile, or made from the caches by the pass before the title of a start that loads at the game's create
+  calls (precompile_at_create), remade from longshot_programs.bin by program_cache_complete_graphics when play builds a new
+  pipeline variant, then runs malloc_trim(0).
 
 python -I -B tests/test_linux_pressure.py [--cxx g++]
 """
@@ -103,6 +104,17 @@ def check_source():
     need("vk_draw.cpp: precompile_run()", pre,
          ["wanted_variants.insert(mix(n->prog, n->variant))",
           "if (!p.compute && wanted_variants.count(mix(p.key, p.variant))) program_cache_note_built(p);"])
+    # (and the start that loads at the game's create calls: the programs its pass before the title keeps ready, the mesh
+    # fallback's, kept their vertex and fragment modules for the session, 269 MB of SPIR-V over 2,291 programs on a Steam
+    # Machine. Noted as built where every noted pipeline of the variant came from the caches, none unread and none cold)
+    create = block(draw, "void precompile_at_create(")
+    need("vk_draw.cpp: precompile_at_create()", create,
+         ["if (const VkPipeline pl = pipeline_from_caches(p, *note, &cold)) pass->kept_pipes += pipeline_keep_ready(r.key, pl), built++;",
+          "else pass->kept_cold++, left++;",
+          "if (!pipe_note_at(in, r.at, note.get())) {\n                        left++;",
+          "if (built && !left) program_cache_note_built(p);"])
+    if not create.index("pass->kept_cold++, left++;") < create.index("if (built && !left) program_cache_note_built(p);"):
+        raise SystemExit("vk_draw.cpp: precompile_at_create() notes a program as built before its noted pipelines are asked for")
     pipe = block(draw, "PipeEntry* graphics_pipeline(")
     need("vk_draw.cpp: graphics_pipeline()", pipe,
          ["if (program_cache_complete_graphics(p)) e->pipeline = build_graphics(p, s, at, topo);",

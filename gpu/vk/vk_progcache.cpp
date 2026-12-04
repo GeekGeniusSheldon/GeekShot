@@ -123,6 +123,7 @@ std::unordered_map<uint64_t, std::vector<DiskRecord>> disk_records;
 // programs the state list's notes name, which its own preparation had just read in: "predicted 0 pipelines" on every new build
 std::unordered_map<uint64_t, std::vector<DiskRecord>> disk_taken;
 FILE* disk_out = nullptr;
+bool disk_write_failed = false;   // (under disk_mu: leave a failed tail for disk_init to remove on the next start)
 // (the records' heads, in the file's order, in longshot_programs.idx beside it: see disk_init)
 FILE* disk_idx = nullptr;
 bool disk_listing = false;
@@ -929,23 +930,28 @@ void program_cache_save(const Program& p, const std::vector<std::vector<uint32_t
     const size_t head_size = disk_zstd ? kZstdHead : 16;
     const uint64_t head[2] = {p.key, stored};
     std::lock_guard lk(disk_mu);
-    _fseeki64(disk_out, 0, SEEK_END);
+    if (disk_write_failed) return;
+    const bool seek_ok = _fseeki64(disk_out, 0, SEEK_END) == 0;
     const int64_t at = _ftelli64(disk_out);
-    fwrite(head, 8, 2, disk_out);
-    if (disk_zstd) fwrite(&kind, 4, 1, disk_out);
-    if (compressed_ok) {
+    bool ok = seek_ok && at >= 0 && fwrite(head, 8, 2, disk_out) == 2;
+    if (ok && disk_zstd) ok = fwrite(&kind, 4, 1, disk_out) == 1;
+    if (ok && compressed_ok) {
         const uint64_t usize = o.size();
-        fwrite(&usize, 8, 1, disk_out);
-        fwrite(compressed.data(), 1, compressed.size(), disk_out);
-    } else {
-        fwrite(o.data(), 1, o.size(), disk_out);
+        ok = fwrite(&usize, 8, 1, disk_out) == 1 && fwrite(compressed.data(), 1, compressed.size(), disk_out) == compressed.size();
+    } else if (ok) {
+        ok = fwrite(o.data(), 1, o.size(), disk_out) == o.size();
     }
-    fflush(disk_out);
+    if (fflush(disk_out) != 0) ok = false;
+    if (!ok) {
+        disk_write_failed = true;
+        logf("vk: program cache: record write failed; no more records will be saved this start");
+        return;
+    }
     if (disk_idx) {   // (after the record: an index ahead of the file would name a record it does not have)
         std::vector<uint8_t> e;
         idx_put(e, p.key, stored, kind);
-        fwrite(e.data(), 1, e.size(), disk_idx);
-        fflush(disk_idx);
+        const bool idx_ok = fwrite(e.data(), 1, e.size(), disk_idx) == e.size();
+        if (fflush(disk_idx) != 0 || !idx_ok) fclose(disk_idx), disk_idx = nullptr;
     }
     // (the precompile's: nothing holds them but the file, and the game starts on them at once)
     if (disk_listing) disk_records[p.key].push_back({at + (int64_t)head_size, (size_t)stored, kind});
@@ -1641,6 +1647,95 @@ size_t program_cache_drop_modules() {
         }
     }
     return dropped;
+}
+
+// ---- (longshot) The state lists' programs let go again once their pipelines are noted (vk_draw.cpp state_list_prepare) ----
+// The start that prepares the shaders (a first start, a new translator, an update's lists) reads every program a state list
+// names in whole, to note its pipelines, and kept them all for the session, each with its vertex and fragment modules, whose
+// SPIR-V the driver keeps in the process's heap. A Steam Machine's first start (16 GB, RADV) read 23,926 of them, 123 KB of
+// SPIR-V a program in its cache: malloc held 4,683 MB in use from the title to the end of a 90 minute session, where a later
+// start of the same game holds 1,133-1,761 MB, and the process went 4-5 GB into swap. program_cache_drop_modules lets go only
+// what precompile_run built, and that start does not run it (RX_VK_LOAD=create: precompile_warm borrows its programs). Their
+// records were taken from the list as they were read, too, so the loads at the game's create calls had nothing to read for
+// them ("15241 create calls with nothing kept for their stages", a later start 2,404) and their pipelines were made at their
+// first draws, with the draws left out: 7,731 new graphics pipelines and 15,577 draws left out in play, a later start 12 and
+// 55. Nothing uses those programs between the notes and play, so each is let go here, modules and layouts, and its record
+// goes back in the list, in the file's order: the start goes on as a later one does, and the game's create calls load them.
+// What stays in memory: a mesh fallback program (its compute pipelines are made before the title: fallback_loaded.h), a
+// compute program, one with a pipeline or modules let go already, and a variant made in this start whose record the list
+// does not name (its head did not read by position, or the cache is off or compressed).
+// tests/test_state_list_give_back.py
+namespace {
+/// (shader_mu held) Whether p, a program in memory of key, has its record in the list again (or still): then it can be let go
+bool give_back_record(uint64_t key, const Program& p, FILE* own_in) {
+    if (!p.ready.load(std::memory_order_acquire) || p.failed || p.compute || p.fallback || p.stages.empty() ||
+        p.compute_pipeline != VK_NULL_HANDLE || !p.fallback_compute.empty() || program_modules_dropped(p))
+        return false;
+    size_t read_in = 0;
+    for (const Stage& st : p.stages) read_in += st.record_size != 0 && st.record_at == p.stages[0].record_at;
+    if (read_in && read_in != p.stages.size()) return false;
+    std::lock_guard dk(disk_mu);
+    const auto listed = disk_records.find(key);
+    if (!read_in) {   // (made in this start, seed_variant_of: its record was listed when it was saved, and is found by its variant)
+        if (listed == disk_records.end()) return false;
+        FILE* const in = own_in ? own_in : disk_in;
+        for (const DiskRecord& d : listed->second) {
+            uint64_t variant = 0;
+            if (program_cache_variant(in, key, d, &variant) && variant == p.variant) return true;
+        }
+        return false;
+    }
+    const int64_t at = p.stages[0].record_at;
+    const auto same = [at](const DiskRecord& d) { return d.at == at; };
+    if (listed != disk_records.end() && std::any_of(listed->second.begin(), listed->second.end(), same)) return true;
+    const auto taken = disk_taken.find(key);
+    if (taken == disk_taken.end()) return false;
+    const auto d = std::find_if(taken->second.begin(), taken->second.end(), same);
+    if (d == taken->second.end()) return false;
+    // (in the file's order, as disk_init lists them: a pick takes the first variant that fits what is bound)
+    auto& list = disk_records[key];
+    list.insert(std::upper_bound(list.begin(), list.end(), *d, [](const DiskRecord& a, const DiskRecord& b) { return a.at < b.at; }), *d);
+    taken->second.erase(d);
+    if (taken->second.empty()) disk_taken.erase(taken);
+    return true;
+}
+}   // namespace
+ProgramsGivenBack program_cache_give_back(const std::unordered_set<uint64_t>& keys) {
+    ProgramsGivenBack out;
+    disk_init();
+    if (!disk_on || disk_zstd) return out;   // (a compressed record is not read by its place: its programs stay as they are)
+    FILE* own_in = !disk_path.empty() ? fopen(disk_path.c_str(), "rb") : nullptr;
+    std::vector<std::unique_ptr<Program>> gone;
+    {
+        std::lock_guard sk(shader_mu);
+        for (const uint64_t key : keys) {
+            const auto it = programs.find(key);
+            if (it == programs.end()) continue;
+            auto& variants = it->second;
+            for (size_t i = 0; i < variants.size();) {
+                if (!variants[i] || !give_back_record(key, *variants[i], own_in)) {
+                    out.kept++, i++;
+                    continue;
+                }
+                gone.push_back(std::move(variants[i]));
+                variants.erase(variants.begin() + (ptrdiff_t)i);
+            }
+            if (variants.empty()) programs.erase(it);
+        }
+    }
+    if (own_in) fclose(own_in);
+    // (outside the locks: tens of thousands of modules, each a free of its SPIR-V in the driver)
+    for (const auto& p : gone) {
+        out.programs++;
+        for (Stage& st : p->stages) {
+            if (!st.module) continue;
+            vkDestroyShaderModule(dev.device, st.module, nullptr);
+            out.modules++, out.code_bytes += st.code_words * 4;
+        }
+        if (p->layout) vkDestroyPipelineLayout(dev.device, p->layout, nullptr);
+        if (p->set_layout) vkDestroyDescriptorSetLayout(dev.device, p->set_layout, nullptr);
+    }
+    return out;
 }
 
 /// (longshot, the prepare's driver part: vk_draw.cpp warm_libraries) the key of every kept graphics and mesh program, whoever made

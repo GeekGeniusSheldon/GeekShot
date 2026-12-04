@@ -183,6 +183,16 @@ void program_cache_note_built(const Program& p);
 /// (longshot) p's graphics modules were let go (program_cache_drop_modules) and not made again yet: no pipeline is built from it
 /// until program_cache_complete_graphics has made them
 bool program_modules_dropped(const Program& p);
+/// (longshot) The programs of keys read in whole before play for a preparation step's own work, and used by nothing since (the
+/// state lists', once their pipelines are noted: vk_draw.cpp state_list_prepare): let go, modules and layouts, their records
+/// back in the program cache's list, so the game's create calls load them as at any later start. A mesh fallback or compute
+/// program, and one whose record the list cannot name again, stays in memory (kept). code_bytes: the SPIR-V of the modules let
+/// go, where their records say it
+struct ProgramsGivenBack {
+    size_t programs = 0, modules = 0, kept = 0;
+    uint64_t code_bytes = 0;
+};
+ProgramsGivenBack program_cache_give_back(const std::unordered_set<uint64_t>& keys);
 /// (longshot) Every kept graphics and mesh program's key, in the file's order, no record read; *loaded: the variants in memory already
 std::vector<uint64_t> program_cache_keys(std::vector<Program*>* loaded);
 const Program* program_find(uint64_t key, uint64_t variant);
