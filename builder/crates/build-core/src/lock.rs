@@ -11,6 +11,7 @@ use crate::error::IoContext;
 use crate::{Error, Result};
 use std::fs::{File, OpenOptions, TryLockError};
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 /// The lock's file in the work folder.
 pub const FILE: &str = "longshot-builder.lock";
@@ -85,6 +86,77 @@ impl ProfileLock {
     /// The pid of the process that last held profile `profile` (the one holding it, when [`ProfileLock::held`]).
     pub fn holder(profile: &Path) -> Option<u32> {
         std::fs::read_to_string(profile.join(PROFILE_PID_FILE)).ok()?.trim().parse().ok()
+    }
+}
+
+/// The lock's file in a profile folder that every save transfer holds ([`SaveLock`]): the launcher's own, the same
+/// file and the same lock (LongshotLauncher's `players::saves::SaveLock`).
+pub const SAVE_FILE: &str = ".longshot-save-transfer.lock";
+
+/// How long a play waits for the launcher's save lock: the launcher lets its own go once the builder runs, and an edit
+/// of a save holds it a few milliseconds.
+pub const SAVE_WAIT: Duration = Duration::from_secs(5);
+
+/// A profile's saves held while its game runs, until this is dropped or the process ends however it ends. The launcher
+/// holds the same lock while it changes a save (an import, a copy, an edit of its progress) until the file is replaced,
+/// so no edit replaces a save under a running game, even one started without the launcher, and no game starts in the
+/// middle of an edit.
+#[derive(Debug)]
+pub struct SaveLock {
+    _file: File,
+}
+
+impl SaveLock {
+    /// The saves of profile `profile` held, its lock file made when missing (never cut short); `None` when another
+    /// process holds it. As the launcher: shared with no other handle on Windows, and a lock file that is a link or not
+    /// a file refused.
+    pub fn take(profile: &Path) -> Result<Option<SaveLock>> {
+        std::fs::create_dir_all(profile).at(profile)?;
+        let path = profile.join(SAVE_FILE);
+        if let Ok(meta) = std::fs::symlink_metadata(&path)
+            && (is_link(&meta) || !meta.is_file())
+        {
+            return Err(Error::player("save_lock_invalid", format!("{} must be a regular file.", path.display())));
+        }
+        let mut options = OpenOptions::new();
+        options.create(true).truncate(false).read(true).write(true);
+        #[cfg(windows)]
+        std::os::windows::fs::OpenOptionsExt::share_mode(&mut options, 0);
+        let file = match options.open(&path) {
+            Ok(file) => file,
+            // (Windows: the other holder's handle, shared with no one, keeps this open out: ERROR_SHARING_VIOLATION)
+            Err(e) if cfg!(windows) && e.raw_os_error() == Some(32) => return Ok(None),
+            Err(e) => return Err(Error::io(&path, e)),
+        };
+        match file.try_lock() {
+            Ok(()) => Ok(Some(SaveLock { _file: file })),
+            Err(TryLockError::WouldBlock) => Ok(None),
+            Err(TryLockError::Error(e)) => Err(Error::io(&path, e)),
+        }
+    }
+
+    /// [`SaveLock::take`] tried again every 25 ms for at most `wait`; `None` when the saves are still held after it.
+    pub fn take_within(profile: &Path, wait: Duration) -> Result<Option<SaveLock>> {
+        let start = Instant::now();
+        loop {
+            match SaveLock::take(profile)? {
+                None if start.elapsed() < wait => std::thread::sleep(Duration::from_millis(25)),
+                held => return Ok(held),
+            }
+        }
+    }
+}
+
+/// A link (a symbolic link, or any reparse point on Windows: a junction too), as the launcher tells one.
+fn is_link(meta: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        meta.file_attributes() & 0x400 != 0
+    }
+    #[cfg(not(windows))]
+    {
+        meta.is_symlink()
     }
 }
 
@@ -165,6 +237,48 @@ mod tests {
         drop(first);
         assert!(!ProfileLock::held(&ann));
         assert!(ProfileLock::take(&ann).unwrap().is_some(), "let go: the next start takes it");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_saves_wait_for_their_holder_and_a_link_is_refused() {
+        let d = scratch("save-lock");
+        let ann = d.join("ann");
+        // (an edit holds the saves: a play waits for it, and starts once it lets go)
+        let edit = SaveLock::take(&ann).unwrap().expect("free");
+        assert!(ann.join(SAVE_FILE).is_file(), "made when missing");
+        assert!(SaveLock::take(&ann).unwrap().is_none(), "held: not taken");
+        assert!(
+            SaveLock::take_within(&ann, Duration::from_millis(100)).unwrap().is_none(),
+            "still held after the wait"
+        );
+        let let_go = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            drop(edit);
+        });
+        let play = SaveLock::take_within(&ann, SAVE_WAIT).unwrap().expect("taken once the edit let go");
+        let_go.join().unwrap();
+        assert!(SaveLock::take(&ann).unwrap().is_none(), "the play holds it now");
+        drop(play);
+        assert!(SaveLock::take(&ann).unwrap().is_some(), "let go");
+        // (the lock file is never cut short)
+        std::fs::write(ann.join(SAVE_FILE), b"kept").unwrap();
+        drop(SaveLock::take(&ann).unwrap().expect("free"));
+        assert_eq!(std::fs::read(ann.join(SAVE_FILE)).unwrap(), b"kept");
+        // (a folder where the lock file goes, or a link: refused, as the launcher refuses it)
+        let bo = d.join("bo");
+        std::fs::create_dir_all(bo.join(SAVE_FILE)).unwrap();
+        assert!(matches!(SaveLock::take(&bo), Err(Error::Player { code: "save_lock_invalid", .. })));
+        let cy = d.join("cy");
+        std::fs::create_dir_all(&cy).unwrap();
+        std::fs::write(d.join("elsewhere"), b"").unwrap();
+        #[cfg(unix)]
+        let linked = std::os::unix::fs::symlink(d.join("elsewhere"), cy.join(SAVE_FILE)).is_ok();
+        #[cfg(windows)]
+        let linked = std::os::windows::fs::symlink_file(d.join("elsewhere"), cy.join(SAVE_FILE)).is_ok();
+        if linked {
+            assert!(matches!(SaveLock::take(&cy), Err(Error::Player { code: "save_lock_invalid", .. })));
+        }
         let _ = std::fs::remove_dir_all(&d);
     }
 

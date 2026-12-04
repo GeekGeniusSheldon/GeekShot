@@ -406,6 +406,18 @@ second game writing the same saves (`longshot-builder/src/single.rs`):
 Another profile has its own lock: two profiles play at once. A profile folder whose lock can't be made (read-only) is
 said on stderr and played without one. `longshot-builder doctor` says whether a profile is held now.
 
+### The saves held while the game runs
+
+Each run of the game, a restart's too, holds the profile's saves: an OS file lock on
+`<profile>/.longshot-save-transfer.lock` (`build_core::lock::SaveLock`), the launcher's own save lock, the same file and
+the same lock (exclusive; on Windows opened shared with no one; made when missing, never cut short; a link or a folder
+there refused, `save_lock_invalid`). The launcher holds it while it changes a save (an import, a copy, an edit of its
+progress) until the file is replaced, so no edit replaces a save under a running game, even one started without the
+launcher. The launcher also holds it from just before it starts the builder until the builder runs, then lets it go:
+play tries again every 25 ms for at most five seconds (`build_core::lock::SAVE_WAIT`). Still held after that, the game
+is not started (`saves_busy`, said as `profile_unwritable` is; exit status 121). It is taken after the update, not
+across it, so an edit can run while the game is built, and let go as the game ends.
+
 The launcher owns Steam's tiles (its non-Steam game shortcuts); the builder writes none. Play shows no window when the
 game is up to date, so the Steam Deck's Gaming mode goes straight to the game.
 

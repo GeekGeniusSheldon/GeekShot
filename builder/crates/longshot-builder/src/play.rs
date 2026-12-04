@@ -902,6 +902,14 @@ pub fn run_with(
             }
             FAILED
         }
+        Played::SavesBusy(text) => {
+            say(&text, true, true);
+            if crate::output::chosen().format() != build_core::report::Format::Text {
+                build_core::report::Reporter::stdout(crate::output::chosen().format())
+                    .error(&build_core::Error::player("saves_busy", text.clone()));
+            }
+            FAILED
+        }
         Played::StartFailed(why) => {
             say(&format!("Longshot could not start the game {why}."), true, true);
             FAILED
