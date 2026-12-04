@@ -133,6 +133,31 @@ export default {
     assert.equal(all(game, { focusKey: "@safe" }).length, 0, "no safe start: no line");
   },
 
+  "a mod's long description and the lines after it fit the help card, 1024 bytes (#3101)": async (
+    game: Game, assert: Assert) => {
+    // (a description is 1024 bytes at most, but its author and the line about its page come after it: the UI takes a
+    //  help of 1024 bytes at most, and the tab faulted making the mod's line; the description is cut, the rest kept)
+    const detail = "Мод " + "показывает сердца в журнале. ".repeat(18);
+    const bytes = (s: string) => {
+      let n = 0;
+      for (const ch of s) {
+        const c = ch.codePointAt(0)!;
+        n += c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
+      }
+      return n;
+    };
+    assert.ok(bytes(detail) <= 1024 && bytes(detail) > 950, `a description that fits on its own: ${bytes(detail)}`);
+    await start(game, { mods: [...MODS, { id: "local/long", name: "Long", detail,
+      page: { author: "mooki", state: "Running." } }] });
+    assert.deepEqual(game.faults, [], "the tab makes its lines, no fault");
+    const help: string = key(game, "local/long").props.help;
+    assert.ok(bytes(help) <= 1024, `the help card's text is 1024 bytes at most: ${bytes(help)}`);
+    assert.ok(help.startsWith("Мод показывает сердца в журнале."), `the description first: ${help}`);
+    assert.ok(help.includes("… By mooki.\n\n"), `its author whole, after the description cut: ${help}`);
+    assert.ok(help.endsWith("\n\nOpens its page: its switch, permissions and settings."),
+      `the line after it whole: ${help}`);
+  },
+
   "a switch goes to the loader, and Off of a mod others need asks once": async (game: Game, assert: Assert) => {
     await start(game, { mods: MODS });
     await press(game, "@section:@builtin");

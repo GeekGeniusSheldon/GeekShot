@@ -49,13 +49,62 @@ export function statusText(r: ModsHostMod): string {
   }
 }
 
-export const join = (...parts: string[]): string => parts.map((p) => p.trim()).filter((p) => p !== "").join("\n\n");
+/** The most bytes of UTF-8 an input's `help` takes (the UI refuses more: `longshot/ui`'s create faults). */
+export const HELP_BYTES = 1024;
+
+/** `s`'s length in bytes of UTF-8, as the UI counts it. */
+export function utf8Bytes(s: string): number {
+  let n = 0;
+  for (const ch of s) {
+    const c = ch.codePointAt(0)!;
+    n += c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
+  }
+  return n;
+}
+
+/** `s` in `max` bytes: whole when it fits, else cut on a character (on a space when one is in its second half) and
+ *  ended with "…". */
+function cutTo(s: string, max: number): string {
+  if (utf8Bytes(s) <= max)
+    return s;
+  let out = "", n = 0;
+  for (const ch of s) {
+    const b = utf8Bytes(ch);
+    if (n + b > max - 3)   // (room for the "…", 3 bytes)
+      break;
+    out += ch;
+    n += b;
+  }
+  const space = out.search(/\s\S*$/);
+  return (space > out.length / 2 ? out.slice(0, space) : out).trimEnd() + "…";
+}
+
+/** A help box's text: the parts given (trimmed, the empty ones left out), each after a blank line, in
+ *  {@link HELP_BYTES}, the first cut rather than the others ({@link fitHelp}). */
+export function join(...parts: string[]): string {
+  const [first = "", ...rest] = parts.map((p) => p.trim());
+  return fitHelp(first, rest);
+}
+
+/** A help box's text: `first` and `after` (said on its line, kept whole: a mod's author), then the `kept` parts (the
+ *  empty ones left out), each after a blank line, in {@link HELP_BYTES}. A mod's description (up to 1024 bytes) and
+ *  the lines said after it can be more, so `first` is cut to the room the others leave, and only when they alone are
+ *  too long is the whole cut at its end. */
+export function fitHelp(first: string, kept: readonly string[], after = ""): string {
+  const tail = kept.filter((p) => p !== "").join("\n\n");
+  const all = [(first + after).trim(), tail].filter((p) => p !== "").join("\n\n");
+  // (a UTF-16 unit is 3 bytes of UTF-8 at most, a pair 4: short text fits uncounted, and most fits counted once)
+  if (all.length * 3 <= HELP_BYTES || utf8Bytes(all) <= HELP_BYTES)
+    return all;
+  const room = HELP_BYTES - (tail === "" ? 0 : utf8Bytes(tail) + 2) - utf8Bytes(after);
+  // (less room than a few words: the others alone)
+  const head = (first === "" || room < 32 ? after : cutTo(first, room) + after).trim();
+  return cutTo([head, tail].filter((p) => p !== "").join("\n\n"), HELP_BYTES);
+}
 
 /** A mod's help on the list and its page's switch: what it is, by whom, and what its keys do. */
 export function modHelp(listBad: boolean, r: ModsHostMod, offAsked: string | null, onPage: boolean): string {
-  let help = r.detail;
-  if (r.page && r.page.author)
-    help += ` ${t("By {author}.", { author: r.page.author })}`;
+  const by = r.page && r.page.author ? ` ${t("By {author}.", { author: r.page.author })}` : "";
   let hint = r.note ? `${r.note} ` : "";
   if (offAsked === r.id)
     hint = `${t("Turning it off stops {mods} too: they need it. Off again turns them all off.", { mods: r.dependents.join(", ") })} `;
@@ -73,7 +122,8 @@ export function modHelp(listBad: boolean, r: ModsHostMod, offAsked: string | nul
     hint += t("Opens its page: its switch, permissions and settings.");
   if (listBad && !r.listNoted)
     hint = `${t("profile.json is not a list of mods, so your switches are not read (the log says why).")} ${hint}`;
-  return join(help, hint);
+  // (a long description cut, its author kept whole after it)
+  return fitHelp(r.detail.trim(), [hint.trim()], by);
 }
 
 /** The list's Reload the map line: its value, its help, whether it is offered; null while none is offered or said. */

@@ -501,9 +501,56 @@ export interface View {
 
 export const START: View = { tab: 0, page: null, asking: null };
 
-/** The help shown while a row has the focus: its help, then the line about its value, then why it is locked. */
+/** The help shown while a row has the focus: its help, then the line about its value, then why it is locked, in the
+ *  help box's bytes (a help a mod declares fits on its own, but not always in another language with the other two:
+ *  Game frame rate cap's in Russian, #3101), the help cut rather than the other two. */
 export function helpOf(d: SettingsHostDecl, s: SettingsHostRow): string {
-  return [d.help, s.hint, s.locked].filter((t) => t !== "").join("\n\n");
+  return fitHelp(d.help, [s.hint, s.locked]);
+}
+
+/** The most bytes of UTF-8 an input's `help` takes (the UI refuses more: `longshot/ui`'s create faults). */
+export const HELP_BYTES = 1024;
+
+/** `s`'s length in bytes of UTF-8, as the UI counts it. */
+export function utf8Bytes(s: string): number {
+  let n = 0;
+  for (const ch of s) {
+    const c = ch.codePointAt(0)!;
+    n += c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
+  }
+  return n;
+}
+
+/** `s` in `max` bytes: whole when it fits, else cut on a character (on a space when one is in its second half) and
+ *  ended with "…". */
+function cutTo(s: string, max: number): string {
+  if (utf8Bytes(s) <= max)
+    return s;
+  let out = "", n = 0;
+  for (const ch of s) {
+    const b = utf8Bytes(ch);
+    if (n + b > max - 3)   // (room for the "…", 3 bytes)
+      break;
+    out += ch;
+    n += b;
+  }
+  const space = out.search(/\s\S*$/);
+  return (space > out.length / 2 ? out.slice(0, space) : out).trimEnd() + "…";
+}
+
+/** A help box's text: `first`, then the `kept` lines given (the empty ones left out), each after a blank line, in
+ *  {@link HELP_BYTES}; `first` is cut to the room the kept lines leave, and only when they alone are too long is the
+ *  whole cut at its end. */
+export function fitHelp(first: string, kept: readonly string[]): string {
+  const tail = kept.filter((t) => t !== "").join("\n\n");
+  const all = [first, tail].filter((t) => t !== "").join("\n\n");
+  // (a UTF-16 unit is 3 bytes of UTF-8 at most, a pair 4: short text fits uncounted, and most fits counted once)
+  if (all.length * 3 <= HELP_BYTES || utf8Bytes(all) <= HELP_BYTES)
+    return all;
+  const room = HELP_BYTES - (tail === "" ? 0 : utf8Bytes(tail) + 2);
+  // (less room than a few words: the kept lines alone)
+  const head = first === "" || room < 32 ? "" : cutTo(first, room);
+  return cutTo([head, tail].filter((t) => t !== "").join("\n\n"), HELP_BYTES);
 }
 
 /** Upscaler (`dlss`) values matching `gpu/vk/upscaler_rows.h` and `engine_rules.rs`. */

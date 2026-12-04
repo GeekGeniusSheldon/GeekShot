@@ -10,8 +10,8 @@ import * as host from "longshot/settings-host";
 import type { SettingsHostDecl, SettingsHostRow } from "longshot/settings-host";
 import { keptRow, useDecls, useRow, useRows, useStatus, useStatusOf } from "longshot/settings-host/store";
 import { t } from "longshot/i18n";
-import { BIND, CHOICES, FIXED_RESOLUTION_DEFAULT, RECORDING_ROWS, UPSCALER, askingOf, bindValue, countPageOf, helpOf,
-  isFullScaleUpscaler, micTexts, nativeUpscalerOf, ownedOf, pageKeys, pageLines, pickPage, resolutionChoices,
+import { BIND, CHOICES, FIXED_RESOLUTION_DEFAULT, RECORDING_ROWS, UPSCALER, askingOf, bindValue, countPageOf, fitHelp,
+  helpOf, isFullScaleUpscaler, micTexts, nativeUpscalerOf, ownedOf, pageKeys, pageLines, pickPage, resolutionChoices,
   resolutionStopValues, rowState, shownOrder, snapRenderResolution, swapOf, upscalerEngine, upscalerEngines,
   upscalerLabels, valueKeyOf, valuesOf } from "./view.ts";
 import { lay, set, settle, st, textsOf, withNote } from "./shared.ts";
@@ -418,7 +418,7 @@ function MicLine({ d }: { d: SettingsHostDecl }) {
 /** The empty Play recording page's line: none yet, and a press records one (Record input's press). */
 function NoRecordings({ d }: { d: SettingsHostDecl }) {
   return (
-    <Button variant="secondary" label={d.label} focusKey={d.key} help={d.help || undefined}
+    <Button variant="secondary" label={d.label} focusKey={d.key} help={fitHelp(d.help, []) || undefined}
       onPress={() => settle("record_input", host.press("record_input"))}>
       <Text>{d.label}</Text>
       <Text style={st.muted}>{t("Record one")}</Text>

@@ -16,7 +16,7 @@ import { t } from "longshot/i18n";
 import * as mods from "longshot/mods-host";
 import { modEntries } from "./mods.ts";
 import type { ModsEntry } from "./mods.ts";
-import { SEARCHED, modsPart, pageKeys, searchIndex, searchPart } from "./view.ts";
+import { SEARCHED, fitHelp, modsPart, pageKeys, searchIndex, searchPart } from "./view.ts";
 import type { Found, Place, SearchPart } from "./view.ts";
 import { lay } from "./shared.ts";
 import { POWER_KEYS } from "./rows.tsx";
@@ -70,7 +70,7 @@ export function keyboardLayouts(sample: string): readonly (readonly string[])[] 
 const Result = memo(function Result({ r, path, first, placeOf, go }: { r: Found; path: string; first: boolean;
   placeOf: (f: Found) => Place; go: Go }) {
   return (
-    <Link label={r.label} value={path} help={r.help || undefined} focusKey={`@result:${r.id}`}
+    <Link label={r.label} value={path} help={fitHelp(r.help, []) || undefined} focusKey={`@result:${r.id}`}
       autoFocus={first || undefined}
       onPress={() => {
         const at = placeOf(r);

@@ -166,8 +166,8 @@ function CheatLines({ cx, folder }: { cx: Cx; folder: string }) {
   return (
     <>
       {lines.map((c) => c.kind === "data"
-        ? <Checkbox key={`cheat${c.index}`} label={c.name} {...focusOf(cx, `@cheat:${c.index}`, c.note)} value={c.on}
-            disabled={!cx.writable} onChange={(on) => edit("cheat", { index: c.index, on })} />
+        ? <Checkbox key={`cheat${c.index}`} label={c.name} {...focusOf(cx, `@cheat:${c.index}`, join(c.note))}
+            value={c.on} disabled={!cx.writable} onChange={(on) => edit("cheat", { index: c.index, on })} />
         : <Note key={`cheat${c.index}`} tone={c.kind === "heading" ? "plain" : "muted"}>
             {c.kind === "heading" ? c.name : `${c.name}${c.note ? `: ${c.note}` : ""}`}
           </Note>)}
@@ -300,7 +300,8 @@ function Head({ cx, title, children }: { cx: Cx; title: string; children?: UiNod
 function SettingInput({ cx, modId, s }: { cx: Cx; modId: string; s: ModsHostSetting }) {
   const set = (value: unknown) => edit("setting", { id: modId, key: s.id, value });
   // (Delete on it: its default)
-  const props = { label: s.label, ...focusOf(cx, `@setting:${s.id}`, s.help ?? ""), disabled: !s.editable || !cx.writable,
+  const props = { label: s.label, ...focusOf(cx, `@setting:${s.id}`, join(s.help ?? "")),
+    disabled: !s.editable || !cx.writable,
     onReset: () => set(null) };
   switch (s.type) {
     case "toggle":
@@ -374,7 +375,7 @@ function ModView({ cx, r }: { cx: Cx; r: ModsHostMod }) {
           <BuiltinTheme>
             <Note tone="danger">{r.warning}</Note>
             {!r.acceptElsewhere ? (
-              <Button {...focusOf(cx, "@accept", r.warning)} disabled={!cx.writable}
+              <Button {...focusOf(cx, "@accept", join(r.warning))} disabled={!cx.writable}
                 onPress={() => edit("accept", { id: r.id })}><Text>{t("Accept")}</Text></Button>
             ) : null}
           </BuiltinTheme>
@@ -509,10 +510,10 @@ function CommandsPage({ cx }: { cx: Cx }) {
       <Head cx={cx} title={t("Commands")}>
         {cx.tab.commands.map((c, k) => c.args.length ? (
           // (a command with arguments opens their page: a link; one with none runs: a button)
-          <Link key={`${c.modId}:${c.id}`} {...focusOf(cx, `@command:${k}`, c.help)} disabled={!cx.writable}
+          <Link key={`${c.modId}:${c.id}`} {...focusOf(cx, `@command:${k}`, join(c.help))} disabled={!cx.writable}
             label={c.label} onPress={() => open(cx, { kind: "command", index: k })} />
         ) : (
-          <Button key={`${c.modId}:${c.id}`} {...focusOf(cx, `@command:${k}`, c.help)} disabled={!cx.writable}
+          <Button key={`${c.modId}:${c.id}`} {...focusOf(cx, `@command:${k}`, join(c.help))} disabled={!cx.writable}
             onPress={() => edit("command", { id: c.modId, command: c.id, args: null })}><Text>{c.label}</Text></Button>
         ))}
       </Head>
