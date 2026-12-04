@@ -78,6 +78,8 @@ pub enum Msg {
     Language(String),
     /// A font for the fallbacks.
     Font(Vec<u8>),
+    /// The language texts are in, a BCP 47 code: the menu's ([`crate::text::Fonts::set_language`]).
+    FontLanguage(Arc<str>),
     /// The game hides its HUD (the mods' HUD roots hide with it).
     HudHidden(bool),
     /// A mod's action pressed while the player's input is taken: it closes the mod's focused Window whose `closeOn`
@@ -990,6 +992,15 @@ impl Core {
                 self.texts.clear();
                 for d in self.mods.values_mut() {
                     d.all_dirty = true;
+                }
+            }
+            Msg::FontLanguage(code) => {
+                // (another language: a Han letter may be drawn by another font, so every text is laid out again)
+                if self.fonts.set_language(&code) {
+                    self.texts.clear();
+                    for d in self.mods.values_mut() {
+                        d.all_dirty = true;
+                    }
                 }
             }
             Msg::CloseOn { mod_serial, action } => {

@@ -85,6 +85,8 @@ struct Presents {
     themes: u64,
     /// The menu's language the UI was last given: its text sizes follow it.
     language: String,
+    /// The menu's language the UI was last given (`api::services::i18n::menu_lang`).
+    lang: String,
     /// The player's asks for Modern dark back, as last acted on (`Output::theme_resets`).
     theme_resets: u32,
 }
@@ -198,6 +200,12 @@ pub unsafe extern "C" fn game_ui_present(
     if themes != p.themes {
         p.themes = themes;
         msgs.push(Msg::Themes(api::themes::list()));
+    }
+    // (the menu's language, when it is another: the texts' locale, which font draws a Han letter first, #3075)
+    let lang = api::services::i18n::menu_lang();
+    if lang != p.lang {
+        msgs.push(Msg::FontLanguage(Arc::from(lang.as_str())));
+        p.lang = lang;
     }
     p.startup.tick(startup.as_ref(), &mut |m| msgs.push(m));
     if let Some(v) = startup.as_ref() {

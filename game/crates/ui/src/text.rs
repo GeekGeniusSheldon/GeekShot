@@ -5,11 +5,11 @@
 //!
 //! **Fonts.** Atkinson Hyperlegible Next (regular and bold, `third_party/fonts/atkinson-hyperlegible-next`, the
 //! Launcher's body font) is built in and first, Libertinus Sans (regular and bold, `third_party/fonts/libertinus`) built
-//! in after it for the letters it lacks. A font the host adds ([`Fonts::add`]: the game's menu font, a system font)
-//! joins the family list after them, so a letter neither has is looked
-//! up in the next. The system's fonts for CJK, Arabic and Hebrew ([`Fonts::add_system_fallbacks`],
-//! the paths `gpu/vk/vk_paint.cpp`'s `kScriptFonts` reads and a few more) are read once, the first time a text needs
-//! them, and set as fontique's fallbacks for their scripts too.
+//! in after it for the letters it lacks. A font the host adds ([`Fonts::add`]: the game's menu font) joins the family
+//! list after them, so a letter neither has is looked up in the next. The system's fonts for CJK, Arabic and Hebrew
+//! ([`Fonts::add_system_fallbacks`], the paths `gpu/vk/vk_paint.cpp`'s `kScriptFonts` reads and a few more) are read
+//! once, the first time a text needs them, and are fontique's fallbacks for their scripts only, tried after the family
+//! list: for CJK every one found, the one of the text's language ([`Fonts::set_language`], the menu's) first.
 //!
 //! **Units.** A [`TextStyle`]'s size is virtual px; a layout is shaped at `size * scale` (the target's pixels a virtual
 //! px), so its glyphs are rasterised at the size they are drawn, and its sizes are given back in virtual px.
@@ -17,7 +17,7 @@
 use std::borrow::Cow;
 use std::sync::Arc;
 
-use parley::fontique::{Blob, Collection, CollectionOptions, FamilyId, Script, SourceCache};
+use parley::fontique::{Blob, Collection, CollectionOptions, FamilyId, Language, Script, SourceCache};
 use parley::{
     Alignment, AlignmentOptions, BaseDirection, FontContext, FontFamily, FontFamilyName, FontWeight, Layout,
     LayoutContext, LineHeight, OverflowWrap, PlainEditor, PositionedLayoutItem, StyleProperty, TextWrapMode,
@@ -37,15 +37,29 @@ const LIBERTINUS: &[u8] = include_bytes!("../../../../third_party/fonts/libertin
 /// Libertinus Sans, bold.
 const LIBERTINUS_BOLD: &[u8] = include_bytes!("../../../../third_party/fonts/libertinus/LibertinusSans-Bold.ttf");
 
-/// The system's fonts for the scripts Libertinus lacks: each script's first file found is read (Windows' own folder
-/// first, then Linux's usual places: Debian and Ubuntu, Arch, Fedora).
-const SYSTEM_FONTS: &[(&[[u8; 4]], &[&str])] = &[
+/// A CJK font's language: the shapes it gives a Han letter, and the scripts it is tried first for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Cjk {
+    ZhHans,
+    ZhHant,
+    Ja,
+    Ko,
+    /// One font for them all (Linux's).
+    All,
+}
+
+/// The system's CJK fonts: Windows' one for each language, then Linux's one for them all (its usual places: Debian
+/// and Ubuntu, Arch, Fedora), each read from the first usable file. All that are available are read: a letter the first
+/// lacks is looked up in the next (#3075: Windows' Japanese Yu Gothic, alone, lacked Simplified Chinese letters and
+/// every Hangul one).
+const CJK_FONTS: &[(Cjk, &[&str])] = &[
+    (Cjk::ZhHans, &["%WINDIR%\\Fonts\\msyh.ttc"]),
+    (Cjk::ZhHant, &["%WINDIR%\\Fonts\\msjh.ttc"]),
+    (Cjk::Ja, &["%WINDIR%\\Fonts\\YuGothM.ttc"]),
+    (Cjk::Ko, &["%WINDIR%\\Fonts\\malgun.ttf"]),
     (
-        &[*b"Hani", *b"Hira", *b"Kana", *b"Hang", *b"Bopo"],
+        Cjk::All,
         &[
-            "%WINDIR%\\Fonts\\YuGothM.ttc",
-            "%WINDIR%\\Fonts\\msyh.ttc",
-            "%WINDIR%\\Fonts\\malgun.ttf",
             "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
             "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
             "/usr/share/fonts/google-noto-sans-cjk-fonts/NotoSansCJK-Regular.ttc",
@@ -53,6 +67,26 @@ const SYSTEM_FONTS: &[(&[[u8; 4]], &[&str])] = &[
             "/usr/share/fonts/adobe-source-han-sans/SourceHanSans.ttc",
         ],
     ),
+];
+
+/// Scripts by their ISO 15924 codes.
+type Scripts = &'static [[u8; 4]];
+
+/// The CJK fallbacks: the scripts, in a locale (none: the scripts' default; fontique's for Han is zh-CN), and the
+/// language whose font is tried first. The text's locale is the menu's language ([`Fonts::set_language`]).
+const CJK_FALLBACKS: &[(Scripts, Option<&str>, Cjk)] = &[
+    (&[*b"Hani"], None, Cjk::ZhHans),
+    (&[*b"Hani"], Some("zh-TW"), Cjk::ZhHant),
+    (&[*b"Hani"], Some("ja"), Cjk::Ja),
+    (&[*b"Hani"], Some("ko"), Cjk::Ko),
+    (&[*b"Hira", *b"Kana"], None, Cjk::Ja),
+    (&[*b"Hang"], None, Cjk::Ko),
+    (&[*b"Bopo"], None, Cjk::ZhHant),
+];
+
+/// The system's fonts for the other scripts Libertinus lacks: each script's first usable file is read (Windows' own
+/// folder first, then Linux's usual places: Debian and Ubuntu, Arch, Fedora).
+const SYSTEM_FONTS: &[(&[[u8; 4]], &[&str])] = &[
     (
         &[*b"Arab"],
         &[
@@ -79,6 +113,50 @@ const SYSTEM_FONTS: &[(&[[u8; 4]], &[&str])] = &[
         ],
     ),
 ];
+
+/// The fallbacks for some scripts: in `locale` (none: the scripts' default), the system's font `files` in the order
+/// they are tried.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Fallback {
+    scripts: Scripts,
+    locale: Option<&'static str>,
+    files: Vec<&'static str>,
+}
+
+/// The fallbacks the system's fonts give, `usable` saying which paths supply font families: for CJK
+/// ([`CJK_FALLBACKS`]) every usable CJK font, the language's first; for the other scripts the first usable file.
+fn fallback_plan(mut usable: impl FnMut(&'static str) -> bool) -> Vec<Fallback> {
+    let found: Vec<(Cjk, &'static str)> = CJK_FONTS
+        .iter()
+        .filter_map(|(lang, paths)| paths.iter().copied().find(|p| usable(p)).map(|p| (*lang, p)))
+        .collect();
+    let mut plan = Vec::new();
+    if !found.is_empty() {
+        for (scripts, locale, first) in CJK_FALLBACKS {
+            let (mine, others): (Vec<&(Cjk, &'static str)>, Vec<_>) = found.iter().partition(|(lang, _)| lang == first);
+            let files = mine.into_iter().chain(others).map(|&(_, p)| p).collect();
+            plan.push(Fallback { scripts, locale: *locale, files });
+        }
+    }
+    plan.extend(SYSTEM_FONTS.iter().filter_map(|(scripts, paths)| {
+        let first = paths.iter().copied().find(|p| usable(p))?;
+        Some(Fallback { scripts, locale: None, files: vec![first] })
+    }));
+    plan
+}
+
+/// A system font's file by its path in [`CJK_FONTS`] or [`SYSTEM_FONTS`], read once for the process: the UI thread's
+/// fonts and the main thread's [`Measurer`] share its bytes (the CJK ones are 13 to 21 MB each on Windows).
+fn system_file(path: &str) -> Option<Blob<u8>> {
+    static READ: std::sync::Mutex<Vec<(String, Option<Blob<u8>>)>> = std::sync::Mutex::new(Vec::new());
+    let mut read = READ.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((_, blob)) = read.iter().find(|(p, _)| p == path) {
+        return blob.clone();
+    }
+    let blob = expand(path).and_then(|p| std::fs::read(p).ok()).map(|b| Blob::new(Arc::new(b)));
+    read.push((path.to_owned(), blob.clone()));
+    blob
+}
 
 /// A path of [`SYSTEM_FONTS`] for this system: `%WINDIR%` expanded on Windows, none of those elsewhere.
 fn expand(path: &str) -> Option<String> {
@@ -117,6 +195,8 @@ pub struct Fonts {
     system_auto: bool,
     /// The density of the root whose texts are laid out now: below 1, a text is kept readable ([`LEGIBLE_PX`]).
     density: f32,
+    /// The language texts are in (the menu's), none unknown: which font draws a Han letter first.
+    locale: Option<Language>,
 }
 
 /// The least size a root's density takes a text down to, pixels (a text smaller than it at density 1 stays as it is
@@ -148,6 +228,7 @@ impl Fonts {
             system_read: false,
             system_auto: true,
             density: 1.0,
+            locale: None,
         };
         f.register(Blob::new(Arc::new(ATKINSON)));
         f.register(Blob::new(Arc::new(ATKINSON_BOLD)));
@@ -160,6 +241,15 @@ impl Fonts {
     /// [`Fonts::add_system_fallbacks`] reads them: the tests keep to the built-in font this way.
     pub fn set_system_auto(&mut self, on: bool) {
         self.system_auto = on;
+    }
+
+    /// The language texts are in from now on, a BCP 47 code (the menu's; one that does not parse: none): a Han letter
+    /// is drawn by that language's font first. Whether it changed (texts laid out before are in the other's).
+    pub fn set_language(&mut self, code: &str) -> bool {
+        let locale = Language::parse(code).ok();
+        let changed = locale != self.locale;
+        self.locale = locale;
+        changed
     }
 
     /// The density of the root whose texts are laid out next (1: as their styles say).
@@ -204,35 +294,62 @@ impl Fonts {
         ids
     }
 
-    /// The system's fonts for CJK, Arabic and Hebrew read (once: later calls do nothing), added to the family list
-    /// and set as their scripts' fallbacks. A script with no file found is left to the fonts there are (its letters
+    /// A font for the fallbacks alone: its families, not in the family list every text is given (that list is
+    /// tried before any fallback, so a CJK font there would draw every language's Han letters, #3075).
+    fn register_fallback(&mut self, blob: Blob<u8>) -> Vec<FamilyId> {
+        let mut ids = Vec::new();
+        for (id, _) in self.fcx.collection.register_fonts(blob, None) {
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+        ids
+    }
+
+    /// The system's fonts for CJK, Arabic and Hebrew read (once: later calls do nothing) and set as their scripts'
+    /// fallbacks. A script with no file found is left to the fonts there are (its letters
     /// drawn as the fonts' missing glyph).
     pub fn add_system_fallbacks(&mut self) {
         if self.system_read {
             return;
         }
         self.system_read = true;
-        let mut read: Vec<(String, Vec<FamilyId>)> = Vec::new();
-        for (scripts, paths) in SYSTEM_FONTS {
-            let mut ids = None;
-            for p in paths.iter().copied().filter_map(expand) {
-                if let Some((_, have)) = read.iter().find(|(q, _)| *q == p) {
-                    ids = Some(have.clone());
-                    break;
-                }
-                if let Ok(bytes) = std::fs::read(&p) {
-                    let got = self.add(bytes);
-                    if !got.is_empty() {
-                        read.push((p, got.clone()));
-                        ids = Some(got);
-                        break;
-                    }
+        let there = |p: &str| expand(p).is_some_and(|p| std::path::Path::new(&p).is_file());
+        self.fallbacks_from(&there, &system_file);
+    }
+
+    /// Read and register candidates before selecting the first usable file in each group, then set the fallbacks.
+    fn fallbacks_from(&mut self, there: &dyn Fn(&str) -> bool, file: &dyn Fn(&str) -> Option<Blob<u8>>) {
+        let mut read: Vec<(&str, Vec<FamilyId>)> = Vec::new();
+        let plan = fallback_plan(|f| {
+            if let Some((_, have)) = read.iter().find(|(q, _)| *q == f) {
+                return !have.is_empty();
+            }
+            let got = if there(f) {
+                file(f).map(|blob| self.register_fallback(blob)).unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+            let usable = !got.is_empty();
+            read.push((f, got));
+            usable
+        });
+        for fb in plan {
+            let mut ids = Vec::new();
+            for f in &fb.files {
+                if let Some((_, have)) = read.iter().find(|(q, _)| q == f) {
+                    ids.extend(have.iter().copied());
                 }
             }
-            if let Some(ids) = ids {
-                for s in *scripts {
-                    self.fcx.collection.append_fallbacks(Script::from_bytes(*s), ids.iter().copied());
-                }
+            if ids.is_empty() {
+                continue;
+            }
+            for s in fb.scripts {
+                let script = Script::from_bytes(*s);
+                match fb.locale {
+                    None => self.fcx.collection.append_fallbacks(script, ids.iter().copied()),
+                    Some(l) => self.fcx.collection.append_fallbacks((script, l), ids.iter().copied()),
+                };
             }
         }
     }
@@ -301,7 +418,7 @@ impl Default for TextStyle {
 }
 
 /// The style's properties for parley.
-fn props(fonts: &Fonts, style: &TextStyle) -> [StyleProperty<'static, ()>; 9] {
+fn props(fonts: &Fonts, style: &TextStyle) -> [StyleProperty<'static, ()>; 10] {
     let size = if style.size.is_finite() { style.size.clamp(1.0, 1024.0) } else { 27.0 };
     let weight = if style.weight.is_finite() { style.weight.clamp(1.0, 1000.0) } else { 400.0 };
     let lh = if style.line_height.is_finite() { style.line_height.clamp(0.1, 10.0) } else { 1.3 };
@@ -315,6 +432,7 @@ fn props(fonts: &Fonts, style: &TextStyle) -> [StyleProperty<'static, ()>; 9] {
         StyleProperty::FontStyle(if style.italic { parley::FontStyle::Italic } else { parley::FontStyle::Normal }),
         StyleProperty::LetterSpacing(if style.letter_spacing.is_finite() { style.letter_spacing } else { 0.0 }),
         StyleProperty::WordSpacing(if style.word_spacing.is_finite() { style.word_spacing } else { 0.0 }),
+        StyleProperty::Locale(fonts.locale),
     ]
 }
 
@@ -1031,6 +1149,7 @@ impl Measurer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use parley::fontique::FallbackKey;
 
     fn fonts() -> Fonts {
         let mut f = Fonts::new();
@@ -1095,11 +1214,104 @@ mod tests {
         assert!(!missing);
         // CJK: neither has it; the system's CJK font shapes it where the system has one
         f.add_system_fallbacks();
-        let has_cjk = SYSTEM_FONTS[0].1.iter().copied().filter_map(expand).any(|p| std::path::Path::new(&p).exists());
+        let has_cjk = CJK_FONTS
+            .iter()
+            .flat_map(|(_, paths)| paths.iter().copied())
+            .filter_map(expand)
+            .any(|p| std::path::Path::new(&p).exists());
         let (cjk, missing) = run_families(&layout(&mut f, "音量", &style(), 1.0));
         if has_cjk {
             assert!(!missing, "CJK shaped by the system's font: {cjk:?}");
             assert!(!cjk.iter().any(|n| n == "Atkinson Hyperlegible Next" || n == "Libertinus Sans"), "{cjk:?}");
+        }
+    }
+
+    /// The files tried first for `script` in `locale` (none: its default), by the plan.
+    fn first(plan: &[Fallback], script: &[u8; 4], locale: Option<&str>) -> Option<&'static str> {
+        plan.iter().find(|f| f.scripts.contains(script) && f.locale == locale).and_then(|f| f.files.first().copied())
+    }
+
+    #[test]
+    fn each_cjk_script_and_language_is_drawn_by_its_own_windows_font_first_the_others_after_it() {
+        // (#3075: Windows' Japanese Yu Gothic was the one font every CJK script had, read first and alone, so the
+        //  Simplified Chinese menu's letters Yu Gothic lacks were boxes, and Korean's every letter)
+        let plan = fallback_plan(&|p| p.starts_with("%WINDIR%"));
+        let windows = |name: &str| format!("%WINDIR%\\Fonts\\{name}");
+        let is = |got: Option<&str>, name: &str| got.is_some_and(|g| g == windows(name));
+        assert!(is(first(&plan, b"Hang", None), "malgun.ttf"), "Hangul: Malgun Gothic: {plan:#?}");
+        assert!(is(first(&plan, b"Hira", None), "YuGothM.ttc"), "Kana: Yu Gothic: {plan:#?}");
+        assert!(is(first(&plan, b"Hani", None), "msyh.ttc"), "Han, by default (zh-CN): Microsoft YaHei: {plan:#?}");
+        assert!(is(first(&plan, b"Hani", Some("ja")), "YuGothM.ttc"), "Han in Japanese: {plan:#?}");
+        assert!(is(first(&plan, b"Hani", Some("ko")), "malgun.ttf"), "Han in Korean: {plan:#?}");
+        assert!(is(first(&plan, b"Hani", Some("zh-TW")), "msjh.ttc"), "Han in Traditional Chinese: {plan:#?}");
+        // (a letter the first lacks is looked up in the others)
+        for f in plan.iter().filter(|f| f.scripts.iter().any(|s| matches!(s, b"Hani" | b"Hira" | b"Hang"))) {
+            for name in ["YuGothM.ttc", "msyh.ttc", "msjh.ttc", "malgun.ttf"] {
+                assert!(f.files.iter().any(|g| *g == windows(name)), "{name} in {f:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_system_fonts_are_fallbacks_only_and_han_takes_its_language_s_first() {
+        // (#3075: stand-ins for Windows' fonts, Atkinson for Microsoft YaHei and Libertinus Serif (not built in) for
+        //  Yu Gothic: a font in every text's family list is tried before any fallback, whatever the text's language)
+        const SERIF: &[u8] = include_bytes!("../../../../third_party/fonts/libertinus/LibertinusSerif-Semibold.ttf");
+        let mut f = fonts();
+        let before = f.families().to_vec();
+        let there = |p: &str| p.ends_with("msyh.ttc") || p.ends_with("YuGothM.ttc");
+        let file = |p: &str| {
+            let bytes: &'static [u8] = match p {
+                _ if p.ends_with("msyh.ttc") => ATKINSON,
+                _ if p.ends_with("YuGothM.ttc") => SERIF,
+                _ => return None,
+            };
+            Some(Blob::new(Arc::new(bytes)))
+        };
+        f.fallbacks_from(&there, &file);
+        assert_eq!(f.families(), before, "the system's fonts are not in every text's family list");
+        let mut first = |key: FallbackKey| {
+            let id = f.fcx.collection.fallback_families(key).next();
+            id.and_then(|id| f.fcx.collection.family_name(id).map(str::to_owned)).unwrap_or_default()
+        };
+        let (han, kana) = (Script::from_bytes(*b"Hani"), Script::from_bytes(*b"Hira"));
+        assert_eq!(first(FallbackKey::new(han, None)), "Atkinson Hyperlegible Next", "Han: Microsoft YaHei's");
+        assert!(first((han, "ja").into()).starts_with("Libertinus Serif"), "Han in Japanese: Yu Gothic's");
+        assert!(first(FallbackKey::new(kana, None)).starts_with("Libertinus Serif"), "Kana: Yu Gothic's");
+    }
+
+    #[test]
+    fn a_linux_cjk_font_serves_every_cjk_script_alone() {
+        let noto = "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc";
+        let plan = fallback_plan(&|p| p == noto);
+        for script in [b"Hani", b"Hira", b"Hang"] {
+            assert_eq!(first(&plan, script, None), Some(noto), "{script:?}: {plan:#?}");
+        }
+        // (in every language: the one file, read once)
+        let cjk = plan.iter().filter(|f| f.scripts.iter().any(|s| matches!(s, b"Hani" | b"Hira" | b"Hang")));
+        assert!(cjk.clone().count() > 0 && cjk.clone().all(|f| f.files == [noto]), "{plan:#?}");
+    }
+
+    #[test]
+    fn fallback_tries_later_files_after_read_and_registration_failures() {
+        let paths = CJK_FONTS.iter().find(|(lang, _)| *lang == Cjk::All).unwrap().1;
+        let mut f = fonts();
+        let there = |p: &str| paths[..3].contains(&p);
+        let file = |p: &str| {
+            if p == paths[0] {
+                None
+            } else if p == paths[1] {
+                Some(Blob::from(vec![0u8; 4]))
+            } else if p == paths[2] {
+                Some(Blob::new(Arc::new(ATKINSON)))
+            } else {
+                None
+            }
+        };
+        f.fallbacks_from(&there, &file);
+        for script in [b"Hani", b"Hira", b"Hang"] {
+            let id = f.fcx.collection.fallback_families(FallbackKey::new(Script::from_bytes(*script), None)).next();
+            assert_eq!(id.and_then(|id| f.fcx.collection.family_name(id)), Some("Atkinson Hyperlegible Next"));
         }
     }
 
