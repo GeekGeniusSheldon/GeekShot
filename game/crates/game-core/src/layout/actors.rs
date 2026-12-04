@@ -147,6 +147,10 @@ pub const RESOURCE_NAME_SIZE: usize = 64;
 pub const INTERNAL_DAMAGE: u64 = 0x1338;
 /// ... whose +8 is its actor ...
 pub const INTERNAL_DAMAGE_OWNER: Field<u64> = Field::new(0x1338 + 8);
+/// ... whose +0x18 is the hit registered and not applied yet (u32, quarter hearts: the registrar stores it, and the life
+/// apply puts it back to 0 with the rest of what the registrar touched; a pause between the two holds it). Read only:
+/// the life apply takes its hit from elsewhere (0 written there, a held hit was still made) ...
+pub const INTERNAL_DAMAGE_HIT: Field<u32> = Field::new(0x1338 + 0x18);
 /// ... and whose bytes the registrar touches.
 pub const INTERNAL_DAMAGE_SIZE: u64 = 0x570;
 

@@ -502,6 +502,10 @@ impl PlayerApi for Services {
         self.actor_write_position(cx, link, position)
     }
 
+    fn kill(&self, cx: &mut CallCx<'_>) -> ApiResult<bool> {
+        self.player_kill(cx)
+    }
+
     fn set_age(&self, cx: &mut CallCx<'_>, age: &str, promise: Promise) -> ApiResult<()> {
         self.travel_age(cx, age, promise)
     }

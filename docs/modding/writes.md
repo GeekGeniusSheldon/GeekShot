@@ -209,7 +209,6 @@ These need a run in the game before the writes leave preview:
 - a counter written in place is in the next save (the setter queues the save's copy of a switch; whether a counter
   written in place reaches the save at once or at the game's own next change of it is not yet known);
 - the HUD follows a life or rupee write (the hearts and the rupee count redraw);
-- `player.set({ life: 0 })`: whether Link falls at once or at the next hit;
 - the moment a write is made (after the last `update` listener, at the acquire phase): that the game's own update in
   that frame does not overwrite a counter the mods just wrote. Link's life is the exception found so far: the game copies
   his life component into `PlayerStatus.Life` each frame, so a write of the flag alone was undone a frame later (the

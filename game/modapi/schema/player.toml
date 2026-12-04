@@ -28,7 +28,8 @@ doc = """Changes Link's life and rupees, each the flag its field is (the referen
 checks as `flags.set`: in play only (outside play nothing is written and the call returns false), and a value outside \
 its range is refused, not clamped. Every field given is checked first, and all are written or none. The writes are \
 made after this frame's `update` listeners: `state()` keeps this frame's values, and the next frame's has the new \
-ones. Whether a life of 0 makes him fall at once or at the next hit is the game's."""
+ones. A life of 0 leaves him at 1 (a quarter heart): his life is written as the game writes it, which leaves a defeat \
+to the game's own hit. To defeat him, `kill()`."""
 params = [{ name = "changes", type = "PlayerChanges", doc = "The fields to change; a field left out is not changed." }]
 returns = { type = "bool", doc = "True when the writes are taken (made after this frame's update); false when the game is not in play now." }
 throws = ["WriteRefusedError"]
@@ -47,6 +48,24 @@ finite, is refused. A later call in the frame wins, and a move he does not take 
 change of map: that is the game's own event's."""
 params = [{ name = "position", type = "Vec3", doc = "Where he goes, in metres." }]
 returns = { type = "bool", doc = "True when the move is taken (made at his next update); false when it cannot be now." }
+
+[[function]]
+name = "kill"
+since = "0.1"
+permission = "state.write"
+contexts = ["mod"]
+doc = """Defeats Link with a deadly hit, made as the game makes the hit of a fall: at his next update the game takes \
+it through its own life check, so his death plays and the game goes on as from any defeat (a fairy in a bottle saves \
+him; otherwise the game is over). What keeps him from a hit keeps him from this one: the heart protection (the Cheats \
+mod's, the test runs'), and the times the game takes no hit (some cutscenes). In play only: outside play (a \
+conversation, a cutscene, a menu, a load), with no Link, or with his life at 0 already, nothing is done and it returns \
+false. A hit he does not take (the game drops a write not taken within three frames) is made again every 10 frames, \
+up to 12 times, until his life is 0, while it is the same Link (a pause or a menu does not end it; a new session or \
+map does, as does the title). Each mod's own: a call while this mod's is pending answers true and adds nothing, and \
+when its mod stops, its hits still waiting are taken back. The mods' damage rules (`rules.damageTaken`) apply to it as \
+to any hit. Seen in a game: his death, then a fairy or the game over; heart protection keeping him."""
+returns = { type = "bool", doc = "True when the hit is asked for (made at his next update); false when it cannot be now." }
+throws = ["LimitError"]
 
 [[function]]
 name = "setAge"

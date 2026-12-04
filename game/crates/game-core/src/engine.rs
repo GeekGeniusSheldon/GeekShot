@@ -232,7 +232,9 @@ fn say_life(site: &str, lines: &core::sync::atomic::AtomicU32, g: &GuestCtx<'_>,
 fn on_life_hit(cx: &mut SiteCx<'_, '_>) -> i32 {
     let g = cx.guest();
     let game = g.w(crate::layout::heart_protection::NEW_REG);
-    if crate::debug::hearts_protected() {
+    if crate::heart_protection::held_hit_refused(g) {
+        host_sys::log::info("actors: a stopped mod's player.kill hit the game held was refused");
+    } else if crate::debug::hearts_protected() {
         crate::heart_protection::life_hit(g);
     }
     say_life("player.lifeHit", &LIFE_HIT_LINES, g, game);

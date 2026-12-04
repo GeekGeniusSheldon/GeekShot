@@ -22,7 +22,7 @@
 //! table (whose epoch the ticket no longer has) never takes a write the main thread handed on or dropped, and two sites
 //! never take one.
 
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 use guest::{GuestCtx, GuestPtr};
 
@@ -136,13 +136,15 @@ pub struct ActorWrite {
     pub vel: Option<[f32; 3]>,
     /// Shown.
     pub shown: Option<bool>,
+    /// Who asked for a hit (0: no one in particular): [`WriteQueue::cancel_hits`] takes back only that one's.
+    pub tag: u32,
 }
 
 impl ActorWrite {
     /// A write of nothing yet, to `target`.
     #[must_use]
     pub const fn new(target: WriteTarget) -> Self {
-        Self { target, life: None, damage: None, pos: None, rot: None, vel: None, shown: None }
+        Self { target, life: None, damage: None, pos: None, rot: None, vel: None, shown: None, tag: 0 }
     }
 
     /// The fields it sets.
@@ -294,9 +296,11 @@ struct Pending {
     used: bool,
     /// The tables it was in without being taken (-1: new, not armed yet).
     age: i32,
+    /// A hit's [`ActorWrite::tag`] (the main thread's only: the sites never see it).
+    tag: u32,
 }
 
-const FREE: Pending = Pending { e: WriteEntry::ZERO, used: false, age: 0 };
+const FREE: Pending = Pending { e: WriteEntry::ZERO, used: false, age: 0, tag: 0 };
 
 /// Writes made and dropped since the start.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -316,6 +320,9 @@ pub(crate) struct WriteQueue {
     epoch: u32,
     counts: WriteCounts,
     told_drop: bool,
+    /// The last tagged hit a site made (its tag and entry): registered with its actor's life component, it may not be
+    /// applied yet (a pause between the two), and [`Self::cancel_hits`] takes it back from there.
+    made_hit: Option<(u32, WriteEntry)>,
 }
 
 impl WriteQueue {
@@ -328,6 +335,7 @@ impl WriteQueue {
             epoch: 0,
             counts: WriteCounts { made: 0, dropped: 0 },
             told_drop: false,
+            made_hit: None,
         }
     }
 
@@ -335,12 +343,17 @@ impl WriteQueue {
         self.counts
     }
 
-    /// Counts a write its site finished (made or dropped there), by its ticket's state.
-    fn count_done(&mut self, state: u32) {
+    /// Counts the write in slot `i` its site finished (made or dropped there), by its ticket's state; a tagged hit made
+    /// is remembered.
+    fn count_done(&mut self, i: usize, state: u32) {
         if state == T_DROPPED {
             self.counts.dropped += 1;
         } else {
             self.counts.made += 1;
+            let p = &self.pending[i];
+            if p.tag != 0 && p.e.what & WriteKinds::DAMAGE.bits() != 0 {
+                self.made_hit = Some((p.tag, p.e));
+            }
         }
     }
 
@@ -365,6 +378,63 @@ impl WriteQueue {
                 s == T_MADE || s == T_DROPPED
             })
             .count()
+    }
+
+    /// Takes back the hits tagged `tag` (not 0) still waiting for their actor (not armed yet, or published and not
+    /// taken), whatever the actor and wherever it is now: dropped with a compare-and-swap, so a site that loads its
+    /// table late cannot take one after. The tag's hit a site made and the game has not applied yet (a pause between
+    /// the two holds it) is refused when the game applies it ([`unregister_hit`]). A hit a game thread holds (taken)
+    /// is in its update now, and is left to it; other tags' hits are left. The count taken back.
+    pub(crate) fn cancel_hits(&mut self, tag: u32) -> usize {
+        if tag == 0 {
+            return 0;
+        }
+        let mut n = 0;
+        // (made and not applied yet: its site registered it, and a pause holds it there. Only the newest tagged hit
+        // made: the ones made since the last reap (one update's), else the last reaped. Made by another tag too, it is
+        // not known whose the calculator holds, and none is taken back)
+        let mut newest: Vec<(u32, WriteEntry)> = (0..WRITES_MAX)
+            .filter(|&i| {
+                let p = &self.pending[i];
+                p.used
+                    && p.tag != 0
+                    && p.e.what & WriteKinds::DAMAGE.bits() != 0
+                    && p.age >= 0
+                    && self.tickets.at(i).load(Ordering::Acquire) & 3 == T_MADE
+            })
+            .map(|i| (self.pending[i].tag, self.pending[i].e))
+            .collect();
+        if newest.is_empty() {
+            newest.extend(self.made_hit);
+        }
+        if let Some(&(_, e)) = newest.first()
+            && newest.iter().all(|&(t, _)| t == tag)
+            && unregister_hit(&e)
+        {
+            self.made_hit = None;
+            n += 1;
+        }
+        for i in 0..WRITES_MAX {
+            let p = &self.pending[i];
+            if !p.used || p.tag != tag || p.e.what & WriteKinds::DAMAGE.bits() == 0 {
+                continue;
+            }
+            if p.age < 0 {
+                // (new: no table holds its ticket yet)
+                self.free(i);
+                n += 1;
+                continue;
+            }
+            let ticket = self.tickets.at(i);
+            let want = (self.epoch << 2) | T_WAITING;
+            if ticket.compare_exchange(want, (self.epoch << 2) | T_DROPPED, Ordering::AcqRel, Ordering::Acquire).is_ok()
+            {
+                self.counts.dropped += 1;
+                self.free(i);
+                n += 1;
+            }
+        }
+        n
     }
 
     /// Reaps what the last table's sites did: made, dropped by its site, being made, or still waiting (kept for a few
@@ -397,10 +467,10 @@ impl WriteQueue {
                         self.counts.dropped += 1;
                     }
                     Err(now) if now & 3 == T_TAKEN => continue,
-                    Err(now) => self.count_done(now & 3),
+                    Err(now) => self.count_done(i, now & 3),
                 }
             } else {
-                self.count_done(s & 3);
+                self.count_done(i, s & 3);
             }
             self.free(i);
         }
@@ -454,7 +524,7 @@ impl WriteQueue {
                 if now & 3 == T_TAKEN {
                     continue;
                 }
-                self.count_done(now & 3);
+                self.count_done(i, now & 3);
                 self.free(i);
                 continue;
             }
@@ -496,17 +566,27 @@ impl WriteQueue {
         let Some(components) = ptr(address, layout::COMPONENTS) else { return false };
         let mut source = None;
         if let Some(hit) = w.damage {
-            // (a hit alone, in range, of a listed actor that can take one, from a live listed source)
-            let WriteTarget::Listed(h) = w.target else { return false };
+            // (a hit alone, in range, of a listed actor that can take one, from a live listed source; or Link's own
+            // defeat, `player.kill`: by his address, from himself, while his life is above 0)
             if what != WriteKinds::DAMAGE || !(1..=layout::DAMAGE_MAX).contains(&hit.amount) {
                 return false;
             }
-            let Some(src) = list.find(hit.source) else { return false };
-            let Some(src_components) = ptr(src.address, layout::COMPONENTS) else { return false };
-            if !list.can_write(h, WriteKinds::DAMAGE, features) {
-                return false;
+            match w.target {
+                WriteTarget::Listed(h) => {
+                    let Some(src) = list.find(hit.source) else { return false };
+                    let Some(src_components) = ptr(src.address, layout::COMPONENTS) else { return false };
+                    if !list.can_write(h, WriteKinds::DAMAGE, features) {
+                        return false;
+                    }
+                    source = Some((src.address, src_components));
+                }
+                WriteTarget::Address(a) => {
+                    if !link_can_fall(a, features) {
+                        return false;
+                    }
+                    source = Some((address, components));
+                }
             }
-            source = Some((src.address, src_components));
         }
         let life = ptr(components, layout::LIFE_COMPONENT).unwrap_or(0);
         let mergeable = |i: usize, p: &Pending| {
@@ -531,6 +611,8 @@ impl WriteQueue {
                     },
                     used: true,
                     age: -1,
+                    // (a hit is never merged: its slot is its own, and so is its tag)
+                    tag: w.tag,
                 };
                 self.npending += 1;
                 i
@@ -676,6 +758,14 @@ fn make(g: &mut GuestCtx<'_>, e: &WriteEntry, actor: u64) -> bool {
     ok
 }
 
+/// Whether `address` is Link now and can take his own defeat (`player.kill`): the hits and life read in this build, and
+/// his life above 0 (a defeated Link is the game's).
+fn link_can_fall(address: u64, features: Features) -> bool {
+    features.contains(Features::DAMAGE | Features::LIFE)
+        && crate::player::actor() == Some(address)
+        && crate::actors::life_now(address).is_some_and(|l| l >= 1)
+}
+
 /// The life, held to the maximum now, with a compare-and-swap as the game's own writes of it.
 fn write_life(e: &WriteEntry) -> bool {
     let Some(lc) = ptr(e.components, layout::LIFE_COMPONENT).filter(|&lc| lc == e.life) else { return false };
@@ -815,6 +905,56 @@ fn write_damage(g: &mut GuestCtx<'_>, e: &WriteEntry) -> bool {
         return false;
     }
     call::actors::register_damage(g, lc + layout::INTERNAL_DAMAGE, arg).is_ok()
+}
+
+/// A stopped mod's hit the game holds (registered, not applied yet): the life component it is held in and its amount,
+/// refused when the life apply makes it ([`refuse_held_hit`]). 0: none.
+static HELD_LIFE: AtomicU64 = AtomicU64::new(0);
+static HELD_HIT: AtomicU32 = AtomicU32::new(0);
+
+/// A hit `e` made (registered with the life component's internal damage calculator) and not applied yet, taken back:
+/// refused when the life apply makes it. Only while it is still the actor and the life component it was made on, and
+/// the calculator still holds a hit of its amount (0 there once applied).
+fn unregister_hit(e: &WriteEntry) -> bool {
+    if !(1..=layout::DAMAGE_MAX).contains(&e.damage) || !has_actor_vtable(e.actor) {
+        return false;
+    }
+    if ptr(e.actor, layout::COMPONENTS) != Some(e.components) {
+        return false;
+    }
+    let Some(lc) = ptr(e.components, layout::LIFE_COMPONENT).filter(|&lc| lc == e.life) else { return false };
+    let life_vtable = Location::rules_lifeVtable.addr();
+    if life_vtable == 0
+        || ptr_at(lc, layout::LIFE_VTABLE.offset()) != Some(life_vtable)
+        || ptr(lc, layout::INTERNAL_DAMAGE_OWNER) != Some(e.actor)
+    {
+        return false;
+    }
+    let amount = e.damage.cast_unsigned();
+    if layout::INTERNAL_DAMAGE_HIT.read(lc) != Some(amount) {
+        return false;
+    }
+    HELD_HIT.store(amount, Ordering::Release);
+    HELD_LIFE.store(lc, Ordering::Release);
+    true
+}
+
+/// A held hit recorded as [`unregister_hit`] records one, for the life hit site's tests.
+#[cfg(test)]
+pub(crate) fn hold_hit_for_test(life: u64, hit: u32) {
+    HELD_HIT.store(hit, Ordering::Release);
+    HELD_LIFE.store(life, Ordering::Release);
+}
+
+/// At the damage's write of a life (`player.lifeHit`, on the actor's thread): whether this hit (`life` the life
+/// component, `hit` the whole hit as the game made it) is the held one taken back. Once: it is spent. (A hit taken back
+/// and never made, the actor gone, is refused at most once later on the same component, at a hit of the same amount:
+/// another `player.kill`'s, which is made again.)
+pub fn refuse_held_hit(life: u64, hit: u32) -> bool {
+    life != 0
+        && HELD_LIFE.load(Ordering::Acquire) == life
+        && HELD_HIT.load(Ordering::Acquire) == hit
+        && HELD_LIFE.compare_exchange(life, 0, Ordering::AcqRel, Ordering::Relaxed).is_ok()
 }
 
 #[cfg(test)]
@@ -977,6 +1117,102 @@ mod tests {
             ..ActorWrite::new(WriteTarget::Listed(h))
         };
         assert_eq!(q.writes(&list, features(), &[with_life, by_address, no_source], &mut |_| true), 0);
+    }
+
+    #[test]
+    fn a_hit_waiting_is_taken_back_by_its_tag_only_but_not_one_being_made() {
+        const ACTOR: u64 = 0x10_0000;
+        const TAG: u32 = 7;
+        let mut q = queue();
+        q.epoch = 3;
+        let put = |q: &mut WriteQueue, i: usize, what: WriteKinds, tag: u32, age: i32, state: u32| {
+            q.pending[i] =
+                Pending { e: WriteEntry { actor: ACTOR, what: what.bits(), ..WriteEntry::ZERO }, used: true, age, tag };
+            q.npending += 1;
+            q.tickets.at(i).store((q.epoch << 2) | state, Ordering::Release);
+        };
+        // the tag's hits: not armed yet, waiting in the published table, held by a game thread; another mod's hit on
+        // the same actor, waiting; an untagged hit; and a write that is not a hit
+        put(&mut q, 0, WriteKinds::DAMAGE, TAG, -1, T_WAITING);
+        put(&mut q, 1, WriteKinds::DAMAGE, TAG, 0, T_WAITING);
+        put(&mut q, 2, WriteKinds::DAMAGE, TAG, 1, T_TAKEN);
+        put(&mut q, 3, WriteKinds::DAMAGE, TAG + 1, 0, T_WAITING);
+        put(&mut q, 4, WriteKinds::DAMAGE, 0, 0, T_WAITING);
+        put(&mut q, 5, WriteKinds::POS, 0, 0, T_WAITING);
+        assert_eq!(q.cancel_hits(TAG), 2);
+        assert!(!q.pending[0].used && !q.pending[1].used, "the tag's waiting hits are taken back");
+        assert_eq!(
+            q.tickets.at(1).load(Ordering::Acquire) & 3,
+            T_DROPPED,
+            "a site loading the table late cannot take it"
+        );
+        assert!(q.pending[2].used, "the hit being made is its update's");
+        assert!(q.pending[3].used, "another tag's hit on the same actor stays");
+        assert!(q.pending[4].used && q.pending[5].used, "an untagged hit and a write that is not a hit stay");
+        assert_eq!((q.npending, q.counts().dropped), (4, 1));
+        assert_eq!(q.cancel_hits(TAG), 0);
+        assert_eq!(q.cancel_hits(0), 0, "no tag takes back nothing");
+        assert_eq!(q.cancel_hits(TAG + 1), 1, "the other tag's, by its own tag");
+    }
+
+    #[test]
+    fn a_hit_made_and_not_applied_yet_is_refused_when_applied_by_its_tag() {
+        const TAG: u32 = 7;
+        const HIT: i32 = 65535;
+        world();
+        put_actor(0, 1);
+        put_life(0, "Player", 64, 64);
+        let lc = life(0);
+        let life_vtable = 0x8f00_1000;
+        crate::locations::fake::set(Location::rules_lifeVtable, life_vtable);
+        fake::write_u64(lc + layout::LIFE_VTABLE.offset(), life_vtable);
+        fake::write_u64(lc + layout::INTERNAL_DAMAGE_OWNER.offset(), actor(0));
+        let held = lc + layout::INTERNAL_DAMAGE_HIT.offset();
+        let e = WriteEntry {
+            actor: actor(0),
+            components: components(0),
+            life: lc,
+            what: WriteKinds::DAMAGE.bits(),
+            damage: HIT,
+            ..WriteEntry::ZERO
+        };
+        let made = |q: &mut WriteQueue, i: usize, tag: u32| {
+            q.pending[i] = Pending { e, used: true, age: 0, tag };
+            q.npending += 1;
+            q.tickets.at(i).store((q.epoch << 2) | T_MADE, Ordering::Release);
+        };
+        // made this update (not reaped yet) and held by a pause: another tag's stop leaves it, its own takes it back
+        let mut q = queue();
+        made(&mut q, 0, TAG);
+        fake::write_u32(held, HIT.cast_unsigned());
+        assert_eq!(q.cancel_hits(TAG + 1), 0);
+        assert!(!refuse_held_hit(lc, HIT.cast_unsigned()), "nothing taken back");
+        assert_eq!(q.cancel_hits(TAG), 1);
+        // the life apply's write: another component's hit, or another amount, is the game's; this one is refused once
+        assert!(!refuse_held_hit(life(1), HIT.cast_unsigned()));
+        assert!(!refuse_held_hit(lc, 4));
+        assert!(refuse_held_hit(lc, HIT.cast_unsigned()), "refused");
+        assert!(!refuse_held_hit(lc, HIT.cast_unsigned()), "spent");
+        // reaped already, still held: remembered as the last tagged hit made
+        let mut q = queue();
+        q.made_hit = Some((TAG, e));
+        fake::write_u32(held, HIT.cast_unsigned());
+        assert_eq!(q.cancel_hits(TAG), 1);
+        assert!(refuse_held_hit(lc, HIT.cast_unsigned()));
+        // applied already (0 there), or something else held: left
+        fake::write_u32(held, 0);
+        q.made_hit = Some((TAG, e));
+        assert_eq!(q.cancel_hits(TAG), 0);
+        fake::write_u32(held, 3);
+        assert_eq!(q.cancel_hits(TAG), 0);
+        assert!(!refuse_held_hit(lc, HIT.cast_unsigned()), "another hit is the game's");
+        // another tag's hit made in the same update: which one the calculator holds is not known, so none is taken back
+        let mut q = queue();
+        made(&mut q, 0, TAG);
+        made(&mut q, 1, TAG + 1);
+        fake::write_u32(held, HIT.cast_unsigned());
+        assert_eq!(q.cancel_hits(TAG), 0);
+        assert!(!refuse_held_hit(lc, HIT.cast_unsigned()));
     }
 
     #[test]

@@ -41,6 +41,8 @@
 mod lights;
 mod list;
 mod writes;
+#[cfg(test)]
+pub(crate) use writes::hold_hit_for_test;
 
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -58,7 +60,7 @@ pub use lights::{LIGHT_FRAMES, LIGHTS_MAX, LightEntry, LightTable, site_lights};
 pub use list::{Actor, ActorList, ActorsSink, Behaviour, PollEvents};
 pub use writes::{
     ActorWrite, Hit, Tickets, WRITE_FRAMES, WRITES_MAX, WriteCounts, WriteEntry, WriteKinds, WriteTable, WriteTarget,
-    site_writes,
+    refuse_held_hit, site_writes,
 };
 
 /// Actors the list holds at once; more are counted and said once.
@@ -911,6 +913,12 @@ pub fn writes(main: &MainThread, w: &[ActorWrite]) -> usize {
     let mut guard = STATE.borrow(main);
     let st = &mut *guard;
     st.writes.writes(&st.list, features, w, &mut |t| publish_rule(writes::TABLE, t))
+}
+
+/// Takes back the hits tagged `tag` still waiting in the table (`player.kill`'s, when its mod stops), and no other
+/// hit: see [`writes::WriteQueue::cancel_hits`]. The count taken back.
+pub fn cancel_hits(main: &MainThread, tag: u32) -> usize {
+    STATE.borrow(main).writes.cancel_hits(tag)
 }
 
 /// The table's slots the next [`writes`] can give new writes (`game_actors_writes_room`): every slot free, or done and

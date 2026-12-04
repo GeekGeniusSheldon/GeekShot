@@ -85,7 +85,11 @@ in it and makes the write on the thread about to update it, before anything of t
   without a controller has its main rigid body's transform or velocity set instead;
 - shown: the model controller's byte and its change bit 0x800, as OneShotSetModelVisible sets them;
 - a hit: a one-shot internal hit (type 9) registered with the life component's internal damage calculator, which the
-  life apply later in the update makes, with the game's own death processing.
+  life apply later in the update makes, with the game's own death processing. The calculator holds the hit at +0x18
+  until the life apply takes it (and puts it back to 0); a pause between the two holds it. The life apply takes its
+  hit from elsewhere (a held hit with 0 written there still took Link's life), so the word is only read. A stopped
+  mod's `player.kill` hit still held there is refused when the life apply makes it, at `player.lifeHit` (by its life
+  component and its amount), as heart protection refuses a hit.
 
 A write not taken within 3 frames (`WRITE_FRAMES`: the actor frozen or gone) is dropped. Each pending write has a
 ticket, `(epoch << 2) | state`, taken by compare-and-swap, so a site holding an older table never takes a write the main
