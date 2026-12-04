@@ -2,8 +2,8 @@
 //! profile's `mods/`, and a source mod `profile.json` pins. The watch's notices and the builder's `profile_changed`
 //! bring it here.
 //!
-//! A mod of scripts or ReShade presets joins the running game: its row is switched at once, and neither it nor its
-//! leaving asks for a restart. One that brings anything a start makes ([`Loader::blocker`]) gets its row too, held until
+//! A mod of scripts, ReShade presets or Menu themes joins the running game: its row is switched at once, and neither it
+//! nor its leaving asks for a restart. One that brings anything a start makes ([`Loader::blocker`]) gets its row too, held until
 //! the next start, with the restart offered. A removed mod of the first kind is stopped and its row dropped; one that
 //! plays and cannot leave stays until the next start. A new version of a mod that is here (a changed `mod.toml`, a pin
 //! moved) still waits for the next start.
@@ -48,8 +48,8 @@ impl Loader {
             Some("it changes the game's files")
         } else if m.lists(Permission::GfxTextures) || has("textures") {
             Some("it replaces textures")
-        } else if !m.has_script() && !self.presets_only(r, &m) {
-            Some("it has no script and no ReShade presets")
+        } else if !m.has_script() && !self.looks_only(r, &m) {
+            Some("it has no script, ReShade presets or Menu themes")
         } else {
             None
         }

@@ -812,7 +812,7 @@
  "Scan tag on controller": "コントローラーでタグをスキャン",
  "Sent to the model only with Model strengths at Applied.": "「モデルの強さ」が適用のときだけモデルに送られます。",
  "Sets Density, Reach and Fade start. Off only sets Density to zero.": "密度、範囲、フェード開始を設定します。オフは密度を0にするだけです。",
- "Shows the cheats below: no-clip flight, a free camera, teleport, Link's age, the inventory, the clock, heart protection, damage taken and movement speed. Off puts flight, the free camera and heart protection away and Link back to his own speed and damage.": "下のチートを表示します: 壁抜け飛行、フリーカメラ、テレポート、リンクの年齢、持ち物、時計、ハート保護、受けるダメージ、移動速度。オフにすると飛行、フリーカメラ、ハート保護を片付け、リンクの速度とダメージを元に戻します。",
+ "Shows the cheats below: no-clip flight, a free camera, teleport, Link's age, the inventory, the clock, heart protection, damage taken and movement speed. Off puts flight, the free camera and heart protection away and Link back to his own speed and damage. Turning cheats on turns Autosave off.": "下のチートを表示します: 壁抜け飛行、フリーカメラ、テレポート、リンクの年齢、持ち物、時計、ハート保護、受けるダメージ、移動速度。オフにすると飛行、フリーカメラ、ハート保護を片付け、リンクの速度とダメージを元に戻します。チートをオンにすると Autosave はオフになります。",
  "Shows the name of the place at the top of the screen for a few seconds when you enter a new area.": "新しいエリアに入ると、画面上部に場所の名前を数秒表示します。",
  "Skip opening": "オープニングをスキップ",
  "Skip title screen": "タイトル画面をスキップ",

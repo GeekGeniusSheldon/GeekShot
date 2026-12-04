@@ -13,9 +13,9 @@ they loaded.
 
 - **Back up your saves.** A mod can change what gets saved, and removing it later doesn't undo progress made with it.
   See [where Longshot keeps them](saves.md#where-longshot-keeps-them).
-- **Stop the game for most mods.** A mod of scripts or ReShade presets alone can be added or removed while you play
-  ([which ones](../modding/dev.md#mods-added-and-removed)). Any other (game files, textures, code, a save folder, a game
-  language, an emulator mod) applies at the next start: add, remove or change those with the game closed.
+- **Stop the game for most mods.** A mod of scripts, ReShade presets or menu themes alone can be added or removed
+  while you play ([which ones](../modding/dev.md#mods-added-and-removed)). Any other (game files, textures, code, a save
+  folder, a game language, an emulator mod) applies at the next start: add, remove or change those with the game closed.
 - **Each profile has its own mods.** The game plays a profile (the launcher's, or the builder's default `profile/`)
   and loads only that profile's mods. A `mods` folder in the game folder is not read.
 
@@ -102,9 +102,10 @@ Open Longshot's menu in the game (<kbd>F1</kbd>) and go to the **Mods** tab (it 
 lists your mods first, each with its state at the end of its line (On, Off, or what it needs: Needs your OK, Waits for
 permissions, Stopped, Failed, Not loaded, Cannot run), and Longshot's own mods under **Built-in**, shut until
 you open it. Enter on a mod opens its page, whose first row switches it. A
-mod of scripts or ReShade presets switches at once. For one that applies at the next start, the list's first lines then
-include **Restart now**, and closing the menu offers the restart too. A mod's **Permissions** page lists what it may do in plain words, the ones it needs first, then the ones
-it may ask for (a checkbox each, which you can switch), the risky ones marked; the help card says more about each.
+mod of scripts, ReShade presets or menu themes switches at once. For one that applies at the next start, the list's
+first lines then include **Restart now**, and closing the menu offers the restart too. A mod's **Permissions** page
+lists what it may do in plain words, the ones it needs first, then the ones it may ask for (a checkbox each, which you
+can switch), the high-risk ones marked; the help card says more about each.
 
 **Safe start** starts the game once with none of your mods (only Longshot's own): for a mod that keeps the game from
 playing. Ask for it from your launcher (its Safe start) or with `Longshot.exe play --safe-start`; the Mods tab's last line

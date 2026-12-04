@@ -815,7 +815,7 @@
  "Scan tag on controller": "컨트롤러로 태그 스캔",
  "Sent to the model only with Model strengths at Applied.": "모델 강도가 적용일 때만 모델에 보냅니다.",
  "Sets Density, Reach and Fade start. Off only sets Density to zero.": "밀도, 범위, 페이드 시작을 정합니다. 끔은 밀도만 0으로 합니다.",
- "Shows the cheats below: no-clip flight, a free camera, teleport, Link's age, the inventory, the clock, heart protection, damage taken and movement speed. Off puts flight, the free camera and heart protection away and Link back to his own speed and damage.": "아래 치트를 보여 줍니다: 충돌 없는 비행, 자유 카메라, 순간이동, 링크의 나이, 소지품, 시계, 하트 보호, 받는 피해, 이동 속도. 끄면 비행, 자유 카메라, 하트 보호를 치우고 링크의 속도와 피해를 원래대로 돌립니다.",
+ "Shows the cheats below: no-clip flight, a free camera, teleport, Link's age, the inventory, the clock, heart protection, damage taken and movement speed. Off puts flight, the free camera and heart protection away and Link back to his own speed and damage. Turning cheats on turns Autosave off.": "아래 치트를 보여 줍니다: 충돌 없는 비행, 자유 카메라, 순간이동, 링크의 나이, 소지품, 시계, 하트 보호, 받는 피해, 이동 속도. 끄면 비행, 자유 카메라, 하트 보호를 치우고 링크의 속도와 피해를 원래대로 돌립니다. 치트를 켜면 Autosave가 꺼집니다.",
  "Shows the name of the place at the top of the screen for a few seconds when you enter a new area.": "새 지역에 들어가면 화면 위쪽에 장소 이름을 몇 초 동안 보여 줍니다.",
  "Skip opening": "오프닝 건너뛰기",
  "Skip title screen": "타이틀 화면 건너뛰기",

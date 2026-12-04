@@ -2047,22 +2047,25 @@ impl Loader {
         self.decide_live();
     }
 
-    /// A mod of ReShade presets alone (a manifest with `gfx.shader` and a `reshade/` folder, nothing a start reads or
-    /// makes): switched while the game runs, as its presets are read again.
-    fn presets_only(&self, r: &Row, m: &ModManifest) -> bool {
+    /// A mod of looks alone: ReShade presets (a manifest with `gfx.shader` and a `reshade/` folder), Menu themes (a
+    /// manifest with `themes`) or both, and nothing a start reads or makes. It is switched while the game runs, as its
+    /// presets and themes are read again.
+    fn looks_only(&self, r: &Row, m: &ModManifest) -> bool {
         let shader_only = |p: &ManifestPermission| *p == Permission::GfxShader;
-        !r.fixed
+        // (themes need no permission; one that asks for gfx.shader brings presets)
+        let looks =
+            if m.lists(Permission::GfxShader) { r.reshade && !m.permissions.is_empty() } else { !m.themes.is_empty() };
+        looks
+            && !r.fixed
             && !r.files
             && m.runtime.is_none()
             && m.entry.is_none()
             && m.content.is_none()
-            && !m.permissions.is_empty()
             && m.permissions.iter().chain(&m.optional_permissions).all(shader_only)
             && m.settings.is_empty()
             && m.save_flags.is_empty()
             && m.saves == manifest::Saves::Shared
             && m.game_languages.is_empty()
-            && r.reshade
             && !["romfs", "patches", "textures"].iter().any(|d| self.has_folder(r, d))
     }
 
@@ -2223,7 +2226,7 @@ impl Loader {
             let live = r.is_manifest()
                 && !r.system
                 && r.state != State::Broken
-                && m.as_deref().is_some_and(|m| row_live(r, m) || self.presets_only(r, m));
+                && m.as_deref().is_some_and(|m| row_live(r, m) || self.looks_only(r, m));
             self.rows[i].live = live || (r.system && !r.required && r.state != State::Broken);
         }
         loop {
@@ -2312,6 +2315,10 @@ impl Loader {
         let granted = self.note_shader_grants(services);
         if (self.tab_dirty || granted) && self.reshade_sources() != self.reshade_from {
             self.reshade_changed = true;
+        }
+        // (and the themes', read at once, with hot reload's watch off too)
+        if self.tab_dirty && self.themes_switched() {
+            services.settings.get_mut().themes_changed();
         }
         if self.tab_dirty || self.tab.wants_refresh() {
             game_sites::cost_step!("loader.publish", self.publish(services));
@@ -3073,6 +3080,9 @@ impl Loader {
         if r.reshade {
             has.push("ReShade presets".to_owned());
         }
+        if !m.themes.is_empty() {
+            has.push("Menu themes".to_owned());
+        }
         has
     }
 
@@ -3136,9 +3146,6 @@ impl Loader {
                     "A folder: mod.toml cannot be read."
                 }),
                 Some(m) => {
-                    if m.all_permissions().any(|(p, _)| p.info().is_unsafe()) {
-                        detail.push_str("Unsafe: full access to the running game, only for mods you trust. ");
-                    }
                     let has = if f.native.is_some() {
                         vec!["built into Longshot".to_owned()]
                     } else {
@@ -3212,9 +3219,17 @@ impl Loader {
     }
 
     fn files_note(&self, r: &Row) -> &'static str {
-        if r.live && self.manifest(&r.id).is_some_and(|m| self.presets_only(r, &m)) {
-            "On: its presets are in the ReShade preset row (Graphics, Post-processing)."
-        } else if self.manifest(&r.id).is_some_and(|m| m.content.is_some()) {
+        let manifest = self.manifest(&r.id);
+        if let Some(m) = manifest.as_deref().filter(|m| r.live && self.looks_only(r, m)) {
+            match (r.reshade, !m.themes.is_empty()) {
+                (true, true) => {
+                    "On: its presets are in the ReShade preset row (Graphics, Post-processing), its themes in the Menu \
+                     theme row (Gameplay, Interface)."
+                }
+                (false, true) => "On: its themes are in the Menu theme row (Gameplay, Interface).",
+                _ => "On: its presets are in the ReShade preset row (Graphics, Post-processing).",
+            }
+        } else if manifest.is_some_and(|m| m.content.is_some()) {
             "On: its content module's files are served from their next load (reload the map to see a change)."
         } else {
             "On: its files are served from their next load (reload the map to see a change)."

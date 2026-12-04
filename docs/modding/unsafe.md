@@ -7,14 +7,13 @@
 
 Most of what a mod wants, the named API gives safely: facts about play, writes inside a deny list and ranges, data rules,
 named hooks. The **unsafe tier** is for what it cannot reach yet: the game's memory by address, the game's own files, and
-hooks at places in the game's code the team never named. These give a mod the run of the game, so they are marked
-**Unsafe** in the same words everywhere, asked about in the game's own prompt, and reviewed by a person for every
-release on the portal.
+hooks at places in the game's code the team never named. These give a mod the run of the game, so their risk is
+**unsafe**: they are asked about in the game's own prompt, and reviewed by a person for every release on the portal.
 
 ## For players
 
-A mod marked **Unsafe** in the Mods tab ("Unsafe: full access to the running game, only for mods you trust") holds at least
-one of these:
+The Mods tab puts no label on such a mod. The permission prompt says what each permission lets it do, with its risk,
+before it is granted, and the mod's **Permissions** page lists the same words. What the game tells you for the main ones:
 
 | Permission | What the game tells you | Risk |
 |---|---|---|
@@ -316,7 +315,7 @@ The examples: [memory-viewer](examples/memory-viewer) (a window that shows memor
 | The services | `api::services::memory` (memory over the host's map, `longshot-game::hosts::Memory`: `host/hos_mem.c`'s `hos_mem_region` and the main module's image; the RomFS over the files the game is served, `longshot-game::hosts::Served` over `content::layers`), `api::services::hooks` (`mod_sites.txt`, the listeners, the handler) |
 | The slots the lifted code reads | `game_sites::modsite` (`game/crates/game-sites/src/modsite.rs`): slot `k`'s `hos_site_on_modsite_s<k>`, `hos_site_fn_modsite_s<k>` (its trampoline into `hos_modsite_call`), `hos_modsite_value_<k>` |
 | The build | `build-driver`'s `modsites.rs` (which mods' sites are taken: `game_files::code_mods`, their permission, hash and acceptance), `sites::modsites` (the mods' rules, resolve, place each mod whole, `mod_sites.txt`), called by the lift (`lift::whole::mod_sites`, in its key); a manifest mod's `exefs/`: `game_files::code_mods::with_manifest_exefs`; the switches: `game_files::switches`, the functions their code changes lifted for each state (`lift::whole::switches`, `lift::switch`) |
-| The Mods tab | `api::loader` (a manifest mod's code, its `sites.toml` and with `exefs` its patch files, hashed (`code_hash`), accepted and held back until the build has it, or held with the build's reason; the "Unsafe" line); the switches set at the start: `api::loader::switch`, `longshot-game`'s `switches.rs` |
+| The Mods tab | `api::loader` (a manifest mod's code, its `sites.toml` and with `exefs` its patch files, hashed (`code_hash`), accepted and held back until the build has it, or held with the build's reason); the switches set at the start: `api::loader::switch`, `longshot-game`'s `switches.rs` |
 | The fake game | `game/crates/modtool/src/testing_game/`: `memory.rs` (`game.memory`), `own_sites.rs` (a mod's own sites) |
 | The checks | the crates' own tests (`sites` (`modsites`, `src/tests/modsites.rs`), `lift` (`whole`), `game-files` (`code_mods`, `switches`), `build-driver` (`modsites`), `api::loader`, `api::services::memory`, `api::services::hooks`, `game_sites::modsite`), the examples' tests |
 

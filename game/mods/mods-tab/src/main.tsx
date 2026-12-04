@@ -23,7 +23,7 @@ import * as host from "longshot/mods-host";
 import type { ModsHostArg, ModsHostMod, ModsHostPermission, ModsHostSetting, ModsHostTab } from "longshot/mods-host";
 import log from "longshot/log";
 import { lang as langNow, t } from "longshot/i18n";
-import { LIST, about, join, listStatus, modHelp, modName, nameOf, placeLabel, reloadLine, restartLine, riskMark, riskWords, rowIdOf,
+import { LIST, about, join, listStatus, modHelp, modName, nameOf, placeLabel, reloadLine, restartLine, riskMark, rowIdOf,
   safeLine, statusText, up } from "./view.ts";
 import type { Page } from "./view.ts";
 
@@ -429,10 +429,10 @@ function PermissionsPage({ cx, r }: { cx: Cx; r: ModsHostMod }) {
   const all = r.page?.permissions ?? [];
   const one = (p: ModsHostPermission) => {
     const k = all.indexOf(p);
-    const mark = r.system && p.risk === "unsafe" ? "" : riskMark(p.risk);   // (Longshot's own: not marked unsafe)
+    const mark = riskMark(p.risk);
     const how = p.switchable ? (cx.writable ? t("Enter grants it or takes it back.") : "")
       : p.optional ? t("The mod asks for it while it runs.") : t("The mod needs it: it is granted as the mod is turned on.");
-    const help = join(toldOf(p), mark ? `${mark}${riskWords(p.risk)}.` : "", how, t("Its name for mods: {id}", { id: p.name }));
+    const help = join(toldOf(p), mark ? `${mark}: ${t("high")}.` : "", how, t("Its name for mods: {id}", { id: p.name }));
     return (
       <Column key={p.name} gap={0}>
         <Checkbox label={toldOf(p)} {...focusOf(cx, `@perm:${k}`, help)} value={p.granted}

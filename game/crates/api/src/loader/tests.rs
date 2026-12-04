@@ -2560,6 +2560,19 @@ fn a_players_mod_stopped_by_its_faults_stays_stopped() {
     assert_eq!(s.started, ["a/hud"]);
 }
 
+/// A mod of the unsafe tier is not labelled in its row's words (its permissions, and what each lets it do, are asked
+/// about and listed on their own).
+#[test]
+fn an_unsafe_mods_row_has_no_label() {
+    let disk = Arc::new(MemDisk::new());
+    disk.put("/p/mods/a/mem/mod.toml", script_mod("a/mem", "\"memory.write\""));
+    disk.put("/p/mods/a/mem/main.js", "");
+    profile(&disk, &[("a/mem", true)]);
+    let (_main, _services, l, _s) = running_looks(&disk);
+    let detail = l.texts(l.row("a/mem").expect("a row"), None).0;
+    assert_eq!(detail, "Has: a script (main.js). Permissions: memory.write.");
+}
+
 // ---- Menu themes
 
 #[test]
@@ -2589,6 +2602,107 @@ fn the_loading_mods_themes_are_published_and_a_saved_file_is_taken_in() {
     assert!(!l.themes_frame(2_100_000_000), "not looked at again so soon");
     assert!(l.themes_frame(3_000_000_000));
     assert_eq!((row(3), crate::themes::added_names()), (64.0, vec!["Midnight 2".to_owned()]));
+    crate::themes::publish(crate::themes::Themes::default());
+}
+
+/// A mod folder of Menu themes alone, with one theme, `Midnight`.
+fn theme_mod(disk: &MemDisk, id: &str) {
+    let manifest =
+        format!("id = \"{id}\"\nname = \"{id}\"\nversion = \"1.0.0\"\nthemes = [\"themes/midnight.theme.toml\"]\n");
+    disk.put(format!("/p/mods/{id}/mod.toml"), manifest);
+    disk.put(format!("/p/mods/{id}/themes/midnight.theme.toml"), "name = \"Midnight\"\n");
+}
+
+/// A loader run for two frames over `disk`, its themes published first, as the game's start does.
+fn running_themes(disk: &Arc<MemDisk>) -> (MainThread, Services, Loader, Scripts) {
+    let main = MainThread::for_tests();
+    let mut services = Services::for_tests(Arc::clone(disk) as Arc<dyn Disk>);
+    let mut l = Loader::new(config(disk, &[]));
+    l.scan();
+    l.publish_themes();
+    l.start(&main, &mut services);
+    let mut s = Scripts::default();
+    for _ in 0..2 {
+        l.frame(&main, &mut services, &mut s);
+    }
+    (main, services, l, s)
+}
+
+#[test]
+fn a_themes_mod_added_while_the_game_runs_is_switched_at_once_and_leaves_with_its_folder() {
+    let _g = crate::themes::TEST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    host_sys::fake::reset();
+    crate::themes::publish(crate::themes::Themes::default());
+    let disk = Arc::new(MemDisk::new());
+    profile(&disk, &[]);
+    disk.put("/p/mods/readme.txt", "x");
+    let (main, mut services, mut l, mut s) = running_themes(&disk);
+    theme_mod(&disk, "a/night");
+    changed_now(&mut l, &main, &mut services, &mut s);
+    let r = row(&l, "a/night");
+    assert!(r.live && !r.enabled, "off, as a start would have it: {}", r.why);
+    assert_ne!(r.state, State::Held);
+    assert_eq!(l.changed(), 0, "no restart offered");
+    assert!(crate::themes::added_names().is_empty());
+    // (the player's choice of it, kept in the settings by its key: Modern dark while the mod is off)
+    assert_eq!(crate::themes::value_of("a/night:midnight"), 0);
+    switch(&mut l, &main, &mut services, &mut s, "a/night", true);
+    assert_eq!(crate::themes::added_names(), ["Midnight"]);
+    assert_eq!(crate::themes::value_of("a/night:midnight"), 3);
+    assert!(note(&l, "a/night").contains("Menu theme row"), "{}", note(&l, "a/night"));
+    assert_eq!(l.changed(), 0);
+    switch(&mut l, &main, &mut services, &mut s, "a/night", false);
+    assert!(crate::themes::added_names().is_empty());
+    assert_eq!(crate::themes::value_of("a/night:midnight"), 0);
+    assert_eq!(l.changed(), 0);
+    switch(&mut l, &main, &mut services, &mut s, "a/night", true);
+    assert_eq!(crate::themes::value_of("a/night:midnight"), 3, "chosen again");
+    remove_tree(&disk, Path::new("/p/mods/a/night"));
+    changed_now(&mut l, &main, &mut services, &mut s);
+    assert!(l.rows().is_empty(), "{:?}", ids(&l));
+    assert!(crate::themes::added_names().is_empty());
+    assert_eq!(l.changed(), 0);
+    // (and back again: its switch is the profile's)
+    theme_mod(&disk, "a/night");
+    changed_now(&mut l, &main, &mut services, &mut s);
+    assert!(row(&l, "a/night").enabled);
+    assert_eq!(crate::themes::added_names(), ["Midnight"]);
+    assert_eq!(l.changed(), 0);
+    crate::themes::publish(crate::themes::Themes::default());
+}
+
+/// A themes mod that was here at the start is switched at once too; one that also brings presets joins as well, and one
+/// that brings game files still waits for a start.
+#[test]
+fn a_themes_mod_of_the_start_is_switched_while_the_game_runs() {
+    let _g = crate::themes::TEST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    host_sys::fake::reset();
+    crate::themes::publish(crate::themes::Themes::default());
+    let disk = Arc::new(MemDisk::new());
+    theme_mod(&disk, "a/night");
+    profile(&disk, &[("a/night", true)]);
+    let (main, mut services, mut l, mut s) = running_themes(&disk);
+    assert!(row(&l, "a/night").live);
+    assert_eq!(crate::themes::added_names(), ["Midnight"]);
+    switch(&mut l, &main, &mut services, &mut s, "a/night", false);
+    assert!(crate::themes::added_names().is_empty());
+    assert_eq!(l.changed(), 0);
+    looks_mod(&disk, "a/both");
+    disk.put(
+        "/p/mods/a/both/mod.toml",
+        "id = \"a/both\"\nname = \"Both\"\nversion = \"1.0.0\"\napi = \"0.3\"\npermissions = [\"gfx.shader\"]\n\
+         themes = [\"day.theme.toml\"]\n",
+    );
+    disk.put("/p/mods/a/both/day.theme.toml", "name = \"Day\"\n");
+    theme_mod(&disk, "a/files");
+    disk.put("/p/mods/a/files/romfs/x.bin", "x");
+    changed_now(&mut l, &main, &mut services, &mut s);
+    assert!(row(&l, "a/both").live, "{}", row(&l, "a/both").why);
+    assert_eq!(row(&l, "a/files").state, State::Held);
+    assert_ne!(l.changed(), 0, "the one with files offers the restart");
+    switch(&mut l, &main, &mut services, &mut s, "a/both", true);
+    assert_eq!(crate::themes::added_names(), ["Day"], "the held one's theme is not given");
+    assert_eq!(gives(&mut l), ["a/both"]);
     crate::themes::publish(crate::themes::Themes::default());
 }
 

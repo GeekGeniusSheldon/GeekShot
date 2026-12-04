@@ -45,7 +45,7 @@ Presets are read again with no restart, as [hot reload](dev.md) watches the mods
   one is ready, or when it does not compile, the effect before stays on screen and the row says why. A development mod
   (`mod run`) is walked every 2 s;
 - **a switch** of a mod in the Mods tab or `profile.json`: a mod of presets alone (`gfx.shader` its only permission,
-  and no script, files, code or settings) and a script mod switch at once. A mod whose switch waits for a restart for
+  and no script, files, code or settings; it may add [Menu themes](themes.md)) and a script mod switch at once. A mod whose switch waits for a restart for
   another reason (files, code, a texture pack) keeps its presets until then;
 - **a mod added or removed** ([as any mod of scripts or presets](dev.md#mods-added-and-removed)): its presets join
   the list once it is on, or leave it.

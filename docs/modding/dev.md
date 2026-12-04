@@ -74,8 +74,8 @@ while the game runs: the Mods tab says "Changed while the game runs: ... Restart
 ## Mods added and removed
 
 A mod added to or removed from the profile while the game runs (a folder or a `.lsmod` in `mods/`, a store mod the
-profile pins or drops) is added to or taken out of the Mods tab, when it brings **scripts or ReShade presets** and
-nothing a start makes:
+profile pins or drops) is added to or taken out of the Mods tab, when it brings **scripts, ReShade presets or
+[Menu themes](themes.md)** and nothing a start makes:
 
 - one that is added is on or off as a start would have it (a mod the profile does not name is off), asks for its
   permissions as at a start, and switches at once, with no restart offered. A mod waiting for it as a dependency loads;
@@ -84,7 +84,7 @@ nothing a start makes:
 
 These wait for the next start, and the tab says which: an added mod with code (`sites.toml`, `exefs/`, `native/`,
 `cheats/`), its own save folder or save flags, a game language, game files (`romfs/`, `patches/`, a content module),
-textures, no script and no presets, or the emulators' layout; a mod that one of those needs; and the removal of a mod
+textures, no script, presets or themes, or the emulators' layout; a mod that one of those needs; and the removal of a mod
 that plays and could not have been added this way. **Restart now** is offered for them.
 
 A mod that looked for an optional dependency once, at its start, does not see one added later.

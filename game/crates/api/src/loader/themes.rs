@@ -1,6 +1,7 @@
 //! The mods' Menu themes (their manifests' `themes`, docs/modding/themes.md): each loading mod's theme files read and
 //! the list published ([`crate::themes`]) at the start, and again while the game runs when a file or the mods that
-//! give them change. The files are looked at every [`LOOK_NS`] with hot reload's watch on: a folder mod's, and the
+//! give them change. A mod switched, added or taken out is read at that frame. The files are looked at every
+//! [`LOOK_NS`] with hot reload's watch on: a folder mod's, and the
 //! system mods' read from `HOS_SYSTEM_MODS_DIR`'s sources. A file that cannot be read as a theme is said in the log and
 //! keeps the values it gave before.
 
@@ -114,6 +115,22 @@ impl Loader {
         }
         self.themes_seen.files = files;
         self.themes_seen.published = true;
+    }
+
+    /// The themes read again when the mods that give them are others than at the last read (one switched, added or
+    /// taken out): whether the list changed. A file saved is [`Self::themes_frame`]'s.
+    pub(super) fn themes_switched(&mut self) -> bool {
+        if !self.themes_seen.published {
+            return false;
+        }
+        let files = self.theme_files();
+        let source = |f: &(String, String, PathBuf, u64)| (f.0.clone(), f.1.clone(), f.2.clone());
+        if files.iter().map(source).eq(self.themes_seen.files.iter().map(source)) {
+            return false;
+        }
+        let was = themes::generation();
+        self.read_themes(files);
+        themes::generation() != was
     }
 
     /// The themes' step at a frame's end, hot reload's watch on: whether the list changed.

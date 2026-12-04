@@ -812,7 +812,7 @@
  "Scan tag on controller": "在手把上掃描標籤",
  "Sent to the model only with Model strengths at Applied.": "僅當「模型強度」為已應用時才傳送給模型。",
  "Sets Density, Reach and Fade start. Off only sets Density to zero.": "設定密度、範圍和淡出起點。關閉只會把密度設為零。",
- "Shows the cheats below: no-clip flight, a free camera, teleport, Link's age, the inventory, the clock, heart protection, damage taken and movement speed. Off puts flight, the free camera and heart protection away and Link back to his own speed and damage.": "顯示下方的作弊：無碰撞飛行、自由視角、傳送、林克的年齡、道具欄、時鐘、紅心保護、受到的傷害和移動速度。關閉會收起飛行、自由視角和紅心保護，並恢復林克自身的速度和傷害。",
+ "Shows the cheats below: no-clip flight, a free camera, teleport, Link's age, the inventory, the clock, heart protection, damage taken and movement speed. Off puts flight, the free camera and heart protection away and Link back to his own speed and damage. Turning cheats on turns Autosave off.": "顯示下方的作弊：無碰撞飛行、自由視角、傳送、林克的年齡、道具欄、時鐘、紅心保護、受到的傷害和移動速度。關閉會收起飛行、自由視角和紅心保護，並恢復林克自身的速度和傷害。開啟作弊會關閉 Autosave。",
  "Shows the name of the place at the top of the screen for a few seconds when you enter a new area.": "進入新區域時在螢幕頂部顯示該地名稱幾秒鐘。",
  "Skip opening": "跳過開場",
  "Skip title screen": "跳過標題畫面",

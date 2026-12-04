@@ -46,9 +46,10 @@ the mod's folder. The mods give at most 32 themes in all. The setting keeps a mo
 (`menu_theme = "mooki/midnight:midnight"` in `settings.toml`), so renaming the file loses the player's choice and
 renaming `name` does not. While its mod is off the menu shows Modern dark and the choice is kept.
 
-A mod you copy into `mods` starts off, as any mod does: switch it on in the Mods tab. A mod of themes alone applies at the
-next start of the game (the Mods tab offers the restart), also when it is copied in while the game runs: unlike a mod of
-scripts or ReShade presets, it does not join the running game.
+A mod you copy into `mods` starts off, as any mod does: switch it on in the Mods tab. A mod of themes alone needs no
+restart: copied in while the game runs it is listed in the Mods tab, switched on or off its themes join or leave the
+setting at once, and removed they leave with it ([mods added and removed](dev.md#mods-added-and-removed)). A mod that
+also brings something a start makes (game files, textures, code) waits for the next start.
 
 ## The file
 

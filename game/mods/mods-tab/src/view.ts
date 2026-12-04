@@ -150,12 +150,12 @@ export function listStatus(r: ModsHostMod): { text: string; act: boolean } {
   return { text: t("On"), act: false };
 }
 
-/** What a mod is, from the loader's line about it ("Unsafe: ... Has: a script. Permissions: ..."): its parts, without
- *  the label the page says beside them (its permissions are a page of their own), and its warning. */
-function hasOf(detail: string): { has: string; unsafe: string } {
-  const m = /^(?:Unsafe: (.*?)\. )?Has: (.*?)\.(?: Permissions: .*)?$/.exec(detail);
+/** What a mod has, from the loader's line about it ("Has: a script. Permissions: ..."): its parts, without the label
+ *  the page says beside them (its permissions are a page of their own). */
+function hasOf(detail: string): string {
+  const m = /^Has: (.*?)\.(?: Permissions: .*)?$/.exec(detail);
   const upper = (x: string) => x.charAt(0).toUpperCase() + x.slice(1);
-  return m ? { has: `${upper(m[2] ?? "")}.`, unsafe: m[1] ? `${upper(m[1])}.` : "" } : { has: detail, unsafe: "" };
+  return m ? `${upper(m[1] ?? "")}.` : detail;
 }
 
 /** The loader's note about a mod, without the state it starts with when the page says that. */
@@ -179,10 +179,7 @@ export function about(r: ModsHostMod): [string, string][] {
     if (p.changes)
       out.push([t("Changes"), p.changes]);
   }
-  const { has, unsafe } = hasOf(r.detail);
-  out.push([t("Has"), has || t("Nothing Longshot uses.")]);
-  if (unsafe && !r.system)   // (Longshot's own: shipped with the game, no warning of theirs)
-    out.push([t("Unsafe"), unsafe]);
+  out.push([t("Has"), hasOf(r.detail) || t("Nothing Longshot uses.")]);
   if (r.modules)
     out.push([t("Code modules"), r.modules]);
   const note = noteOf(r);
@@ -196,23 +193,9 @@ export function placeLabel(place: string): string {
   return place === "own" ? t("Its own place") : place === "hidden" ? t("Hidden") : place;
 }
 
-/** A permission's risk, as its line's help says it. */
-/** A permission's risk as a short mark beside it ("" for a low one). */
+/** A permission's risk as a short mark beside it: a high one's alone (an unsafe one's words say what it can do). */
 export function riskMark(risk: string): string {
-  switch (risk) {
-    case "unsafe": return t("Unsafe");
-    case "high": return t("High risk");
-    default: return "";
-  }
-}
-
-export function riskWords(risk: string): string {
-  switch (risk) {
-    case "unsafe": return `: ${t("unsafe, only for mods you trust")}`;
-    case "high": return `: ${t("high")}`;
-    case "medium": return `: ${t("medium")}`;
-    default: return "";
-  }
+  return risk === "high" ? t("High risk") : "";
 }
 
 /** A mod's name by its manifest id (its row's, else the id). */
