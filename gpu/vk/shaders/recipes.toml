@@ -69,6 +69,8 @@ builtin = [
     { name = "sgsr2_activate_comp", source = "sgsr2_activate.comp", target = "vulkan1.3" },
     { name = "sgsr2_convert_comp", source = "sgsr2_convert.comp", target = "vulkan1.3" },
     { name = "sgsr2_upscale_comp", source = "sgsr2_upscale.comp", target = "vulkan1.3" },
+    { name = "sharpen_comp", source = "sharpen.comp", target = "vulkan1.2" },
+    { name = "sharpen_rgba_comp", source = "sharpen.comp", target = "vulkan1.2", defines = ["SHARPEN_RGBA16F"] },
     { name = "taau_upscale_comp", source = "taau_upscale.comp", target = "vulkan1.3" },
     { name = "taau_upscale_rgba_comp", source = "taau_upscale.comp", target = "vulkan1.3", defines = ["TAAU_RGBA16F"] },
     { name = "wb_diff_comp", source = "wb_diff.comp", target = "vulkan1.3" },

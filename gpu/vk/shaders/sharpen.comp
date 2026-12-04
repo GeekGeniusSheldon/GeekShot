@@ -1,0 +1,99 @@
+#version 450
+// (longshot) The Sharpness row (gpu/vk/vk_sharpen.cpp): AMD's RCAS (FidelityFX FSR 1, third_party/fidelityfx-sdk
+// ffx_fsr1.h FsrRcasF, MIT) over the upscaled 3D scene, before the HUD is drawn and before frame generation, in the
+// game's linear picture. RCAS wants 0 to 1 as the eye sees steps, so the light is square-root encoded, and squared back
+// after, with 1 at the paper white or, where HDR light around the pixel is past it, at the brightest of the five (as
+// OptiScaler's RCAS does): under the paper white HDR is sharpened as SDR is, and no light is made brighter than it found.
+// As AMD's: the cross of five, the strongest lobe that cannot clip, the noise limiter (FSR_RCAS_DENOISE). The limiters
+// count the pixel itself, as in AMD's FidelityFX-FSR repository (the SDK's copy counts its neighbours alone).
+// By depth (pc.deep): the sky is left alone (the picture's few bits there would show as bands), what is far is sharpened
+// less (distant leaves shimmer), and so is an outline against something much farther (a halo around Link). The depth is
+// smaller than the picture and moves with the jitter, so each rule is by the five around, not by the one under the pixel.
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 0) uniform sampler2D src;
+#ifdef SHARPEN_RGBA16F
+layout(binding = 1, rgba16f) uniform writeonly image2D dst;
+#else
+layout(binding = 1, r11f_g11f_b10f) uniform writeonly image2D dst;
+#endif
+layout(binding = 2) uniform sampler2D depth;
+layout(push_constant) uniform P {
+    vec4 model;       // the depth's a and b (d = a + b / distance), the scene's size in it (texels)
+    vec2 jitter;      // where the depth is moved to, in the picture's 0 to 1
+    ivec2 size;       // the picture's
+    float amount;     // the row, 0 to 1
+    float far;        // the farthest distance the depth holds (the sky's; huge with no far plane)
+    int deep;         // 1: the depth is there
+} pc;
+const float kMaxLobe = 0.25 - 1.0 / 16.0;   // (FSR_RCAS_LIMIT)
+const float kNearFade = 30.0, kFarFade = 200.0;   // (metres: full strength to here, kFarShare from here on)
+const float kFarShare = 0.4, kOutlineShare = 0.5;
+vec3 rcas(vec3 c, vec3 n, vec3 s, vec3 w, vec3 e, float amount) {
+    const vec3 lo4 = min(min(n, s), min(w, e)), hi4 = max(max(n, s), max(w, e));
+    const vec3 to_black = min(lo4, c) / max(4.0 * hi4, vec3(1.0 / 4096.0));
+    const vec3 to_white = max(1.0 - max(hi4, c), vec3(0.0)) / max(4.0 - 4.0 * lo4, vec3(1.0 / 4096.0));
+    const vec3 room = min(to_black, to_white);
+    // (the noise limiter: half strength on a pixel that stands out from all four, full on an edge)
+    const vec3 luma = vec3(0.5, 1.0, 0.5);
+    const float cl = dot(c, luma), nl = dot(n, luma), sl = dot(s, luma), wl = dot(w, luma), el = dot(e, luma);
+    const float top = max(cl, max(max(nl, sl), max(wl, el))), bottom = min(cl, min(min(nl, sl), min(wl, el)));
+    const float noise = clamp(abs(0.25 * (nl + sl + wl + el) - cl) / max(top - bottom, 1.0 / 4096.0), 0.0, 1.0);
+    const float lobe = -clamp(min(min(room.r, room.g), room.b), 0.0, kMaxLobe) * amount * (1.0 - 0.5 * noise);
+    return max((c + lobe * (n + s + w + e)) / (1.0 + 4.0 * lobe), vec3(0.0));
+}
+// Whether a distance is the sky's: where nothing was drawn, the depth's own farthest
+float is_sky(float v, float farthest) { return v >= farthest * 0.999 ? 1.0 : 0.0; }
+// How much of the strength the depth leaves: near and far the nearest and farthest of the five, sky the share of them that
+// is sky
+float depth_share(float near, float far, float sky) {
+    const float away = mix(1.0, kFarShare, smoothstep(kNearFade, kFarFade, near));
+    const float outline = smoothstep(0.2, 1.0, (min(far, 1e6) - near) / max(near, 0.1));
+    return away * mix(1.0, kOutlineShare, outline) * (1.0 - sky);
+}
+float distance_at(ivec2 at) {
+    const float den = texelFetch(depth, clamp(at, ivec2(0), ivec2(pc.model.zw) - 1), 0).r - pc.model.x;
+    const float v = pc.model.y / den;
+    return abs(den) < 1e-7 || !(v > 0.0) ? pc.far : min(v, pc.far);
+}
+// The picture's light, without its sign: the game's own upscale network overshoots below zero at edges, which RGBA16F keeps
+// and the game shows about as bright as the same light above it. Taken as 0, those edges were black
+vec3 signed_light(ivec2 at) { return texelFetch(src, clamp(at, ivec2(0), pc.size - 1), 0).rgb; }
+vec3 light(ivec2 at) { return abs(signed_light(at)); }
+float top_of(vec3 l) { return max(l.r, max(l.g, l.b)); }
+// The light 1 stands for around a pixel
+float range_of(vec3 c, vec3 n, vec3 s, vec3 w, vec3 e) {
+    return max(1.0, max(top_of(c), max(max(top_of(n), top_of(s)), max(top_of(w), top_of(e)))));
+}
+// The packed picture keeps 6 bits of a channel's fraction (blue 5). What the driver does with the rest is its own (some cut
+// it off, which would darken what did not change by a step), so the value is put on its nearest step first
+vec3 packed_step(vec3 l) {
+    const vec3 step = exp2(floor(log2(max(l, vec3(6.2e-5)))) - vec3(6.0, 6.0, 5.0));
+    return floor(l / step + vec3(0.5)) * step;
+}
+void main() {
+    const ivec2 g = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(g, pc.size))) return;
+    const vec3 c = light(g);
+    float amount = pc.amount;
+    if (pc.deep != 0) {
+        const ivec2 at = ivec2(floor(((vec2(g) + 0.5) / vec2(pc.size) + pc.jitter) * pc.model.zw));
+        const float v = distance_at(at);
+        const float a = distance_at(at + ivec2(-1, 0)), b = distance_at(at + ivec2(1, 0));
+        const float u = distance_at(at + ivec2(0, -1)), d = distance_at(at + ivec2(0, 1));
+        const float sky = 0.2 * (is_sky(v, pc.far) + is_sky(a, pc.far) + is_sky(b, pc.far) + is_sky(u, pc.far) + is_sky(d, pc.far));
+        amount *= depth_share(min(v, min(min(a, b), min(u, d))), max(v, max(max(a, b), max(u, d))), sky);
+    }
+    vec3 o = c;
+    if (amount > 0.0) {
+        const vec3 n = light(g + ivec2(0, -1)), s = light(g + ivec2(0, 1)), w = light(g + ivec2(-1, 0)), e = light(g + ivec2(1, 0));
+        const float range = range_of(c, n, s, w, e);
+        const vec3 r = rcas(sqrt(c / range), sqrt(n / range), sqrt(s / range), sqrt(w / range), sqrt(e / range), amount);
+        o = min(r * r, vec3(1.0)) * range;
+#ifndef SHARPEN_RGBA16F
+        o = packed_step(o);
+#endif
+        if (any(isnan(o)) || any(isinf(o))) o = c;
+    }
+    // (and its own sign back: what is not sharpened stays as it was)
+    imageStore(dst, g, vec4(mix(o, -o, lessThan(signed_light(g), vec3(0.0))), 1.0));
+}

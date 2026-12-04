@@ -15,7 +15,7 @@ struct PresentGeometrySample {
     double aspect = 0;
     uint32_t aspect_state = 0; // 0 unavailable, 1 invalid, 2 positive finite
     uint32_t kind = 0, route = 0; // kind: game/made/startup; route: direct/scaled/clear/HDR conversion
-    int filter = 0, sharpness = 0, framegen = 0;
+    int filter = 0, framegen = 0;
 
     bool operator==(const PresentGeometrySample&) const = default;
 
@@ -36,7 +36,7 @@ public:
         const uint32_t kind = sample.kind < last_.size() ? sample.kind : 0;
         auto key = sample;
         // Requests accompany effective changes; slider-only changes must not consume the geometry budget.
-        key.filter = key.sharpness = key.framegen = 0;
+        key.filter = key.framegen = 0;
         if (seen_[kind] && key == last_[kind]) return PresentTraceDecision::Quiet;
         last_[kind] = key;
         seen_[kind] = true;

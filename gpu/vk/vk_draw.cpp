@@ -62,6 +62,7 @@
 #include "vk_framegen.h"   // (framegen_hud_before: a gameplay upscale's picture, for FSR 3.1 frame interpolation's HUD mark)
 #include "vk_world_depth.h"   // (longshot: world_depth_wanted, the mods' World roots' depth test at the gameplay upscale)
 #include "reshade/fx_runtime.h"
+#include "vk_sharpen.h"    // (longshot: the Sharpness row over the upscaled scene, sharpen_run)
 #include "vk_effects.h"    // (longshot: script mods' screen effects at the gameplay upscale, fx_run)
 #include "vk_world_layer.h"   // (longshot: script mods' world layer on the gameplay upscale's picture, world_layer_run)
 #include "vk_fsr3fi.h"     // (frames_wanted)
@@ -11796,8 +11797,9 @@ static void route_publish(upscale_route::Route route, bool known, const Texture*
     upscale_route::publish(r);
 }
 thread_local Texture* stub_picture = nullptr;   // (upscale_stub's output, when it is the scene's format: framegen_hud_before)
+thread_local Texture* stub_input = nullptr;     // (and its input, for the Sharpness row's depth)
 bool upscale_stub(VkCommandBuffer cmd, const NvnState& s, uint64_t key) {
-    stub_picture = nullptr;
+    stub_picture = stub_input = nullptr;
     nvn_tex out{}, in{};
     uint64_t out_area = 0, in_area = 0, in_h = 0, out_h = 0;
     uint64_t img_gpu[32]{}, tex_gpu[128]{};
@@ -11844,7 +11846,9 @@ bool upscale_stub(VkCommandBuffer cmd, const NvnState& s, uint64_t key) {
         return false;
     // (the gameplay upscale's picture, for frame generation's HUD mark once this returns: the scene's format into the same,
     // larger. framegen_hud_before takes only the picture's formats; the movies' RGBA8 is not one)
-    if (src->format == dst->format) stub_picture = dst;
+    if (src->format == dst->format) stub_picture = dst, stub_input = src;
+    // (the Sharpness row's depth: the scene sizes kept follow from the picture's, as at the networks that translated)
+    if (stub_picture && sharpen_depth_wanted() && temporal_sharpen_pair(src->format, dst->format)) temporal_note_picture(dst, 0);
     // (longshot) an upscale network that did not translate here (the Render resolution's fixed shares have one each, and on a
     // GPU without cooperative matrices they are left out): the temporal upscaler is offered it first, as temporal_stand_in
     // offers the networks that did translate, and so is FSR 3.1, as fsr3_stand_in. It takes only the scene into the picture;
@@ -12238,10 +12242,10 @@ bool framegen_hud_wanted();
 /// unless frame generation wants the HUD copies (framegen_hud_wanted: AMD FSR 3.1's interpolation, NVIDIA DLSS Frame
 /// Generation's HUD-less picture), ReShade is on, an effect is on or a world layer has something to draw, or for any other
 /// dispatch. scene (when not null): the upscale's input, and *scene_format the format it reads it in, for the effects before
-/// the upscale
-static Texture* upscale_picture(const NvnState& s, const Program& p, uint32_t* level, Texture** scene = nullptr,
-                                VkFormat* scene_format = nullptr) {
-    if (p.stages.empty() || (!framegen_hud_wanted() && !fx_any() && !world_layer_any() &&
+/// the upscale. *sharpen_only: a picture only the Sharpness row takes (the RGBA16F scene with the game's own upscaler)
+static Texture* upscale_picture(const NvnState& s, const Program& p, uint32_t* level, Texture** scene, VkFormat* scene_format,
+                                bool* sharpen_only) {
+    if (p.stages.empty() || (!framegen_hud_wanted() && !fx_any() && !world_layer_any() && !sharpen_on() &&
                              !reshade::enabled.load(std::memory_order_relaxed)))
         return nullptr;
     const Stage& st = p.stages[0];
@@ -12257,7 +12261,9 @@ static Texture* upscale_picture(const NvnState& s, const Program& p, uint32_t* l
     Texture* out = nullptr;
     const uint32_t out_handle = handle_of(s, st, od, 0);
     if (out_handle) texture_view_of(out_handle, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Storage, image_format(od.format), &out, level);
-    if (!in || !out || !temporal_colour_pair(in->format, out->format)) return nullptr;
+    if (!in || !out) return nullptr;
+    *sharpen_only = !temporal_colour_pair(in->format, out->format);
+    if (*sharpen_only && (!sharpen_on() || !temporal_sharpen_pair(in->format, out->format))) return nullptr;
     // At 100% render resolution the known gameplay pass writes the picture at the scene's own size.
     const uint32_t width = out->width >> *level;
     if (width <= in->width && !(known && width == in->width && (out->height >> *level) == in->height)) return nullptr;
@@ -12295,12 +12301,18 @@ static void route_network_drawn(const NvnState& s, const Program& p) {
     if (in && out && (known || in->format == out->format)) route_publish(upscale_route::Route::Network, known, in, out, level);
 }
 /// (longshot) A gameplay upscale's picture written, whoever wrote it: the mods' world layer drawn in it (vk_world_layer.h, part
-/// of the scene: under the effects), the mods' screen effects after it (vk_effects.h; mods false: a picture in a format they
-/// do not take, neither), then ReShade's, then frame generation's HUD-less copy of it, so made frames carry them all
-static void finish_upscale_picture(VkCommandBuffer cmd, Texture* picture, uint32_t level, bool mods = true) {
+/// of the scene: under the effects), the Sharpness row over it (vk_sharpen.h: a mod's grain goes on after it; in: the
+/// upscale's input), the mods' screen effects after it (vk_effects.h; mods false: a picture in a format they do not take,
+/// Sharpness alone where it takes it), then ReShade's, then frame generation's HUD-less copy of it, so made frames carry
+/// them all (others false: not these two)
+static void finish_upscale_picture(VkCommandBuffer cmd, Texture* picture, uint32_t level, const Texture* in, bool mods = true,
+                                   bool others = true) {
     if (picture && mods && !level && world_layer_any() && world_layer_run(cmd, picture)) bound().reset();
+    const bool sharp = mods || (picture && in && temporal_sharpen_pair(in->format, picture->format));
+    if (picture && sharp && !level && sharpen_on() && sharpen_run(cmd, picture, in)) bound().reset();
     if (picture && mods && !level && fx_any() && fx_run(cmd, MKWVK_FX_AFTER_UPSCALE, picture, VK_FORMAT_UNDEFINED))
         bound().reset();
+    if (!others) return;
     if (picture && reshade::enabled.load(std::memory_order_relaxed) &&
         reshade::record(cmd, picture, level, dev.hdr && opts.hdr == 2)) bound().reset();
     framegen_hud_before(cmd, picture, level);
@@ -14424,7 +14436,7 @@ void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t
     if ((!cp || cp->failed || slow_network) && upscale_stub(cmd, s, compute_code_key(s))) {
         // (a gameplay upscale's picture, as the dispatch below copies its own: frame generation's HUD mark)
         if (stub_picture)
-            finish_upscale_picture(cmd, stub_picture, 0, temporal_colour_pair(stub_picture->format, stub_picture->format));
+            finish_upscale_picture(cmd, stub_picture, 0, stub_input, temporal_colour_pair(stub_picture->format, stub_picture->format));
         return void(st_dispatches++);
     }
     if (slow_network) SKIP_HERE();   // (an earlier pass of the network: the stub is its last pass)
@@ -14674,15 +14686,18 @@ void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t
     uint32_t picture_level = 0;
     Texture* scene_in = nullptr;
     VkFormat scene_format = VK_FORMAT_UNDEFINED;
-    Texture* const picture = upscale_picture(s, p, &picture_level, &scene_in, &scene_format);
+    bool sharpen_only = false;
+    Texture* const picture = upscale_picture(s, p, &picture_level, &scene_in, &scene_format, &sharpen_only);
     // (HOS_FRAME_SKIP_TAIL: the upscale's program, for the replay's part before its next dispatch)
     if (s.has_prog && skip_tail_on() && upscale_program(p)) skip_tail_note_upscale(s.prog.serial, s.prog.sd[0].data);
+    // (the scene sizes whose camera and depth are kept follow from it, with no engine too)
+    if (picture && sharpen_depth_wanted()) temporal_note_picture(picture, picture_level);
     world_depth_at(cmd, s, p);   // (longshot: the mods' World roots' depth test, before an upscaler takes the dispatch)
-    if (picture && fx_any() && fx_run(cmd, MKWVK_FX_BEFORE_UPSCALE, scene_in, scene_format))
+    if (picture && !sharpen_only && fx_any() && fx_run(cmd, MKWVK_FX_BEFORE_UPSCALE, scene_in, scene_format))
         bound().reset();   // (the effects bound pipelines of their own; the dispatch's descriptors are pushed again: fx_run)
-    if (fsr3_stand_in(cmd, s, p)) return finish_upscale_picture(cmd, picture, picture_level), void(st_dispatches++);
-    if (temporal_stand_in(cmd, s, p)) return finish_upscale_picture(cmd, picture, picture_level), void(st_dispatches++);
-    if (taau_stand_in(cmd, s, p)) return finish_upscale_picture(cmd, picture, picture_level), void(st_dispatches++);
+    if (fsr3_stand_in(cmd, s, p)) return finish_upscale_picture(cmd, picture, picture_level, scene_in, !sharpen_only, !sharpen_only), void(st_dispatches++);
+    if (temporal_stand_in(cmd, s, p)) return finish_upscale_picture(cmd, picture, picture_level, scene_in, !sharpen_only, !sharpen_only), void(st_dispatches++);
+    if (taau_stand_in(cmd, s, p)) return finish_upscale_picture(cmd, picture, picture_level, scene_in, !sharpen_only, !sharpen_only), void(st_dispatches++);
     const VkPipeline pipe = cpipe();
     if (!pipe) SKIP_HERE();
     dump_ssbos(cmd, p, "before");
@@ -14783,7 +14798,7 @@ void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t
         snprintf(label, sizeof label, "dispatch %s prog %016llx", indirect ? "indirect" : "", (unsigned long long)p.key);
         gprof_end(cmd, label);
     }
-    finish_upscale_picture(cmd, picture, picture_level);   // (the game's own network drew the gameplay upscale)
+    finish_upscale_picture(cmd, picture, picture_level, scene_in, !sharpen_only, !sharpen_only);   // (the game's own network drew the gameplay upscale)
     st_dispatches++;
     if (pass_trace_on())
         trace_line("dispatch %ux%ux%u%s prog %016llx", x, y, z, indirect ? " indirect" : "", (unsigned long long)p.key);

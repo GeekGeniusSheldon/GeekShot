@@ -25,7 +25,7 @@ PREFIX = r'''
 #include <vector>
 
 using VkFormat = unsigned;
-constexpr VkFormat VK_FORMAT_UNDEFINED = 0, SCENE = 1, MOVIE = 2;
+constexpr VkFormat VK_FORMAT_UNDEFINED = 0, SCENE = 1, MOVIE = 2, PSYCHO = 3;
 constexpr unsigned VK_IMAGE_VIEW_TYPE_2D = 1;
 enum class ViewUse { Sample, Storage };
 struct Texture {
@@ -54,6 +54,8 @@ namespace reshade { std::atomic<bool> enabled{false}; }
 bool fx_on = false, world_on = false;
 bool fx_any() { return fx_on; }
 bool world_layer_any() { return world_on; }
+bool sharpen_now = false;   // (the Sharpness row: vk_sharpen.h)
+bool sharpen_on() { return sharpen_now; }
 // (the scene's view format: its texture's NVN format, here the same as the image's)
 struct nvn_tex { int format; };
 struct nvn_view {};
@@ -74,6 +76,8 @@ uint32_t output_level = 0;
 uint32_t handle_of(const NvnState&, const Stage&, const Descriptor& descriptor, int) { return descriptor.handle; }
 VkFormat image_format(unsigned) { return SCENE; }
 bool temporal_colour_pair(VkFormat in, VkFormat out) { return in == SCENE && out == SCENE; }
+// (the RGBA16F scene with the game's own upscaler: the Sharpness row's alone)
+bool temporal_sharpen_pair(VkFormat in, VkFormat out) { return temporal_colour_pair(in, out) || (in == PSYCHO && out == PSYCHO); }
 
 void texture_view_of(uint32_t handle, unsigned, ViewUse use, VkFormat, Texture** texture, uint32_t* level = nullptr) {
     if (use == ViewUse::Sample && handle == 1) *texture = &in_tex;
@@ -85,9 +89,11 @@ void texture_view_of(uint32_t handle, unsigned, ViewUse use, VkFormat, Texture**
 '''
 
 CASES = r'''
-void expect(const char* what, const Program& program, Texture* wanted) {
+void expect(const char* what, const Program& program, Texture* wanted, bool alone = false) {
     uint32_t level = 0;
-    if (upscale_picture(NvnState{}, program, &level) != wanted || (wanted && level != output_level)) {
+    bool sharpen_only = false;
+    if (upscale_picture(NvnState{}, program, &level, nullptr, nullptr, &sharpen_only) != wanted ||
+        (wanted && (level != output_level || sharpen_only != alone))) {
         std::fprintf(stderr, "%s\n", what);
         std::exit(1);
     }
@@ -123,12 +129,23 @@ int main() {
     fx_on = true;
     expect("A mod's screen effect could not find the gameplay picture", full, &out_tex);
     fx_on = false;
+    sharpen_now = true;
+    expect("The Sharpness row could not find the gameplay picture", full, &out_tex);
+    in_tex.format = out_tex.format = PSYCHO;
+    expect("Sharpness could not find the RGBA16F picture of the game's own upscaler, or not for itself alone", full, &out_tex, true);
+    fsr3fi::enabled = fx_on = world_on = true;
+    expect("A picture only Sharpness takes was given to others beside it", full, &out_tex, true);
+    sharpen_now = false;
+    expect("A picture only Sharpness takes was found without it", full, nullptr);
+    fsr3fi::enabled = fx_on = world_on = false;
+    in_tex.format = out_tex.format = SCENE;
     world_on = true;
     expect("A mod's world layer could not find the gameplay picture", full, &out_tex);
     Texture* scene = nullptr;
     VkFormat scene_format = VK_FORMAT_UNDEFINED;
     uint32_t level = 0;
-    if (upscale_picture(NvnState{}, full, &level, &scene, &scene_format) != &out_tex || scene != &in_tex ||
+    bool sharpen_only = true;
+    if (upscale_picture(NvnState{}, full, &level, &scene, &scene_format, &sharpen_only) != &out_tex || sharpen_only || scene != &in_tex ||
         scene_format != SCENE) {
         std::fprintf(stderr, "The scene before the upscale, or its format, was not given\n");
         std::exit(1);

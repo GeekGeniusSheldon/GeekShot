@@ -78,7 +78,7 @@ uint64_t next_handle = 100;
 uint32_t made_w = 0, made_h = 0, dispatched_w = 0, dispatched_h = 0;
 int made_usage = 0, made_format = 0, dispatched_mode = -1;
 uint64_t dispatched_pipe = 0;
-float dispatched_sharp = -1, dispatched_x0 = -1, dispatched_x1 = -1;
+float dispatched_x0 = -1, dispatched_x1 = -1;
 int dispatched_side = -1;
 int dispatched_crop[4] = {-1, -1, -1, -1};
 VkImageView sampled_view = 0;
@@ -88,7 +88,7 @@ VkImageCopy last_copy;
 bool make_pipe(Pipe& p, const uint32_t* code, size_t bytes, std::initializer_list<int> types, uint32_t push) {
     const bool pq = code == FG_SCALE_PQ_COMP_SPV;
     CHECK((pq ? bytes == sizeof FG_SCALE_PQ_COMP_SPV : code == FG_SCALE_COMP_SPV && bytes == sizeof FG_SCALE_COMP_SPV));
-    CHECK(types.size() == 3 && push == 36);
+    CHECK(types.size() == 3 && push == 32);
     CHECK(*types.begin() == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER && *(types.begin() + 1) == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE);
     const bool fail = pq ? pq_pipe_fail : pipe_fail;
     ++pipe_calls; p.set = 1; p.layout = 2; p.pipe = fail ? 0 : pq ? 5 : 3; return !fail;
@@ -127,12 +127,12 @@ void vkCmdCopyImage(int, VkImage src, int, VkImage dst, int, int count, const Vk
 }
 void pass(int, const Pipe& p, std::initializer_list<std::pair<VkImageView, VkSampler>> b,
           uint32_t w, uint32_t h, const void* data, uint32_t bytes) {
-    CHECK((p.pipe == 3 || p.pipe == 5) && b.size() == 3 && b.begin()->first && b.begin()->second == 4 && bytes == 36);
+    CHECK((p.pipe == 3 || p.pipe == 5) && b.size() == 3 && b.begin()->first && b.begin()->second == 4 && bytes == 32);
     CHECK((b.begin() + 2)->first && (b.begin() + 2)->second == 4);
     CHECK((b.begin() + 1)->first && !(b.begin() + 1)->second);
-    struct PC { int mode; float sharp; float x0, x1; int side; int crop[4]; } pc;
+    struct PC { int mode; float x0, x1; int side; int crop[4]; } pc;
     std::memcpy(&pc, data, sizeof pc);
-    ++dispatches; dispatched_mode = pc.mode; dispatched_sharp = pc.sharp;
+    ++dispatches; dispatched_mode = pc.mode;
     dispatched_side = pc.side; dispatched_x0 = pc.x0; dispatched_x1 = pc.x1;
     std::memcpy(dispatched_crop, pc.crop, sizeof dispatched_crop);
     dispatched_w = w; dispatched_h = h; sampled_view = b.begin()->first; dispatched_pipe = p.pipe;
@@ -171,22 +171,22 @@ int main() {
     const int bad[][4] = {{-1,0,10,10}, {2560,0,10,10}, {0,1440,10,10}};
     for (const auto& crop : bad) CHECK(!draw(crop));
     CHECK(pipe_calls == 0 && image_calls == 0);
-    for (int mode : {1, 2, 0}) {
-        reset(); opts.upscale = mode; now_settings.sharpness = mode ? 0 : 37;
+    for (int mode : {1, 2}) {
+        reset(); opts.upscale = mode; now_settings.sharpness = 37;   // (the row is the 3D scene's: vk_sharpen.cpp)
         CHECK(!framegen_on() && !fg.init && !fg.thread_started);
         CHECK(draw()); // original FG-off implementation returns null here
         CHECK(pipe_calls == 1 && sampler_calls == 1 && dispatches == 1 && image_calls == 1);
-        CHECK(dispatched_mode == mode && dispatched_sharp == (mode ? 0.0f : 0.37f));
+        CHECK(dispatched_mode == mode);
         CHECK(dispatched_w == 2560 && dispatched_h == 1440 && sampled_view == 12);
         CHECK(made_usage == (VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT));   // (sampled: the HDR pass reads it)
         CHECK(draw()); CHECK(pipe_calls == 1 && sampler_calls == 1 && image_calls == 1);
         CHECK(!fg.init && !fg.thread_started && !framegen_on());
-        opts.upscale = now_settings.sharpness = 0; CHECK(!draw());
+        opts.upscale = 0; CHECK(!draw());   // (Sharpness alone needs no window pass)
         CHECK(dispatches == 2 && image_calls == 1 && pipe_calls == 1);
     }
     // (ultrawide's menu sides alone run the pass, with the plain copy, and push the middle 16:9's edges)
     reset(); wide_now = WideSides{0.25f, 2}; CHECK(draw());
-    CHECK(dispatches == 1 && dispatched_mode == 0 && dispatched_sharp == 0.0f);
+    CHECK(dispatches == 1 && dispatched_mode == 0);
     CHECK(dispatched_side == 2 && dispatched_x0 == 0.25f && dispatched_x1 == 0.75f);
     wide_now = WideSides{}; CHECK(!draw()); CHECK(dispatches == 1);
     // (the blurred sides: first the picture at 1/8, then the pass, which reads it)
@@ -218,7 +218,7 @@ int main() {
     // (Native HDR, pq: the game's PQ picture scaled by fg_scale_pq, made at its first use, into RGB10A2 images; cropped
     // scaling samples src directly through its PQ view with crop UVs, zero scale.cropped copy; the SDR picture's images
     // made again in RGBA8 after it)
-    reset(); now_settings.sharpness = 50;
+    reset(); opts.upscale = 2;
     CHECK(draw(nullptr, 2560, 1440, true));
     CHECK(pipe_calls == 2 && dispatched_pipe == 5 && image_calls == 1 && made_format == VK_FORMAT_A2B10G10R10_UNORM_PACK32);
     CHECK(draw(nullptr, 2560, 1440, true)); CHECK(pipe_calls == 2 && image_calls == 1 && dispatched_pipe == 5);
@@ -259,7 +259,7 @@ int main() {
         const VkImage shrunk = draw(nullptr, size[0], size[1]);
         CHECK(shrunk == (mode ? 98 : scale.scaled.image));
         CHECK(pipe_calls == 1 && image_calls == 1 && dispatches == 1 && made_format == VK_FORMAT_R8G8B8A8_UNORM);
-        CHECK(dispatched_mode == 0 && dispatched_sharp == 0 && dispatched_w == size[0] && dispatched_h == size[1]);
+        CHECK(dispatched_mode == 0 && dispatched_w == size[0] && dispatched_h == size[1]);
         CHECK(sampled_view == 12 && !fg.init && !fg.thread_started);
         CHECK(fx_calls == (mode ? 1 : 0));
         if (mode) {
@@ -279,19 +279,19 @@ int main() {
     reset(); opts.fx = 1;
     CHECK(draw(crop, 1920, 1080) == 98 && fx_sw == 60 && fx_sh == 40 && fx_source == scale.cropped.view);
     CHECK(blits == 1 && image_calls == 1 && pipe_calls == 0);
-    reset(); opts.fx = 2; now_settings.sharpness = 50;
+    reset(); opts.fx = 2; opts.upscale = 2;
     CHECK(draw(nullptr, 1920, 1080) == 98 && dispatches == 1 && fx_source == scale.scaled.view);
     CHECK(fx_sw == 1920 && fx_sh == 1080);
     fx_available = false;
     CHECK(draw() == scale.scaled.image && scale.output_view == scale.scaled.view);
-    now_settings.sharpness = 0; CHECK(!draw());
+    opts.upscale = 0; CHECK(!draw());
     reset(); opts.fx = 1;
     CHECK(!draw(nullptr, 2560, 1440, true) && fx_calls == 0 && image_calls == 0 && pipe_calls == 0);
     // Native PQ still bypasses the SDR picture's output effects, but shrinking keeps main's 10-bit scale pass.
     const VkImage pq_shrunk = draw(nullptr, 1920, 1080, true);
     CHECK(pq_shrunk == scale.scaled.image && fx_calls == 0);
     CHECK(pipe_calls == 2 && dispatches == 1 && dispatched_pipe == 5 && made_format == VK_FORMAT_A2B10G10R10_UNORM_PACK32);
-    now_settings.sharpness = 50;
+    opts.upscale = 2;
     CHECK(draw(nullptr, 1920, 1080, true) && fx_calls == 0 && made_format == VK_FORMAT_A2B10G10R10_UNORM_PACK32);
     std::puts("PASS: production scaler works independently, caches/retries safely, scales Native HDR's picture in 10 bits, "
               "keeps downscaling before the output effects, and leaves interpolation uninitialized");

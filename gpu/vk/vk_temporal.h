@@ -31,6 +31,9 @@ bool temporal_env_chosen();
 // RGBA16F is a scene only while the scene buffer is RGBA16F (vk_menu.h scene_rgba16f), with a supported engine.
 bool temporal_scene_format(VkFormat format);
 bool temporal_colour_pair(VkFormat input, VkFormat output);
+/// (longshot) The same for the Sharpness row (vk_sharpen.h), which needs no engine: the RGBA16F scene with the game's own
+/// upscaler too
+bool temporal_sharpen_pair(VkFormat input, VkFormat output);
 bool temporal_wanted();       // (temporal_mode() != GAME)
 /// (longshot) No engine (temporal_mode() is GAME: the game's own upscaler or the Upscaler's Off) and AMD FSR 3.1's frame
 /// interpolation asked for (vk_fsr3fi.h frames_wanted): the chain still takes the scene's camera and skinned draws, and makes
@@ -117,6 +120,9 @@ struct TemporalScene {
     uint32_t width, height;
 };
 bool temporal_world_scene(TemporalScene& out);
+/// (longshot) The gameplay upscale's picture, for the Sharpness row (vk_sharpen.h): the scene sizes whose camera is taken
+/// (temporal_scene_size) follow from it, with no engine too
+void temporal_note_picture(const Texture* picture, uint32_t level);
 /// (longshot) The frame's scene, for the mods' screen effects at beforeUpscale that sample its depth (vk_effects.cpp,
 /// fx_depth.h): the camera the gameplay upscale's input was drawn with (its projection, jittered as the picture is) and its
 /// depth image, when it is this frame's (or the last one's) and `in` is that input at its size. False otherwise

@@ -170,8 +170,8 @@ void check_upscaler_help() {
     need(hn_upscaler(ur::GAME, (int)DLSS_WHY_COUNT + (int)FSR_WHY_COUNT + XESS_WHY_COUNT - 2) == nullptr,
          "hn_upscaler: a variant past the reasons is not the end");
     need(hn_upscaler(ur::DLSS, 1) == nullptr, "hn_upscaler: an upscaler but the game's own has a second variant");
-    need(has(hn_upscaler(ur::DLSS, 0), "Sharpness to around 80%") && has(hn_upscaler(ur::DLAA, 0), "Sharpness to around 80%"),
-         "hn_upscaler: NVIDIA DLSS and DLAA do not say to set Sharpness to around 80%");
+    need(has(hn_upscaler(ur::DLSS, 0), "Sharpness to around 40%") && has(hn_upscaler(ur::DLAA, 0), "Sharpness to around 40%"),
+         "hn_upscaler: NVIDIA DLSS and DLAA do not say to set Sharpness to around 40%");
     need(!has(hn_upscaler(ur::FSR3, 0), "Sharpness"), "hn_upscaler: FSR 3.1 asks for DLSS's Sharpness");
     // (the capabilities' reasons: the line's own, "" where it runs)
     hooks::reset();
@@ -193,8 +193,9 @@ void check_resolution_and_model_help() {
     hooks::reset();
     hooks::running = ur::DLSS;
     for (int v : {0, 3, 5, 4, 6}) {   // (Auto, 67, 58, 50, 33 %)
-        need(has(hn_resolution(v, -1), "Sharpness to around 80%"), "hn_resolution: a DLSS mode does not say to set Sharpness to around 80%");
-        need(has(hn_resolution(v, ur::DLSS), "Sharpness to around 80%"), "hn_resolution: DLSS's variant is not DLSS's line");
+        const char* around = v == 4 || v == 6 ? "Sharpness to around 50%" : "Sharpness to around 40%";   // (50 and 33 %: softer)
+        need(has(hn_resolution(v, -1), around), "hn_resolution: a DLSS mode does not say where to start Sharpness");
+        need(has(hn_resolution(v, ur::DLSS), around), "hn_resolution: DLSS's variant is not DLSS's line");
     }
     hooks::running = ur::GAME;
     need(hn_resolution(3, -1) && !has(hn_resolution(3, -1), "Sharpness"),

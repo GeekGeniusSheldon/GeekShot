@@ -34,7 +34,7 @@ with one blit in the frame's recording, at most as wide as an eye's recommended 
 thread takes the newest one the replay's timeline says is done, so it never waits for the game, and the game never waits
 for it: with no image free, that frame's picture is left out.
 
-What is drawn at the window is not in it: the Insert menu, mod overlays, Sharpness, the Window scaling filter and the mods'
+What is drawn at the window is not in it: the Insert menu, mod overlays, the Window scaling filter and the mods'
 output effects (Colour vision, the CRT filter: they run in the window's scaling pass, at its size; one warn line says so). With
 the headset on there is no HDR surface (`hdr_sdr_headset`), no frame generation, and V-Sync Auto is Off.
 

@@ -107,7 +107,7 @@ struct PendingPresent {
 };
 extern thread_local PendingPresent* present_defer_into;
 bool present_commit(const PendingPresent& p);   // (false: not shown, nothing deferred or a swapchain made again since)
-/// The Insert menu's output effects at dw x dh: window scaling/sharpness/sides, then the mods' output effects of the SDR
+/// The Insert menu's output effects at dw x dh: window scaling/sides, then the mods' output effects of the SDR
 /// picture (the CRT filter's among them: vk_effects.h fx_output_run). Returns null when Off or unavailable, leaving the
 /// existing direct-copy path. They run after frame generation. pq: src is Native HDR10, scaled in RGB10A2; the output
 /// effects of the SDR picture are bypassed, never applied to PQ codes.

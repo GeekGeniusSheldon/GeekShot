@@ -217,6 +217,23 @@ the scene's format, nothing else.)
 The RGBA16F output shader header is generated:
 `python -I -B tests/test_rgba16f_scene_dlss.py --write --glslang glslang --cxx clang++`.
 
+## Sharpness
+
+The Sharpness row (`vk_sharpen.cpp`, `shaders/sharpen.comp`) is AMD's RCAS over the gameplay upscale's output, whichever
+upscaler wrote it: after the mods' world layer and before their screen effects, ReShade, the HUD and frame generation's
+HUD-less copy. FSR's own sharpening stays off, so the scene is sharpened once. At 0 nothing runs.
+
+- The picture is linear, and RCAS wants 0 to 1 in even steps to the eye: it is square-root encoded with 1 at the paper white,
+  or, past it in Native HDR, at the brightest light around the pixel. HDR under the paper white is sharpened as SDR is, and
+  no light is made brighter than the brightest beside it.
+- The packed picture (B10G11R11) has few bits: what is written is put on its nearest step, so what did not change stays.
+- The scene's depth lowers it: nothing on the sky (the depth's far end, where nothing was drawn), less from 30 m to 200 m,
+  less on an outline against something far behind. The depth's jitter is taken out, and each rule is by five of its texels.
+  A frame with no scene depth, or a picture upscaled from another size, is sharpened evenly; `RX_VK_SHARPEN_DEPTH=0` always.
+- The RGBA16F scene (PsychoV35) with the game's own upscaler is sharpened too, though nothing else here takes that picture:
+  its camera is kept for the Sharpness row alone (`temporal_sharpen_pair`).
+- `vk: sharpness:` in the log says what it runs at; `m sharpen` is its span in `RX_VK_PASS_TIMING`.
+
 ## Temporal history
 
 The chain starts a new history (`reset`) in the same frame when any of these holds:

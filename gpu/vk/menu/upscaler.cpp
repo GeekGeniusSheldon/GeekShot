@@ -57,10 +57,10 @@ const char* const xess_no[XESS_WHY_COUNT] = {
 const char* hn_upscaler(int v, int variant) {
     static const char* const t[ur::kUpscalers] = {
         "The game's own network.",
-        "NVIDIA's, from a smaller 3D. Softer than the game's own: set Sharpness to around 80%. Things that move by "
+        "NVIDIA's, from a smaller 3D. Softer than the game's own: set Sharpness to around 40%. Things that move by "
         "themselves can trail for now.",
         "NVIDIA's, the 3D at full size with its edges smoothed; the slowest. Softer than the game's own: set Sharpness to "
-        "around 80%. Things that move by themselves can trail for now.",
+        "around 40%. Things that move by themselves can trail for now.",
         "AMD's, from a smaller 3D, on any GPU: built from AMD's own shaders. Things that move by themselves can trail for "
         "now.",
         "AMD's machine-learned upscaler, from a smaller 3D, with AMD's files beside the game. Things that move by themselves "
@@ -158,13 +158,13 @@ const char* hn_resolution(int v, int variant) {
     const int p = ur::percent(ur::snap_render(up, v));
     if (up == ur::DLSS) {
         switch (p) {
-        case 0: return "The game lowers it when the GPU is busy, and DLSS follows. Set Sharpness to around 80%.";
+        case 0: return "The game lowers it when the GPU is busy, and DLSS follows. Set Sharpness to around 40%.";
         case 92: case 83: case 75: return "Between Native and Quality: sharper than Quality, a little slower.";
-        case 67: return "DLSS's Quality mode: its sharpest from a smaller 3D. Set Sharpness to around 80%.";
-        case 58: return "Between Quality and Performance. Set Sharpness to around 80%.";
-        case 50: return "Faster, and softer. Set Sharpness to around 80%.";
+        case 67: return "DLSS's Quality mode: its sharpest from a smaller 3D. Set Sharpness to around 40%.";
+        case 58: return "Between Quality and Performance. Set Sharpness to around 40%.";
+        case 50: return "Faster, and softer. Set Sharpness to around 50%.";
         case 42: return "Between Performance and Ultra Performance.";
-        case 33: return "DLSS's fastest mode, and its softest. Set Sharpness to around 80%.";
+        case 33: return "DLSS's fastest mode, and its softest. Set Sharpness to around 50%.";
         default: return nullptr;   // (not one of DLSS's steps: the row moves to one)
         }
     }

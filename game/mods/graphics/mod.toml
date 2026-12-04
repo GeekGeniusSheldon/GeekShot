@@ -543,8 +543,8 @@ options = [
 ]
 hints = [
   "The game's own network.",
-  "NVIDIA's, from a smaller 3D. Softer than the game's own: set Sharpness to around 80%. Things that move by themselves can trail for now.",
-  "NVIDIA's, the 3D at full size with its edges smoothed; the slowest. Softer than the game's own: set Sharpness to around 80%. Things that move by themselves can trail for now.",
+  "NVIDIA's, from a smaller 3D. Softer than the game's own: set Sharpness to around 40%. Things that move by themselves can trail for now.",
+  "NVIDIA's, the 3D at full size with its edges smoothed; the slowest. Softer than the game's own: set Sharpness to around 40%. Things that move by themselves can trail for now.",
   "AMD's, from a smaller 3D, on any GPU: built from AMD's own shaders. Things that move by themselves can trail for now.",
   "AMD's machine-learned upscaler, from a smaller 3D, with AMD's files beside the game. Things that move by themselves can trail for now.",
   "AMD's machine-learned upscaler, the 3D at full size with its edges smoothed; the slowest.",
@@ -683,13 +683,13 @@ place = { tab = "graphics", after = "handheld_profile", order = 37 }
 id = "resolution"
 hintWhen = [
   { when = "value < 0 || value > 9" },
-  { when = "dlss == 1 && (value == 0)", text = "The game lowers it when the GPU is busy, and DLSS follows. Set Sharpness to around 80%." },
+  { when = "dlss == 1 && (value == 0)", text = "The game lowers it when the GPU is busy, and DLSS follows. Set Sharpness to around 40%." },
   { when = "dlss == 1 && (value == 1)" },
   { when = "dlss == 1 && (value == 2 || value == 8 || value == 9)", text = "Between Native and Quality: sharper than Quality, a little slower." },
-  { when = "dlss == 1 && (value == 3)", text = "DLSS's Quality mode: its sharpest from a smaller 3D. Set Sharpness to around 80%." },
-  { when = "dlss == 1 && (value == 4)", text = "Faster, and softer. Set Sharpness to around 80%." },
-  { when = "dlss == 1 && (value == 5)", text = "Between Quality and Performance. Set Sharpness to around 80%." },
-  { when = "dlss == 1 && (value == 6)", text = "DLSS's fastest mode, and its softest. Set Sharpness to around 80%." },
+  { when = "dlss == 1 && (value == 3)", text = "DLSS's Quality mode: its sharpest from a smaller 3D. Set Sharpness to around 40%." },
+  { when = "dlss == 1 && (value == 4)", text = "Faster, and softer. Set Sharpness to around 50%." },
+  { when = "dlss == 1 && (value == 5)", text = "Between Quality and Performance. Set Sharpness to around 40%." },
+  { when = "dlss == 1 && (value == 6)", text = "DLSS's fastest mode, and its softest. Set Sharpness to around 50%." },
   { when = "dlss == 1 && (value == 7)", text = "Between Performance and Ultra Performance." },
   { when = "dlss == 2", text = "DLAA: the 3D at the picture's full size, anti-aliased by DLSS. The sharpest, and the heaviest." },
   { when = "dlss == 3 && (value == 0)", text = "The game lowers it when the GPU is busy, and FSR follows." },
@@ -748,7 +748,12 @@ place = { tab = "graphics", after = "handheld_profile", order = 40 }
 [[settings]]
 id = "sharpness"
 hintWhen = [
-  { when = "dlss == 1 || dlss == 2", text = "DLSS and DLAA look softer than the game's own upscaler: around 80% suits them." },
+  { when = "(dlss == 1 || dlss == 2) && (dlss_model == 1 || dlss_model == 2)", text = "This DLSS model is already sharp: around 30% is a good start." },
+  { when = "dlss == 1 && (resolution == 4 || resolution == 6 || resolution == 7)", text = "A good start with this upscaler: around 50%." },
+  { when = "dlss == 1 || dlss == 2", text = "A good start with this upscaler: around 40%." },
+  { when = "dlss == 3", text = "A good start with this upscaler: around 50%." },
+  { when = "dlss == 4 || dlss == 5 || dlss == 7 || dlss == 8", text = "A good start with this upscaler: around 40%." },
+  { when = "dlss == 0", text = "A good start with this upscaler: around 30%." },
   { when = "value == 0", text = "Off: the picture as it is." },
 ]
 type = "slider"
@@ -758,7 +763,7 @@ step = 10
 default = 0
 unit = "%"
 label = "Sharpness"
-help = "Sharpens the picture as it goes to the window, with any filter. Too much shows halos around edges."
+help = "Sharpens the 3D scene, with any upscaler and in HDR too: not the HUD, menus or movies. Too much shows halos around edges."
 store = "options"
 wraps = true
 abi = ["renderer"]

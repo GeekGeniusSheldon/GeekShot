@@ -8,7 +8,7 @@ dlss_prep.comp:
      no-HUD, opaque, translucent, and additive HUD values through 8-bit UNORM quantization.
   2. Cropped framegen_scale scaling passes sample src directly with push-constant crop UVs (zero scale.cropped
      blit/copy or full_barrier for both SDR and Native HDR PQ), while CRT-only cropped present still crops for CRT,
-     SPIR-V PushConstant offsets match the 36-byte scalar C++ struct, and crop_uv() clamps strictly inside crop texels.
+     SPIR-V PushConstant offsets match the 32-byte scalar C++ struct, and crop_uv() clamps strictly inside crop texels.
   3. Temporal format selection picks VK_FORMAT_B10G11R11_UFLOAT_PACK32 for SDR FSR 3.1 when
      shaderStorageImageExtendedFormats + storage/sampled features are supported and preserves RGBA16F for HDR,
      options.hdr != 0, PsychoV35, pre-bloom, FSR 4, XeSS, DLSS, or unsupported GPUs; dlss_prep.comp's packed variant
@@ -375,7 +375,7 @@ struct VkImageBlit { Layers srcSubresource, dstSubresource; Offset srcOffsets[2]
 struct Extent { uint32_t width = 0, height = 0, depth = 0; };
 struct VkImageCopy { Layers srcSubresource; Offset srcOffset; Layers dstSubresource; Offset dstOffset; Extent extent; };
 struct { int upscale = 0, framegen = 0; } opts;
-struct LsSettings { int sharpness = 0; } now_settings;   // (the game's snapshot)
+struct LsSettings { int unused = 0; } now_settings;   // (the game's snapshot)
 const LsSettings& settings_now() { return now_settings; }
 constexpr int MKWVK_FX_STAGE_SDR = 1;
 bool output_fx = false;   // (the mods' output effects of the SDR picture, the CRT filter's among them: vk_effects.h)
@@ -414,7 +414,7 @@ void pass(int, const Pipe&, std::initializer_list<std::pair<VkImageView, VkSampl
     ++dispatches;
     last_push_bytes = bytes;
     last_sampled_view = b.begin()->first;
-    if (bytes >= 36) std::memcpy(last_crop, (const char*)data + 20, sizeof last_crop);
+    if (bytes >= 32) std::memcpy(last_crop, (const char*)data + 16, sizeof last_crop);
 }
 void logf(const char*, ...) {}
 VkImage output_stage(int, VkImageView src, uint32_t, uint32_t, uint32_t, uint32_t, bool) {
@@ -429,8 +429,8 @@ static void reset() {
     for (int& v : last_crop) v = -1;
 }
 int main() {
-    // 16:9 crop inside 16:10 texture with Lanczos2 + RCAS: must sample src directly with zero crop blit/copy.
-    reset(); opts.upscale = 2; now_settings.sharpness = 50;
+    // 16:9 crop inside 16:10 texture with Lanczos2: must sample src directly with zero crop blit/copy.
+    reset(); opts.upscale = 2;
     const int crop169[] = {0, 80, 2560, 1440};
     CHECK(framegen_scale(1, 12, 11, 2560, 1600, crop169, 2880, 1620, false));
     if (blits != 0 || copies != 0 || last_sampled_view != 12) {
@@ -438,7 +438,7 @@ int main() {
                      blits, copies, (unsigned long long)last_sampled_view);
         return 1;
     }
-    CHECK(last_push_bytes == 36 && last_pipe_push == 36 && !scale.cropped.image);
+    CHECK(last_push_bytes == 32 && last_pipe_push == 32 && !scale.cropped.image);
     CHECK(last_crop[0] == 0 && last_crop[1] == 80 && last_crop[2] == 2560 && last_crop[3] == 1440);
 
     // Native HDR PQ cropped scaling: zero vkCmdCopyImage into scale.cropped.
@@ -566,9 +566,9 @@ def check_fg_scale_crop(cxx, glslang):
     comp = (SHADERS / "fg_scale.comp").read_text(encoding="utf-8")
     if "vec2 crop_uv(" not in comp:
         raise SystemExit("FAIL: fg_scale.comp does not define crop_uv() for direct cropped sampling")
-    # Guard against GLSL std430 vector alignment drift (e.g. ivec4 after 5 scalars pads to offset 32, 48 B total)
-    # against vk_framegen.cpp's 36-byte scalar push-constant struct.
-    want_offsets = [0, 4, 8, 12, 16, 20, 24, 28, 32]
+    # Guard against GLSL std430 vector alignment drift (the shader's block is scalars alone, so none pads)
+    # against vk_framegen.cpp's 32-byte scalar push-constant struct.
+    want_offsets = [0, 4, 8, 12, 16, 20, 24, 28]
     if glslang:
         with tempfile.TemporaryDirectory(prefix="fg-scale-spv-") as tmp:
             for spv_name, defines in (("fg_scale_comp_spv.h", []), ("fg_scale_pq_comp_spv.h", ["-DFG_SCALE_PQ"])):
@@ -576,9 +576,9 @@ def check_fg_scale_crop(cxx, glslang):
                                    Path(tmp) / spv_name)
                 got = spv_push_constant_offsets(spv_name, made)
                 if got != want_offsets:
-                    raise SystemExit("FAIL: %s PushConstant member offsets %s != expected 36-byte scalar layout %s" %
+                    raise SystemExit("FAIL: %s PushConstant member offsets %s != expected 32-byte scalar layout %s" %
                                      (spv_name, got, want_offsets))
-        print("PASS: fg_scale SPIR-V PushConstant member offsets match 36-byte C++ layout (0..32)")
+        print("PASS: fg_scale SPIR-V PushConstant member offsets match 32-byte C++ layout (0..28)")
     else:
         print("SKIP: no glslangValidator: fg_scale's PushConstant offsets not checked")
     crop_fn = block(comp, "vec2 crop_uv(")

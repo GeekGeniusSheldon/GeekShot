@@ -407,7 +407,7 @@
     {
       "id": "sharpness",
       "label": "Sharpness",
-      "help": "Sharpens the picture on its way to the window. Too much shows halos around edges.",
+      "help": "Sharpens the 3D scene, not the HUD, menus or movies. Too much shows halos around edges.",
       "choices": [
         {
           "label": "0%",

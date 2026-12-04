@@ -54,6 +54,7 @@
 #include "vk_menu.h"
 #include "vk_ui.h"   // (option 1: the game's input held back while a mod window has the focus)
 #include "reshade/fx_runtime.h"
+#include "vk_sharpen.h"
 #include "vk_jobs.h"
 #include "vk_shader.h"
 #include "vk_state.h"
@@ -5717,6 +5718,7 @@ void do_present(const nvn_tex* t, const int crop[4], uint64_t native_generation 
     fx_poll();   // (longshot: script mods' screen effects, the game side's list and their GPU times; nothing with none)
     program_hooks_poll();   // (longshot: the mods' program hooks, the game side's newest list, and the watched programs told)
     world_layer_poll();   // (longshot: script mods' world layer, the game side's newest list; one generation compared with none)
+    sharpen_poll();   // (longshot: the Sharpness row's copy, let go while unused)
     status_tick();   // (the status line, and the video-memory warning)
     reflex_present_begins();
     struct ReflexSleep { ~ReflexSleep() { FpsWait fw(fps_stats::kPace); reflex_sleep(); antilag_input(); } } reflex_sleep_after;
@@ -5796,7 +5798,7 @@ void do_present(const nvn_tex* t, const int crop[4], uint64_t native_generation 
             }
         }
         direct_scale = tex && !dev.offscreen &&
-                       (opts.upscale || settings_now().sharpness || dev.hdr || wide_sides_possible() || fx_output_on());
+                       (opts.upscale || sw > dev.swap_extent.width || sh > dev.swap_extent.height || dev.hdr || wide_sides_possible() || fx_output_on());
         if (tex && !dev.offscreen && direct_scale) {
             // Keep the sampled view with the same cached image as the direct present, before advancing its age.
             VkFormat sampled_format = VK_FORMAT_UNDEFINED;
@@ -7311,7 +7313,6 @@ void present_image_with_trial(VkImage src, uint32_t sw, uint32_t sh, const int c
         sample.kind = src ? std::min(present_kind.load(), 1u) : 2;
         sample.route = trace_route;
         sample.filter = opts.upscale;
-        sample.sharpness = settings_now().sharpness;
         sample.framegen = framegen_running();
         const PresentTraceDecision decision = trace.note(sample);
         if (decision == PresentTraceDecision::Emit) {
@@ -7319,11 +7320,11 @@ void present_image_with_trial(VkImage src, uint32_t sw, uint32_t sh, const int c
             const char* routes[] = {"direct", "scaled", "clear", "hdr", "colour vision"};
             const char* aspects[] = {"unavailable", "invalid", "valid"};
             logf("vk: present geometry: kind=%s source=%ux%u crop=%s:%d,%d %dx%d content=%ux%u output=%ux%u "
-                 "destination=%u,%u %ux%u host-aspect=%s:%.9g route=%s view=%d filter-request=%d sharpness-request=%d framegen-request=%d",
+                 "destination=%u,%u %ux%u host-aspect=%s:%.9g route=%s view=%d filter-request=%d framegen-request=%d",
                  kinds[sample.kind], sw, sh, crop ? "supplied" : "none", sample.crop[0], sample.crop[1], sample.crop[2], sample.crop[3],
                  content.w, content.h, sample.output[0], sample.output[1], rect.x, rect.y, rect.w, rect.h,
                  aspects[sample.aspect_state], sample.aspect, routes[sample.route], int(sample.sampled_view), sample.filter,
-                 sample.sharpness, sample.framegen);
+                 sample.framegen);
         } else if (decision == PresentTraceDecision::Limit) {
             logf("vk: present geometry: limit of %u changes reached; further geometry messages suppressed", PresentGeometryTrace::kLimit);
         }

@@ -384,11 +384,11 @@ def check_wiring(c):
            "fx_list::take(l, FX_SPIRV_MAX_WORDS)" in fx and "fx_code" not in fx)
     draw = (vk / "vk_draw.cpp").read_text(encoding="utf-8")
     pic = block(draw, "static Texture* upscale_picture(")
-    c.true("renderer: the upscale's picture is looked for only with frame interpolation, an effect on, a world layer or ReShade",
+    c.true("renderer: the upscale's picture is looked for only with frame interpolation, an effect on, a world layer, Sharpness or ReShade",
            " ".join(pic[pic.index(") {") + 3:].split()).startswith(
-               "if (p.stages.empty() || (!framegen_hud_wanted() && !fx_any() && !world_layer_any() && "
+               "if (p.stages.empty() || (!framegen_hud_wanted() && !fx_any() && !world_layer_any() && !sharpen_on() && "
                "!reshade::enabled.load(std::memory_order_relaxed))) return nullptr;"), pic[:400])
-    written = block(draw, "static void finish_upscale_picture(VkCommandBuffer cmd, Texture* picture, uint32_t level, bool mods = true) {")
+    written = block(draw, "static void finish_upscale_picture(")
     c.true("renderer: the effects after the upscale run before ReShade's and frame generation's HUD-less copy",
            written.index("fx_run(cmd, MKWVK_FX_AFTER_UPSCALE") < written.index("reshade::record") <
            written.index("framegen_hud_before"), written)
@@ -396,7 +396,10 @@ def check_wiring(c):
            draw.index("fx_run(cmd, MKWVK_FX_BEFORE_UPSCALE") <
            draw.index("if (fsr3_stand_in(cmd, s, p)) return finish_upscale_picture"))
     c.eq("renderer: every way the gameplay upscale is written reaches finish_upscale_picture",
-         len(re.findall(r"return finish_upscale_picture\(cmd, picture, picture_level\)", draw)), 3)
+         len(re.findall(r"return finish_upscale_picture\(cmd, picture, picture_level, scene_in, !sharpen_only, !sharpen_only\)", draw)), 3)
+    c.true("renderer: a picture only Sharpness takes is given to no effect",
+           "picture && !sharpen_only && fx_any() && fx_run(cmd, MKWVK_FX_BEFORE_UPSCALE" in draw and
+           "picture && mods && !level && fx_any() && fx_run(cmd, MKWVK_FX_AFTER_UPSCALE" in written, written)
     replay = (vk / "vk_replay.cpp").read_text(encoding="utf-8")
     c.true("renderer: fx_poll once a present, beside temporal_idle (ReShade's tick between them)",
            re.search(r"temporal_idle\(\);[^\n]*\n(?:\s*if \(reshade::[^\n]*\n)?\s*fx_poll\(\);", replay))

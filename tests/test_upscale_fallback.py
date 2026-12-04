@@ -144,6 +144,10 @@ static bool temporal_rejected_network(VkCommandBuffer, uint64_t, Texture *, cons
     return false;
 }
 thread_local Texture *stub_picture = nullptr;   // (vk_draw.cpp: the output upscale_stub notes for frame generation's HUD mark)
+thread_local Texture *stub_input = nullptr;     // (and its input, for the Sharpness row's depth)
+static bool sharpen_depth_wanted() { return false; }   // (vk_sharpen.h)
+static bool temporal_sharpen_pair(VkFormat, VkFormat) { return false; }
+static void temporal_note_picture(const Texture *, uint32_t) {}
 void full_barrier(VkCommandBuffer) {}
 bool dump_on() { return false; }
 void logf(const char *format, ...) {
