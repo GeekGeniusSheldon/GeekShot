@@ -857,6 +857,10 @@ void drs_reset() {
     drs_publish_snapshot();
 }
 bool menu_drs_enabled() { return drs_enabled(); }
+bool menu_render_resolution_auto() {
+    std::lock_guard lk(menu_mu);
+    return opts.resolution == 0;
+}
 bool effective_resolution_auto() { return (int)(drs_load_snapshot() & 0xffu) == 0; }
 int effective_resolution_scale() {
     const uint32_t snap = drs_load_snapshot();

@@ -42,6 +42,7 @@ struct Inputs {
     fsr3_math::Camera camera;     ///< device_to_view_depth (fsr3_math.h)
     float frame_time_ms = 16.667f;
     bool reset = false;
+    bool use_prepared_sizes = false;   ///< chain evaluation uses the mode captured by prepare_sizes
     VkImageView output = VK_NULL_HANDLE;
 };
 
@@ -51,10 +52,17 @@ struct Inputs {
 /// once; the reason it cannot is logged once
 [[nodiscard]] bool supported();
 
-/// (longshot) The pipelines and the internal images for these sizes, made again when they change (upscale does the same
-/// first): 1 ready as they were, 2 made just now (a new history), 0 an image could not be made (try again later), -1 the
-/// passes cannot run here (for good). vk_fsr3.cpp's engine of the temporal chain calls it from its prepare
+/// (longshot) The pipelines and the internal images for these sizes. With Render resolution = Auto the render-sized images are
+/// made at max_render_size (the larger of the render size and the upscale size) and kept while the render size stays inside
+/// it (a dynamic-resolution step), and any other row makes them at the render size alone; made again when the upscale size
+/// changes or the render size leaves what they were made for (upscale does the same first): 1 ready as they were, 2 made just
+/// now (a new history), 0 an image could not be made (try again later), -1 the passes cannot run here (for good).
+/// vk_fsr3.cpp's engine of the temporal chain calls it from its prepare
 [[nodiscard]] int prepare_sizes(uint32_t render_width, uint32_t render_height, uint32_t upscale_width, uint32_t upscale_height);
+/// (longshot) The render size the images now made take at most (0 before the first, and after release): the inputs the chain
+/// gives the engine are made at it, so a dynamic-resolution step does not make them again
+[[nodiscard]] uint32_t max_render_width();
+[[nodiscard]] uint32_t max_render_height();
 
 /// Records one evaluation into in.output (or output_image() when null), making the pipelines and the internal images at these
 /// sizes first (again when they change). False when something could not be made or the inputs are not usable

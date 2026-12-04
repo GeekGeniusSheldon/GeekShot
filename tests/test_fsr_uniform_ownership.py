@@ -75,6 +75,9 @@ def main():
             admission = admission.replace("const float* times, uint32_t count)", "const float* times = nullptr, uint32_t count = 0)")
             admission += "\n    return true;\n}\n"
             stubs = "struct Inputs {bool native_pq=false;float max_luminance=1;VkImageView color=reinterpret_cast<VkImageView>(uintptr_t(1)),depth=color,motion=color;VkImage color_image=reinterpret_cast<VkImage>(uintptr_t(1));VkFormat color_format=VK_FORMAT_R8G8B8A8_UNORM;uint32_t render_width=1280,render_height=720,upscale_width=1920,upscale_height=1080,width=1920,height=1080;struct {float device_to_view_depth[2]={1,1};} camera;};void free_dead(){}template<class...T>bool prepare(T...){return true;}[[maybe_unused]] uint32_t frames_wanted(){return 1;}"
+            if not fi:
+                stubs = stubs.replace("bool native_pq=false;", "bool use_prepared_sizes=false;bool native_pq=false;")
+                stubs += "bool dynamic_render_size(){return true;}"
             helper = stubs + admission + "BufferRef upload(unsigned seed) {" + reserve + "\n" + inputs + "\n" + upload + "\n" + descriptor + "\n" + extra + "\n" + "return {" + cb + ".buffer," + cb + ".offset," + cb + ".size,0};}"
             code = fixture.replace("/* BACKEND */", types + "\n" + state + "\n" + block(source, "void make_uniform_layout()") + "\n" + helper)
             cpp, exe = Path(tmp) / (name + ".cpp"), Path(tmp) / (name + ".exe")
