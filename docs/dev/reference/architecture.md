@@ -235,8 +235,7 @@ retranslate evicted ones as needed. Normal launches don't perform the compaction
 - The interface between the host and the renderer is `MkwVkHost` / `MkwVkRenderer` in
   [`gpu/vk/vk_api.h`](../../../gpu/vk/vk_api.h). Any change to it bumps `MKWVK_API_VERSION`, and both binaries are rebuilt
   together: the renderer takes a host of its own version only, so its code never checks a host's version.
-- The overlays over the window's image (the mods' UI, the Insert menu's frame and page, the FPS counter, the ReShade
-  comparison bar) are drawn by the renderer's own painter (`gpu/vk/vk_paint.h`): a pipeline (`shaders/paint.vert`,
+- The overlays over the window's image (the mods' UI, the Insert menu's frame and page, the FPS counter) are drawn by the renderer's own painter (`gpu/vk/vk_paint.h`): a pipeline (`shaders/paint.vert`,
   `paint.frag`; another with `paint_gradient.frag` once a radial gradient is drawn) a target format, anti-aliased convex
   shapes and stb_truetype glyphs on its lists, its textures copied in on the present's own command buffer as only the
   rects that changed, its colours made the target's (linear for an sRGB view, HDR10 at the paper white, the Colour

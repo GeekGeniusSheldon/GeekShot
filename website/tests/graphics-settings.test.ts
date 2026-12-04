@@ -170,7 +170,7 @@ test('missing tables, incomplete cells, added/removed/reordered rows stop public
 
 test('ReShade actions and user selector are accounted for', () => {
   const settings = readGraphicsSettings(page, menu).flatMap(group => group.settings);
-  for (const name of ['Compare ReShade Preset', 'User preset file', 'Rescan ReShade presets'])
+  for (const name of ['User preset file', 'Rescan ReShade presets'])
     assert(settings.some(setting => setting.name === name));
   assert.throws(() => readGraphicsSettings(page.replaceAll('with User selected', 'when selected'), menu), /no condition for User preset file/);
 });

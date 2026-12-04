@@ -7,11 +7,6 @@ with no restart. The renderer prepares an
 effect after it sees the gameplay scene at its current size. The row shows the preparation result. If an import
 fails, the last working preset can continue at the same scene size until you select Off or another preset.
 
-During gameplay, open **Compare ReShade Preset** to see the scene with a compact toolbar. **Enabled** toggles the
-effect. Use Up and Down to move between rows and Left and Right to browse presets, or click the arrows. When you
-reach **User**, a third row lets you browse the imported INI files. **Back** returns to Graphics and restores the
-saved preset and user file.
-
 ## Clarity for the game
 
 Clarity is a collection of looks from the community Breath of the Wild graphics pack. Longshot adapts the grades to

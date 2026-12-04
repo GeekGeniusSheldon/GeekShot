@@ -28,7 +28,6 @@ namespace mkwvk::reshade {
 std::atomic<bool> enabled{false};
 std::atomic<bool> needs_tick{false};
 std::atomic<bool> depth_requested{false};
-static std::atomic<bool> preview_bypassed{false};
 static std::atomic<float> split_at{-1.0f};
 
 namespace {
@@ -181,9 +180,6 @@ struct State {
     std::future<Prepared> work;
     std::optional<std::pair<uint64_t, Scene>> attempted;
     std::unique_ptr<Program> active;
-    std::string active_key;   // (the preset the active program is of: request_key)
-    bool preview_moved = false;   // (the preview changed the selection)
-    bool show_requested_only = false;   // (no other preset's effect while the requested one is not ready)
     std::vector<std::pair<uint64_t, std::unique_ptr<Program>>> retired;
 };
 
@@ -779,21 +775,8 @@ void render(VkCommandBuffer cmd, Program& p, VkImage image, VkImageView depth) {
 
 }  // namespace
 
-void preview_bypass(bool bypass) { preview_bypassed.store(bypass, std::memory_order_relaxed); }
 void set_split(float split) {
     split_at.store(split >= 0.0f && split <= 1.0f ? split : -1.0f, std::memory_order_relaxed);
-}
-
-// (which preset a request is of, the same across lists and edits: a mod's by its id, else the setting's number and the
-// player's file)
-static std::string request_key(const Request& request) {
-    return request.id.empty() ? std::to_string(request.preset) + ':' + request.name : request.id;
-}
-
-// (whether record() may draw the active program: with show_requested_only, only one of the preset asked for, in its
-// version before or after an edit)
-static bool shows_active(const State& s) {
-    return s.active && (!s.show_requested_only || s.active_key == request_key(s.request));
 }
 
 // (a compile that ended: its program is the active one when it is still the one asked for; one that failed leaves the
@@ -804,14 +787,12 @@ static void adopt(State& s, Prepared done) {
     if (done.program) {
         retire(s);
         s.active = std::move(done.program);
-        s.active_key = request_key(s.request);
         depth_requested.store(s.active->depth, std::memory_order_release);
     }
     logf("vk: ReShade: %s", s.message.c_str());
 }
 
-static void request_preset(State& s, int preset, std::string name, bool reload, bool exact) {
-    s.show_requested_only = exact;
+static void request_preset(State& s, int preset, std::string name, bool reload) {
     auto list = packs();
     auto id = list->id(preset);
     // (a mod's preset asked for again with its files as they were, as when another mod's presets move its place: the
@@ -838,7 +819,7 @@ static void follow_list(State& s) {
     if (list->generation == s.request.packs->generation) return;
     const int place = list->place(s.request.id);
     logf("vk: ReShade: the presets installed changed: %s %s", s.request.id.c_str(), place ? "read again" : "is gone");
-    request_preset(s, place, {}, true, s.show_requested_only);
+    request_preset(s, place, {}, true);
 }
 
 void select(int preset) {
@@ -847,25 +828,7 @@ void select(int preset) {
     auto name = preset == user_preset ? read_selection() : std::string{};
     auto& s = state();
     std::lock_guard lock(s.mutex);
-    request_preset(s, preset, std::move(name), true, false);
-}
-
-void preview_select(int preset, std::string user_file) {
-    auto& s = state();
-    std::lock_guard lock(s.mutex);
-    const auto before = s.request.revision;
-    request_preset(s, preset, std::move(user_file), false, true);
-    s.preview_moved |= s.request.revision != before;
-}
-
-void preview_end(int saved_preset) {
-    auto name = saved_preset == user_preset ? read_selection() : std::string{};
-    auto& s = state();
-    std::lock_guard lock(s.mutex);
-    // (a preview that browsed does not leave another preset's effect on while the saved one is made again)
-    request_preset(s, saved_preset, std::move(name), false, s.preview_moved);
-    s.preview_moved = false;
-    preview_bypass(false);
+    request_preset(s, preset, std::move(name), true);
 }
 
 void select_user(std::string name) {
@@ -946,7 +909,7 @@ bool record(VkCommandBuffer cmd, Texture* picture, uint32_t level, bool native_h
             s.message = e.what();
         }
     }
-    if (!shows_active(s) || s.active->scene != scene || preview_bypassed.load(std::memory_order_relaxed)) return false;
+    if (!s.active || s.active->scene != scene) return false;
     const auto depth = s.active->depth ? temporal_reshade_depth(cmd, scene.width, scene.height) : VK_NULL_HANDLE;
     if (s.active->depth && !depth) return false;
     render(cmd, *s.active, picture->image, depth);

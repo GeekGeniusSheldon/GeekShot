@@ -358,7 +358,7 @@ const ACTIONS = new Set(["Restart", "Quit"]);
 const OWN_LABELS: Record<string, string> = { microphone_level: "Microphone level" };
 // (the lines with no default: actions and the meter)
 const NO_DEFAULT = new Set(["Motion", "Controller speaker", "Controls", "Keyboard", "Controller", "Discord status", "Bug report", "Tap tag", "Remove tag",
-  "Scan tag on controller", "Compare ReShade Preset", "Rescan ReShade presets", "Microphone level"]);
+  "Scan tag on controller", "Rescan ReShade presets", "Microphone level"]);
 
 /** The table's lines ([tab, option, choices, default]), up to the Debug tab's unless `debug`. */
 function tableLines(game: Game, debug = false): string[][] {
@@ -405,7 +405,7 @@ const PLACED: Record<string, readonly string[]> = {
     "hdr", "hdr_paper_white", "hdr_peak_brightness", "hdr_contrast", "hdr_tone_mapper",
   ],
   graphics_post: [
-    "reshade_preset", "reshade_compare", "reshade_user_pick", "reshade_rescan",
+    "reshade_preset", "reshade_user_pick", "reshade_rescan",
   ],
   graphics_detail: [
     "anisotropic_filtering", "grass_distance", "shadow_resolution", "shadow_steady_fit", "tree_shadow_smoothing",

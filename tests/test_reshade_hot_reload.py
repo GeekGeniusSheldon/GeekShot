@@ -1,9 +1,8 @@
 """The renderer takes a changed list of ReShade presets while the game runs: the real gpu/vk/reshade/fx_packs.cpp and
-fx_files.cpp, with a stand-in game, and the effect runtime's and the Compare toolbar's follow-up cut from their sources.
+fx_files.cpp, with a stand-in game, and the effect runtime's follow-up and the menu's settings cut from their sources.
 A list held (a compile in progress) keeps reading its own files while later lists replace it, also from another thread;
 the game's list is given back as soon as it is copied; a chosen preset is found again by its id, or turned Off when gone;
-a pack whose files did not change is neither copied nor compiled again; an edit leaves the effect before until the new one is ready, also after the toolbar; the open toolbar and the picture
-agree.
+a pack whose files did not change is neither copied nor compiled again; an edit leaves the effect before until the new one is ready.
 
     python -I -B tests/test_reshade_hot_reload.py [--cxx CXX]
 """
@@ -123,13 +122,12 @@ std::atomic<bool> enabled{false}, needs_tick{false}, depth_requested{false};
 template <class... A> void logf(const char*, A...) {}
 uint64_t vk_retirement_value() { return 1; }
 std::string read_selection() { return "mine.ini"; }
-void preview_bypass(bool) {}
 %(runtime)s
 State& state() {
     static State s;
     return s;
 }
-%(preview)s
+%(select)s
 
 // (the compile asked for ends: with a program, or failed)
 void compiled(bool ok = true) {
@@ -139,23 +137,16 @@ void compiled(bool ok = true) {
     adopt(s, Prepared{s.request.revision, {}, std::move(program), ok ? "Ready" : "broken"});
 }
 // (what record() draws: the preset the active program is of, "" nothing)
-std::string drawn() { return shows_active(state()) ? state().active->of : std::string{}; }
+std::string drawn() { return state().active ? state().active->of : std::string{}; }
 void list_changed() { follow_list(state()); }
 }  // namespace runtime
 
-// ---- the Compare toolbar and the menu's settings, as they are
+// ---- the menu's settings, as they are
 namespace menu {
 namespace reshade {
 using namespace mkwvk::reshade;
-using runtime::preview_select;
 using runtime::select;
-std::vector<std::string> user_presets() { return {"mine.ini"}; }
-std::string user_selection() { return "mine.ini"; }
 }  // namespace reshade
-template <class... A> void logf(const char*, A...) {}
-%(toolbar_types)s;
-Comparison comparison;
-%(toolbar)s
 struct { int reshade = 0; } opts;
 struct Now { int reshade_preset = 0, reshade_user_pick = 0; };
 int user_pick = 0;
@@ -164,25 +155,6 @@ bool take_setting(int& held, int value) { return held != value ? (held = value, 
 void user_picked(int) {}
 %(settings)s
 }  // namespace menu
-
-static void open_toolbar(int choice) {
-    const auto list = packs();
-    menu::comparison = {};
-    menu::comparison.open = true;
-    menu::comparison.preset = choice;
-    menu::comparison.id = list->id(choice);
-    menu::comparison.generation = list->generation;
-    menu::preview_preset();
-}
-static void browse(int choice) {
-    menu::comparison.preset = choice;
-    menu::comparison.id = packs()->id(choice);
-    menu::preview_preset();
-}
-static void close_toolbar() {
-    menu::comparison.open = false;
-    runtime::preview_end(menu::opts.reshade);
-}
 
 static void choices() {
     using runtime::compiled;
@@ -229,75 +201,23 @@ static void choices() {
     menu::settings({2, 0});
     CHECK(runtime::state().request.revision == revision && drawn() == warm);
 
-    // The toolbar browsed and back: no other preset's effect once closed, and later edits still keep the old one.
-    open_toolbar(2);
-    browse(3);
-    CHECK(drawn().empty());
-    compiled();
-    CHECK(drawn() == cool);
-    browse(2);
-    CHECK(drawn().empty());
-    close_toolbar();
-    CHECK(drawn().empty());   // (cool's is not the saved preset)
-    compiled();
-    CHECK(drawn() == warm);
-    publish_edit();
-    runtime::list_changed();
-    CHECK(drawn() == warm);
-    compiled(false);
-    CHECK(drawn() == warm);
-    publish_edit();
-    runtime::list_changed();
-    CHECK(drawn() == warm);
-    compiled();
-
-    // An edit while the toolbar is open, nothing browsed.
-    open_toolbar(2);
-    publish_edit();
-    runtime::list_changed();
-    CHECK(drawn() == warm);
-    close_toolbar();
-    CHECK(drawn() == warm);
-    compiled(false);
-    CHECK(drawn() == warm);
-
-    // A saved preset that does not compile leaves the last working one, also after a look at the toolbar.
+    // A saved preset that does not compile leaves the last working one.
     menu::settings({3, 0});
     compiled(false);
-    CHECK(drawn() == warm);
-    open_toolbar(3);
-    close_toolbar();
     CHECK(drawn() == warm);
     menu::settings({2, 0});
     compiled();
 
-    // The saved preset's place moves while another is previewed: the preview stays.
-    open_toolbar(2);
-    browse(3);
+    // The saved preset's place moves: found again by its id.
+    menu::settings({3, 0});
     compiled();
     publish({{"new", "n"}, {"warm", "w"}, {"cool", "c"}});
     runtime::list_changed();
-    menu::follow_comparison(*packs());
-    menu::settings({3, 0});
-    CHECK(menu::comparison.preset == 4 && runtime::state().request.id == cool && drawn() == cool);
+    CHECK(runtime::state().request.preset == 4 && runtime::state().request.id == cool);
 
-    // The previewed preset goes: the toolbar names another, and that one is previewed.
+    // Gone: Off.
     publish({{"warm", "w"}});
     runtime::list_changed();
-    menu::settings({2, 0});
-    menu::follow_comparison(*packs());
-    CHECK(menu::comparison.preset == 2 && menu::comparison.id == warm);
-    CHECK(runtime::state().request.preset == 2 && runtime::state().request.id == warm);
-
-    // With none left: User, its files listed and the user's one previewed.
-    publish({});
-    runtime::list_changed();
-    menu::follow_comparison(*packs());
-    CHECK(menu::comparison.preset == 1 && menu::comparison.id.empty());
-    CHECK(menu::comparison.files_scanned && menu::comparison.files.size() == 1);
-    CHECK(runtime::state().request.preset == 1 && runtime::state().request.name == "mine.ini");
-    menu::settings({0, 0});
-    close_toolbar();
     CHECK(runtime::state().request.preset == 0 && !runtime::enabled);
 }
 
@@ -360,24 +280,18 @@ def main():
     end = game.index("} GameReshadeList;") + len("} GameReshadeList;")
     structs = "\n".join(line for line in game[start:end].splitlines() if not line.startswith("//"))
     source = (VK / "reshade" / "fx_runtime.cpp").read_text(encoding="utf-8")
-    toolbar = (VK / "menu" / "reshade.cpp").read_text(encoding="utf-8")
+    module = (VK / "menu" / "reshade.cpp").read_text(encoding="utf-8")
     with tempfile.TemporaryDirectory(prefix="reshade-hot-") as tmp:
         tmp = Path(tmp)
         (tmp / "vk_internal.h").write_text(STAND_IN % structs, encoding="utf-8")
         program = tmp / "hot.cpp"
         types = [block(source, marker) + ";" for marker in ("struct Request {", "struct Prepared {", "struct State {")]
         functions = [block(source, marker) for marker in (
-            "void retire(State& s)", "static std::string request_key(", "static bool shows_active(",
-            "static void adopt(", "static void request_preset(", "static void follow_list(State& s)")]
+            "void retire(State& s)", "static void adopt(", "static void request_preset(", "static void follow_list(State& s)")]
         parts = {
             "runtime": "\n".join(types + functions),
-            "preview": block(source, "void select(int preset)") + "\n" +
-                       block(source, "void preview_select(int preset, std::string user_file)") + "\n" +
-                       block(source, "void preview_end(int saved_preset)"),
-            "toolbar_types": block(toolbar, "enum CompareControl") + ";\n" + block(toolbar, "struct Comparison {"),
-            "toolbar": block(toolbar, "void preview_preset()") + "\n" +
-                       block(toolbar, "void follow_comparison(const reshade::Packs& list)"),
-            "settings": block(toolbar, "MENU_SETTINGS(reshade,").replace(
+            "select": block(source, "void select(int preset)"),
+            "settings": block(module, "MENU_SETTINGS(reshade,").replace(
                 'MENU_SETTINGS(reshade, "reshade_preset", "reshade_user_pick")', "void settings(const Now& now)"),
         }
         program.write_text(PROGRAM % parts, encoding="utf-8")

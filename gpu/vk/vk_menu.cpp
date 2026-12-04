@@ -80,7 +80,6 @@
 #include "menu/dlss5.h"   // (the DLSS 5 module's: the renderer told what its rows hold, at the start)
 #include "menu/nfc.h"   // (the NFC module's, still used here: its tags listed when the menu opens, a scan followed)
 #include "menu/framegen.h"   // (the frame generation module's, still used here: the pipeline share's line, set_row, row_fixed)
-#include "menu/reshade.h"
 #include "reshade/fx_runtime.h"   // (reshade::set_split: HOS_OPT_RESHADE_SPLIT)
 #include "auto_settings.h"
 #include "drs.h"
@@ -277,14 +276,12 @@ double fps_target_ms() {
     const bool fifo = menu_vsync() == 1 && framegen_running() == 0;
     return fps_stats::target_ms_for(cap, fifo, fifo ? (display_refresh_mhz() + 500) / 1000 : 0);
 }
-menu_hit::Map hits;      // (the menu's controls as last drawn: the mouse's, menu_tick)
 
 ui::Ctx ui_ctx(uint32_t w, uint32_t h) {
     ui::Ctx c{ui::frame_list(), ui::fonts(), 1, (float)w, (float)h, 0, pad_last};
     c.confirm_dot = menu_keys::dot(pad_confirm), c.back_dot = menu_keys::dot(pad_back);
     c.paste_dot = menu_keys::dot(pad_paste);   // (longshot: a text field's Paste)
     c.s = ui::unit((float)h, settings_now().menu_size, &c.safe);
-    ui::set_theme(settings_now().menu_theme);   // (the Menu theme's palette, before anything is drawn)
     return c;
 }
 // A report cannot format Options{} as a live list index, or format a hypothetical
@@ -443,18 +440,12 @@ void draw_menu(ui::Ctx& c);
 float menu_ox = 0;   // (the menu's column's left edge in the window: more than 0 only on a window wider than 16:9)
 /// The menu: the game dimmed across the whole window, the pages in a column as wide as a 16:9 screen of this height, in the
 /// middle (a window of 16:9 or narrower: the whole of it). The pages draw from 0 as on 16:9; their vertices and clip
-/// rectangles are moved over after, and menu_tick moves the mouse back by menu_ox before it tests the hits
+/// rectangles are moved over after, and menu_tick moves the mouse back by menu_ox
 void draw_menu(ui::Ctx& c) {
-    if (reshade_menu::comparing()) {
-        menu_ox = 0;
-        reshade_menu::draw_comparison(c, hits);
-        return;
-    }
     ui::Ctx k = c;   // (the game behind dimmed: the menu's frame, the game side's)
     const menu_hit::Column col = menu_hit::column_of(c.w, c.h);   // (the mouse's too: menu_tick's and ui_tick's to_column)
     k.w = col.w, menu_ox = col.ox;
     const int vtx0 = c.d->VtxBuffer.Size, cmd0 = c.d->CmdBuffer.Size;
-    hits.clear(0, 0, k.w, k.h);
     draw_options(k);   // (the restart question too: the hosted tree draws it, "@ask")
     if (menu_ox <= 0) return;
     for (int i = vtx0; i < c.d->VtxBuffer.Size; i++) c.d->VtxBuffer[i].pos.x += menu_ox;
@@ -1542,13 +1533,10 @@ void menu_tick() {
         uint32_t typed[64];
         host->take_text(HOS_TEXT_OFF, typed, 64);
     }
-    bool tab_left = press[10] || pad(HOS_PAD_LSHOULDER) || pad(HOS_PAD_LTRIGGER);
-    bool tab_right = press[11] || press[12] || pad(HOS_PAD_RSHOULDER) || pad(HOS_PAD_RTRIGGER);
-    if (press[12] && (GetAsyncKeyState(VK_SHIFT) & 0x8000)) tab_left = true, tab_right = false;
     bool changed = menu_refresh;
     menu_refresh = false;
-    // (longshot) the mouse, while the menu is open: the cursor in the window image's pixels (mx, my), tested against the
-    // controls as last drawn (hits, vk_menu_hit.h), whether it moved since the last frame, and its clicks and wheel since then
+    // (longshot) the mouse, while the menu is open: the cursor in the window image's pixels (mx, my), whether it moved since
+    // the last frame (its clicks and wheel are the hosted page's, vk_ui.cpp)
     MkwVkPointer ptr{};
     int mx = -1, my = -1;
     bool mouse = false, moved = false;
@@ -1598,11 +1586,6 @@ void menu_tick() {
     if (close_wanted.exchange(false, std::memory_order_acq_rel) && open_now.load()) open_now = false, page = 0, changed = true;
     const bool esc_opens = settings_now().menu_shortcut == 2 && press[5] && !open_now.load();
     if (esc_opens) press[5] = false;
-    const bool comparing = open_now.load() && reshade_menu::comparing();
-    if (comparing && (press[0] || press[6] || press[17])) {
-        press[5] = true;
-        press[0] = press[6] = press[17] = false;
-    }
     // (#2434: closing while the game holds the close (its restart question): the game asks it, the menu stays open)
     if ((press[0] || press[6]) && open_now.load() && close_held.load(std::memory_order_acquire)) {
         close_asked.store(true, std::memory_order_release);
@@ -1617,13 +1600,7 @@ void menu_tick() {
         if (open_now.load()) refresh_monitors();
         if (open_now.load()) refresh_nfc();    // (and the NFC tags of the player's folder)
     }
-    if (comparing) {
-        const auto click = mouse && (ptr.pressed & HOS_MOUSE_LEFT) ? hits.at((float)mx, (float)my) : menu_hit::Hit{};
-        const int horizontal = int(press[4]) - int(press[3]);
-        const int vertical = int(press[2] || tab_right) - int(press[1] || tab_left);
-        const bool cancel = press[5] || (mouse && (ptr.pressed & HOS_MOUSE_RIGHT));
-        changed |= reshade_menu::update_comparison(horizontal, vertical, press[7], cancel, click);
-    } else if (open_now.load()) {
+    if (open_now.load()) {
         // (the body drawn by the mods' UI: its keys are the page's; the restart question is its "@ask", whose
         // answer is the game's, #2434)
         if (ui_hosted()) {

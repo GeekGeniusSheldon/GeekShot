@@ -1,7 +1,7 @@
 // (longshot) The renderer's painter (vk_paint.cpp): the overlays drawn over the window's image with a pipeline of the
 // renderer's own (shaders/paint.vert, paint.frag, and paint_gradient.frag for a radial gradient), no third-party UI library.
 // What draws on it: game-ui's paint list (vk_ui.cpp: the mods' UI, the FPS counter system mod's among it), the Insert
-// menu's frame (vk_menu.cpp) and the ReShade comparison bar (menu/reshade.cpp). Nothing here runs while nothing is shown:
+// menu's frame (vk_menu.cpp). Nothing here runs while nothing is shown:
 // no frame, no render pass.
 //
 // A List is triangles with their texture's place and a colour each (sRGB-encoded, straight alpha, 0xAABBGGRR), in commands

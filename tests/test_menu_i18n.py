@@ -140,11 +140,10 @@ class MenuI18nTests(unittest.TestCase):
 
     def test_reshade_texts_are_translated(self):
         texts = (
-            "Post-processing", "ReShade preset", "Compare ReShade Preset", "User preset file",
-            "Rescan ReShade presets", "Enabled · On", "Enabled · Off", "No user presets", "Choose a preset",
+            "Post-processing", "ReShade preset", "User preset file",
+            "Rescan ReShade presets", "Choose a preset",
             "Warm", "Cool", "User", "HDR Vibrance", "Depth View", "Depth Haze",
             "Native HDR supports built-in and LinearHDR presets. Use Expanded HDR for imported SDR presets.",
-            "Preview presets. Back restores your saved selection.",
             "Copy INI files to reshade/presets and FX and FXH files to reshade/shaders, then rescan.",
             *RESHADE_STATUS,
         )

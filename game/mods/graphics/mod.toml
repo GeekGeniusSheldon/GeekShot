@@ -494,13 +494,6 @@ abi = ["renderer"]
 place = { tab = "graphics", section = "post_processing" }
 
 [[settings]]
-id = "reshade_compare"
-type = "button"
-label = "Compare ReShade Preset"
-help = "Preview presets. Back restores your saved selection."
-place = { tab = "graphics", section = "post_processing" }
-
-[[settings]]
 id = "reshade_user_pick"
 type = "choice"
 options = ["Choose a preset"]
