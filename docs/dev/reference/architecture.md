@@ -389,6 +389,12 @@ smaller cards a floor that rises with an idle card up to half the allowance), so
 in use one pass after another. Past the allowance there is no floor (`floor_within`): the driver pages VRAM out to system
 memory there, and only the textures used in the last 60 presents stay.
 
+Below 60 fps, the compaction hold's three-second and reserve's ten-second waits, and the keep time for GPU-drawn
+textures, go by each texture's own time since it was last used (`vram_compact::AgeClock`, marked at each look at the
+budget; presents slower than 2 fps count as at 2 fps). The eviction's own wait stays 60 presents, and a texture the GPU
+drew is kept at least 120, since the game samples some textures at intervals measured in frames.
+`RX_VK_EVICT_BY_PRESENTS=1` keeps every wait in presents; at 60 fps or above they are the same either way.
+
 A texture the GPU drew that an eviction lets go is written back into the game's memory first, since its image holds the
 only copy of its texels. Its copies go into the present's uploads and nothing waits for them: the texture stays in the
 cache, *retiring*, its bytes counted as already gone, until a later present finds the GPU past the copies. Then its

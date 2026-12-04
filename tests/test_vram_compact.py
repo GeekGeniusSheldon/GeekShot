@@ -52,7 +52,11 @@ def check_source():
           "const bool by_hold = evict_to != 0 && !sweep;",
           "if (shifted || drawn_over(tex)) hold_dead += tex->bytes + tex->pad;",
           "if (!sweep && !by_hold && (pending_bytes >= total_bytes || total_bytes - pending_bytes <= budget / 8 * 7))\n            break;",
-          "const uint64_t to = vram_compact::hold_target(frame_no - last, need_unused, rule_to, hold_to, evict_to);",
+          "const uint64_t to = vram_compact::hold_target(age, need_unused, rule_to, hold_to, evict_to);",
+          # (the hold's waits by each texture's own time, RX_VK_EVICT_BY_PRESENTS=1 in presents; the eviction's own wait stays
+          # in presents: the game samples some textures every so many of its frames)
+          "const uint64_t age = ages.age(last, frame_no);", 'static const bool by_presents = env_on("RX_VK_EVICT_BY_PRESENTS");',
+          "if (!by_presents)\n        ages.mark(frame_no,",
           # (and what the other rules ask on their own is kept from before the hold's lines, the 97% rule's with it, for the
           # pass's third tier: a texture unused for the eviction's own time goes for that part)
           "uint64_t rule_budget = budget;", "rule_budget = std::min(rule_budget, total_bytes > over ? total_bytes - over : 0);",
@@ -70,7 +74,11 @@ def check_source():
     if "vram_compact::texture_min_floor(allowed)" in frame:
         raise SystemExit("vk_texture.cpp: texture_frame takes the fixed texture floor past the allowance (count_line_floor)")
     # (and a live texture is judged by the hold only once it is known whether a render target drew over it)
-    if not frame.index("const bool overwritten = shifted || drawn_over(tex);") < frame.index("vram_compact::hold_target(frame_no - last"):
+    # (the eviction's own wait, in presents, comes before the hold's pass judges a live texture by its age)
+    by_presents_wait = "\n        if (frame_no - last < need_unused && !shifted) continue;   // (younger: only a dead transient target goes)"
+    if by_presents_wait not in frame or not frame.index(by_presents_wait) < frame.index("vram_compact::hold_target(age"):
+        raise SystemExit("vk_texture.cpp: the hold's pass takes a texture before the eviction's own wait in presents")
+    if not frame.index("const bool overwritten = shifted || drawn_over(tex);") < frame.index("vram_compact::hold_target(age"):
         raise SystemExit("vk_texture.cpp: the hold's pass judges a texture before it knows whether it is a dead render target")
     need("vk_texture.cpp: compact_step()", block(tex, "void compact_step(uint64_t completed)"),
          ["if (!compact_on()) return;", "vram_compact::run_from(min_free, compact.pressed)", "vram_compact::rest(compact.pressed)",

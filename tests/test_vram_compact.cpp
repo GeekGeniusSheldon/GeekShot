@@ -128,6 +128,31 @@ int main() {
     CHECK(short_excess(6709 * MB, 6450 * MB) == 259 * MB);
     CHECK(short_excess(7680 * MB, 6450 * MB) == 1230 * MB);            // (7.5 of 7.0 GB: the whole excess)
     CHECK(short_excess(5000 * MB, 6450 * MB) == kShortGive);           // (under the line: refused all the same)
+    // a texture's age: its presents at 60 fps and over, its own time under (a mark every 10 presents, as the budget's looks)
+    {
+        uint64_t now = 0;
+        double s = 100;
+        AgeClock c;
+        const auto run = [&](int looks, double fps) {
+            for (int i = 0; i < looks; i++) now += 10, s += 10 / fps, c.mark(now, s);
+        };
+        CHECK(AgeClock{}.age(5, 40) == 35);                          // (no marks, RX_VK_EVICT_BY_PRESENTS=1: presents)
+        c.mark(now, s);
+        run(100, 120.0);
+        CHECK(c.age(now - 600, now) == 600 && c.age(now, now) == 0); // (fast: as counted)
+        run(1000, 3.5);                                              // (the UHD Graphics' 3.5 fps)
+        CHECK(c.age(now - 41, now) >= 650 && c.age(now - 41, now) <= 690);   // (the 40 from the next mark on: 11.4 s)
+        CHECK(c.age(now - 40, now) < c.age(now - 41, now));          // (from the first mark after the use: never more than it is)
+        const uint64_t used = now - 5;                               // (used 5 presents before the rate comes back)
+        run(10, 60.0);
+        const uint64_t unused = now - used;                          // (105 presents, 100 of them at 60 fps)
+        CHECK(c.age(used, now) >= unused && c.age(used, now) <= unused + 1);  // (not aged by the slow stretch before it)
+        CHECK(c.age(0, now) >= kAgeKept);                            // (older than the marks kept: still past every wait)
+        CHECK(c.marks.size() < 400);                                 // (and the marks stay bounded)
+        const uint64_t before = now - 10;
+        run(1, 0.1);                                                 // (a load: 100 s in 10 presents counts as 2 fps)
+        CHECK(c.age(before, now) <= 400);
+    }
     // an allowance the driver gives as the count itself is past (AMD's Windows driver: #933, #1025): a tenth under the count
     CHECK(past_allowance(5940 * MB, 5940 * MB) == 5940 * MB - 5940 * MB / 10);   // (the RX 6600 in Hyrule Field)
     CHECK(past_allowance(6600 * MB, 6600 * MB + 8 * MB) < 6600 * MB);           // (within kAtCount over the count)

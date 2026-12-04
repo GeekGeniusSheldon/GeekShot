@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <deque>
 #include <cstdlib>
 
 namespace vram_compact {
@@ -184,6 +185,42 @@ inline bool hold_keeps(uint64_t unused) { return unused < kHoldUnused; }
 /// over 85% for 5%, over 87% for 0-1%, peaks of 87-88%, no more uploads
 inline constexpr uint64_t kReservePoints = 5;
 inline constexpr uint64_t kReserveUnused = 600;
+
+/// A texture's age for the hold's and the reserve's waits above (three and ten seconds at 60 fps) and for the rendered textures'
+/// keep (keep_rendered.h): its presents unused, plus, where the game ran under 60 fps since, the time those presents took beyond
+/// a 60th each. Counted as presents the waits stretch with the frame rate: at 3.5 fps (a UHD Graphics laptop, i3-1115G4) the hold
+/// let go of next to nothing (1,776 MB of textures against a budget of 1,299 MB, 0 to 13 of them retired a pass). Each texture by
+/// its own time: one rate averaged over the last seconds aged what was used after a slow stretch as if it had sat through it.
+/// A mark is taken at each look at the budget; a texture's time counts from the first mark after its last use, so its age is
+/// never more than it is. At 60 fps or more the age is the count of presents. Presents slower than kMinFps count as at kMinFps,
+/// so that a load's stall does not age every texture at once
+inline constexpr double kMinFps = 2.0;
+inline constexpr uint64_t kAgeKept = 3600;   // (the longest wait asked about: the rendered textures' keep)
+struct AgeClock {
+    struct Mark { uint64_t present; double at60; };   // (at60: the presents so far, a slow one as many as its time at 60 fps)
+    std::deque<Mark> marks;                          // (oldest first; the first is kAgeKept behind, once that much has run)
+    double last_s = 0;
+    /// At the start of the present `present`, `seconds` on a steady clock
+    void mark(uint64_t present, double seconds) {
+        double at60 = 0;
+        if (!marks.empty()) {
+            const double n = (double)(present - marks.back().present);
+            at60 = marks.back().at60 + std::clamp((seconds - last_s) * 60.0, n, n * (60.0 / kMinFps));
+        }
+        last_s = seconds;
+        marks.push_back({present, at60});
+        while (marks.size() > 1 && at60 - marks[1].at60 >= (double)kAgeKept) marks.pop_front();
+    }
+    /// The age at the present `now` of a texture last used in the present `used`; with no marks, its presents unused
+    uint64_t age(uint64_t used, uint64_t now) const {
+        const uint64_t unused = now - used;
+        const auto it = std::upper_bound(marks.begin(), marks.end(), used,
+                                         [](uint64_t u, const Mark& m) { return u < m.present; });
+        if (it == marks.end()) return unused;
+        const double slow = marks.back().at60 - it->at60 - (double)(marks.back().present - it->present);
+        return unused + (uint64_t)std::max(slow, 0.0);
+    }
+};
 inline uint64_t reserve_pct(uint64_t pct) { return pct > kReservePoints ? pct - kReservePoints : 0; }
 
 /// What the rules that are not the hold's (the budget's size, the 90% rule, the driver's limit at 97%) ask an eviction to go down

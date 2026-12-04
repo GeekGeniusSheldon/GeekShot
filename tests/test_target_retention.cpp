@@ -63,6 +63,8 @@ void logf(const char*, ...) {}
 
 #include OBSOLETE   // (finalized_obsolete, as the source has it)
 
+vram_compact::AgeClock ages;   // (no marks: a texture's age is its presents unused)
+
 /// The pass's choice at one present (the text cut from texture_frame, with the locals it reads before it)
 std::vector<Texture*> choose(uint64_t completed, bool sweep, uint64_t budget) {
     const bool known = true;

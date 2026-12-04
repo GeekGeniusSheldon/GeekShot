@@ -390,6 +390,7 @@ SW(RX_VK_DUMP_STAGES, diag, string, "unset: nothing written", "Folder that recei
 SW(RX_VK_DUMP_STEPS, diag, string, "every step dumped", "Narrows a frame dump to the steps lo-hi.")
 SW(RX_VK_DUMP_W, diag, int, "320 pixels (16 to 4096)", "Width of the scaled pictures a frame dump writes.")
 SW(RX_VK_EARLY_FRAGMENT_TESTS, kill, bool, "on: a fragment program the game asks to run after its depth and stencil tests does (control section +0x5b)", "=0 runs every fragment program before its tests, as before: the camera fade then counts objects behind Link as in front of him (issue 1463).")
+SW(RX_VK_EVICT_BY_PRESENTS, kill, bool, "off: below 60 fps the compaction hold's and reserve's waits and the GPU-drawn textures' keep go by each texture's own time since its last use", "=1: those waits counted in presents at every frame rate, as before.")
 SW(RX_VK_EVICT_UNFLUSHABLE, kill, bool, "off: live GPU-drawn textures under 256 MB that cannot be written back are kept", "Evicts live GPU-drawn textures whose texels cannot be written back to guest memory, as before.")
 SW(RX_VK_EVICT_WRITEBACK_WAIT, kill, bool, "off: an evicted GPU-drawn texture's write-back is copied with the present's uploads and finished on a later present, nothing waits", "=1 submits the write-backs before an eviction and waits for them in the present job, as before (a 320 ms frame on an RX 580).")
 SW(RX_VK_EXACT_STALE, kill, bool, "on: a resolved texture handle is stale only when its own texture went", "=0: every resolved handle is looked up again whenever any texture went, as before.")

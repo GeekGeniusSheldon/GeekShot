@@ -22,6 +22,12 @@ int main() {
     expect(presents(true, allowed / 100 * 97, allowed) == 600, "at 97%: 600");
     expect(presents(true, allowed, allowed) == 600, "AMD's report clamped at what it allows: 600");
     expect(presents(true, allowed + 600 * MB, allowed) == 600, "past it: 600");
+    // (age: the presents unused, more under 60 fps; 120 presents at least, whatever the age)
+    using keep_rendered::keeps;
+    expect(keeps(3599, 3599, 3600) && !keeps(3600, 3600, 3600), "60 fps or more: as counted");
+    expect(!keeps(210, 3600, 3600), "a minute at 3.5 fps: 210 presents, not 3600 (17 minutes)");
+    expect(keeps(119, 2000, 600) && !keeps(120, 2057, 600), "ten seconds at 3.5 fps: the 120-present floor, not 35");
+    expect(keeps(59, 1000, 60) && !keeps(60, 1000, 60), "the floor is never more than the wait itself");
     if (failures) return EXIT_FAILURE;
     std::printf("keep rendered: all checks passed\n");
     return EXIT_SUCCESS;
