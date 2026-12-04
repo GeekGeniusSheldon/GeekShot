@@ -197,7 +197,7 @@ PCS = [
     # (no mirrors, so 16 MB chunks; the mirrors' budget is worked out all the same, by the heap. Uniform updates are still
     # written at each part's end and no snapshot is taken, which the study doubts for every GPU without mirrors.
     # Corrected: fault_gate_serial is off on RADV. Its 4 cores and 8 threads: Threaded rendering's Auto by the 4 cores is the
-    # render thread and the recorder thread, which the menu then turns off all the same, as the pools have no mirrors)
+    # render thread and the recorder thread, which the menu then keeps the recorder half of, as the pools have no mirrors)
     dict(name="Steam Deck (LCD), RADV",
          facts=(0x1002, 0x163F, "MESA_RADV", 0, "INTEGRATED_GPU", "Mesa 25.1.0", "AMD Custom GPU 0405 (RADV VANGOGH)", 0, 1,
                 7168, 6800, 14800, 8, 8, 4, 1, 1, 1, 0, 0, 1, 1, 64, 64, 0xFF),

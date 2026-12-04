@@ -20,7 +20,7 @@ in [switches.md](switches.md).
 |---|---|---|
 | The game's threads | the game's own (main thread, Presentation Thread, job threads) | Record NVN command streams into guest memory. At each submit the host takes the capture of the pages written since the last one and hands the render thread a job (`submit_q`); a present is a job too, handed over after the main thread's CPU signal for its frame |
 | Render thread | `mkw_vk replay` (`replay_thread_main`) | Runs the jobs in hand-over order: the memory work (mirror syncs, write-backs), the replay of each command buffer into recordings, every queue submit (with the recorder thread, each part's submit decided here and made there), the frame's copy into the window. Off (Threaded rendering Off, or Auto under 4 cores): the replay runs on the game's submitting thread instead |
-| Recorder thread | `mkw_vk recorder` (`vk_recorder.h` `Recorder::loop`) | Makes the driver's `vkCmd*` calls the replay thread packed into its ring, in order, then each part's two `vkEndCommandBuffer` and its `vkQueueSubmit2`, while the replay goes on into the next part ([the hand-off by part](#the-hand-off-by-part)). Threaded rendering On, Auto from 4 cores where its mode is safe, or Auto alone with serial replay at 6 or more cores when only buffer-pool mirrors are absent (`RX_VK_RECORDER`) |
+| Recorder thread | `mkw_vk recorder` (`vk_recorder.h` `Recorder::loop`) | Makes the driver's `vkCmd*` calls the replay thread packed into its ring, in order, then each part's two `vkEndCommandBuffer` and its `vkQueueSubmit2`, while the replay goes on into the next part ([the hand-off by part](#the-hand-off-by-part)). Threaded rendering On, Auto from 4 cores where its mode is safe, or Auto alone with serial replay at 4 or more cores when only buffer-pool mirrors are absent (`RX_VK_RECORDER`) |
 | Presenter | `mkw_vk presenter` (`presenter_loop`) | Waits for the copy's fence, then makes the present. On every PC |
 
 Not covered here: frame interpolation's display thread (`gpu/vk/vk_framegen.cpp` `display_main`, which makes its own
@@ -32,8 +32,8 @@ the texture threads.
 The render thread replays every command buffer; from 4 cores (`threaded::kAutoCores`), where Auto's mode is safe (the
 buffer pools mirrored, as a discrete GPU's are by default; the capture on: `vk_menu.cpp` `threaded_choice`), the recorder thread makes the driver's
 calls for it. When only buffer-pool mirrors are absent (integrated GPUs where `!f.discrete()`, or `buffer_mirrors=Off`), the
-render thread stays off and Auto runs the recorder thread alone with serial replay at 6 or more physical cores
-(`threaded::kAutoRecorderOnlyCores`), leaving 4- and 5-core systems off.
+render thread stays off and Auto runs the recorder thread alone with serial replay at 4 or more physical cores
+(`threaded::kAutoRecorderOnlyCores`), leaving fewer systems off.
 
 - **The recorder thread** (`RX_VK_RECORDER=thread`) takes the replay's Vulkan calls as packets through a ring and makes
   them in order. It was removed on 2026-11-19 and brought back the same day: without it the render thread makes every one

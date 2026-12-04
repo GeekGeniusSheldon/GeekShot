@@ -14,7 +14,7 @@
 //            fewer: off, as Off.
 //          Where only buffer-pool mirrors are absent (integrated GPUs where !f.discrete(), or buffer_mirrors=Off), the render
 //          thread stays off while without_mirrors() runs the recorder thread alone with serial replay at
-//          kAutoRecorderOnlyCores (6) or more physical cores, and leaves 4- and 5-core systems off.
+//          kAutoRecorderOnlyCores (4) or more physical cores, and leaves fewer systems off.
 //          And off where the mode is not safe, whatever the CPU (the caller says so: the capture off, RX_VK_LOW_SPEC, a
 //          frame dump, a benchmark replay). All of that behind kAutoEnabled, below, which is on: turned off, Auto is Off on
 //          every PC.
@@ -82,9 +82,9 @@ constexpr unsigned kAutoCores = 4;
 /// (longshot) Physical-core threshold for running the recorder thread alone under Auto when buffer-pool mirrors are absent
 /// (integrated GPUs where !f.discrete(), or buffer_mirrors=Off): only the render thread runs a frame ahead of replay and needs
 /// buffer-pool mirrors, while the recorder thread replays synchronously under replay_mu and offloads only Vulkan command
-/// recording and submits (RX_VK_RECORDER_PARTS). Holding this tier at 6 physical cores leaves 4- and 5-core non-mirrored
-/// handhelds (such as the Steam Deck) unchanged until tested on that hardware
-inline constexpr unsigned kAutoRecorderOnlyCores = 6;
+/// recording and submits (RX_VK_RECORDER_PARTS). At 4 physical cores the tier covers the 4- and 5-core non-mirrored
+/// handhelds, the Steam Deck included (measured there 3 Dec 2026: 2.2-6.4 ms a frame faster, GPU time unchanged)
+inline constexpr unsigned kAutoRecorderOnlyCores = 4;
 
 enum class Why {
     On,                 // the row says On
@@ -127,8 +127,8 @@ constexpr bool auto_picked(const Choice& c) { return c.why == Why::AutoBothThrea
 /// (longshot) Auto's fallback when buffer-pool mirrors are absent (integrated GPUs where !f.discrete(), or buffer_mirrors=Off):
 /// only the render thread runs a frame ahead of replay and needs mirrors, whereas the recorder thread replays synchronously
 /// under replay_mu and offloads only Vulkan command recording and submits (RX_VK_RECORDER_PARTS). Keep the render thread off;
-/// at kAutoRecorderOnlyCores (6) or more physical cores run the recorder thread alone, and below that turn both off (leaving
-/// 4- and 5-core non-mirrored handhelds such as the Steam Deck unchanged)
+/// at kAutoRecorderOnlyCores (4) or more physical cores run the recorder thread alone, and below that turn both off (leaving
+/// fewer non-mirrored systems off; the 4-core Steam Deck was measured on 3 Dec 2026)
 constexpr Choice without_mirrors(const Choice& c, unsigned cores) {
     if (c.why != Why::AutoBothThreads) return c;
     if (cores >= kAutoRecorderOnlyCores) return {false, true, Why::AutoRecorderOnly};

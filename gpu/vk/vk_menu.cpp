@@ -783,7 +783,7 @@ int menu_vsync() { return !opts.vsync && headset::on() ? 2 : opts.vsync; }
 /// RX_VK_LOW_SPEC, a frame dump (RX_VK_DUMP), a benchmark replay (RX_VK_BENCH), and buffer pools with no mirrors at all
 /// (pools_mirrored: an integrated GPU where !f.discrete(), or RX_VK_MIRROR=0), asked last and only when Auto would otherwise
 /// pick the threads, since it reads the device. When only mirrors are absent, without_mirrors(c, cores) keeps the recorder
-/// thread alone at kAutoRecorderOnlyCores (6) or more physical cores while leaving the render thread off, and turns both off
+/// thread alone at kAutoRecorderOnlyCores (4) or more physical cores while leaving the render thread off, and turns both off
 /// below that threshold. Not known at the start, so not here: one pool refused its mirror or over the
 /// mirrors' budget while the game runs (that needs the run-time fallback, which is not written). On is the player's word:
 /// nothing is checked for it. Each reader takes its half: menu_render_thread, menu_recorder_thread
