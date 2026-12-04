@@ -226,6 +226,9 @@ pub struct ModManifest {
     /// Its published snapshot's layout (`"snapshot"`): the values its rules and handlers read at a hit, empty when it
     /// declares none.
     pub snapshot: site_table::snapshot::Layout,
+    /// `"order": "last"`: the mod list keeps it below the mods that don't ask for it, so its files win and it loads
+    /// after them (a mod it depends on still loads first).
+    pub loads_last: bool,
 }
 
 impl ModManifest {
@@ -712,6 +715,11 @@ fn read(root: &serde_json::Map<String, J>, reader: Reader) -> Result<ModManifest
         Some("separate") => Saves::Separate,
         Some(s) => return bad("saves", format!("\"{}\" is not \"shared\" or \"separate\"", short(s, 40))),
     };
+    let loads_last = match opt_str(root, "order")? {
+        None | Some("normal") => false,
+        Some("last") => true,
+        Some(s) => return bad("order", format!("\"{}\" is not \"normal\" or \"last\"", short(s, 40))),
+    };
     let mut settings = Vec::new();
     if let Some(v) = root.get("settings") {
         let Some(a) = v.as_array() else { return bad("settings", "not an array") };
@@ -810,6 +818,7 @@ fn read(root: &serde_json::Map<String, J>, reader: Reader) -> Result<ModManifest
         return bad("system", format!("\"titleSkip\" names no toggle setting of the mod ({})", short(t, 40)));
     }
     Ok(ModManifest {
+        loads_last,
         id: id.to_owned(),
         name: name.to_owned(),
         version,

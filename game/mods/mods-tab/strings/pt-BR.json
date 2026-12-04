@@ -164,5 +164,8 @@
  "Changes the game's own code. Full access to the running game: only for mods you trust": "Muda o próprio código do jogo. Acesso total ao jogo em execução: só para mods em que você confia",
  "Hooks the game's own code where Longshot never named a place. Full access to the running game: only for mods you trust": "Engancha no código do jogo onde o Longshot nunca nomeou um ponto. Acesso total ao jogo em execução: só para mods em que você confia",
  "low": "baixo",
- "unsafe": "inseguro"
+ "unsafe": "inseguro",
+ "Loads last": "Carrega por último",
+ "Your mods load top to bottom, after the built-in ones. A lower mod wins a file two mods have.": "Seus mods carregam de cima para baixo, depois dos integrados. Se dois mods têm o mesmo arquivo, vence o de baixo.",
+ "Mods marked Loads last stay at the bottom.": "Mods marcados \"Carrega por último\" ficam no fim."
 }

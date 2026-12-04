@@ -171,6 +171,7 @@ pub fn to_json(m: &ModManifest) -> J {
             Saves::Shared => "shared",
             Saves::Separate => "separate",
         },
+        "order": if m.loads_last { "last" } else { "normal" },
         "saveFlags": flags,
         "defaultLanguage": m.default_language,
         "gameLanguages": m.game_languages.iter().map(|l| json!({"id": l.id, "name": l.name, "base": l.base})).collect::<Vec<J>>(),

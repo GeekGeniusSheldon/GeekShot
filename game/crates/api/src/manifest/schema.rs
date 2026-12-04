@@ -730,6 +730,12 @@ fn properties() -> J {
                 "Whether the mod's saves are the game's own slots or a set of their own"}),
         ),
         (
+            "order",
+            json!({"enum": ["normal", "last"], "default": "normal", "description":
+                "\"last\": the mod list keeps this mod below the mods that don't ask for it, so it loads after them and \
+                 wins a file they also have. Mods that ask for it keep the player's order among themselves"}),
+        ),
+        (
             "settings",
             json!({"type": "array", "items": setting(), "description":
                 "Declared settings, at most 64, each checked as the settings guide says"}),

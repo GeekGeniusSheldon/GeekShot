@@ -555,6 +555,17 @@ pub fn manifest_of(text: &[u8]) -> Option<(String, Vec<String>)> {
     Some((id, permissions))
 }
 
+/// Whether the manifest of the mod's folder `dir` asks to load last (`"order": "last"`): `false` without one that
+/// reads.
+#[must_use]
+pub fn loads_last(dir: &Path) -> bool {
+    mod_manifest::read(dir, MANIFEST_MAX as usize - 1)
+        .ok()
+        .flatten()
+        .and_then(|f| f.value().ok())
+        .is_some_and(|m| m.get("order").and_then(serde_json::Value::as_str) == Some("last"))
+}
+
 /// A manifest mod with code or not, as [`find`] found it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CodeMod {

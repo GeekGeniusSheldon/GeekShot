@@ -657,8 +657,14 @@ fn is_system(id: &str) -> bool {
     id.starts_with("system/")
 }
 
+/// Whether the profile's entry is of a mod that asks to load last (`"order": "last"`).
+fn loads_last(env: &Env<'_, '_>, dir: &Path, e: &profile::Entry) -> bool {
+    profile::files_of(env.cx, dir, e).ok().and_then(|f| profile::manifest_of(&f).ok()).is_some_and(|m| m.loads_last)
+}
+
 /// A mod moved in the load order, in place under the profile's edit lock: `{id, from, to, order}` (places from 1,
-/// `order` the ids as they now are). A system mod is not moved, and nothing goes before one.
+/// `order` the ids as they now are). A system mod is not moved, and nothing goes before one. The mods that ask to load
+/// last are put below the others first, and a move stays on its side of that line.
 fn order(a: &OrderArgs, env: &Env<'_, '_>) -> Result<Value, OpError> {
     if usize::from(a.up) + usize::from(a.down) + usize::from(a.to.is_some()) != 1 {
         return Err(OpError::new("bad_args", "order takes one of up, down, to"));
@@ -667,21 +673,31 @@ fn order(a: &OrderArgs, env: &Env<'_, '_>) -> Result<Value, OpError> {
         return Err(OpError::new("system_mod", format!("{}: a system mod stays in its place", a.id)));
     }
     let dir = env.profile_dir()?;
+    let last: Vec<String> = profile::Profile::read(&dir)
+        .map(|p| p.mods().iter().filter(|e| loads_last(env, &dir, e)).map(profile::Entry::id).collect())
+        .unwrap_or_default();
     let (from, to, ids) = profile::edit(&dir, |p| {
         let mut list: Vec<(String, bool)> = p.mods().iter().map(|e| (e.id(), e.on())).collect();
+        list.sort_by_key(|(id, _)| last.contains(id));
         let from = list
             .iter()
             .position(|(id, _)| *id == a.id)
             .ok_or_else(|| profile::ProfileError::NotFound(format!("{}: not installed", a.id)))?;
         let first = list.iter().take_while(|(id, _)| is_system(id)).count();
-        let last = list.len() - 1;
+        let behind = list.iter().filter(|(id, _)| last.contains(id)).count();
+        // (the places on the mod's side of the line)
+        let (first, end) = if last.contains(&a.id) {
+            (list.len() - behind, list.len() - 1)
+        } else {
+            (first, (list.len() - behind).saturating_sub(1))
+        };
         let to = match (a.up, a.down, a.to) {
             (true, _, _) => from.saturating_sub(1),
-            (_, true, _) => (from + 1).min(last),
-            (_, _, Some(n)) => n.saturating_sub(1).min(last),
+            (_, true, _) => from + 1,
+            (_, _, Some(n)) => n.saturating_sub(1),
             _ => from,
         }
-        .max(first);
+        .clamp(first, end.max(first));
         let m = list.remove(from);
         list.insert(to, m);
         p.reorder(&list)?;

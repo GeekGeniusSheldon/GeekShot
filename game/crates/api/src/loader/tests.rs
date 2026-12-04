@@ -891,6 +891,46 @@ fn a_move_takes_another_mods_place_and_no_system_mods() {
 }
 
 #[test]
+fn a_mod_that_asks_to_load_last_stays_below_the_others() {
+    let disk = Arc::new(MemDisk::new());
+    files_mod(&disk, "b");
+    files_mod(&disk, "c");
+    for id in ["r/a", "r/d"] {
+        let name = id.rsplit('/').next().unwrap();
+        disk.put(
+            format!("/p/mods/{name}/mod.toml"),
+            format!("id = \"{id}\"\nname = \"{id}\"\nversion = \"1.0.0\"\norder = \"last\"\n"),
+        );
+        disk.put(format!("/p/mods/{name}/romfs/x.bin"), "x");
+    }
+    disk.make_dirs(Path::new("/u"));
+    let main = MainThread::for_tests();
+    let mut services = Services::for_tests(Arc::clone(&disk) as Arc<dyn Disk>);
+    let mut l = Loader::new(config(&disk, &[]));
+    l.start(&main, &mut services);
+    let mut s = Scripts::default();
+    let order = |l: &Loader| l.tab().snapshot(false).rows.iter().map(|r| r.id.clone()).collect::<Vec<_>>();
+    // (by name r/a would be first: it asks to load last)
+    assert_eq!(order(&l), ["local/b", "local/c", "r/a", "r/d"]);
+    assert_eq!(
+        l.tab().snapshot(false).rows.iter().map(|r| r.loads_last).collect::<Vec<_>>(),
+        [false, false, true, true]
+    );
+    let mut go = |l: &mut Loader, e: Edit| {
+        l.tab().edit(e);
+        l.frame(&main, &mut services, &mut s);
+        order(l)
+    };
+    let to = |id: &str, to: &str| Edit::MoveTo { id: id.into(), to: to.into() };
+    // (nothing passes between the two groups; each is put in order within itself)
+    assert_eq!(go(&mut l, to("r/a", "local/b")), ["local/b", "local/c", "r/a", "r/d"]);
+    assert_eq!(go(&mut l, to("local/b", "r/d")), ["local/b", "local/c", "r/a", "r/d"]);
+    assert_eq!(go(&mut l, Edit::Move { id: "local/c".into(), up: false }), ["local/b", "local/c", "r/a", "r/d"]);
+    assert_eq!(go(&mut l, Edit::Move { id: "r/a".into(), up: true }), ["local/b", "local/c", "r/a", "r/d"]);
+    assert_eq!(go(&mut l, to("r/d", "r/a")), ["local/b", "local/c", "r/d", "r/a"]);
+}
+
+#[test]
 fn no_mods_folder_publishes_an_empty_tab() {
     let disk = Arc::new(MemDisk::new());
     let mut l = Loader::new(config(&disk, &[]));
@@ -1898,6 +1938,41 @@ fn a_files_mod_is_added_switched_and_removed_while_the_game_runs() {
     assert!(served(&LAYERS, &disk, "UI/y.bin").is_none());
     assert_eq!(ids(&l), ["local/grass"]);
     assert_eq!(l.changed(), 0);
+}
+
+#[test]
+fn a_mod_added_while_the_game_runs_goes_above_one_that_loads_last() {
+    static LAYERS: content::layers::Layers = content::layers::Layers::new();
+    let disk = Arc::new(MemDisk::new());
+    profile(&disk, &[]);
+    disk.put("/p/mods/r/mod.toml", "id = \"r/rando\"\nname = \"r\"\nversion = \"1.0.0\"\norder = \"last\"\n");
+    disk.put("/p/mods/r/romfs/UI/x.bin", "rando");
+    let (main, mut services, mut l, mut s) = running_layers(&disk, &LAYERS);
+    switch(&mut l, &main, &mut services, &mut s, "r/rando", true);
+    disk.put("/p/mods/grass/romfs/UI/x.bin", "grass");
+    changed_now(&mut l, &main, &mut services, &mut s);
+    switch(&mut l, &main, &mut services, &mut s, "local/grass", true);
+    assert_eq!(ids(&l), ["local/grass", "r/rando"]);
+    assert_eq!(served(&LAYERS, &disk, "UI/x.bin").as_deref(), Some(&b"rando"[..]));
+    // (the place it joined at is not a reorder of the player's: nothing waits for a restart, and files still rebuild)
+    assert!(!l.layers_changed(), "the join is no change of the order since the start");
+    assert_eq!(l.changed(), 0, "no restart offered");
+    disk.put("/p/mods/grass/romfs/UI/y.bin", "later");
+    assert!(l.hot_layers(&mut services, &[PathBuf::from("/p/mods/grass")]).is_some(), "the layers rebuild");
+    assert_eq!(served(&LAYERS, &disk, "UI/y.bin").as_deref(), Some(&b"later"[..]));
+}
+
+/// `order` is read from the copy that loads: the one at the id's place, not a newer one elsewhere that is left out.
+#[test]
+fn order_is_read_from_the_copy_that_loads() {
+    static LAYERS: content::layers::Layers = content::layers::Layers::new();
+    let disk = Arc::new(MemDisk::new());
+    disk.put("/p/mods/r/rando/mod.toml", "id = \"r/rando\"\nname = \"r\"\nversion = \"1.0.0\"\n");
+    disk.put("/p/mods/copy/mod.toml", "id = \"r/rando\"\nname = \"r\"\nversion = \"2.0.0\"\norder = \"last\"\n");
+    disk.put("/p/mods/grass/romfs/UI/x.bin", "grass");
+    profile(&disk, &[("r/rando", true), ("local/grass", true)]);
+    let (_main, _services, l, _s) = running_layers(&disk, &LAYERS);
+    assert_eq!(ids(&l), ["r/rando", "local/grass"]);
 }
 
 /// All or nothing: a file the running game has no room for keeps its whole mod out until a start (here every file:

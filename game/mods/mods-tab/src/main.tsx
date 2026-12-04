@@ -48,6 +48,8 @@ const look = styles({
   muted: { color: "$muted" },
   danger: { color: "$danger" },
   attention: { color: "$warn" },
+  /** A mod that asks to load last, marked before its state. */
+  tag: { color: "$muted", fontSize: "$text.small", margin: { right: "$space.3" } },
   /** A permission's risk, beside what it lets the mod do. */
   risk: { color: "$warn", fontSize: "$text.small", padding: { left: 14, right: 14 } },
   /** A row of a page's own, from where the rows' labels start to where their controls end. */
@@ -206,6 +208,7 @@ function ModLineOf({ r, listBad, movable }: ModLineProps) {
   return (
     <Link focusKey={r.id} help={help} label={modName(r)}
       onPress={() => open(null, { kind: "mod", id: r.id })}>
+      {r.loadsLast ? <Text style={look.tag}>{t("Loads last")}</Text> : null}
       <Text style={state.act ? look.attention : look.muted}>{state.text}</Text>
     </Link>
   );
@@ -258,6 +261,13 @@ function List({ cx }: { cx: Cx }) {
         <Section id="@builtin" title={t("Built-in")} shut>
           {builtIn.map(line)}
         </Section>
+      ) : null}
+      {/* (under the mods: which of two wins) */}
+      {mine.length > 1 || mine.some((r) => r.loadsLast) ? (
+        <Note tone="muted" small>
+          {[mine.length > 1 ? t("Your mods load top to bottom, after the built-in ones. A lower mod wins a file two mods have.") : "",
+            mine.some((r) => r.loadsLast) ? t("Mods marked Loads last stay at the bottom.") : ""].filter(Boolean).join(" ")}
+        </Note>
       ) : null}
       {loose.map((f) => (
         <Section key={`cheats:${f}`} title={t("Cheats: {folder}", { folder: f })}

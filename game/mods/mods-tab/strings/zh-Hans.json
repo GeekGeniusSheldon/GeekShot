@@ -164,5 +164,8 @@
  "Changes the game's own code. Full access to the running game: only for mods you trust": "更改游戏自身的代码。对运行中游戏的完全访问：只给你信任的模组",
  "Hooks the game's own code where Longshot never named a place. Full access to the running game: only for mods you trust": "在 Longshot 从未命名位置的地方挂钩游戏自身的代码。对运行中游戏的完全访问：只给你信任的模组",
  "low": "低",
- "unsafe": "不安全"
+ "unsafe": "不安全",
+ "Loads last": "最后加载",
+ "Your mods load top to bottom, after the built-in ones. A lower mod wins a file two mods have.": "你的模组在内置模组之后按从上到下的顺序加载。两个模组有同一文件时，以下面的为准。",
+ "Mods marked Loads last stay at the bottom.": "标有“最后加载”的模组始终排在底部。"
 }

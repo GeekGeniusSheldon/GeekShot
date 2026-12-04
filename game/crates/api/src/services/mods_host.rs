@@ -129,7 +129,7 @@ pub fn row_json(r: &TabRow) -> J {
     });
     json!({
         "id": r.id, "detail": r.detail, "note": r.note, "listNoted": r.list_noted, "folder": r.folder, "enabled": r.enabled, "live": r.live, "system": r.system,
-        "required": r.required, "asks": r.asks, "warning": r.warning,
+        "loadsLast": r.loads_last, "required": r.required, "asks": r.asks, "warning": r.warning,
         "acceptElsewhere": r.warning.ends_with(ACCEPT_ELSEWHERE), "build": r.build, "dependents": r.dependents,
         "modules": r.modules, "cheatsFolder": r.cheats_folder, "page": page,
     })
@@ -667,6 +667,7 @@ mod tests {
                 enabled: true,
                 live: true,
                 system: false,
+                loads_last: false,
                 required: false,
                 asks: false,
                 warning: String::new(),

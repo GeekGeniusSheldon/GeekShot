@@ -902,6 +902,14 @@
       "type": "array",
       "uniqueItems": true
     },
+    "order": {
+      "default": "normal",
+      "description": "\"last\": the mod list keeps this mod below the mods that don't ask for it, so it loads after them and wins a file they also have. Mods that ask for it keep the player's order among themselves",
+      "enum": [
+        "normal",
+        "last"
+      ]
+    },
     "permissions": {
       "description": "What the mod must be granted to be enabled",
       "items": {

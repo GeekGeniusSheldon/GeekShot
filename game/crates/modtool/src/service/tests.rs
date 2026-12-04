@@ -1101,6 +1101,29 @@ fn order_moves_a_mod_in_place() {
 }
 
 #[test]
+fn order_keeps_a_mod_that_loads_last_below_the_others() {
+    let w = World::new("order-last");
+    let dir = w.b.profile_dir.clone().unwrap();
+    for (folder, id, order) in [("rando", "r/rando", "order = \"last\"\n"), ("a", "x/a", ""), ("b", "x/b", "")] {
+        let at = dir.join("mods").join(folder);
+        std::fs::create_dir_all(&at).unwrap();
+        let text = format!("id = \"{id}\"\nname = \"{folder}\"\nversion = \"1.0.0\"\n{order}");
+        std::fs::write(at.join("mod.toml"), text).unwrap();
+        let path = format!("mods/{folder}");
+        crate::profile::edit(&dir, |p| p.add(id, &Pin::Manual { path }, true)).unwrap();
+    }
+    let mv = |id: &str, to| {
+        w.op(Caller::Cli, Op::Order(crate::ops::OrderArgs { id: id.into(), up: false, down: false, to: Some(to) }))
+            .unwrap()["order"]
+            .clone()
+    };
+    // (added first, so first in profile.json: put below at the first move; no move crosses the line)
+    assert_eq!(mv("x/b", 1), json!(["x/b", "x/a", "r/rando"]));
+    assert_eq!(mv("x/b", 3), json!(["x/a", "x/b", "r/rando"]));
+    assert_eq!(mv("r/rando", 1), json!(["x/a", "x/b", "r/rando"]));
+}
+
+#[test]
 fn remove_deletes_a_folder_of_mods_that_no_entry_names() {
     let w = World::new("remove-unlisted");
     let dir = w.b.profile_dir.clone().unwrap();

@@ -164,5 +164,8 @@
  "Changes the game's own code. Full access to the running game: only for mods you trust": "ゲーム本体のコードを変更します。実行中のゲームへの完全なアクセス: 信頼できるMODだけに",
  "Hooks the game's own code where Longshot never named a place. Full access to the running game: only for mods you trust": "Longshotが場所を定めていないゲーム本体のコードにフックします。実行中のゲームへの完全なアクセス: 信頼できるMODだけに",
  "low": "低",
- "unsafe": "危険"
+ "unsafe": "危険",
+ "Loads last": "最後に読み込み",
+ "Your mods load top to bottom, after the built-in ones. A lower mod wins a file two mods have.": "あなたのModは内蔵Modの後に、上から下の順で読み込まれます。2つのModが同じファイルを持つ場合は、下のModが優先されます。",
+ "Mods marked Loads last stay at the bottom.": "「最後に読み込み」のModは一番下に置かれます。"
 }

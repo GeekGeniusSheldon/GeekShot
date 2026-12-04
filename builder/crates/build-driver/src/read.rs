@@ -27,6 +27,7 @@ pub fn manifest_mods(profile: Option<&Path>, log: &mut dyn FnMut(String)) -> Res
         source_mods_whole(&cache, p, log)?;
         mods.extend(modtool::profile::store_code_mods(&cache, p, log));
     }
+    game_files::code_mods::in_load_order(&mut mods, profile);
     Ok(mods)
 }
 

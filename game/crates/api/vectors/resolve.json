@@ -2766,6 +2766,148 @@
      "other": "system/weather"
     }
    ]
+  },
+  {
+   "name": "a mod that loads last goes after the ones listed below it",
+   "longshot": "0.9.0",
+   "api": "0.3",
+   "game_build": null,
+   "features": null,
+   "installed": [
+    {
+     "id": "r/rando",
+     "name": "rando",
+     "version": "1.0.0",
+     "order": "last"
+    },
+    {
+     "id": "z/a",
+     "name": "a",
+     "version": "1.0.0"
+    },
+    {
+     "id": "z/b",
+     "name": "b",
+     "version": "1.0.0"
+    }
+   ],
+   "list": [
+    {
+     "id": "r/rando",
+     "enabled": true
+    },
+    {
+     "id": "z/a",
+     "enabled": true
+    },
+    {
+     "id": "z/b",
+     "enabled": true
+    }
+   ],
+   "order": [
+    "z/a@1.0.0",
+    "z/b@1.0.0",
+    "r/rando@1.0.0"
+   ],
+   "off": []
+  },
+  {
+   "name": "mods that load last keep the list's order, and what needs one still follows it",
+   "longshot": "0.9.0",
+   "api": "0.3",
+   "game_build": null,
+   "features": null,
+   "installed": [
+    {
+     "id": "r/one",
+     "name": "one",
+     "version": "1.0.0",
+     "order": "last"
+    },
+    {
+     "id": "x/addon",
+     "name": "addon",
+     "version": "1.0.0",
+     "dependencies": [
+      "r/one"
+     ]
+    },
+    {
+     "id": "r/two",
+     "name": "two",
+     "version": "1.0.0",
+     "order": "last"
+    },
+    {
+     "id": "z/a",
+     "name": "a",
+     "version": "1.0.0"
+    }
+   ],
+   "list": [
+    {
+     "id": "r/one",
+     "enabled": true
+    },
+    {
+     "id": "x/addon",
+     "enabled": true
+    },
+    {
+     "id": "r/two",
+     "enabled": true
+    },
+    {
+     "id": "z/a",
+     "enabled": true
+    }
+   ],
+   "order": [
+    "z/a@1.0.0",
+    "r/one@1.0.0",
+    "x/addon@1.0.0",
+    "r/two@1.0.0"
+   ],
+   "off": []
+  },
+  {
+   "name": "a mod that loads last waits for its dependency, and is not off for a mod that needs it",
+   "longshot": "0.9.0",
+   "api": "0.3",
+   "game_build": null,
+   "features": null,
+   "installed": [
+    {
+     "id": "r/rando",
+     "name": "rando",
+     "version": "1.0.0",
+     "order": "last",
+     "dependencies": [
+      "z/lib"
+     ]
+    },
+    {
+     "id": "z/lib",
+     "name": "lib",
+     "version": "1.0.0"
+    }
+   ],
+   "list": [
+    {
+     "id": "r/rando",
+     "enabled": true
+    },
+    {
+     "id": "z/lib",
+     "enabled": true
+    }
+   ],
+   "order": [
+    "z/lib@1.0.0",
+    "r/rando@1.0.0"
+   ],
+   "off": []
   }
  ]
 }

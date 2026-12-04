@@ -141,6 +141,7 @@ a mod naming itself, a default outside its own setting's bounds, and the reserve
 | `ipc` | array of strings | no | `[]` | (Longshot's own system mods only, for now) the local endpoints the mod may connect to ([local IPC](ipc.md)): 1 to 32 patterns, `"unix:<path>"` or `"pipe:<name>"`, with `{a-b}` ranges and `$XDG_RUNTIME_DIR`, `$TMPDIR`, `$HOME`. Needs the permission `ipc`, which needs it. A player's mod naming either is refused. Only with `runtime` |
 | `claims` | array of strings | no | `[]` | Things only one mod may own at a time (`"camera"`, `"input.pad"`, `"items.rewards"`, `"items.prices"`): lower case letters, digits and `_ . : / -`, up to 128 bytes. Two enabled mods with one claim are both kept off. At run time the call that needs a claim takes it (`camera.override`, an exclusive `input.pad.intercept`, the first `rules.rewards.add`, the first `rules.prices.add`): one the mod did not declare is taken while no other running mod holds or declares it, else `ClaimError` names the holder ([Camera](camera.md), [Input](input.md), [Rules](rules.md#rewards)) |
 | `multiplayer` | string | no | `"local"` | Who in a room needs the mod: `"local"` (each player's choice), `"all"` (everyone, the same version), `"host"` (only the host). A mod with `state.write`, `items.grant`, `content.add`, `actors.spawn` or `actors.remove`, in either permission list, cannot be `"local"` |
+| `order` | string | no | `"normal"` | `"last"` keeps the mod at the bottom of the mod list ([loading last](#loading-last-order)) |
 | `saves` | string | no | `"shared"` | `"shared"` or `"separate"`: whether the mod's saves are the game's own slots or a set of their own |
 | `settings` | array of objects | no | `[]` | Declared settings, at most 64: each an object with an `id`, a `type` (`toggle`, `choice`, `slider`, `number`, `text`, `keybind`, `color`), a `label` and its type's fields, checked as [the settings guide](settings.md#declaring-them) says. One that breaks a rule refuses the manifest, naming the setting |
 | `saveFlags` | array of objects | no | `[]` | The mod's own save flags, at most 256: each an `id` (1 to 64 of letters, digits, `.`, `_`, `-`), a `kind` (`switch` or `counter`), and for a counter `min` and `max` (whole numbers of 32 bits; 0 and 2147483647 when not given); `default` within them. Needs `storage`. Kept with the save slot in `storage.save` and read with `save.flags` ([storage.md](storage.md#save-flags)). One that breaks a rule refuses the manifest (field `saveFlags`) |
@@ -239,6 +240,25 @@ parts.
 **Load order** is dependencies first; mods that do not depend on each other keep **the order of your mod list**
 (the profile's `profile.json`, the list the launcher and the game's Mods tab show). A mod lower in that list wins a file two mods both
 replace.
+
+### Loading last: `order`
+
+A mod that has to come after mods it cannot name, such as a generated one, says so:
+
+```toml
+order = "last"   # "normal" when not given
+```
+
+- **The list keeps it at the bottom**, below every mod that does not ask for this, so it wins a file they also have and
+  its ExeFS patches are written after theirs. The launcher and the game's Mods tab mark it **Loads last**.
+- **The player orders each group.** Mods that load last can be moved among themselves, and the others among
+  themselves; neither passes the line between them.
+- **It never turns a mod off.** A dependency still loads first, and a mod that depends on one that loads last still
+  loads after it.
+- **Dependencies do not decide files.** Which of two mods wins a file is the list's order alone, so an add-on that
+  replaces files of a mod that loads last asks to load last too and sits below it.
+- An older Longshot ignores the field. Name the first release that has it (`"longshot >= x.y.z"` in `dependencies`)
+  when the mod cannot do without.
 
 ## Permissions
 
@@ -341,7 +361,8 @@ depends on the order the resolver happens to look at mods in, and the launcher's
    there is no cycle. **Optional dependencies order too**, so two mods that each name the other with `?` form a cycle
    and both go off, even though neither needs the other: one of them writes `~` (if it needs the other) or drops the
    dependency.
-6. **Order.** Repeatedly, the first mod in the list whose ordering dependencies have all been placed is placed next.
+6. **Order.** Repeatedly, the first mod in the list whose ordering dependencies have all been placed is placed next; one
+   with `order = "last"` only when no other is ready.
 
 ## Worked examples
 
@@ -405,21 +426,12 @@ numbers). Pinned to `1.0.0`: `1.0.0` loads. Pinned to `3.0.0`: off, `version-not
 | `claim` | Another loading mod claims something it claims | that mod |
 | `cycle` | Its dependencies order it after itself | the next mod in the cycle |
 
-## For the launcher: one set of rules, two implementations
+## For the launcher
 
-The launcher (C#) resolves too, to decide what to download. It does **not** call Longshot's C code; it implements the
-steps above itself, and both implementations must pass the same files:
+The launcher has no resolver of its own: it asks the builder (`mod installed`, `mod resolve`), so there is one
+implementation of the steps above. Two files pin it:
 
 - `game/crates/api/vectors/manifest.json`: manifests, each valid or refused at a named field;
 - `game/crates/api/vectors/resolve.json`: installed mods, a list and a Longshot, with the load order and every reason.
 
-Why shared vectors and not one shared library: the launcher ships no native library of its own (its only native calls
-are the operating system's), and one would mean building and signing a C library for each platform it runs on, in a
-pipeline with no C compiler. The resolver is a few hundred lines over small data, with no system calls, so writing it
-twice is cheap, and the vectors pin every rule both must agree on: the steps, the reason codes and the order. The
-launcher also does more than the game (it picks versions to fetch from the portal), so its resolver is a superset run
-over the same steps. The archive reader is the opposite case: it guards the file system, so it is meant to be one
-implementation, the game's (`content::archive`, in Rust), shared with the launcher ([packages.md](packages.md) says
-where that stands).
-
-A change to a rule is a change to this page, to the vectors, and to both implementations, together.
+A change to a rule is a change to this page and to the vectors, together.

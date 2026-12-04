@@ -215,6 +215,7 @@ mod tests {
             detail: String::new(),
             note: String::new(),
             list_noted: false,
+            loads_last: false,
             folder: String::new(),
             enabled: true,
             live: page.is_some(),

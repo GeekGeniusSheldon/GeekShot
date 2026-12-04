@@ -85,6 +85,8 @@ export interface ModsHostMod {
   readonly enabled: boolean;
   readonly live: boolean;
   readonly system: boolean;
+  /** It asks to load last (mod.toml's \"order\"): below the mods that don't, and not moved past them. */
+  readonly loadsLast: boolean;
   readonly required: boolean;
   /** Its code waits for the player's acceptance of `warning`. */
   readonly asks: boolean;

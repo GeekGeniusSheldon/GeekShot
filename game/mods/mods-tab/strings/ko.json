@@ -164,5 +164,8 @@
  "Changes the game's own code. Full access to the running game: only for mods you trust": "게임 자체의 코드를 바꿉니다. 실행 중인 게임에 대한 완전한 접근: 신뢰하는 모드에만",
  "Hooks the game's own code where Longshot never named a place. Full access to the running game: only for mods you trust": "Longshot이 위치를 정하지 않은 게임 자체의 코드에 후킹합니다. 실행 중인 게임에 대한 완전한 접근: 신뢰하는 모드에만",
  "low": "낮음",
- "unsafe": "안전하지 않음"
+ "unsafe": "안전하지 않음",
+ "Loads last": "마지막에 로드",
+ "Your mods load top to bottom, after the built-in ones. A lower mod wins a file two mods have.": "내 모드는 기본 제공 모드 다음에 위에서 아래 순서로 로드됩니다. 두 모드에 같은 파일이 있으면 아래쪽 모드가 우선합니다.",
+ "Mods marked Loads last stay at the bottom.": "'마지막에 로드' 표시가 있는 모드는 항상 아래에 있습니다."
 }

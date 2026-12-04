@@ -426,13 +426,18 @@ impl<'a> R<'a, '_> {
         }
     }
 
-    /// Step 6: the order: a mod whose ordering dependencies have all been placed, the first in the list first.
+    /// Step 6: the order: a mod whose ordering dependencies have all been placed, the first in the list first; a mod
+    /// that asks to load last (`"order": "last"`) only when no other is ready.
     fn order(&self) -> Vec<usize> {
         let n = self.c.len();
         let edges: Vec<Vec<usize>> = (0..n).map(|i| if self.c[i].alive { self.edges(i) } else { Vec::new() }).collect();
         let mut placed = vec![false; n];
         let mut out = Vec::new();
-        while let Some(pick) = (0..n).find(|&i| self.c[i].alive && !placed[i] && edges[i].iter().all(|&t| placed[t])) {
+        let ready = |i: usize, placed: &[bool]| self.c[i].alive && !placed[i] && edges[i].iter().all(|&t| placed[t]);
+        while let Some(pick) = (0..n)
+            .find(|&i| ready(i, &placed) && !self.man(i).loads_last)
+            .or_else(|| (0..n).find(|&i| ready(i, &placed)))
+        {
             placed[pick] = true;
             out.push(self.c[pick].m.expect("a live candidate has a manifest"));
         }

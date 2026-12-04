@@ -107,6 +107,8 @@ pub struct TabRow {
     pub live: bool,
     /// A system mod (first, never moved).
     pub system: bool,
+    /// It asks to load last: below the mods that don't, and not moved past them.
+    pub loads_last: bool,
     /// The player cannot switch it off.
     pub required: bool,
     /// Its code (its own hook sites) waits for the player's acceptance of [`TabRow::warning`] ([`Edit::Accept`]).
@@ -406,6 +408,7 @@ pub(super) fn row_of(l: &Loader, i: usize, services: Option<&Services>) -> TabRo
         enabled: r.enabled,
         live: r.live,
         system: r.system,
+        loads_last: r.loads_last,
         required: r.required,
         asks: r.asks,
         warning,
