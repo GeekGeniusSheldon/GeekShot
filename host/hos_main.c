@@ -629,6 +629,8 @@ static int game_main(int argc, char **argv) {
         }
         else if (hos_settings_arg(argv[i]) == 2 && i + 1 < argc) i++;   /* (the game's settings for the run: modtool.rs) */
         else if (hos_settings_arg(argv[i])) {}
+        else if (hos_mod_arg(argv[i]) == 2 && i + 1 < argc) i++;   /* (taken by game_start_args) */
+        else if (hos_mod_arg(argv[i])) {}
         else if (!image) image = argv[i];
     }
     static char beside_image[HOS_PATH_CAP], beside_romfs[HOS_PATH_CAP];

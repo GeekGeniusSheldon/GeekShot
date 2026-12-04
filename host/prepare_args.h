@@ -35,6 +35,13 @@ static inline int hos_settings_arg(const char *arg) {
     return !strncmp(arg, "--set=", 6) || !strncmp(arg, "--settings=", 11);
 }
 
+/* The mods' start arguments (game/crates/longshot-game/src/mod_tests.rs game_start_args reads them: --mod-dev,
+   --mod-tests <folder>), answered as hos_settings_arg does: neither is the game's image */
+static inline int hos_mod_arg(const char *arg) {
+    if (!strcmp(arg, "--mod-tests")) return 2;
+    return !strcmp(arg, "--mod-dev");
+}
+
 /* Every such argument of the command line set as its switch, wherever it stands (before the renderer is loaded) */
 static inline void hos_prepare_args_env(int argc, char **argv) {
     for (int i = 1; i + 1 < argc; i++) {
