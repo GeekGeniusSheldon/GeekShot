@@ -11,8 +11,8 @@
 //! 3. each path whose served file differs ([`content::layers::Builder::changes`]) is served anew from its next load,
 //!    unless it needs a larger entry in the resource size table than the table the game read at the start (it reads it
 //!    once): that path keeps its old file until the next start ([`content::layers::Builder::keep`]);
-//! 4. the new table is published, and when a path served anew was opened since the map began loading, the reload of the
-//!    map is offered ([`crate::services::reload`]), made at once in dev mode.
+//! 4. the new table is published, and when a path served anew was opened by the game since it started, the change is
+//!    noted as one that may need a restart to show ([`crate::services::restart_note`]).
 //!
 //! A mod of data alone switched, added or removed while the game runs ([`Loader::hot_files`]) rebuilds them the same
 //! way, all or nothing: one whose files the size table has no room for is not served at all until the next start. A
@@ -86,8 +86,6 @@ pub trait LayersHost: Send + Sync {
     fn rom(&self) -> &dyn content::merge::Rom;
     /// The host's sizes, for the resource size table's check.
     fn sizes(&self) -> Option<&dyn content::restbl::SizeHost>;
-    /// Dev mode: the reload of the map is made at once.
-    fn dev_mode(&self) -> bool;
     /// The content stage run again for the mod `id` (`Loader::content_stage_one`, on services of the stage's own):
     /// whether its content was added.
     fn stage(&self, loader: &mut Loader, id: &str) -> bool;
@@ -135,7 +133,7 @@ struct Done {
     serving: Serving,
     /// Paths served anew, of every rebuild the job made.
     served: usize,
-    /// Of them, those the game opened since its map began loading, and the first's name.
+    /// Of them, those the game had opened, and the first's name.
     loaded: u32,
     first: Option<String>,
     /// Mods that wait for the next start, and why.
@@ -284,7 +282,7 @@ impl Inputs {
                 lines += 1;
                 continue;
             }
-            // (the reload of the map: a path served anew that the game opened since its map began loading)
+            // (noted: a path served anew that the game had opened)
             if host.layers().opened(&c.key) {
                 done.loaded += 1;
                 done.first.get_or_insert_with(|| c.rel.clone());
@@ -383,6 +381,9 @@ impl Loader {
                 "mods: hot reload: {names}: files changed, but the Mods tab's order or switches changed since the start: \
                  they apply at the next start"
             ));
+            if let Some(host) = self.layers_host.clone() {
+                self.drop_gone(host.as_ref());
+            }
             return None;
         }
         let Some(host) = self.layers_host.clone() else {
@@ -446,8 +447,17 @@ impl Loader {
         }
         let host = match self.layers_host.clone() {
             Some(host) if !self.layers_changed() => host,
-            _ => {
-                // (the layers stay as they are: `files_from` says what they serve)
+            host => {
+                // (the layers stay as they are, but for files that are gone: `files_from` says what they serve)
+                let off: Vec<(String, bool)> = (self.files_from.iter().filter(|id| !want.contains(id)))
+                    .map(|id| (id.clone(), self.row(id).is_none_or(|i| self.rows[i].gone)))
+                    .collect();
+                if let Some(host) = host
+                    && off != self.swept
+                {
+                    self.swept = off;
+                    self.drop_gone(host.as_ref());
+                }
                 for id in &added {
                     self.defer(id, Wait::Held);
                 }
@@ -455,6 +465,37 @@ impl Loader {
             }
         };
         self.run_job(services, host, What::Switched { want }, added, t0);
+    }
+
+    /// While the layers are held (the list's order or a waiting switch differs), a file of theirs that is no more (its
+    /// mod's folder removed) is served as the game's own, so no open is given a path with nothing there. Only while no
+    /// rebuild runs.
+    fn drop_gone(&mut self, host: &dyn LayersHost) {
+        let t0 = host_sys::time::now_ns();
+        let Ok(mut b) = host.layers().rebuild() else { return };
+        let disk = &self.cfg.disk;
+        let gone = b.drop_gone(|p| disk.kind(p).is_none());
+        if gone.is_empty() {
+            return;
+        }
+        b.publish();
+        log(&format!(
+            "mods: hot reload: {} paths of removed files, or made with them ({} and others): the game's own files are \
+             served, {} ms",
+            gone.len(),
+            gone[0].rel,
+            (host_sys::time::now_ns() - t0) / 1_000_000
+        ));
+        let opened: Vec<&str> = gone.iter().filter(|c| host.layers().opened(&c.key)).map(|c| c.rel.as_str()).collect();
+        if let Some(first) = opened.first() {
+            self.restart_note.changed(u32::try_from(opened.len()).unwrap_or(u32::MAX), first);
+        }
+        for c in gone {
+            if !self.reverted.contains(&c.key) {
+                self.reverted.push(c.key);
+            }
+        }
+        self.textures_changed |= !self.textures_from.is_empty();
     }
 
     /// A job made of the loader's state now, and run: on its own thread for a threaded host, else here and taken in at
@@ -551,7 +592,7 @@ impl Loader {
         self.note_stale();
     }
 
-    /// A job's outcome taken in: what the layers serve now, the content declarations, the reload of the map, the mods
+    /// A job's outcome taken in: what the layers serve now, the content declarations, the restart note, the mods
     /// that wait. An edit's paths served anew.
     fn take_in(&mut self, services: &mut Services, done: Done) -> Option<usize> {
         let Done { serving, served, loaded, first, defer, edit, declared, .. } = done;
@@ -559,6 +600,7 @@ impl Loader {
         let mut from = serving.from;
         from.sort_by_key(|id| self.row(id).unwrap_or(usize::MAX));
         self.files_from = from;
+        self.swept.clear();
         self.held = serving.held;
         self.reverted = serving.reverted;
         // (a texture pack's numbers are those of the files served: worked out again over the new ones)
@@ -570,7 +612,7 @@ impl Loader {
             }
         }
         if let Some(rel) = first {
-            crate::services::reload::RELOAD.ask(loaded, &rel);
+            self.restart_note.changed(loaded, &rel);
         }
         let want = self.files_sources();
         for (id, why) in defer {

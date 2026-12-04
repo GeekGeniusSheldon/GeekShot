@@ -387,9 +387,6 @@ impl api::loader::LayersHost for HotLayers {
     fn sizes(&self) -> Option<&dyn content::restbl::SizeHost> {
         Some(&content::restbl::HostSizes)
     }
-    fn dev_mode(&self) -> bool {
-        dev_mode()
-    }
     fn threaded(&self) -> bool {
         true // (a rebuild of a few hundred files takes long enough to be felt)
     }

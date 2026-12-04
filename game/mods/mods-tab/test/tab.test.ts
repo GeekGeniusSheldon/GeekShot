@@ -178,29 +178,23 @@ export default {
     assert.deepEqual(game.modsTab.edits(), ["switch local/lib off"]);
   },
 
-  "Restart now and the reload of the map are the list's own lines": async (game: Game, assert: Assert) => {
-    await start(game, { mods: MODS, changed: 1, rebuild: ["local/heart-log"], builder: true, reload: { paths: 2 } });
+  "Restart now is the list's own line": async (game: Game, assert: Assert) => {
+    await start(game, { mods: MODS, changed: 1, rebuild: ["local/heart-log"], builder: true });
     assert.equal(game.ui.text(key(game, "@restart")), "Build, then start");
-    assert.equal(game.ui.text(key(game, "@reload")), "Reload");
-    game.ui.activate(key(game, "@reload"));
     game.ui.activate(key(game, "@restart"));
     await game.frames(2);
-    assert.deepEqual(game.modsTab.edits(), ["reloadMap", "restartToApply"]);
+    assert.deepEqual(game.modsTab.edits(), ["restartToApply"]);
   },
 
-  "outside dev mode a changed file gets a line, with nothing to press": async (game: Game, assert: Assert) => {
+  "a changed file the game had loaded gets a line, with nothing to press": async (game: Game, assert: Assert) => {
     await start(game, { mods: MODS, reload: { later: true } });
     assert.equal(all(game, "Parts of this change may need a restart to show").length, 1);
-    assert.equal(all(game, "Reload the map to see the change").length, 0);
-    assert.equal(all(game, "Reload").length, 0);
   },
 
   "the tab speaks the menu's language: its words, and the parts filled in": async (game: Game, assert: Assert) => {
     game.menu.setLang("fr");
-    await start(game, { mods: MODS, changed: 1, rebuild: ["local/heart-log"], builder: true, reload: { paths: 2 } });
+    await start(game, { mods: MODS, changed: 1, rebuild: ["local/heart-log"], builder: true });
     assert.equal(game.ui.text(key(game, "@restart")), "Construire, puis lancer");
-    assert.equal(game.ui.text(key(game, "@reload")), "Recharger");
-    assert.match(key(game, "@reload").props.help, /^2 fichiers modifiés ont été chargés/, "a part filled in");
     assert.match(key(game, "local/heart-log").props.help, /^A script\. Par mooki\.\n\n/, "the loader's own text as it is");
     game.menu.setLang("en");
   },

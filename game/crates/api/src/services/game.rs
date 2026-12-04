@@ -180,6 +180,25 @@ impl Services {
         Ok(kept)
     }
 
+    /// A map load's start or end, as the watch saw it: the event fired.
+    pub(crate) fn map_event(
+        &mut self,
+        main: &MainThread,
+        scripts: &mut dyn ScriptHost,
+        e: game_core::watch::MapEvent,
+        frame: i64,
+    ) {
+        let (id, payload) = match e {
+            game_core::watch::MapEvent::Loading { from } => {
+                (EventId::GameMapLoading, MapLoading { frame, from: (!from.is_empty()).then_some(from) }.to_value())
+            }
+            game_core::watch::MapEvent::Loaded { map, from } => {
+                (EventId::GameMapLoaded, MapLoaded { frame, map, from: (!from.is_empty()).then_some(from) }.to_value())
+            }
+        };
+        scripts.fire(main, self, id as u16, &payload, None);
+    }
+
     /// The game's moments of this frame (after `dev.reloading` and `stopping`): the watches set from the
     /// running mods' listeners, then polled, and what they saw fired in order.
     pub(crate) fn game_events_step(&mut self, main: &MainThread, scripts: &mut dyn ScriptHost) {
@@ -231,8 +250,6 @@ impl Services {
             }
             ev.names.clone_from(&names);
         }
-        // (the reload of the map follows the loads too, with no listener: `reload`)
-        let maps = maps || super::reload::RELOAD.watching();
         if maps != game_core::watch::maps_on(main) {
             game_core::watch::maps(main, maps);
         }
@@ -249,23 +266,7 @@ impl Services {
         let frame = self.frame_no();
         if maps {
             for e in game_core::watch::maps_poll(main) {
-                match &e {
-                    game_core::watch::MapEvent::Loading { .. } => {
-                        super::reload::RELOAD.map_loading(&content::layers::LAYERS);
-                    }
-                    game_core::watch::MapEvent::Loaded { map, .. } => super::reload::RELOAD.map_loaded(map),
-                }
-                let (id, payload) = match e {
-                    game_core::watch::MapEvent::Loading { from } => (
-                        EventId::GameMapLoading,
-                        MapLoading { frame, from: (!from.is_empty()).then_some(from) }.to_value(),
-                    ),
-                    game_core::watch::MapEvent::Loaded { map, from } => (
-                        EventId::GameMapLoaded,
-                        MapLoaded { frame, map, from: (!from.is_empty()).then_some(from) }.to_value(),
-                    ),
-                };
-                scripts.fire(main, self, id as u16, &payload, None);
+                self.map_event(main, scripts, e, frame);
             }
         }
         if saves {
@@ -571,5 +572,46 @@ mod tests {
             Some(own.as_str()),
             "a mod's tests name its flags as the mod does"
         );
+    }
+
+    /// Heard of nothing: the map events' dispatch is what is looked at.
+    struct Deaf;
+
+    impl ScriptHost for Deaf {
+        fn start(
+            &mut self,
+            _: &MainThread,
+            _: &mut Services,
+            _: &crate::script::ScriptMod,
+        ) -> Result<(), crate::script::StartError> {
+            Ok(())
+        }
+        fn frame_begin(&mut self, _: &MainThread, _: u64) {}
+        fn fire(&mut self, _: &MainThread, _: &mut Services, _: u16, _: &Value, _: Option<&ModId>) {}
+        fn settle(&mut self, _: &MainThread, _: &mut Services) {}
+        fn frame_end(&mut self, _: &MainThread) {}
+        fn stop(&mut self, _: &MainThread, _: &ModId, _: &str) {}
+        fn reap(&mut self, _: &MainThread) -> Vec<(ModId, crate::script::Stop)> {
+            Vec::new()
+        }
+        fn fire_handle(&mut self, _: &MainThread, _: &mut Services, _: u16, _: Handle, _: &Value) {}
+    }
+
+    /// The game keeps files across maps, so a map load must not forget which it opened: a later change to one is still
+    /// said to need a restart.
+    #[test]
+    fn a_map_load_keeps_the_opened_files_noted() {
+        let main = MainThread::for_tests();
+        let disk = std::sync::Arc::new(crate::disk::MemDisk::new());
+        let mut services = Services::for_tests(disk as std::sync::Arc<dyn crate::disk::Disk>);
+        let layers = &content::layers::LAYERS;
+        layers.enable_rebuilds();
+        let _ = layers.resolve("Tex/Kept_Across_Maps.bntx.zs");
+        let from = String::from("Field");
+        let loading = game_core::watch::MapEvent::Loading { from: from.clone() };
+        services.map_event(&main, &mut Deaf, loading, 1);
+        let loaded = game_core::watch::MapEvent::Loaded { map: "Woods".into(), from };
+        services.map_event(&main, &mut Deaf, loaded, 2);
+        assert!(layers.opened(&content::layers::key("Tex/Kept_Across_Maps.bntx.zs")));
     }
 }

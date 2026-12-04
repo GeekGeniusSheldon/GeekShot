@@ -74,7 +74,7 @@ pub mod ogg;
 pub mod pad_routes;
 pub mod poses;
 pub mod recordings;
-pub mod reload;
+pub mod restart_note;
 pub mod rules;
 pub mod settings_host;
 mod settings_push;

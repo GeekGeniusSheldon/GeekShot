@@ -1778,9 +1778,6 @@ impl super::LayersHost for TestLayers {
     fn sizes(&self) -> Option<&dyn content::restbl::SizeHost> {
         None
     }
-    fn dev_mode(&self) -> bool {
-        false
-    }
     fn stage(&self, loader: &mut Loader, id: &str) -> bool {
         let mut stage = Services::for_tests(Arc::clone(&self.rom.disk) as Arc<dyn Disk>);
         let mut run = Declares { disk: Arc::clone(&self.rom.disk), ran: Vec::new() };
@@ -1801,7 +1798,7 @@ fn a_changed_folder_rebuilds_the_layers_while_the_game_runs() {
     l.publish_layers(&LAYERS, Some(&rom), None);
     l.set_layers_host(Box::new(TestLayers { layers: &LAYERS, rom }));
     assert_eq!(served(&LAYERS, &disk, "UI/x.bin").as_deref(), Some(&b"one"[..]));
-    // (the game opened it in this map: a change of it is said, with nothing to press, outside dev mode)
+    // (the game opened it: a change of it is noted)
     let _ = LAYERS.resolve("UI/x.bin");
     disk.put("/p/mods/a/romfs/UI/x.bin", "three");
     disk.put("/p/mods/a/romfs/UI/new.bin", "added");
@@ -1811,7 +1808,7 @@ fn a_changed_folder_rebuilds_the_layers_while_the_game_runs() {
     assert_eq!(l.hot_layers(&mut services, &[PathBuf::from("/p/mods/a")]), Some(2), "the changed file and the new one");
     assert_eq!(served(&LAYERS, &disk, "UI/x.bin").as_deref(), Some(&b"three"[..]), "served anew from its next load");
     assert_eq!(served(&LAYERS, &disk, "UI/new.bin").as_deref(), Some(&b"added"[..]));
-    assert!(crate::services::reload::RELOAD.offer().later, "said, with no reload offered");
+    assert!(crate::services::restart_note::RESTART_NOTE.due(), "said");
     // (the Mods tab moved a mod since the start: the change waits for the next start)
     l.tab().edit(Edit::Move { id: "local/b".into(), up: true });
     let mut s = Scripts::default();
@@ -1820,6 +1817,36 @@ fn a_changed_folder_rebuilds_the_layers_while_the_game_runs() {
     assert_eq!(l.hot_layers(&mut services, &[PathBuf::from("/p/mods/a")]), None);
     assert!(served(&LAYERS, &disk, "UI/gone.bin").is_none(), "the start's layers stay as they were");
     assert!(served(&LAYERS, &disk, "UI/x.bin").is_some());
+}
+
+/// A file the game opened before a map load, changed after it: noted as one that may need a restart, and nothing asks
+/// the game for a map change to show it (dev mode's reload did, which could start a story event: Longshot #3148).
+#[test]
+fn a_file_changed_after_a_map_load_is_noted_and_takes_no_one_to_a_map() {
+    use crate::services::restart_note::RestartNote;
+    use game_core::watch::MapEvent;
+    static LAYERS: content::layers::Layers = content::layers::Layers::new();
+    static NOTE: RestartNote = RestartNote::new();
+    let disk = Arc::new(MemDisk::new());
+    disk.put("/p/mods/a/romfs/UI/kept.bin", "one");
+    profile(&disk, &[("local/a", true)]);
+    let (main, mut services, mut l, mut s) = running_layers(&disk, &LAYERS);
+    l.restart_note = &NOTE;
+    let _ = LAYERS.resolve("UI/kept.bin");
+    services.map_event(&main, &mut s, MapEvent::Loading { from: "Field".into() }, 1);
+    services.map_event(&main, &mut s, MapEvent::Loaded { map: "Woods".into(), from: "Field".into() }, 2);
+    assert!(!NOTE.due(), "nothing changed yet");
+    // (the game's map changes are asked of one queue, each ask one ticket: two of the test's own in a row mean no other)
+    let before = game_core::travel::ask_teleport(0).expect("a ticket");
+    disk.put("/p/mods/a/romfs/UI/kept.bin", "three");
+    assert_eq!(l.hot_layers(&mut services, &[PathBuf::from("/p/mods/a")]), Some(1));
+    for _ in 0..4 {
+        l.frame(&main, &mut services, &mut s);
+    }
+    assert!(NOTE.due(), "said, though opened on the map before");
+    let after = game_core::travel::ask_teleport(0).expect("a ticket");
+    assert_eq!(after.0, before.0 + 1, "no map change was asked in between");
+    game_core::travel::cancel(after);
 }
 
 /// A game running over `disk` with its layers in `layers`.
@@ -1949,6 +1976,58 @@ fn a_files_mod_removed_while_the_layers_are_held_offers_the_restart() {
     remove_tree(&disk, Path::new("/p/mods/a"));
     changed_now(&mut l, &main, &mut services, &mut s);
     assert_ne!(l.changed(), 0, "its files are still served");
+}
+
+/// While the layers are held, a file of theirs that is removed (with its mod's folder, or by itself) is served as the
+/// game's own at once: no open is given a path with nothing there.
+#[test]
+fn a_removed_file_leaves_the_held_layers_at_once() {
+    static LAYERS: content::layers::Layers = content::layers::Layers::new();
+    let disk = Arc::new(MemDisk::new());
+    for id in ["a", "b", "c"] {
+        disk.put(format!("/p/mods/{id}/romfs/UI/{id}.bin"), id);
+    }
+    profile(&disk, &[("local/a", true), ("local/b", true), ("local/c", true)]);
+    let (main, mut services, mut l, mut s) = running_layers(&disk, &LAYERS);
+    let at = |rel: &str| LAYERS.live().find(&content::layers::key(rel)).and_then(|e| e.served().map(Path::to_owned));
+    // (two others changed places: the layers stay held once the third is gone)
+    move_up(&mut l, &main, &mut services, &mut s, "local/c");
+    remove_tree(&disk, Path::new("/p/mods/a"));
+    changed_now(&mut l, &main, &mut services, &mut s);
+    assert_eq!(at("UI/a.bin"), None, "its mod's folder removed");
+    assert!(at("UI/b.bin").is_some() && at("UI/c.bin").is_some(), "the others' stay");
+    // (a file removed from a folder that stays, taken in as an edit)
+    assert!(disk.remove_file(Path::new("/p/mods/b/romfs/UI/b.bin")));
+    assert_eq!(l.hot_layers(&mut services, &[PathBuf::from("/p/mods/b")]), None, "still held");
+    assert_eq!(at("UI/b.bin"), None, "removed by itself");
+}
+
+/// While the layers are held, a merged file made of a removed mod's files goes with them: the cache still has it.
+#[test]
+fn a_merged_file_of_a_removed_mod_leaves_the_held_layers() {
+    static LAYERS: content::layers::Layers = content::layers::Layers::new();
+    let disk = Arc::new(MemDisk::new());
+    disk.put("/p/mods/a/romfs/Pack/Made.pack.zs/one.bin", "from a");
+    disk.put("/p/mods/b/romfs/Pack/Made.pack.zs/two.bin", "from b");
+    disk.put("/p/mods/c/romfs/UI/c.bin", "c");
+    profile(&disk, &[("local/a", true), ("local/b", true), ("local/c", true)]);
+    let mut l = Loader::new(config(&disk, &[]));
+    l.scan();
+    let base = content::sarc::build(&[("one.bin", b"game"), ("two.bin", b"game")]).unwrap();
+    let game = std::collections::BTreeMap::from([("Pack/Made.pack.zs".to_owned(), base)]);
+    let rom = DiskRom { disk: Arc::clone(&disk), game };
+    l.publish_layers(&LAYERS, Some(&rom), None);
+    l.set_layers_host(Box::new(TestLayers { layers: &LAYERS, rom }));
+    let (main, mut s) = (MainThread::for_tests(), Scripts::default());
+    let mut services = Services::for_tests(Arc::clone(&disk) as Arc<dyn Disk>);
+    l.start(&main, &mut services);
+    let at = |rel: &str| LAYERS.live().find(&content::layers::key(rel)).and_then(|e| e.served().map(Path::to_owned));
+    assert!(at("Pack/Made.pack.zs").is_some(), "the made pack");
+    move_up(&mut l, &main, &mut services, &mut s, "local/c");
+    remove_tree(&disk, Path::new("/p/mods/a"));
+    changed_now(&mut l, &main, &mut services, &mut s);
+    assert_eq!(at("Pack/Made.pack.zs"), None, "it held a's member: the game's own");
+    assert!(at("UI/c.bin").is_some(), "a file of no merge stays");
 }
 
 /// Switched on while the layers are held: its note says why, and it applies once they are not.
@@ -3745,9 +3824,6 @@ impl super::LayersHost for Threaded {
     }
     fn sizes(&self) -> Option<&dyn content::restbl::SizeHost> {
         None
-    }
-    fn dev_mode(&self) -> bool {
-        false
     }
     fn stage(&self, loader: &mut Loader, id: &str) -> bool {
         self.inner.stage(loader, id)

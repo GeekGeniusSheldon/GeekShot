@@ -1734,6 +1734,13 @@ pub fn merge(
         puts: BTreeMap::new(),
         merged: BTreeSet::new(),
     };
+    // (kept with the table: removed while the layers are held, what was made of them goes too, Builder::drop_gone)
+    let made_with = (parts.members.iter().map(|m| &m.host))
+        .chain(parts.patches.iter().filter(|p| p.text.is_none()).map(|p| &p.host))
+        .chain(parts.packs.iter().map(|p| &p.spec));
+    for host in made_with {
+        step.b.made_from(host);
+    }
     step.archives();
     step.members(parts);
     step.patches(parts);

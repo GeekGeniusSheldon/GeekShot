@@ -27,8 +27,8 @@
 //! An open that already resolved keeps its host path and the file there: a made file's name is its content's, so the
 //! next open of the path gets the new file and one already open keeps the old.
 //!
-//! **The opened paths.** For the map reload (the API's `reload` service), the paths the game opened since its map began
-//! loading are noted at each open while rebuilds are on ([`Layers::opened`], [`Layers::opens_new_map`]).
+//! **The opened paths.** For the API's restart note, the paths the game opened since it started are noted at each open
+//! while rebuilds are on ([`Layers::opened`]).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -169,6 +169,9 @@ impl Clone for Served {
 pub struct Table {
     paths: BTreeMap<String, Entry>,
     served: Vec<Served>,
+    /// The mods' files a made file may hold something of that no path's copies name: member files, patch files and
+    /// pack specs ([`Builder::made_from`]).
+    inputs: Vec<PathBuf>,
 }
 
 /// An entry of a folder the layers have and the game's own folder does not ([`Layers::dir_extras`]).
@@ -484,6 +487,33 @@ impl Builder<'_> {
         }
     }
 
+    /// A mod's file the made files are made with, which no path's copies name.
+    pub fn made_from(&mut self, host: &Path) {
+        self.table.inputs.push(host.to_owned());
+    }
+
+    /// The new table made the live one again, but for the files `gone` says are no more: a path served one is the
+    /// game's own. When a file a made file may be made of is gone, every made file is the game's own too: which made
+    /// file holds what of it is not kept. What changed with it ([`Builder::changes`]): what a rebuild that cannot read
+    /// the mods again leaves when files of theirs were removed. Nothing at the start.
+    pub fn drop_gone(&mut self, gone: impl Fn(&Path) -> bool) -> Vec<Change> {
+        let Some(base) = &self.base else { return Vec::new() };
+        self.table = Table::clone(base);
+        self.table.served.retain(|s| !gone(&s.host));
+        let made_lost = self.table.inputs.iter().any(|p| gone(p))
+            || self.table.paths.values().any(|p| p.made.is_some() && p.copies.iter().any(|c| gone(&c.host)));
+        for p in self.table.paths.values_mut() {
+            if (made_lost && p.made.is_some())
+                || p.made.as_deref().or(p.copies.last().map(|c| c.host.as_path())).is_some_and(&gone)
+            {
+                p.copies.clear();
+                p.made = None;
+                p.is_dir = false;
+            }
+        }
+        self.changes()
+    }
+
     /// The new table live in the old one's place. The old one is freed once the last open holding it is done.
     pub fn publish(mut self) {
         let table = Arc::new(std::mem::take(&mut self.table));
@@ -500,8 +530,8 @@ impl Drop for Builder<'_> {
     }
 }
 
-/// The paths opened since the map began loading: open addressing, a slot taken by one compare-and-swap, so opens on
-/// many threads never wait for each other.
+/// The paths opened since the start: open addressing, a slot taken by one compare-and-swap, so opens on many threads
+/// never wait for each other.
 struct Opens {
     /// A key's hash with its low bit set; 0 empty.
     slots: [AtomicU64; OPENS_CAP],
@@ -545,14 +575,6 @@ impl Opens {
         self.full.store(true, Ordering::Relaxed);
     }
 
-    fn clear(&self) {
-        self.full.store(false, Ordering::Relaxed);
-        for s in &self.slots {
-            s.store(0, Ordering::Relaxed);
-        }
-        self.n.store(0, Ordering::Relaxed);
-    }
-
     fn has(&self, key: &str) -> bool {
         if self.full.load(Ordering::Relaxed) {
             return true;
@@ -577,7 +599,7 @@ impl Opens {
 pub struct Layers {
     /// The live table (`None`: no mod has any file yet, every open the game's own).
     live: RwLock<Option<Arc<Table>>>,
-    /// Rebuilds are allowed (dev mode), and opens are noted for the map reload.
+    /// Rebuilds are allowed (dev mode), and opens are noted for the restart note.
     rebuilds: AtomicBool,
     /// A rebuild's [`Builder`] is out.
     rebuilding: AtomicBool,
@@ -643,7 +665,7 @@ impl Layers {
         Builder { layers: self, table: Table::default(), base: None }
     }
 
-    /// Rebuilds allowed from now on, and the game's opens noted for the map reload: dev mode, before the game's first
+    /// Rebuilds allowed from now on, and the game's opens noted for the restart note: before the game's first
     /// open (the C's `romfs_counted`). Without it no table is replaced while the game runs.
     pub fn enable_rebuilds(&self) {
         self.rebuilds.store(true, Ordering::SeqCst);
@@ -669,7 +691,7 @@ impl Layers {
             return Err(LayersError::RebuildUnderWay);
         }
         let base = self.live();
-        let table = Table { paths: BTreeMap::new(), served: base.served.clone() };
+        let table = Table { paths: BTreeMap::new(), served: base.served.clone(), inputs: Vec::new() };
         Ok(Builder { layers: self, table, base: Some(base) })
     }
 
@@ -699,7 +721,7 @@ impl Layers {
     }
 
     /// The host file for a RomFS path ("UI/x.zs", no mount, no leading slash), `None` for the game's own: what the
-    /// game's opens ask. While rebuilds are on, the open is noted for the map reload.
+    /// game's opens ask. While rebuilds are on, the open is noted for the restart note.
     ///
     /// In order: a path served whatever the layers have (as it is, or with the button prompts' entries merged in);
     /// else a mod's file of the path (made of the copies, or the last layer's), the button prompts' entries merged
@@ -798,18 +820,11 @@ impl Layers {
         out
     }
 
-    /// Whether the game opened the path (`key` from [`key`]) since its map began loading, noted at each open while
-    /// rebuilds are on; before the first map's load, since the start. `true` also when more paths were opened than
-    /// are noted (a reload offered too often, never one missed). Any thread.
+    /// Whether the game opened the path (`key` from [`key`]) since the start, noted at each open while rebuilds are on.
+    /// `true` also when more paths were opened than are noted (a restart said too often, never one missed). Any thread.
     #[must_use]
     pub fn opened(&self, key: &str) -> bool {
         self.opens.has(key)
-    }
-
-    /// A map begins loading: the paths opened are forgotten (the main thread, at the map watch's loading). An open
-    /// racing this may keep its note or lose it, nothing else.
-    pub fn opens_new_map(&self) {
-        self.opens.clear();
     }
 }
 
@@ -1025,8 +1040,6 @@ mod tests {
         let _ = layers.resolve("A/b");
         assert!(layers.opened("a/b"));
         assert!(!layers.opened("a/c"));
-        layers.opens_new_map();
-        assert!(!layers.opened("a/b"));
     }
 
     #[test]
@@ -1036,7 +1049,5 @@ mod tests {
             layers.opens.note(&format!("p/{i}"));
         }
         assert!(layers.opened("never/opened"));
-        layers.opens_new_map();
-        assert!(!layers.opened("never/opened"));
     }
 }

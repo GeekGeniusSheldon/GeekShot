@@ -8,7 +8,6 @@ use std::sync::{Arc, Mutex};
 use super::{Loader, RowKind, State};
 use crate::perms::{Grants, PermissionRow, PromptView};
 use crate::services::Services;
-use crate::services::reload::Offer;
 use crate::services::shared::{HudPlace, SharedView};
 use crate::settings::SettingRow;
 
@@ -148,9 +147,9 @@ pub struct TabSnapshot {
     pub unsaved: bool,
     /// Longshot's own registries as the game resolves them: the Keybinds, Commands and HUD pages.
     pub shared: SharedView,
-    /// The reload of the map after a change to its files, as the list's first line offers it
-    /// ([`crate::services::reload::MapReload::offer`]).
-    pub reload: Offer,
+    /// A change to files the game had loaded may need a restart to show
+    /// ([`crate::services::restart_note::RestartNote::due`]).
+    pub restart_later: bool,
     /// This start is a Safe start (`HOS_NO_MODS`, or the tab's Safe start asked for it): no mods but the `always` ones.
     pub safe_start: bool,
 }

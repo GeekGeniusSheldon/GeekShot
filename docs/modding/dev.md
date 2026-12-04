@@ -150,29 +150,24 @@ and a file it has open keeps reading the old one. Which files the game reads aga
 an area and returning it read only a few of a mod's files again, and **no visible change has been seen in a game run**.
 Restart the game to see all of a change.
 
-**A file the map had loaded.** When a rebuild changes a file the game opened since the map you are in began loading (a
-skin, a model, an enemy's parameters), the Mods tab says **Parts of this change may need a restart to show**, with
-nothing to press, until the next start (the game may keep a file across maps), and the log says the same:
+**Removed while the layers are held.** While the Mods tab's order or a waiting switch differs from what the layers
+serve, they are not built again. A file of theirs that is removed (its mod's folder deleted) is served as the game's
+own at once; what else changed applies once they are built. When the removed file went into a merged one (a member, a
+patch, one copy of an archive several mods have), every merged file is the game's own until then: which of them hold
+something of it is not kept.
+
+**A file the game had loaded.** When a rebuild changes a file the game opened since it started (a skin, a model, an
+enemy's parameters), the Mods tab says **Parts of this change may need a restart to show**, with nothing to press, until
+the next start, and the log says the same:
 
 ```text
-mods: 1 changed path is loaded in this map (Model/Made_Up.bfres.zs): parts of this change may need a restart to show
+mods: 1 changed path was loaded by the game (Model/Made_Up.bfres.zs): parts of this change may need a restart to show
 ```
 
-**The reload of the map, in dev mode only** (`Longshot.exe mod run`, the game's test mode; Preview). There the map is
-reloaded by itself: Link is taken into the same map through the game's own map change (as [`world.travel`](world.md)
-does: the same queue, so a travel waiting is replaced) and, once the map has loaded again and he is in play, put back
-where he stood, facing as he faced. **It enters the map through one of its entrances, which can start a story event**:
-in a game run it started a story cutscene, and the reload then failed with Link not in play. Develop on a save you can
-lose. This is why players are never offered it. A reload that failed says why in the Mods tab's first line, **Reload
-the map to see the change**, whose Enter tries again. What it does not do:
-
-- a map that is in no destination of [`world.destinations()`](world.md) is not reloaded (the line says so);
-- what the game loaded at its start and never loads again (the title screen's, what every map shares) is not reloaded;
-- the actors are the game's again, as after any load: what they did since the map loaded (an enemy defeated in this
-  visit, a pot broken) is as the game makes it at a new entry. Actors a mod spawned go with the map, as at any map change
-  ([actors](actors.md)): a mod makes its own again at `mapLoaded`.
-
-`mapLoading` and `mapLoaded` fire for the reload as for any load, with the same map.
+The game may keep a file across maps, so one opened on an earlier map counts too, and the line may show for a file the
+game would have read again by itself. In a long session that has opened more files than are noted (12,288), every
+changed file counts. The map is not reloaded for you, in dev mode either: entering it through the game's own map change
+can start a story event.
 
 What it does not do while the game runs, each said in the log and on the Mods tab:
 

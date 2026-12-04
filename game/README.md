@@ -221,16 +221,14 @@ What stands in for something not in this tree yet, or binds what will move:
 - `game_control_mods`'s list is made every 15 frames.
 - Hot reload (`api::watch`) reloads folder script mods, and rebuilds the layers when a folder mod's served files
   change (`Loader::hot_layers`: its content stage run again, the merged files made again where they changed, a path
-  needing a larger size-table entry held to the next start), offering the map's reload when the map loaded a changed
-  path (`api::services::reload`, made at once in dev mode). The offer is in `RELOAD.offer()`/`now()`; the Mods tab's
-  Reload the map line asks for it (both drawings). A changed `profile.json` is read
+  needing a larger size-table entry held to the next start), noting that a restart may be needed when the game had
+  opened a changed path (`api::services::restart_note`; the Mods tab says it). A changed `profile.json` is read
   again and the switches it changed are applied (`Loader::files_changed`); a change of a mod's `mod.toml`, `exefs/`,
   `sites.toml`, `native/` or `cheats/` checks the mods' code against the build again (`code_status`), and the Mods tab
   offers Restart to apply. Not ported: a mod added or removed (on disk or in `profile.json`) and a package replaced
   are logged and apply at the next start, and the Mods tab's "Changed while the game runs" note. A rebuild
   needs the start's order and switches; one changed in the Mods tab waits for the next start (the C still rebuilt
-  when only a live script mod was switched). The map's reload is Preview: Link's move back is an actor write of his
-  position and facing, not tried in a game run.
+  when only a live script mod was switched).
 - `NATIVE_MODS` (`longshot-game/src/registry.rs`, made by its `build.rs`) lists every native system mod, from each
   `game/mods/<name>/` with a `Cargo.toml`: its `mod.toml`, checked at the build and parsed once, and its `new`.
   The Insert menu's fallback (`longshot-game/src/menu_fallback.rs`) is engine code, no mod (its tree's id
