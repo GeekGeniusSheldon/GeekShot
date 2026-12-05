@@ -117,20 +117,18 @@ impl GameFiles for ReadStage {
                 code.len()
             ));
         }
-        let applied = files.iter().filter(|f| f.takes()).count();
-        let list = if files.is_empty() { String::new() } else { patches::list_text(&files) };
-        let switches = game_files::switches::table_text(&main, &files).unwrap_or_default();
         // (the mods' code modules, placed after the game's last module)
         let modules = game_files::modules::collect(&mods, &mut |l| r.log(l));
-        Ok(Patches { files: patches::to_json(&files), list, applied, switches, modules })
+        let mut result = Patches { files, modules, ..Patches::default() };
+        result.update_lists(&main);
+        Ok(result)
     }
 
     fn image(&self, exefs: &Path, p: &Patches, hle: &BTreeSet<String>, image: &Path, r: &Reporter) -> Result<()> {
-        let files = if p.files.is_empty() { Vec::new() } else { patches::from_json(&p.files)? };
         let opts = image::build::Options { hle: hle.clone(), ..Default::default() };
         let mut modules = nso::load_exefs(exefs)?;
         modules.extend(game_files::modules::load(&p.modules)?);
-        let built = image::build::Image::build(modules, &files, &opts)?;
+        let built = image::build::Image::build(modules, &p.files, &opts)?;
         built.write(image)?;
         r.log(format!(
             "image: {} modules, {} MB, {} hooks, {} unresolved imports",
@@ -230,6 +228,15 @@ impl GameFiles for ReadStage {
                 Ok(RomfsPlaced { files, remove: own.iter().map(|f| f.to_string()).collect(), ..RomfsPlaced::default() })
             }
         }
+    }
+}
+
+impl Patches {
+    /// Describe the same selection to the image stage, the Mods tab and the game's switch loader.
+    pub(crate) fn update_lists(&mut self, main: &nso::Nso) {
+        self.applied = self.files.iter().filter(|f| f.takes()).count();
+        self.list = if self.files.is_empty() { String::new() } else { patches::list_text(&self.files) };
+        self.switches = game_files::switches::table_text(main, &self.files).unwrap_or_default();
     }
 }
 

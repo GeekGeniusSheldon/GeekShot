@@ -12,6 +12,17 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 /// builder's own failures; the driver says them with their cause, and asks for the log.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    /// A switched version transfers control to a place with no function. The build retries with these mods fixed,
+    /// unless the profile's own state is a version of `no_code`.
+    #[error("{detail}")]
+    PatchSwitch {
+        /// The mods to fix in their state at the build.
+        mods: std::collections::BTreeSet<String>,
+        /// The versions' transfers that building their mods in as the version has them would keep.
+        no_code: Vec<NoCode>,
+        /// The affected function and target.
+        detail: String,
+    },
     /// A reason the player can act on, in their words: a file missing, the wrong game version, a full disk.
     #[error("{text}")]
     Player {
@@ -56,6 +67,7 @@ impl Error {
     /// Its stable id: a player error's own code, else the kind (`io`, `tool_failed`, `bad_data`).
     pub fn code(&self) -> &'static str {
         match self {
+            Error::PatchSwitch { .. } => "unsafe_patch_switch",
             Error::Player { code, .. } => code,
             Error::Io { .. } => "io",
             Error::Tool { .. } => "tool_failed",
@@ -77,6 +89,19 @@ impl Error {
     pub fn tool(tool: impl Into<String>, detail: impl Into<String>) -> Error {
         Error::Tool { tool: tool.into(), detail: detail.into() }
     }
+}
+
+/// A switched version's call or branch to a place with no code, which its function's state of the game's own (every
+/// switch of it off) does not make: built in as that version has its mods, the function keeps it, so the version that
+/// is the profile's own stops the build ([`Error::PatchSwitch`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NoCode {
+    /// The function's entry.
+    pub entry: u64,
+    /// Where the version calls or branches.
+    pub target: u64,
+    /// The function's switched mods, each with whether it is on in that version.
+    pub mods: std::collections::BTreeMap<String, bool>,
 }
 
 /// Whether `e` is a full drive: ENOSPC or EDQUOT (a user's quota) on Unix, ERROR_DISK_FULL (112) or

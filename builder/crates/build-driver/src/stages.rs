@@ -38,8 +38,8 @@ pub struct GameRead {
 /// The mods' ExeFS patches this build takes, in order.
 #[derive(Clone, Debug, Default)]
 pub struct Patches {
-    /// The patch files, as the image stage reads them back (game-files' `patches::to_json`).
-    pub files: Vec<u8>,
+    /// Every classified patch file, in profile order. The image takes those applied by the current plan.
+    pub files: Vec<game_files::patches::PatchFile>,
     /// The list the game folder keeps (`exefs_patches.txt`: the game's loader, api::loader::exefs, says which mods wait for a build).
     pub list: String,
     /// How many files apply (code or data); 0: the image is the game's own.

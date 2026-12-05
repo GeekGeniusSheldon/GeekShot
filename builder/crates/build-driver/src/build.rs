@@ -428,6 +428,24 @@ pub fn report_plan(o: &BuildOptions, work: &Work, jobs: usize, launching: bool, 
     unpack
 }
 
+/// What the player reads when switched mods, as the profile has them, make a function call or branch where no code is
+/// (`t`): built in, the game would stop there.
+fn no_code_error(t: &build_core::NoCode) -> Error {
+    let on: Vec<&str> = t.mods.iter().filter(|&(_, &on)| on).map(|(m, _)| m.as_str()).collect();
+    let (them, one) = if on.len() == 1 { ("it", "it") } else { ("them", "one of them") };
+    Error::player(
+        "unsafe_patch_switch",
+        format!(
+            "The ExeFS patches of {} make the game's function at {:#x} call or branch to {:#x}, where there is no code: \
+             the game would stop there. Turn {one} off in the Mods tab, or ask for a version of {them} made for this \
+             game.",
+            on.join(", "),
+            t.entry,
+            t.target
+        ),
+    )
+}
+
 /// The build `o` asks for, in `p`, by `st`'s stages, said through `r`.
 pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<Built> {
     if o.shaders_only && crate::play::game_program(&p.out).is_file() {
@@ -589,18 +607,13 @@ pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<
         });
         let rest = (|| -> Result<_> {
             let tables = p.root.join("game");
-            let patches = st.game.patches(&p.work.exefs, o.profile.as_deref(), &tables, r)?;
+            let mut patches = st.game.patches(&p.work.exefs, o.profile.as_deref(), &tables, r)?;
             if patches.applied > 0 {
                 r.log(format!("the mods' ExeFS patches: {} files applied", patches.applied));
             }
             r.progress(0.5);
-            st.game.image(
-                &p.work.exefs,
-                &patches,
-                &crate::hle::for_exefs(&p.root, &p.work.exefs, r)?,
-                &p.work.image,
-                r,
-            )?;
+            let hle = crate::hle::for_exefs(&p.root, &p.work.exefs, r)?;
+            st.game.image(&p.work.exefs, &patches, &hle, &p.work.image, r)?;
             r.progress(1.0);
             clock.done("read");
 
@@ -609,7 +622,7 @@ pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<
                 crate::modsites::collect(o.profile.as_deref(), Some(&crate::play::mod_store()), &mut |l| r.log(l));
 
             // ---- lift
-            let ask = LiftAsk {
+            let mut ask = LiftAsk {
                 image: p.work.image.clone(),
                 gen_dir: p.work.gen_dir.clone(),
                 root: p.root.clone(),
@@ -618,11 +631,29 @@ pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<
                 jobs: p.jobs,
                 store: Some(p.stores.lifts()),
                 mod_sites: crate::modsites::taken(&mod_sites),
-                // (the builder's own table: one it cannot read is its error)
-                switches: lift::whole::switches::Switches::parse(&patches.switches)
-                    .map_err(|e| Error::format("the mods' switches", e))?,
+                switches: Default::default(),
             };
-            let lifted = st.lift.lift(&ask, r)?;
+            let lifted = loop {
+                ask.switches = lift::whole::switches::Switches::parse(&patches.switches)
+                    .map_err(|e| Error::format("the mods' switches", e))?;
+                match st.lift.lift(&ask, r) {
+                    Err(Error::PatchSwitch { mods, no_code, detail })
+                        if patches.files.iter().any(|f| f.switch.is_some() && mods.contains(&f.mod_name)) =>
+                    {
+                        // (built in as the profile has them, a function is the version of their state: one that goes
+                        // where no code is would keep that, so the build stops before making the image again)
+                        let on = |m: &str| patches.files.iter().any(|f| f.mod_name == m && f.on);
+                        if let Some(t) = no_code.iter().find(|t| t.mods.iter().all(|(m, &v)| on(m) == v)) {
+                            return Err(no_code_error(t));
+                        }
+                        r.log(format!("exefs: {detail}. Fixing those mods as selected for this build."));
+                        game_files::switches::fix(&mut patches.files, &mods);
+                        patches.update_lists(&game_files::nso::Nso::load(&p.work.exefs.join("main"))?);
+                        st.game.image(&p.work.exefs, &patches, &hle, &p.work.image, r)?;
+                    }
+                    result => break result?,
+                }
+            };
             let lifted_list = crate::modsites::lifted(&p.work.gen_dir, !ask.mod_sites.is_empty());
             let mod_list = crate::modsites::list(&mod_sites, lifted_list.as_deref());
             clock.done("lift");

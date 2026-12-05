@@ -523,7 +523,7 @@ fn a_function_a_switch_changes_is_lifted_for_each_state_and_tests_the_switch() {
         table.push_str(&format!("write\t{off:x}\t{game:02x}\tgame\nwrite\t{off:x}\t{nop:02x}\t0\n"));
     }
     o.switches = switches::Switches::parse(&table).unwrap();
-    assert_eq!(o.switches.count, 1);
+    assert_eq!(o.switches.mods.len(), 1);
     assert_eq!(o.switches.places.len(), 4);
     let out = run(&o, &quiet()).unwrap();
     assert_eq!(out.functions, 3, "X, which the game's own word calls, is a function");
@@ -612,7 +612,7 @@ fn the_switch_table_is_read_as_the_lift_needs_it() {
     let t = "# x\nswitch\t0\ta\nswitch\t1\tb\nwrite\t10\taa\tgame\nwrite\t10\t01\t0\nwrite\t10\t02\t1\n\
              write\t20\t00\tgame\nwrite\t20\t05\talways\n";
     let s = switches::Switches::parse(t).unwrap();
-    assert_eq!(s.count, 2);
+    assert_eq!(s.mods.len(), 2);
     assert_eq!(
         s.places,
         [switches::Place { offset: 0x10, game: 0xaa, writers: vec![(0, 1), (1, 2)] }],
@@ -621,6 +621,145 @@ fn the_switch_table_is_read_as_the_lift_needs_it() {
     assert_eq!(s.key_text(), "switches 2 10:aa,0=01,1=02");
     for bad in ["switch\t1\ta\n", "switch\t0\ta\nwrite\t10\t00\t1\n", "write\t10\t00\n", "nonsense\n"] {
         assert!(switches::Switches::parse(bad).is_err(), "{bad:?}");
+    }
+}
+
+/// A word of the all-on image replaced by `game` when the switch is off.
+fn switch_word(offset: u64, game: u32, on: u32) -> switches::Switches {
+    let mut table = String::from("switch\t0\ta/mod\n");
+    for (i, (a, b)) in game.to_le_bytes().into_iter().zip(on.to_le_bytes()).enumerate() {
+        let off = offset + i as u64;
+        table.push_str(&format!("write\t{off:x}\t{a:02x}\tgame\nwrite\t{off:x}\t{b:02x}\t0\n"));
+    }
+    switches::Switches::parse(&table).unwrap()
+}
+
+#[test]
+fn a_call_still_missing_on_the_last_round_requires_a_build() {
+    let dir = scratch("switch-rounds");
+    let mut o = options(&dir);
+    let mut image = image::Image::load(&o.image).unwrap();
+    let chain = [F0, BASE + 0x40, BASE + 0x60, BASE + 0x80];
+    let known = BASE + 0xf0;
+    let mut table = String::from("switch\t0\tcall\nswitch\t1\tfirst\nswitch\t2\tlast\n");
+    for pair in chain.windows(2) {
+        let (pc, next) = (pair[0], pair[1]);
+        let off = pc - BASE;
+        // Switch 0 makes an ADD a BL. Either later writer sends the BL to the known entry.
+        // Only switch 0 on by itself calls the next link, a combination the initial BL scan never sees.
+        let dst = ((known - pc) / 4) as u8;
+        for (i, byte) in [dst, 0, 0, 0x94, 0xc0, 0x03, 0x5f, 0xd6].into_iter().enumerate() {
+            image.set_byte(pc + i as u64, byte);
+        }
+        let step = (next - pc) / 4;
+        let top = off + 3;
+        table.push_str(&format!(
+            "write\t{off:x}\t{step:02x}\tgame\nwrite\t{off:x}\t{dst:02x}\t1\nwrite\t{off:x}\t{dst:02x}\t2\n\
+            write\t{top:x}\t91\tgame\nwrite\t{top:x}\t94\t0\n"
+        ));
+    }
+    for pc in [chain[3], known] {
+        for (i, byte) in 0xd65f_03c0u32.to_le_bytes().into_iter().enumerate() {
+            image.set_byte(pc + i as u64, byte);
+        }
+    }
+    o.switches = switches::Switches::parse(&table).unwrap();
+    let err = discover_switched(&o, &image, &quiet()).unwrap_err().to_string();
+    assert!(err.contains("80000080") && ["first", "last", "call"].iter().all(|m| err.contains(m)), "{err}");
+}
+
+#[test]
+fn a_switch_version_cannot_call_a_non_function() {
+    let dir = scratch("switch-stray");
+    let mut o = options(&dir);
+    let image = image::Image::load(&o.image).unwrap();
+    // With the patch off, BL into .rodata. No discovery round can supply that function, so the mod is built in.
+    o.switches = switch_word(0x14, 0x9400_007b, image.word(F0 + 4).unwrap());
+    let err = discover_switched(&o, &image, &quiet()).unwrap_err();
+    assert_eq!(err.code(), "unsafe_patch_switch");
+    // (the call is the game's own code's: built in either way, the mod keeps no call of its own there)
+    assert!(matches!(&err, Error::PatchSwitch { no_code, .. } if no_code.is_empty()), "{err:?}");
+    let err = err.to_string();
+    assert!(err.contains("a/mod") && err.contains("80000200"), "{err}");
+
+    // The same if the bad call is in the all-on image and the plain state is safe.
+    let mut image = image;
+    let plain = image.word(F0 + 4).unwrap();
+    for (i, b) in 0x9400_007bu32.to_le_bytes().into_iter().enumerate() {
+        image.set_byte(F0 + 4 + i as u64, b);
+    }
+    o.switches = switch_word(0x14, plain, 0x9400_007b);
+    let err = discover_switched(&o, &image, &quiet()).unwrap_err();
+    let Error::PatchSwitch { mods, no_code, .. } = &err else { panic!("{err}") };
+    assert!(mods.contains("a/mod"), "{err}");
+    // (built in on, f0 keeps the patch's call into .rodata; built in off, it is the game's own)
+    let on = build_core::NoCode { entry: F0, target: BASE + 0x200, mods: BTreeMap::from([("a/mod".into(), true)]) };
+    assert_eq!(no_code, &[on]);
+}
+
+#[test]
+fn the_address_taken_only_with_a_switch_off_is_an_entry() {
+    let dir = scratch("switch-adr");
+    let mut o = options(&dir);
+    let image = image::Image::load(&o.image).unwrap();
+    let target = BASE + 0x44;
+    // adr x0, #0x30 in place of the patched add at BASE + 0x14
+    o.switches = switch_word(0x14, 0x1000_0180, image.word(F0 + 4).unwrap());
+    let (plan, _) = discover_switched(&o, &image, &quiet()).unwrap();
+    assert!(plan.functions.contains_key(&target), "an indirect call can reach the game's ADR target");
+}
+
+#[test]
+fn two_switches_writing_a_data_table_version_its_reader() {
+    let dir = scratch("switch-table");
+    let mut o = options(&dir);
+    let mut image = image::Image::load(&o.image).unwrap();
+    let entry = BASE + 0x50;
+    // cmp w0,#0; b.hi default; adrp/add x1,table; ldrb w2,[x1,w0,uxtw];
+    // adr x3,cases; add x3,x3,x2,lsl #2; br x3. Four cases, all RET.
+    for (i, w) in [
+        0x7100_001fu32,
+        0x5400_0148,
+        0x9000_0001,
+        0x910a_0021,
+        0x3860_4822,
+        0x1000_0063,
+        0x8b02_0863,
+        0xd61f_0060,
+        0xd65f_03c0,
+        0xd65f_03c0,
+        0xd65f_03c0,
+        0xd65f_03c0,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for (j, b) in w.to_le_bytes().into_iter().enumerate() {
+            image.set_byte(entry + (4 * i + j) as u64, b);
+        }
+    }
+    image.set_byte(BASE + 0x280, 2);
+    let mut d = cfg::Discovery::new(
+        &image,
+        cfg::Inputs { entries: BTreeSet::from([entry]), eh_starts: vec![entry, entry + 0x30], ..Default::default() },
+    );
+    d.run();
+    let plan = d.plan(&o.image);
+    let br = entry + 0x1c;
+    let cases = entry + 0x20;
+    assert_eq!(plan.jump_tables[&br], [cases + 8]);
+    o.switches = switches::Switches::parse(
+        "switch\t0\tfirst\nswitch\t1\tlast\nswitch\t2\tunrelated\nwrite\t280\t00\tgame\n\
+         write\t280\t01\t0\nwrite\t280\t02\t1\nwrite\t281\t00\tgame\nwrite\t281\t09\t2\n",
+    )
+    .unwrap();
+    let planned = switches::plan(&image, &plan, &[entry, entry + 0x30], &o.switches).unwrap();
+    let reader = planned.functions.get(&entry).expect("a switch writes the BR's table");
+    assert_eq!(reader.switches, [0, 1]);
+    assert_eq!(reader.states(), [0, 1, 2]);
+    for (v, target) in reader.versions.iter().zip([cases, cases + 4, cases + 8]) {
+        assert_eq!(v.jump_tables[&br], [target]);
+        assert!(v.function.contains(target));
     }
 }
 

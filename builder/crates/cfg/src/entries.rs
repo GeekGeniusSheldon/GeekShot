@@ -22,17 +22,19 @@ pub fn modules(image: &Image) -> Result<Vec<ModuleInfo>, Error> {
 pub fn inputs(image: &Image) -> Result<Inputs, Error> {
     let modules = modules(image)?;
     let mut entries = candidates(image, &modules);
-    let spans = {
-        let mut s: Vec<Range<u64>> = modules.iter().flat_map(|m| module::fde_spans(image, m)).collect();
-        s.sort_by_key(|r| (r.start, r.end));
-        s
-    };
-    entries.extend(code_address_refs(image, &spans).into_iter().filter(|&a| image.in_code(a)));
+    entries.extend(module_address_refs(image, &modules));
     let hooks = image.hooks().iter().map(|h| (h.addr, h.name.clone())).collect::<std::collections::BTreeMap<_, _>>();
     entries.extend(hooks.keys().copied());
     let mut eh_starts: Vec<u64> = modules.iter().flat_map(|m| m.eh_funcs.iter().map(|f| m.base + f)).collect();
     eh_starts.sort_unstable();
     Ok(Inputs { entries, hooks, eh_starts, names: names(&modules) })
+}
+
+/// The code addresses taken with ADR or ADRP+ADD, using the modules' unwind spans to exclude interior labels.
+pub fn module_address_refs(image: &Image, modules: &[ModuleInfo]) -> BTreeSet<u64> {
+    let mut spans: Vec<_> = modules.iter().flat_map(|m| module::fde_spans(image, m)).collect();
+    spans.sort_by_key(|r| (r.start, r.end));
+    code_address_refs(image, &spans)
 }
 
 /// The image builder's entry candidates (each module's code start, DT_INIT and DT_FINI, its unwind starts, its

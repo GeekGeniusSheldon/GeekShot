@@ -80,6 +80,8 @@ pub struct Plan {
     pub functions: BTreeMap<u64, Function>,
     /// The recovered jump tables: a BR's address and the targets it may go to.
     pub jump_tables: BTreeMap<u64, Vec<u64>>,
+    /// The byte ranges read while recovering each BR's tables, including a terminating out-of-range entry.
+    pub table_reads: BTreeMap<u64, Vec<Range<u64>>>,
     /// The PLT stubs, by entry.
     pub plt: BTreeMap<u64, Plt>,
     /// The functions that call `__setjmp`, with their calls' return addresses.

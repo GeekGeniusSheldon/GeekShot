@@ -410,25 +410,25 @@ fn discover_switched(
     if o.switches.is_empty() {
         return Ok((discover(o, image)?, BTreeMap::new()));
     }
-    let mut more = switches::entries(image, &o.switches);
+    let mut more = switches::entries(image, &o.switches)
+        .map_err(|e| Error::format("the unpatched image's modules", e.to_string()))?;
     for round in 0.. {
         let (plan, eh_starts) = discover_with(o, image, &more)?;
         let planned = switches::plan(image, &plan, &eh_starts, &o.switches)
             .map_err(|e| Error::format("the mods' switches", e))?;
-        let new: BTreeSet<u64> = planned.entries.difference(&more).copied().collect();
-        if new.is_empty() || round + 1 >= SWITCH_ROUNDS {
+        if planned.missing.is_empty() {
             let versions: usize = planned.functions.values().map(|f| f.versions.len()).sum();
             r.log(format!(
                 "lift: the mods' switches change {} functions: {versions} more versions of them lifted (one a state \
-                 of their switches){}",
+                 of their switches)",
                 planned.functions.len(),
-                if new.is_empty() {
-                    String::new()
-                } else {
-                    format!("; {} places a version calls are no function (a trap there)", new.len())
-                }
             ));
             return Ok((plan, planned.functions));
+        }
+        let new: BTreeSet<_> =
+            planned.missing.iter().map(|&(_, _, t)| t).filter(|t| image.in_code(*t) && !more.contains(t)).collect();
+        if round + 1 >= SWITCH_ROUNDS || new.is_empty() {
+            return Err(planned.fix_switches(image, &o.switches));
         }
         more.extend(new);
     }

@@ -207,11 +207,15 @@ game as before.
 
 Most patch mods need no build to switch: the build puts their patches in whether the mod is on or off, and the game
 sets them as the mod is at each start. For a mod whose patches change the game's code, the build translates the code
-it changes both ways, with the mod and without. The Mods tab says "built into the game behind a switch" for them.
+it changes both ways, with the mod and without. The start-up log says "built into the game behind a switch" for each
+such patch file and gives its state.
 Up to eight mods that change code are built this way, the first in your list. The others switch at the next build: a
-mod past those eight, one that brings a code module (`exefs/subsdk*`), and one that changes a byte such a mod changes
-too. When patches write one place differently, their mods switch at the next build. The Mods tab and build log name
-the patches that are on, and the lower one in the list wins.
+mod past those eight, one that brings a code module (`exefs/subsdk*`), or one the builder fixes because switching
+would leave a branch or call without a destination. Mods that share bytes with a fixed patch can also need a build.
+When patches write one place differently, their mods switch at the next build. The Mods tab and build log name
+the patches that are on, and the lower one in the list wins. If a mod as you have it set would itself make such a
+call, the build stops and names it: turn it off, or ask its author for a version made for this game. If the game's
+switch table is missing or unreadable, every switched patch is active at that start.
 
 A mod made for Longshot (a folder with `mod.toml`) may bring an `exefs` folder too. Its patches are its own code: they
 go in only when its `mod.toml` asks for the `exefs` permission and you accepted its warning in the Mods tab, and again

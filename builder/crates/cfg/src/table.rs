@@ -349,13 +349,14 @@ impl Discovery<'_> {
             (g, m) => g.or(m),
         });
         let count = count.filter(|&c| 0 < c && c <= 4096);
-        let read = |table: u64, limit: u64, strict: bool| -> Option<Vec<u64>> {
+        let read = |table: u64, limit: u64, strict: bool, end: &mut u64| -> Option<Vec<u64>> {
             let mut out = Vec::new();
             for i in 0..limit {
                 let Some(bytes) = self.image.read(table.wrapping_add(i * u64::from(size)), size as usize) else {
                     break;
                 };
                 let entry = entry_value(bytes, signed);
+                *end = (*end).max(table + (i + 1) * u64::from(size));
                 let t = base.wrapping_add(entry.checked_shl(k).unwrap_or(0));
                 if !(lo <= t && t < hi && self.image.in_code(t)) {
                     if strict {
@@ -371,7 +372,8 @@ impl Discovery<'_> {
         let mut bounded = true;
         let mut out_of_function = 0;
         for &table in &tables {
-            let got = match count.and_then(|c| read(table, c, true)) {
+            let mut end = table;
+            let got = match count.and_then(|c| read(table, c, true, &mut end)) {
                 Some(got) => got,
                 None => {
                     // no bound, or one that over-reads into the next table: read until an entry leaves the function
@@ -379,9 +381,15 @@ impl Discovery<'_> {
                         out_of_function += 1;
                     }
                     bounded = false;
-                    read(table, if size == 1 { 256 } else { 1024 }, false).unwrap_or_default()
+                    read(table, if size == 1 { 256 } else { 1024 }, false, &mut end).unwrap_or_default()
                 }
             };
+            if end > table {
+                let ranges = self.table_reads.entry(br_pc).or_default();
+                if !ranges.contains(&(table..end)) {
+                    ranges.push(table..end);
+                }
+            }
             // (a table's targets that an earlier table had are left out; repeats within one table stay)
             let before: HashSet<u64> = targets.iter().copied().collect();
             targets.extend(got.into_iter().filter(|t| !before.contains(t)));

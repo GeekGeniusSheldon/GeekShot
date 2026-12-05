@@ -41,10 +41,10 @@ type, and no host code runs from a mod.
   code changes is translated for each state of its switches, [switching a code mod](builder.md#switching-a-code-mod))
   and writes them into `main` before it relocates it, the lift translates the patched code, and `exefs_patches.txt` in the game folder lists what
   was applied. A file is for the game when its build id (an IPS file's name, a pchtxt's `@nsobid`) is `main`'s. A new
-  or changed patch file applies at the next build (play's, or `longshot-builder build --profile`). A mod built behind
-  a switch can be turned on or off at the next start. The Mods tab and the log say which files wait for a build.
-  A patch changes only the functions it writes, so the next build lifts and compiles
-  only their units ([the builder](builder.md#the-lifts-cache)). A write outside `main`'s image or into the dynamic
+  or changed patch file applies at the next build (play's, or `longshot-builder build --profile`). Turning a mod
+  on or off applies its switched files at the next start. Files fixed at build time need a build to change state.
+  The Mods tab and the log say which files wait for a build. Changed instructions and jump-table entries can both change a
+  function's unit ([the builder](builder.md#the-lifts-cache)). A write outside `main`'s image or into the dynamic
   linker's tables makes the whole file unsupported; bytes into a relocated word are left out and counted in the file's
   line. Where files write different values at the same place, the build log and their notes on the Mods tab name the
   files and the range (a note names three overlaps and counts the others). The lowest file in the list wins every

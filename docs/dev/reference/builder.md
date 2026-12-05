@@ -360,26 +360,33 @@ has it. A mod the read stage makes a switch (`game_files::switches::plan`: mods 
 `CODE_SWITCH_MAX` (8), mods with code, on or off) has its patches in the image as with every switch on, and the
 switches' table (`exefs_switch.txt`) is given to the lift (`LiftOptions::switches`, `lift::whole::switches`):
 
-- every word a switch writes in the game's code is the switch's; a function holding one is changed by it. For each
-  other state of its switches the function is walked again over the image with those bytes as the game has them (or
-  as an earlier switch on writes them; `cfg::Discovery::walk_again`, the plan's entries and jump tables known), and a
-  walk that meets another switch's words adds that switch;
+- A function depends on switches that write its instructions or bytes the CFG reads to recover one of its jump
+  tables. Each other state walks the function again with that state's bytes, including the game's own or an earlier
+  writer's bytes. A walk that reaches another switch's instructions or table adds that switch and its states.
 - each such state is a version, `f_<entry>__s<state>` (bit `i` of the state: the function's `i`th switch on), in the
   function's unit; the function itself, as lifted with every switch on, first tests its switches' bytes
   (`hos_patch_on[n]`, set by the game at its start: `longshot-game`'s `switches.rs`) and tail calls the version of
   their state when they are not all on (`lift::switch::dispatch`);
-- the places a version calls are entries: the game's own words' calls where a switch writes, before the discovery,
-  and any further call a version's walk meets, the discovery done again with them (at most three times).
+- Discovery includes calls and code addresses taken with ADR or ADRP+ADD in the unpatched code, with the usual
+  unwind-span filter for address references. Further in-code calls from a version can add entries for up to three
+  discovery rounds. If a transfer still has no function, the builder fixes the affected mods as selected in the
+  profile, rebuilds the image and patch lists, and discovers the remaining switches again. Their code is then lifted
+  as any mod's without a switch is. Built in, such a function is the version of the profile's state: when that
+  version calls or branches where no code is (and the game's own code does not), the build stops first, without
+  making the image again, and names the mods and the place (`unsafe_patch_switch`).
 
 After the hook-site check, the read stage compares the valid patch files, including those of mods that are off.
 If files write different values at one byte, all mods writing it need a build to switch. Among the files that are
 on, the lowest in the list supplies the byte even when it restores the game's value. The log and Mods tab name
 the writers in that build and its winner: the log every overlap, a file's note three and a count of the others.
 
-Which switch is on is in no key, so flipping one needs only a restart. The cost is the build's: each function a switch
-changes is translated and compiled once more (a function two switches change, three times more, and so on): a mod
+The version 2 switch table records the switch count and write count in its header. If the game cannot read the
+whole table, it keeps the image's bytes and dispatches the all-on code. It also reads complete version 1 tables.
+
+The lift key for a switch is independent of its profile state. A fixed mod's applied bytes are part of the image.
+Each function a switch changes is translated and compiled once more (three times more for two switches). A mod
 that changes a few functions adds a few functions to the build. A function changed by more than eight switches stops
-the lift (the read stage takes at most eight mods with code as switches, so it does not happen).
+the lift. This limit also counts mods that write jump tables in data.
 
 ## The gen/ folder
 

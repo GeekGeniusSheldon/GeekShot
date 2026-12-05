@@ -33,6 +33,7 @@ pub(crate) struct Walked {
     pub(crate) function: crate::plan::Function,
     /// (pc, target) of each BL, in the order the walk met them.
     pub(crate) calls: Vec<(u64, u64)>,
+    outside: Vec<u64>,
 }
 
 /// A function walked again over another state of the image ([`Discovery::walk_again`]).
@@ -44,6 +45,8 @@ pub struct Rewalked {
     pub jump_tables: BTreeMap<u64, Vec<u64>>,
     /// Its BLs' targets, in the order the walk met them.
     pub calls: Vec<u64>,
+    /// Direct branches leaving both the body and the known entries.
+    pub outside: Vec<u64>,
 }
 
 /// Counters of what the search found and missed (what `longshot-builder dev discover` prints; nothing depends on them).
@@ -72,6 +75,7 @@ pub struct Discovery<'a> {
     names: HashMap<u64, String>,
     funcs: BTreeMap<u64, Walked>,
     pub(crate) jt: HashMap<u64, Vec<u64>>,
+    pub(crate) table_reads: BTreeMap<u64, Vec<std::ops::Range<u64>>>,
     /// The BRs whose table a walk found (the tables in `jt` may also be a plan's: [`Discovery::over`]).
     jt_found: HashSet<u64>,
     /// The BRs whose table was not found: (pc, register), in the order first missed, with their places.
@@ -98,6 +102,7 @@ impl<'a> Discovery<'a> {
             names: inputs.names,
             funcs: BTreeMap::new(),
             jt: HashMap::new(),
+            table_reads: BTreeMap::new(),
             jt_found: HashSet::new(),
             jt_missing: Vec::new(),
             jt_missing_at: HashMap::new(),
@@ -147,6 +152,7 @@ impl<'a> Discovery<'a> {
         let mut order: Vec<u64> = Vec::new();
         let mut labels = BTreeSet::new();
         let mut calls = Vec::new();
+        let mut outside = Vec::new();
         let mut todo = vec![entry];
         while let Some(mut pc) = todo.pop() {
             while !body.contains(&pc) {
@@ -159,15 +165,17 @@ impl<'a> Discovery<'a> {
                 order.push(pc);
                 match kind {
                     Kind::B(t) => {
-                        self.visit(entry, t, &mut labels, &mut todo);
+                        self.visit(entry, t, &mut labels, &mut todo, &mut outside);
                         break;
                     }
-                    Kind::BCond(t) | Kind::Cbz(t) | Kind::Tbz(t) => self.visit(entry, t, &mut labels, &mut todo),
+                    Kind::BCond(t) | Kind::Cbz(t) | Kind::Tbz(t) => {
+                        self.visit(entry, t, &mut labels, &mut todo, &mut outside)
+                    }
                     Kind::Br(reg) => {
                         if let Some(targets) = self.jump_table(pc, u32::from(reg)) {
                             self.add_jt_edges(pc, &targets);
                             for &t in &targets {
-                                self.visit(entry, t, &mut labels, &mut todo);
+                                self.visit(entry, t, &mut labels, &mut todo, &mut outside);
                             }
                             self.jt.insert(pc, targets);
                             self.jt_found.insert(pc);
@@ -181,17 +189,19 @@ impl<'a> Discovery<'a> {
                 pc += 4;
             }
         }
-        Walked { function: crate::plan::Function::from_pcs(order, labels), calls }
+        Walked { function: crate::plan::Function::from_pcs(order, labels), calls, outside }
     }
 
     /// A branch of the function at `entry` to `t`: a label to walk from, unless `t` is another entry or no code.
-    fn visit(&self, entry: u64, t: u64, labels: &mut BTreeSet<u64>, todo: &mut Vec<u64>) {
+    fn visit(&self, entry: u64, t: u64, labels: &mut BTreeSet<u64>, todo: &mut Vec<u64>, outside: &mut Vec<u64>) {
         if t != entry && self.entries.contains(&t) {
             return;
         }
         if self.image.in_code(t) {
             labels.insert(t);
             todo.push(t);
+        } else {
+            outside.push(t);
         }
     }
 
@@ -315,9 +325,14 @@ impl<'a> Discovery<'a> {
                     .filter_map(|pc| Some((pc, self.jt.get(&pc)?.clone())))
                     .collect();
                 let calls = w.calls.iter().map(|&(_, t)| t).collect();
-                (e, Rewalked { function: w.function, jump_tables, calls })
+                (e, Rewalked { function: w.function, jump_tables, calls, outside: w.outside })
             })
             .collect()
+    }
+
+    /// The table bytes this discovery read at each BR, including tables newly reached by a version's walk.
+    pub fn table_reads(&self) -> &BTreeMap<u64, Vec<std::ops::Range<u64>>> {
+        &self.table_reads
     }
 
     /// What the discovery found, as a plan (its image and code ranges from `image_path`, the image's).
@@ -330,6 +345,7 @@ impl<'a> Discovery<'a> {
             hooks: self.hooks.clone(),
             functions: self.funcs.iter().map(|(e, w)| (*e, w.function.clone())).collect(),
             jump_tables: self.jt.iter().map(|(k, v)| (*k, v.clone())).collect(),
+            table_reads: self.table_reads.clone(),
             plt: self.plt.clone(),
             setjmp_owners: self.setjmp_owners.clone(),
             ..crate::plan::Plan::default()

@@ -105,15 +105,26 @@ pub struct SwitchError {
 
 /// The build's `exefs_switch.txt` (`switch <n> <mod>`, then `write <hex offset> <hex byte> <game or n>`, tab-separated),
 /// or why it cannot be used: a line out of shape, a switch not numbered in order, a byte of a switch it does not name,
-/// more than [`SWITCH_MAX`] switches, an offset past 32 bits. The whole table or none: a byte left out would leave a
-/// mod half switched.
+/// more than [`SWITCH_MAX`] switches, or an offset past 32 bits. A version 2 header gives the switch and write
+/// counts, so even truncation between complete rows is detected. Older tables have no counts.
 pub fn parse(text: &str) -> Result<Parsed, SwitchError> {
     let mut p = Parsed::default();
+    let mut sizes = None;
+    let mut writers = [false; SWITCH_MAX];
     for (k, line) in text.lines().enumerate() {
+        let bad = || SwitchError { line: k + 1, text: line.to_owned() };
+        if let Some(header) = line.strip_prefix("# exefs_switch.txt 2") {
+            let mut fields = header.split_whitespace();
+            let mut count = || fields.next().and_then(|s| s.parse::<usize>().ok()).ok_or_else(bad);
+            sizes = Some((count()?, count()?));
+            if k != 0 || fields.next().is_some() {
+                return Err(bad());
+            }
+            continue;
+        }
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        let bad = || SwitchError { line: k + 1, text: line.to_owned() };
         let f: Vec<&str> = line.split('\t').collect();
         match f[..] {
             ["switch", n, m] if !m.is_empty() => {
@@ -129,7 +140,11 @@ pub fn parse(text: &str) -> Result<Parsed, SwitchError> {
                 let set = match set {
                     "game" => SET_GAME,
                     "always" => SET_ALWAYS,
-                    n => n.parse::<u8>().ok().filter(|&n| usize::from(n) < p.mods.len()).ok_or_else(bad)?,
+                    n => {
+                        let n = n.parse::<u8>().ok().filter(|&n| usize::from(n) < p.mods.len()).ok_or_else(bad)?;
+                        writers[usize::from(n)] = true;
+                        n
+                    }
                 };
                 p.offsets.push(off);
                 p.bytes.push(byte);
@@ -137,6 +152,11 @@ pub fn parse(text: &str) -> Result<Parsed, SwitchError> {
             }
             _ => return Err(bad()),
         }
+    }
+    if sizes.is_some_and(|expected| expected != (p.mods.len(), p.bytes.len()) || !text.ends_with('\n'))
+        || writers[..p.mods.len()].contains(&false)
+    {
+        return Err(SwitchError { line: text.lines().count() + 1, text: "incomplete switch table".into() });
     }
     Ok(p)
 }
@@ -179,5 +199,15 @@ mod tests {
         ] {
             assert!(parse(bad).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn a_table_cut_between_complete_writes_is_rejected() {
+        let rows = "switch\t0\ta\nwrite\t10\t00\tgame\nwrite\t10\t01\t0\n";
+        let header = "# exefs_switch.txt 2 1 4\n";
+        assert!(parse(&format!("{header}{rows}")).is_err(), "one complete byte is missing");
+        assert!(parse(&format!("{header}{rows}write\t20\t05\tgame\nwrite\t20\t09\t0\n")).is_ok());
+        assert!(parse("switch\t0\ta\n").is_err(), "an older table cut after its switch line");
+        assert!(parse(rows).is_ok(), "complete tables from older builds still work");
     }
 }
