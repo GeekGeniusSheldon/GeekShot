@@ -12745,6 +12745,39 @@ bool taau_stand_in(VkCommandBuffer cmd, const NvnState& s, const Program& p) {
     return true;
 }
 
+/// (longshot) The game anti-aliases its own 3D after the tone map: 26fe0c70ab9fc547 finds the edges, 685adb41edc19de7 makes
+/// the blend weights from them, and 6637ac1d052d22d4 blends and encodes the picture the upscale takes. While NVIDIA DLSS or
+/// DLAA draws that upscale, the weights dispatch is replaced by a clear of its image, so the third passes the picture
+/// through: DLSS does its own anti-aliasing and keeps more detail from an unsmoothed picture. The edge dispatch still runs,
+/// so a weights dispatch that is not replaced always has this frame's edges. Not for the other upscalers: FSR 3.1 is
+/// steadier with the game's pass than without it. RX_VK_DLSS_GAME_AA=1 runs it. true: the dispatch is left out
+static bool game_aa_left_out(VkCommandBuffer cmd, const NvnState& s, const Program& p) {
+    if (p.key != 0x685adb41edc19de7ull) return false;
+    static const bool kept = env_on("RX_VK_DLSS_GAME_AA");
+    if (kept || !temporal_dlss_drawing()) return false;
+    if (p.stages.empty() || p.stages[0].info.image_descriptors.size() != 1) return false;
+    const Stage& st = p.stages[0];
+    const auto& od = st.info.image_descriptors[0];
+    const uint32_t handle = handle_of(s, st, od, 0);
+    Texture* out = nullptr;
+    uint32_t level = 0;
+    if (handle) texture_view_of(handle, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Storage, image_format(od.format), &out, &level);
+    if (!out || !out->image || out->aspect != VK_IMAGE_ASPECT_COLOR_BIT || out->format != VK_FORMAT_R8G8B8A8_UNORM)
+        return false;   // (not the image this was written for: the pass runs as the game has it)
+    // (cleared at each frame's weights dispatch: whatever an earlier frame with the pass on left there would be blended)
+    end_pass(cmd);
+    full_barrier(cmd);
+    const VkClearColorValue none{};
+    const VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, level, 1, 0, 1};
+    vkCmdClearColorImage(cmd, out->image, VK_IMAGE_LAYOUT_GENERAL, &none, 1, &range);
+    full_barrier(cmd);
+    texture_written(out);
+    static std::atomic<bool> told{false};
+    if (!told.exchange(true, std::memory_order_relaxed))
+        logf("vk: the game's own anti-aliasing is left out while NVIDIA DLSS draws (RX_VK_DLSS_GAME_AA=1 keeps it)");
+    return true;
+}
+
 bool precompile_wanted() {
 #if defined(LONGSHOT_RELEASE)
     bool on = true;
@@ -14802,6 +14835,7 @@ void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t
             }
         }
     }
+    if (game_aa_left_out(cmd, s, *cp)) return;
     dclock.key = cp->key;
     texture_watch_prog(cp->key);
     {   // (longshot, RX_VK_LOG_PUSH=<key prefix>: once, that program's push constants and the c0 words it reads)

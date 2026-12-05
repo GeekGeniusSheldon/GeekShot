@@ -263,6 +263,20 @@ a fast turn of the camera are not cuts.
 After 120 frames with no engine evaluation (menus, Off), `temporal_idle` releases the engine's feature or context and the
 chain's images.
 
+## The game's own anti-aliasing
+
+The game anti-aliases the 3D itself, after its tone map and before the upscale: `26fe0c70ab9fc547` finds the edges,
+`685adb41edc19de7` makes blend weights from them, and `6637ac1d052d22d4` blends and encodes the picture the upscale takes.
+It runs with the game's own upscaler, with Off, and at 100%.
+
+While NVIDIA DLSS or DLAA draws that upscale (`temporal_dlss_drawing`: in this frame or the one or two before), the
+weights dispatch is replaced by a clear of the weights image, so the third program passes the picture through
+(`game_aa_left_out` in `vk_draw.cpp`). The edge dispatch still runs: a weights dispatch that is not replaced then always
+has this frame's edges. DLAA before the bloom runs before the tone map, so the pass stays as it is there. In stills at
+the Market, DLAA given the unsmoothed picture kept more texture detail with edges as clean. FSR 3.1 was less steady from
+frame to frame without the pass, so it keeps it, as do the other engines until measured. `RX_VK_DLSS_GAME_AA=1` runs the
+pass under DLSS too.
+
 ## Camera jitter
 
 The jitter is applied in the game's code (the hook sites `jitter.view*`, the core's engine callbacks in game/crates/game-core/src/engine.rs): the scene's projection gets a Halton (2, 3)

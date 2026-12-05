@@ -46,6 +46,9 @@ bool temporal_fg_inputs();
 bool temporal_off();
 /// DLAA or FSR's native anti-aliasing: the 3D drawn at full scale, whatever the Render resolution row says
 bool temporal_full_scale();
+/// NVIDIA DLSS or DLAA is the Upscaler and drew the game's upscale in this frame or the one or two before: not while it
+/// is refused or failing, when the game's network draws, nor DLAA before the bloom. Any thread
+bool temporal_dlss_drawing();
 
 /// A draw into a scene-sized target (colour target 0 and the depth target), with the vertex stage's uniform buffer 3 at
 /// `camera` (its size): the camera of the frame, when that buffer holds one

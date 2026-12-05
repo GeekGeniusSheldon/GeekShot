@@ -262,6 +262,7 @@ struct State {
     // temporal_scene_size. Read on the game's draws without the lock)
     std::atomic<uint32_t> out_w{0}, out_h{0};
     std::atomic<uint64_t> last_frame{0};   // (the frame an engine last drew: read on the game's thread too)
+    std::atomic<uint64_t> dlss_frame{0};   // (1 + the frame NVIDIA DLSS or DLAA last drew the game's upscale, 0 never: temporal_dlss_drawing)
     std::atomic<uint64_t> asked_frame{0};  // (longshot: the frame the game last asked for its gameplay upscale, temporal_scene_now)
     float last_jitter[2]{};   // (its camera's jitter: the frame before's, for the next one)
     float last_vp[16]{};      // (its camera's view-projection: the frame before's)
@@ -1074,6 +1075,12 @@ void temporal_note_scene_draw(const Texture* color0, uint32_t width, uint32_t he
     s.pre_scene.store(pre ? color0 : nullptr, std::memory_order_relaxed);
 }
 
+bool temporal_dlss_drawing() {
+    // (this frame's upscale comes after the passes that ask, so the frame before's is the newest there is)
+    const uint64_t at = st().dlss_frame.load(std::memory_order_relaxed);
+    return at && ur::is_dlss(temporal_mode()) && texture_frame_no() + 1 - at <= 2;
+}
+
 bool temporal_scene_size(uint32_t width, uint32_t height) {
     const State& s = st();
     return dlss_checks::scene_size_fits(width, height, s.out_w.load(std::memory_order_relaxed),
@@ -1657,6 +1664,12 @@ void place_told(const char* name, bool pre, uint64_t now, bool made, uint64_t mo
 /// as it samples it, square-root encoded; out, its output), or before the game's bloom (pre true, temporal_pre_bloom: in and
 /// out the scene's colour, linear light, the picture written back into it). key: the program it runs at, for the log. false:
 /// not this frame, the reason logged (fail: the network runs; pre_fail: it runs at the network instead)
+/// (longshot) For temporal_dlss_drawing: DLSS or DLAA drew this frame's upscale, the input of which the game's own
+/// anti-aliasing makes. Not DLAA before the bloom (pre): that runs before the tone map and the game's pass, which stays
+void dlss_drew_upscale(std::atomic<uint64_t>& frame, int mode, bool pre, uint64_t now) {
+    if (!pre && ur::is_dlss(mode)) frame.store(now + 1, std::memory_order_relaxed);
+}
+
 bool draw_engine(VkCommandBuffer cmd, State& s, int mode, const Camera& cam, uint64_t key, bool pre, const Texture* in,
                  VkImageView in_view, const Texture* out, VkImageView out_view, uint32_t out_level) {
     const auto no = [pre](const char* why) { return pre ? pre_fail(why) : fail(why); };
@@ -1940,6 +1953,7 @@ bool draw_engine(VkCommandBuffer cmd, State& s, int mode, const Camera& cam, uin
     dlssg_inputs(cmd, f, cam.projection, cam.current, cam.jitter, motion);
     s.last_frame = now;
     s.drawn_mode = draw_mode;
+    dlss_drew_upscale(s.dlss_frame, mode, pre, now);
     s.last_jitter[0] = cam.jitter[0], s.last_jitter[1] = cam.jitter[1];
     // (for the status line, temporal_status: the jitter the engine was given, in render pixels)
     s.status_jitter[0] = f.jitter[0], s.status_jitter[1] = f.jitter[1], s.status_motion = motion;
