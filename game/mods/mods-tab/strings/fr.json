@@ -134,6 +134,7 @@
  "Can keep its own data on this PC": "Peut garder ses propres données sur ce PC",
  "Can make characters, enemies and things appear in your game, and take away the ones it made": "Peut faire apparaître des personnages, ennemis et objets dans votre jeu, et retirer ceux qu'il a créés",
  "Can move the camera, pause the game and hide its HUD": "Peut déplacer la caméra, mettre le jeu en pause et masquer son HUD",
+ "Can add a button to the game's pause menu": "Peut ajouter un bouton au menu de pause du jeu",
  "Can open its own windows": "Peut ouvrir ses propres fenêtres",
  "Can play its own sounds": "Peut jouer ses propres sons",
  "Can press buttons for you, and change what your controller does": "Peut appuyer sur des boutons pour vous et changer ce que fait votre manette",

@@ -134,6 +134,7 @@
  "Can keep its own data on this PC": "이 PC에 자체 데이터를 보관할 수 있습니다",
  "Can make characters, enemies and things appear in your game, and take away the ones it made": "게임에 캐릭터, 적, 사물을 나타나게 하고, 자신이 만든 것을 없앨 수 있습니다",
  "Can move the camera, pause the game and hide its HUD": "카메라를 움직이고, 게임을 일시정지하고, HUD를 숨길 수 있습니다",
+ "Can add a button to the game's pause menu": "게임의 일시 정지 메뉴에 버튼을 추가할 수 있음",
  "Can open its own windows": "자체 창을 열 수 있습니다",
  "Can play its own sounds": "자체 소리를 낼 수 있습니다",
  "Can press buttons for you, and change what your controller does": "나 대신 버튼을 누르고 컨트롤러의 동작을 바꿀 수 있습니다",

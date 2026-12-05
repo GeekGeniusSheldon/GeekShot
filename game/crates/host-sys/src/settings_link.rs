@@ -865,6 +865,8 @@ pub enum Action<'a> {
     Close,
     /// The pipeline cache saved now, whole.
     SaveCache,
+    /// The menu opened, as its key opens it.
+    Open,
 }
 
 /// `LsRendererAction` (`game/settings_caps.h`).
@@ -922,6 +924,7 @@ pub fn action(a: Action<'_>) -> i32 {
         Action::Close => (6, "", 0, false),
         Action::SaveCache => (7, "", 0, false),
         Action::Page(k) => (8, k, 0, false),
+        Action::Open => (9, "", 0, false),
     };
     let Ok(key) = std::ffi::CString::new(key) else { return -2 };
     let raw = LsRendererAction {

@@ -16,6 +16,9 @@ never polls or counts frames. So are the CRT filter (`system/crt`) and Colour vi
 (`store = "options"` and a `"place"`, as any mod's may: [settings](settings.md#the-options-file)). A built-in mod is
 TypeScript unless it truly needs native code ([Built-in Rust mods](#built-in-rust-mods) says which do, and why).
 
+The button on the game's pause menu that opens the Insert menu is `system/menu-button`, an `"always"` mod over
+[`game.pauseMenu`](pause-menu.md) and `settingsHost.open()`; the player may switch it off.
+
 **Contents:** [What is different](#what-is-different) · [Trust](#trust-in-the-program-not-the-manifest) ·
 [System-only permissions](#system-only-permissions) · [System mods only for now](#system-mods-only-for-now) · [On, off and required](#on-off-and-required) ·
 [The longshot/mods API for system mods](#the-longshotmods-api-for-system-mods) · [System mods as libraries](#system-mods-as-libraries) ·

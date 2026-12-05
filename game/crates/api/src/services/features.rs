@@ -168,6 +168,8 @@ fn named_with(name: &str, kind: FeatureKind, audio_groups: bool, drawn: Drawn, p
     let items = game_core::items::features();
     let rules = game_core::rules::features();
     match name {
+        // (all of its sites, not any of them)
+        "game.pauseMenu" | "game.pauseMenu.addButton" => game_core::pause_buttons::available(),
         "game.flags"
         | "game.flags.get"
         | "game.flags.has"

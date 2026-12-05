@@ -2619,3 +2619,59 @@ fields = [
   { name = "renderSize", type = "string", doc = "The first render line, when asked: the size the 3D is drawn at, as the last frame drew it; \"\" otherwise." },
   { name = "renderUpscale", type = "string", doc = "The second: what upscales it, with its anti-aliasing; \"\" otherwise." },
 ]
+
+# ---- the pause menu's buttons (game.pauseMenu) ----
+
+[[record]]
+name = "PauseMenuButtonOptions"
+since = "0.1"
+doc = "A button for the game's pause menu."
+fields = [
+  { name = "label", type = "string", doc = "Its text, as the button shows it (the mod's own `t()` for a translated one): 1 to 48 bytes of UTF-8, one line. A language's letters show only where the game's font has them." },
+]
+
+[[record]]
+name = "PauseMenuPress"
+since = "0.1"
+doc = "What a pause menu button's `pressed` carries."
+fields = [
+  { name = "frame", type = "int", doc = "The game frame it was heard in (`Frame.frame`)." },
+]
+
+[[handle]]
+name = "PauseMenuButton"
+since = "0.1"
+release = "release"
+doc = "A button of the mod's on the pause menu. Released (`release()`, a `using` block's end, the mod's stop), it is not heard at once and is gone the next time the game makes the menu."
+
+[[handle.function]]
+name = "setVisible"
+since = "0.1"
+permission = "none"
+contexts = ["mod"]
+doc = "Hides the button, or shows it again, at once. A hidden button keeps its place among the page's two and is not heard."
+params = [{ name = "visible", type = "bool", doc = "Shown (as a new button is) or hidden." }]
+
+[[handle.function]]
+name = "setLabel"
+since = "0.1"
+permission = "none"
+contexts = ["mod"]
+doc = "Gives the button another text, as when the player's language changes: shown from the next time the menu is opened or its cursor moves. Nothing once released."
+params = [{ name = "label", type = "string", doc = "1 to 48 bytes of UTF-8, one line." }]
+
+[[handle.function]]
+name = "release"
+since = "0.1"
+permission = "none"
+contexts = ["mod"]
+doc = "Takes the button away. A second release does nothing."
+
+[[handle.event]]
+name = "pressed"
+since = "0.1"
+permission = "none"
+phase = "acquire"
+order = 31
+payload = "PauseMenuPress"
+doc = "The player chose the button (A, or a click)."

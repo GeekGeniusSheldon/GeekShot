@@ -22,6 +22,11 @@ camera.pitchSpeedLevel2	core
 camera.update	core
 menu.focus	core
 menu.update	core
+pauseButtons.layout	core
+pauseButtons.screen	core
+pauseButtons.page	core
+pauseButtons.state	core
+pauseButtons.gone	core
 text.boxDraw	core
 text.boxLayout	core
 font.glyphRender	core

@@ -14,7 +14,7 @@ version = "0.1"
 # The namespaces, in the order the outputs list them. Each is the file <name>.toml beside this one. A namespace lives
 # in a module (below): its own `module` key, or by default the module of its top-level name ("longshot" is the module
 # "longshot", "game" and "game.flags" are "longshot/game"). A nested namespace is a member of its parent's object.
-namespaces = ["longshot", "log", "game", "game.flags", "player", "storage", "storage.global", "storage.profile",
+namespaces = ["longshot", "log", "game", "game.flags", "game.pauseMenu", "player", "storage", "storage.global", "storage.profile",
               "storage.save", "storage.save.flags", "storage.saves", "items", "settings", "permissions", "dev", "i18n", "time", "input", "input.pad",
               "input.pointer", "camera", "rules", "rules.damageTaken", "rules.damageDealt", "rules.rewards", "rules.skips",
               "rules.actorLife", "rules.prices", "rules.heals", "rules.falls", "rules.rupees", "rules.bottles", "actors",
@@ -606,6 +606,12 @@ risk = "low"
 told = "Can draw on your screen over the game"
 since = "0.1"
 host = "longshot/ui's mount() on the HUD (api::services::ui)"
+
+[[permission]]
+name = "ui.pausemenu"
+risk = "low"
+told = "Can add a button to the game's pause menu"
+since = "0.1"
 
 [[permission]]
 name = "ui.window"

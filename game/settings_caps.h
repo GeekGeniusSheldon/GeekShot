@@ -225,7 +225,8 @@ enum {
     LS_ACTION_HOLD_CLOSE = 5,   /* value 1: closing the menu asks the game first (close_asked), 0: it closes */
     LS_ACTION_CLOSE = 6,    /* the menu closed, as the player closes it (its question answered) */
     LS_ACTION_SAVE_CACHE = 7,  /* the pipeline cache saved now, whole (Restart now: before the window closes) */
-    LS_ACTION_PAGE = 8         /* the page the menu shows now: key its id (a tab's or a link's page); the mic test's */
+    LS_ACTION_PAGE = 8,        /* the page the menu shows now: key its id (a tab's or a link's page); the mic test's */
+    LS_ACTION_OPEN = 9         /* the menu opened, as its key opens it (settingsHost.open); nothing when it is open */
 };
 /* (MkwVkRenderer.output_preview's op, version 76) the Output resolution's live preview, which the game drives */
 enum {

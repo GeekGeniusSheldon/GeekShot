@@ -36,6 +36,7 @@ pub mod output;
 pub mod pad;
 pub mod pad_light;
 pub mod pause;
+pub mod pause_buttons;
 pub mod player;
 pub mod pose;
 pub mod prompts;

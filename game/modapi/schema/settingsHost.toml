@@ -234,6 +234,13 @@ returns = { type = "value", doc = "`{ question, previewSeconds, restart, mic: { 
 ts = "status(): SettingsHostStatus"
 
 [[function]]
+name = "open"
+since = "0.1"
+permission = "settings.host"
+contexts = ["mod"]
+doc = """Opens the Insert menu, as its key does. Nothing when it is open already."""
+
+[[function]]
 name = "answer"
 since = "0.1"
 permission = "settings.host"

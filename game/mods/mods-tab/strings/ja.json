@@ -134,6 +134,7 @@
  "Can keep its own data on this PC": "このPCに独自のデータを保存できます",
  "Can make characters, enemies and things appear in your game, and take away the ones it made": "キャラクター、敵、物をゲームに出現させ、自分で出したものを消せます",
  "Can move the camera, pause the game and hide its HUD": "カメラを動かし、ゲームを一時停止し、HUDを隠せます",
+ "Can add a button to the game's pause menu": "ゲームのポーズメニューにボタンを追加できます",
  "Can open its own windows": "独自のウィンドウを開けます",
  "Can play its own sounds": "独自の音を鳴らせます",
  "Can press buttons for you, and change what your controller does": "あなたの代わりにボタンを押し、コントローラーの動作を変更できます",

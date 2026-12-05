@@ -1472,6 +1472,11 @@ impl Services {
 }
 
 impl SettingsHostApi for Services {
+    fn open(&self, _cx: &mut CallCx<'_>) -> ApiResult<()> {
+        let _ = link::action(link::Action::Open);
+        Ok(())
+    }
+
     fn state(&self, _cx: &mut CallCx<'_>) -> ApiResult<Json> {
         let why: Option<&str> = None;
         let ops: &[&str] = {
@@ -1487,6 +1492,7 @@ impl SettingsHostApi for Services {
                 "bind",
                 "status",
                 "answer",
+                "open",
             ]
         };
         Json::from_value(&json!({

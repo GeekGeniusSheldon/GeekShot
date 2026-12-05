@@ -72,6 +72,7 @@ pub mod net;
 pub mod notices;
 pub mod ogg;
 pub mod pad_routes;
+mod pause_menu;
 pub mod poses;
 pub mod recordings;
 pub mod restart_note;
@@ -162,6 +163,7 @@ pub struct Services {
     actors: RefCell<actors::ActorsService>,
     world: RefCell<world::WorldService>,
     nav: RefCell<nav::NavService>,
+    pause_menu: RefCell<pause_menu::PauseMenuService>,
     settings_host: RefCell<settings_host::SettingsHostService>,
     mods_host: RefCell<mods_host::ModsHostService>,
     memory: RefCell<memory::MemoryService>,
@@ -246,6 +248,7 @@ impl Services {
             actors: RefCell::default(),
             world: RefCell::default(),
             nav: RefCell::default(),
+            pause_menu: RefCell::default(),
             settings_host: RefCell::default(),
             mods_host: RefCell::default(),
             memory: RefCell::default(),

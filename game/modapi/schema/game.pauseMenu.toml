@@ -1,0 +1,23 @@
+# game.pauseMenu: a mod's button on the game's pause menu, on its System page below Title Screen
+# (api::services::pause_menu over game_core::pause_buttons, whose sites put it there). A nested namespace of `game`.
+
+[namespace]
+name = "game.pauseMenu"
+since = "0.1"
+doc = """The game's pause menu: `addButton` puts a button of the mod's on its System page, below Title Screen, drawn \
+and moved to like the game's own, and its `pressed` says the player chose it. The page has room for 2 such buttons, \
+all mods together."""
+
+[[function]]
+name = "addButton"
+since = "0.1"
+permission = "ui.pausemenu"
+contexts = ["mod"]
+doc = """Adds a button to the pause menu's System page, until it is released or the mod stops. The page is made with \
+the buttons there are when the game makes its pause menu: add the button as the mod starts (one added later shows \
+from the next time the game makes the menu). A mod has 1 button; the page has room for 2, all mods together: past \
+either, LimitError. Choosing the button does nothing in the game: the mod hears `pressed`, and the pause menu stays \
+open."""
+params = [{ name = "options", type = "PauseMenuButtonOptions", doc = "The button's text." }]
+returns = { type = "PauseMenuButton", doc = "The button, live until it is released or the mod stops." }
+throws = ["LimitError"]

@@ -134,6 +134,7 @@
  "Can keep its own data on this PC": "可以在本機儲存自己的資料",
  "Can make characters, enemies and things appear in your game, and take away the ones it made": "可以讓角色、敵人和物體出現在你的遊戲中，並移除它自己生成的那些",
  "Can move the camera, pause the game and hide its HUD": "可以移動鏡頭、暫停遊戲並隱藏其 HUD",
+ "Can add a button to the game's pause menu": "可以在遊戲的暫停選單中新增按鈕",
  "Can open its own windows": "可以開啟自己的視窗",
  "Can play its own sounds": "可以播放自己的聲音",
  "Can press buttons for you, and change what your controller does": "可以替你按下按鈕，並更改你的手把的行為",

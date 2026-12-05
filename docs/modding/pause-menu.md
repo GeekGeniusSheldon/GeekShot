@@ -1,0 +1,42 @@
+# The pause menu
+
+A mod can put a button on the game's pause menu, on its System page below Title Screen. The player moves to it and
+chooses it like the game's own buttons, with a controller or the mouse.
+
+```ts
+import { pauseMenu } from "longshot/game";
+import { t } from "longshot/i18n";
+
+const button = pauseMenu.addButton({ label: t("My mod") });
+button.pressed.on(() => openMyWindow());
+```
+
+It needs the permission `ui.pausemenu` ("Can add a button to the game's pause menu").
+
+- **Add it as the mod starts.** The page is made with the buttons there are when the game makes its pause menu. A
+  button added later shows from the next time the game makes it.
+- **Room for two**, all mods together, and one a mod. Past either, `addButton` throws `LimitError`. Longshot's own
+  [pause menu button](../../game/mods/menu-button) is one of them while it is on, so one is left for the player's mods;
+  switching it off in the Mods tab frees it.
+- **Choosing it** does nothing in the game itself: the mod hears `pressed`, and the pause menu stays open under
+  whatever the mod shows. While the cursor is on a mod's button the game does not see A at all: a choice the game made
+  of a button it does not know would leave the menu unable to close.
+- **Its text** is 1 to 48 bytes of UTF-8, shown as given. The game's own font draws it, so a language's letters show
+  only where that font has them. When the language changes, give it its new text with
+  `button.setLabel(...)`: it shows from the next time the menu is opened or its cursor moves.
+- **Hiding it** (`button.setVisible(false)`) takes it off the page at once and keeps its place; `true` brings it back.
+- **Releasing it** (`release()`, or the mod stopping) stops `pressed` at once; the button leaves the page the next time
+  the game makes the menu, and until then choosing it does nothing.
+- `longshot.has("game.pauseMenu")` is false in a game build whose hook sites for it are not placed.
+
+## How the game side does it
+
+`game/crates/game-core/src/pause_buttons`, over five sites (`game/sites/sites.toml`, `pauseButtons.*`):
+
+- The page draws the panes its layout has, so two hidden panes are added to `PaSystemMenu_00` in memory, as the game
+  reads it. No game file is written, the Button prompts' archive and a mod's layout files are left as they are, and a
+  layout that is not the one known is left alone: the log says so, and the buttons are not shown
+  (`addButton` still succeeds).
+- As the System page makes its own five buttons, one is made on each taken slot, and its pane shown.
+- While the cursor is on one, the host keeps A from the game and counts its presses, each for its button
+  (`hos_pad_menu_button`, `host/pad_mods.c`).

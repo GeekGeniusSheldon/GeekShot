@@ -170,6 +170,68 @@ signature_offset = 0x24
 signature = "a9074ff4 d121c3ff"   # (stp x20, x19, [sp, #0x70]; sub sp, sp, #0x870)
 builds.e0f3ccfa = { fn = "f_802f1380" }
 
+# Mods' buttons on the pause menu's System page (game_core::pause_buttons).
+[[site]]
+name = "pauseButtons.layout"
+engine = "hos_site_pause_buttons_layout"
+doc = "A layout's file has been read (x0 its bytes, x25 its name), before the layout is built from it"
+at = "before"
+shape = "data"
+thread = "worker"
+args = ["x0:ptr:data", "x25:ptr:name"]
+# e0f3ccfa: f_8045a0e0, which builds a layout by name: after the resource's accessor answers (blr x8), before x0 is used.
+signature_offset = 0x190
+signature = "f9000be8 f94017e8 f9401908 d63f0100 aa1f03fc"   # (str x8, [sp, #0x10]; ldr x8, [sp, #0x28]; ldr x8, [x8, #0x30]; blr x8; mov x28, xzr)
+builds.e0f3ccfa = { fn = "f_8045a0e0", offset = 0x1a0 }
+
+[[site]]
+name = "pauseButtons.screen"
+engine = "hos_site_pause_buttons_screen"
+doc = "The pause screen (x0) is being set up"
+shape = "data"
+thread = "worker"
+args = ["x0:ptr:screen"]
+# e0f3ccfa: f_80f99400, which makes the screen's four pages.
+signature_offset = 0x20
+signature = "912e02b5 aa0103f3"   # (add x21, x21, #0xb80; mov x19, x1)
+builds.e0f3ccfa = { fn = "f_80f99400" }
+
+[[site]]
+name = "pauseButtons.page"
+engine = "hos_site_pause_buttons_page"
+doc = "The pause menu's System page (x20, its heap x19) has made its five buttons"
+at = "before"
+shape = "data"
+thread = "worker"
+args = ["x20:ptr:page", "x19:ptr:heap"]
+# e0f3ccfa: f_80f990e0, before its epilogue restores x19 and x20.
+signature_offset = 0x14
+signature = "a9084ff4 910143fd aa0003f4 52802300"   # (stp x20, x19, [sp, #0x80]; add x29, sp, #0x50; mov x20, x0; mov w0, #0x118)
+builds.e0f3ccfa = { fn = "f_80f990e0", offset = 0x290 }
+
+[[site]]
+name = "pauseButtons.state"
+engine = "hos_site_pause_buttons_state"
+doc = "A button control (x0) is about to take the state w1"
+shape = "data"
+thread = "worker"
+args = ["x0:ptr:control", "w1:u32:state"]
+# e0f3ccfa: f_80ad5310, a button control's state setter (+0x38; 1 and 3: the cursor is on it).
+signature = "3940e002 6b02003f"   # (ldrb w2, [x0, #0x38]; cmp w1, w2)
+builds.e0f3ccfa = { fn = "f_80ad5310" }
+
+[[site]]
+name = "pauseButtons.gone"
+engine = "hos_site_pause_buttons_gone"
+doc = "A screen (x0) is being destroyed"
+shape = "data"
+thread = "worker"
+args = ["x0:ptr:screen"]
+# e0f3ccfa: f_80aa2ad0, the base of the pause screen's destructor (other screens' too).
+signature_offset = 0x1c
+signature = "91266108 f9000008 39469808"   # (add x8, x8, #0x998; str x8, [x0]; ldrb w8, [x0, #0x1a6])
+builds.e0f3ccfa = { fn = "f_80aa2ad0" }
+
 # The button prompts changed while the game runs (the core's callbacks: game/crates/game-core/src/prompts.rs).
 [[site]]
 name = "text.boxDraw"

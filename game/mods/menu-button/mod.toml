@@ -1,0 +1,24 @@
+#:schema https://longshot.magicbean.dev/schemas/mod.schema.json
+id = "system/menu-button"
+name = "Pause menu button"
+version = "1.0.0"
+description = "A button on the game's pause menu, below Title Screen, that opens the Longshot menu: for a controller, with no key or chord to know."
+author = "Longshot"
+license = "GPL-3.0-or-later"
+api = "0.1"
+runtime = "js"
+entry = "src/main.ts"
+# settings.host: settingsHost.open() alone; the mod reads and changes no setting.
+permissions = ["ui.pausemenu", "settings.host"]
+system = { enabled = "always" }
+
+[game]
+builds = ["*"]
+
+[[settings]]
+id = "pause_menu_button"
+type = "toggle"
+label = "Pause menu button"
+default = true
+help = "The Longshot Options button on the game's pause menu, below Title Screen."
+place = { tab = "debug", section = "developer", order = 910 }

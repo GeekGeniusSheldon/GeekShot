@@ -773,6 +773,10 @@
             "description": "Can draw on your screen over the game"
           },
           {
+            "const": "ui.pausemenu",
+            "description": "Can add a button to the game's pause menu"
+          },
+          {
             "const": "ui.window",
             "description": "Can open its own windows"
           },
@@ -997,6 +1001,10 @@
           {
             "const": "ui.hud",
             "description": "Can draw on your screen over the game"
+          },
+          {
+            "const": "ui.pausemenu",
+            "description": "Can add a button to the game's pause menu"
           },
           {
             "const": "ui.window",
