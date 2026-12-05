@@ -35,6 +35,7 @@
 #include "renderer_guard.h"
 #include "gpu_choice.h"
 #include "settings/options.h"
+#include "../../host/fullscreen_style.h"   // (the Fullscreen mode row's Exclusive: the fullscreen window told from a window)
 #include "vk_bug_report.h"
 #include "auto_settings.h"
 #include "vk_dlss.h"
@@ -127,6 +128,26 @@ bool predicted_complete();   // vk_draw.cpp: completion of explicit All preparat
 int display_refresh_mhz();   // (below, outside the unnamed namespace)
 
 std::vector<std::string> gpu_device_names;
+// (Fullscreen mode row) VK_EXT_full_screen_exclusive needs VK_KHR_get_surface_capabilities2 on the instance
+#ifdef _WIN32
+static bool fse_instance = false, fse_device = false;
+HWND app_window();
+/// Whether the game's window is fullscreen and in front now, from Windows itself (any thread: no shared state is read).
+/// Exclusive mode is asked only then: Windows refuses it to a window behind another
+static bool fse_window_front() {
+    const HWND w = app_window();
+    if (!w || GetForegroundWindow() != w || IsIconic(w)) return false;
+    return hos_fullscreen_shown(GetWindowLongA(w, GWL_STYLE), WS_CAPTION, GetPropA(w, HOS_FS_FRAMED_PROP) != nullptr);
+}
+#endif
+int fullscreen_mode_key() {
+#ifdef _WIN32
+    const int mode = settings_now().fullscreen_mode;
+    return mode == 2 ? 4 + (fse_window_front() ? 1 : 0) : mode;
+#else
+    return 0;   // (no such mode elsewhere: the row changes nothing, and never remakes the chain)
+#endif
+}
 std::vector<gpu_choice::Card> gpu_device_cards;
 const MkwVkHost* host;
 
@@ -311,6 +332,10 @@ bool create_instance() {
         // whenever the driver has it; the SDR choice in create_swapchain keeps to the sRGB surface)
         if (has_extension(all, VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME))
             ext_list.push_back(VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME), dev.swapchain_colorspace = true;
+#ifdef _WIN32
+        if (has_extension(all, VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME))
+            ext_list.push_back(VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME), fse_instance = true;
+#endif
         without_layer = ext_list.size();
         if (dlssg_layer) dlssg_layer_instance_extensions(ext_list, all);
     }
@@ -540,6 +565,9 @@ bool create_device() {
     bool atomic_float = false;
     if (fadd_wanted) optional(VK_EXT_SHADER_ATOMIC_FLOAT_EXTENSION_NAME, atomic_float);
     optional(VK_KHR_SWAPCHAIN_MUTABLE_FORMAT_EXTENSION_NAME, dev.swap_mutable);   // (longshot: the overlays, vk_paint.cpp)
+#ifdef _WIN32
+    if (fse_instance) optional(VK_EXT_FULL_SCREEN_EXCLUSIVE_EXTENSION_NAME, fse_device);
+#endif
     dlss_device_extensions(want, exts);   // (longshot: NVIDIA DLSS's, vk_dlss.cpp)
     dlss_fg_device_extensions(want, exts);   // (longshot: NVIDIA DLSS Frame Generation's through NGX, asked of NGX)
     bool fsr_descriptor_buffer = false;   // (longshot, linux: only with a Vulkan FSR 4 library beside the game, vk_fsr4.cpp)
@@ -1456,6 +1484,19 @@ bool create_swapchain(uint32_t width, uint32_t height) {
         format_list.pNext = ci.pNext;
         ci.pNext = &format_list;
     }
+#ifdef _WIN32
+    // (Fullscreen mode row: 0 Auto, the driver's choice as before; 1 Borderless; 2 Exclusive, taken below while fullscreen)
+    const int fse_mode = settings_now().fullscreen_mode;
+    VkSurfaceFullScreenExclusiveInfoEXT fse{VK_STRUCTURE_TYPE_SURFACE_FULL_SCREEN_EXCLUSIVE_INFO_EXT};
+    VkSurfaceFullScreenExclusiveWin32InfoEXT fse_win{VK_STRUCTURE_TYPE_SURFACE_FULL_SCREEN_EXCLUSIVE_WIN32_INFO_EXT};
+    if (fse_device && (fse_mode == 1 || fse_mode == 2) && app_window()) {
+        fse.fullScreenExclusive = fse_mode == 1 ? VK_FULL_SCREEN_EXCLUSIVE_DISALLOWED_EXT : VK_FULL_SCREEN_EXCLUSIVE_APPLICATION_CONTROLLED_EXT;
+        fse_win.hmonitor = MonitorFromWindow(app_window(), MONITOR_DEFAULTTONEAREST);
+        fse.pNext = &fse_win;
+        fse_win.pNext = (void*)ci.pNext;
+        ci.pNext = &fse;
+    }
+#endif
     reflex_swapchain_info(ci);   // (NVIDIA Reflex: latency mode on)
     VkSwapchainKHR sc;
     if (dev.swapchain) fg_latency_swapchain_gone();   // (oldSwapchain: RX_VK_FG_LATENCY_LOG's waits on it end first)
@@ -1495,6 +1536,17 @@ bool create_swapchain(uint32_t width, uint32_t height) {
     dev.swap_images = std::move(images);
     dev.swap_spare = n > caps.minImageCount ? n - caps.minImageCount : 0;
     dev.swap_slots = slots_made;
+#ifdef _WIN32
+    if (fse_device && fse_mode == 2 && fse_window_front()) {
+        static const auto acquire_fse =
+            (PFN_vkAcquireFullScreenExclusiveModeEXT)vkGetDeviceProcAddr(dev.device, "vkAcquireFullScreenExclusiveModeEXT");
+        const VkResult r = acquire_fse ? acquire_fse(dev.device, sc) : VK_ERROR_EXTENSION_NOT_PRESENT;
+        logf("vk: exclusive fullscreen %s (VkResult %d)", r == VK_SUCCESS ? "taken" : "not taken: borderless", (int)r);
+    } else if (fse_mode && !fse_device) {
+        static bool told;
+        if (!told) told = true, logf("vk: Fullscreen mode: the driver has no VK_EXT_full_screen_exclusive: the driver's choice");
+    }
+#endif
     logf("vk: swapchain %ux%u, %u images, %s (V-Sync %s)", width, height, n,
          mode == VK_PRESENT_MODE_MAILBOX_KHR ? "mailbox" : mode == VK_PRESENT_MODE_IMMEDIATE_KHR ? "immediate" : "fifo",
          vsync == 1 ? "On" : vsync == 2 ? "Off" : "Auto");

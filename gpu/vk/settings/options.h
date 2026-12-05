@@ -75,6 +75,9 @@ void drs_tick(double gpu_ms, double draws, double native_fps);   // (~1 s native
 void drs_reset();   // (reset host DRS controller and republish atomic snapshot when upscaler/resolution/preset changes)
 /// (longshot) The V-Sync row as this run applies it: Auto is Off while a headset runs. 0 Auto, 1 On, 2 Off
 int vsync_row();
+/// The Fullscreen mode row as the swapchain is made for it (vk_main.cpp): 0 Auto, 1 Borderless, and with Exclusive 4, or 5
+/// while the window is fullscreen and in front (the state read from Windows itself). 0 elsewhere than Windows
+int fullscreen_mode_key();
 /// The colour correction the Insert menu's palette takes now: the Colour vision system mod's mode (its `colour_vision`
 /// setting; 0 Off, 1 Protan, 2 Deutan, 3 Tritan; 0 with the mod off). Its output effect corrects the picture. Any thread
 int colour_vision_mode();

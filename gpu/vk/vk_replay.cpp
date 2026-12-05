@@ -7157,8 +7157,10 @@ void present_image_with_trial(VkImage src, uint32_t sw, uint32_t sh, const int c
     // spare images takes one set's images, create_swapchain. The multiplier as it runs, framegen_now: DLSS FG's top with a
     // saved value past it)
     const int framegen = framegen_now();
+    // (and the Fullscreen mode row; with Exclusive, the window coming fullscreen and in front, Alt+Tab back included: the
+    // chain made again takes exclusive mode, which is asked only then. Once each change, never again while nothing changes)
     const int vsync_now = vsync_row() * 16 + swapchain_framegen() * 2 + (swapchain_dlssg() ? 1 : 0) +
-                          (framegen > 4 ? framegen * 256 : 0);
+                          (framegen > 4 ? framegen * 256 : 0) + fullscreen_mode_key() * 65536;
     const bool vsync_changed = vsync_was >= 0 && vsync_was != vsync_now;
     if (vsync_was < 0) vsync_was = vsync_now;
     if (presenter_surface_lost.exchange(false, std::memory_order_acquire)) {   // (the presenter's present found the surface lost)
@@ -7281,6 +7283,7 @@ void present_image_with_trial(VkImage src, uint32_t sw, uint32_t sh, const int c
     // the present's fence)
     if (!was_held) { FpsRtWait rt_acquire(-1); res = vkAcquireNextImageKHR(dev.device, dev.swapchain, acquire_timeout, acquire_semaphore, acquire_fence, &index); }
     if (res == VK_ERROR_DEVICE_LOST) device_lost();
+    if (res == VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT) res = VK_ERROR_OUT_OF_DATE_KHR;   // (Alt+Tab: made again)
     if (acquire_t0) fps_wait(fps_stats::kPace, fps_clock() - acquire_t0);
     if (res == VK_ERROR_SURFACE_LOST_KHR) {
         present_thread_drain();   // (before the queue's lock: the presenter takes it)
@@ -7712,6 +7715,7 @@ static bool present_out(uint32_t index, std::unique_lock<decltype(dev.present_mu
     } else {
         res = probed ? probe_present(dev.queue, pi, index, reflex_present_frame) : vkQueuePresentKHR(dev.queue, &pi);
     }
+    if (res == VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT) res = VK_ERROR_OUT_OF_DATE_KHR;
     if (present_t0) {
         const bool waited_gpu = copy && !copy_was_done && copy_done();
         fps_wait(waited_gpu ? fps_stats::kGpuWait : fps_stats::kPace, fps_clock() - present_t0);
@@ -7928,6 +7932,7 @@ void presenter_loop() {
                 std::lock_guard pq(dev.presenter_queue_mu);
                 res = vkQueuePresentKHR(own ? dev.present_queue : dev.queue, &pi);
             }
+            if (res == VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT) res = VK_ERROR_OUT_OF_DATE_KHR;
             if (reflex) reflex_present_end(id);
             if (res == VK_ERROR_DEVICE_LOST) device_lost();
             if (wait_shown && (res == VK_SUCCESS || res == VK_SUBOPTIMAL_KHR)) {

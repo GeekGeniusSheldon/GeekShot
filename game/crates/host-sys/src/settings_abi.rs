@@ -5,7 +5,7 @@
 //! hands to the renderer and the host.
 
 /// The fields' hash (`LS_SETTINGS_LAYOUT`): a snapshot of another layout is refused.
-pub const LAYOUT: u64 = 0x1322378b7289acaa;
+pub const LAYOUT: u64 = 0x2d996a8c96bbceac;
 /// The bytes of a device's id field, its NUL included.
 pub const ID_BYTES: usize = 512;
 
@@ -119,6 +119,7 @@ pub struct LsSettings {
     pub fullscreen: i32,
     pub fullscreen_monitor: i32,
     pub fullscreen_monitor_id: [u8; 512],
+    pub fullscreen_mode: i32,
     pub vsync: i32,
     pub upscaling: i32,
     pub frame_generation: i32,
@@ -321,7 +322,7 @@ pub struct LsSettings {
 }
 
 /// Each setting the snapshot holds: (its key, its codec, its readers, restart).
-pub static SETTINGS: [(&str, &str, &[&str], bool); 295] = [
+pub static SETTINGS: [(&str, &str, &[&str], bool); 296] = [
     ("output_device", "device", &["host"], false),
     ("audio_output", "int", &["host"], true),
     ("microphone", "mic", &["host"], false),
@@ -420,6 +421,7 @@ pub static SETTINGS: [(&str, &str, &[&str], bool); 295] = [
     ("anisotropic_filtering", "int", &["renderer"], false),
     ("fullscreen", "int", &["renderer", "host"], false),
     ("fullscreen_monitor", "monitor", &["renderer", "host"], false),
+    ("fullscreen_mode", "int", &["renderer"], false),
     ("vsync", "int", &["renderer"], false),
     ("upscaling", "int", &["renderer"], false),
     ("frame_generation", "int", &["renderer"], false),
@@ -729,6 +731,7 @@ impl LsSettings {
             fullscreen: 0,
             fullscreen_monitor: 0,
             fullscreen_monitor_id: [0; 512],
+            fullscreen_mode: 0,
             vsync: 0,
             upscaling: 0,
             frame_generation: 0,
@@ -1033,6 +1036,7 @@ impl LsSettings {
             "anisotropic_filtering" => self.anisotropic_filtering = v,
             "fullscreen" => self.fullscreen = v,
             "fullscreen_monitor" => self.fullscreen_monitor = v,
+            "fullscreen_mode" => self.fullscreen_mode = v,
             "vsync" => self.vsync = v,
             "upscaling" => self.upscaling = v,
             "frame_generation" => self.frame_generation = v,
@@ -1336,6 +1340,7 @@ impl LsSettings {
             "anisotropic_filtering" => self.anisotropic_filtering,
             "fullscreen" => self.fullscreen,
             "fullscreen_monitor" => self.fullscreen_monitor,
+            "fullscreen_mode" => self.fullscreen_mode,
             "vsync" => self.vsync,
             "upscaling" => self.upscaling,
             "frame_generation" => self.frame_generation,

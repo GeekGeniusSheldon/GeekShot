@@ -4,6 +4,26 @@ The Graphics tab's **Fullscreen monitor** row picks the screen that borderless f
 monitor)** uses the window's current screen. Fullscreen is borderless, not an exclusive display mode, and the choice
 is a screen, not a GPU.
 
+## Fullscreen mode (Windows)
+
+The fullscreen window is borderless, but the graphics driver may still take the screen for itself while the window is
+in front: AMD's Windows driver presents it as **Hardware: Legacy Flip** (PresentMon), the exclusive path, and composes
+it again (**Composed: Copy with GPU GDI**) once another window has the focus. Desktop capture (Sunshine's, OBS's) then
+stutters only while the game is focused. The Graphics tab's **Fullscreen mode** row (`fullscreen_mode`, read by
+`gpu/vk/vk_main.cpp` create_swapchain) tells the driver through `VK_EXT_full_screen_exclusive`:
+
+| Choice | Swapchain | Result |
+|---|---|---|
+| Auto (default) | no `VkSurfaceFullScreenExclusiveInfoEXT` | The driver's choice, as before |
+| Borderless | `VK_FULL_SCREEN_EXCLUSIVE_DISALLOWED_EXT` | Always composed by the desktop |
+| Exclusive | `VK_FULL_SCREEN_EXCLUSIVE_APPLICATION_CONTROLLED_EXT`, acquired while the window is fullscreen and in front | The game holds the screen; Alt+Tab loses it (`VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT`, handled as out of date: the chain is made again), and it is taken again when the window is back in front |
+
+The chain is made again when the row changes, and with Exclusive each time the window becomes, or stops being,
+fullscreen and in front (`fullscreen_mode_key`, part of `present_image`'s key: read from Windows itself, GetForegroundWindow
+and the window's style, so no state is shared between threads). Exclusive mode is asked only then, since Windows refuses
+it to a window behind another; nothing is asked again while nothing changes. A driver without the extension (or without `VK_KHR_get_surface_capabilities2` on the
+instance) keeps Auto's behaviour and says so once in the log. Linux has no such mode: the row changes nothing there.
+
 ## Behaviour
 
 - **Fullscreen**, F11 and Alt+Enter all go through the same host transition.

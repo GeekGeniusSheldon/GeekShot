@@ -48,6 +48,22 @@ abi = ["renderer", "host"]
 place = { tab = "graphics", section = "screen" }
 
 [[settings]]
+id = "fullscreen_mode"
+type = "choice"
+options = ["Auto", "Borderless", "Exclusive"]
+hints = [
+  "The graphics driver chooses, as before. AMD's can take the screen for itself while the game is in front.",
+  "Always through the desktop: streaming and screen capture stay smooth.",
+  "The game takes the screen for itself while fullscreen and in front.",
+]
+label = "Fullscreen mode"
+help = "How Fullscreen takes the screen on Windows. Borderless keeps the desktop drawing the game, so streaming and capture (Sunshine, OBS) see every frame. Changes at once."
+store = "options"
+presetExempt = true
+abi = ["renderer"]
+place = { tab = "graphics", after = "fullscreen_monitor", order = 20 }
+
+[[settings]]
 id = "vsync"
 type = "choice"
 options = ["Auto", "On", "Off"]
