@@ -306,6 +306,10 @@ pub fn profile_for(dir: &Path, set: &Settings, pick: &dyn Fn() -> Option<PathBuf
             )
         })?),
     };
+    // (the edit lock for the change, taken after the picker, which can stay open for minutes: the profile is read again
+    // under it, so what the launcher or a mod tool wrote meanwhile is kept; launcher-profile's edit.rs)
+    let _lock = launcher_profile::edit_lock(dir).map_err(|e| (FAILED, e.to_string()))?;
+    let had = Profile::read(dir).map_err(failed)?;
     let mut p = had.clone().unwrap_or_default();
     if let Some(copy) = copy {
         // (checked before it is written: a launcher's or the player's path said plainly)
@@ -1047,6 +1051,31 @@ mod tests {
         assert_eq!(env, vec![("A".into(), "1".into()), (play::DEV_MODS_VAR.into(), joined)]);
         let none = request(PlayRequest { profile: "/p".into(), ..PlayRequest::default() }).unwrap();
         assert_eq!(none, (words("--profile /p --"), vec![]), "no extras: no variable");
+    }
+
+    #[test]
+    fn a_change_made_while_the_picker_is_open_is_kept() {
+        // (the picker can stay open for minutes, and the launcher or a mod tool edits profile.json meanwhile under the
+        // edit lock: what profile_for writes comes from the profile read again under that lock, not before the pick)
+        let d = scratch("picker-meanwhile");
+        let prof = d.join("profile");
+        let nup = d.join("Game.nup");
+        std::fs::write(&nup, b"nup").unwrap();
+        std::fs::create_dir_all(&prof).unwrap();
+        std::fs::write(prof.join(play::PROFILE_FILE), r#"{"v":1,"name":"Bo","mods":[]}"#).unwrap();
+        let nvidia = build_driver::runtimes::Vendor::Nvidia;
+        let meanwhile = || {
+            let _lock = launcher_profile::edit_lock(&prof).unwrap();
+            let mut p = Profile::read(&prof).unwrap().unwrap();
+            p.accept(&[nvidia]);
+            p.write(&prof).unwrap();
+            Some(nup.clone())
+        };
+        let p = profile_for(&prof, &Settings::default(), &meanwhile).unwrap();
+        assert_eq!(p.game.as_deref(), Some(nup.as_path()));
+        assert_eq!(p.licenses(), [nvidia], "the licence accepted while the picker was open");
+        assert_eq!(Profile::read(&prof).unwrap().unwrap().licenses(), [nvidia]);
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]

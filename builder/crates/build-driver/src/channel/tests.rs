@@ -327,7 +327,7 @@ fn set_mods_changes_the_order_on_and_grants_and_never_the_unsafe_tier() {
     assert_eq!(g.ask(r#"{"id":5,"op":"set_mods","args":{"mods":[{"id":"a","on":true}]}}"#)["code"], "busy");
     drop(held);
     assert_eq!(g.ask(r#"{"id":6,"op":"set_mods","args":{"mods":[{"id":"a","on":true}]}}"#)["ok"], true);
-    assert!(!file.parent().unwrap().join(launcher_profile::EDIT_LOCK).exists(), "the lock is let go");
+    drop(launcher_profile::EditGuard::take(file.parent().unwrap(), Duration::ZERO).expect("the lock is let go"));
     // (the game's own change is not told back to it, an other's is)
     std::fs::write(&file, r#"{"v":1,"name":"Ann B","mods":[]}"#).unwrap();
     let r = g.ask(r#"{"id":7,"op":"profile"}"#);

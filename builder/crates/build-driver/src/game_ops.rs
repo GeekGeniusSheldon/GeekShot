@@ -939,7 +939,7 @@ mod tests {
         let code = json!({"id": "mooki/x", "key": "accepted", "value": format!("sha256:{}", "a".repeat(64))});
         assert_eq!(b.trust(&dir, &code, &of).unwrap_err().code, "refused", "code is never accepted");
         assert_eq!(b.trust(&dir, &json!({"id": "mooki/x"}), &of).unwrap_err().code, "bad_args");
-        assert!(!dir.join(launcher_profile::EDIT_LOCK).exists(), "the lock is let go");
+        drop(launcher_profile::EditGuard::take(&dir, std::time::Duration::ZERO).expect("the lock is let go"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

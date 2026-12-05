@@ -115,6 +115,27 @@ mod tests {
     }
 
     #[test]
+    fn a_taker_opening_an_empty_lock_file_shares_the_same_lock() {
+        let d = scratch("publishing");
+        // Pause the first taker after opening the new, empty file and before locking it.
+        let first = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(d.join(EDIT_LOCK))
+            .unwrap();
+        assert_eq!(first.metadata().unwrap().len(), 0);
+        let second = EditGuard::take(&d, Duration::ZERO).unwrap();
+        assert!(matches!(first.try_lock(), Err(TryLockError::WouldBlock)));
+        drop(second);
+        first.try_lock().expect("the first taker can lock the same file after the second releases it");
+        assert!(matches!(EditGuard::take(&d, Duration::ZERO), Err(LockError::Busy)));
+        drop(first);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
     fn a_waiting_taker_gets_it_the_moment_the_holder_lets_go() {
         // (the lock is the operating system's, not this process's: a taker in another thread blocks on the real lock
         // and takes it as soon as the first drops, with no stale-file reasoning in between)
