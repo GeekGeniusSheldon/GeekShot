@@ -1,0 +1,33 @@
+#version 450
+// (longshot) The Render resolution row's fixed shares' upscale where their network is left out (vk_draw.cpp
+// fixed_share_upscale): the network's input, the square root of the scene colour at the Render resolution (as
+// taau_upscale.comp's), stretched to its output by AMD FSR 1 EASU (third_party/fidelityfx-sdk, MIT), which follows the
+// edges, and squared back. The input is already anti-aliased: the game runs its own morphological AA pass before the
+// upscale, so there is no edge pass here (one, FXAA, was measured: no better edges, softer textures).
+// EASU's result is held between the four nearest texels (its own deringing), so it is never below the input's range; a
+// non-finite result takes the linear sample.
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 0) uniform sampler2D src;
+layout(binding = 1, r11f_g11f_b10f) uniform writeonly image2D dst;
+layout(push_constant) uniform P { ivec2 size; uvec2 pad; uvec4 con0, con1, con2, con3; } pc;
+
+#define FFX_GPU 1
+#define FFX_GLSL 1
+#define FFX_FSR_EASU_FLOAT 1
+#include "FidelityFX/gpu/ffx_core.h"
+FfxFloat32x4 FsrEasuRF(FfxFloat32x2 p) { return textureGather(src, p, 0); }
+FfxFloat32x4 FsrEasuGF(FfxFloat32x2 p) { return textureGather(src, p, 1); }
+FfxFloat32x4 FsrEasuBF(FfxFloat32x2 p) { return textureGather(src, p, 2); }
+#include "FidelityFX/gpu/fsr1/ffx_fsr1.h"
+
+void main() {
+    const ivec2 g = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(g, pc.size))) return;
+    const vec3 lin = textureLod(src, (vec2(g) + 0.5) / vec2(pc.size), 0.0).rgb;
+    vec3 s = lin;
+    ffxFsrEasuFloat(s, uvec2(g), pc.con0, pc.con1, pc.con2, pc.con3);
+    if (any(isnan(s)) || any(isinf(s))) s = lin;
+    s = max(s, vec3(0.0));
+    imageStore(dst, g, vec4(s * s, 1.0));
+}

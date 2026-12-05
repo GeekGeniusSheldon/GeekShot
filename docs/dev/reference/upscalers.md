@@ -13,7 +13,7 @@ so new engines are added at the end.
 
 | Value | Upscaler | Code | Needs |
 |---|---|---|---|
-| 0 | The game's own network | — | Nothing. The TAAU stand-in replaces it where the network would run on software multiplies (`RX_VK_TAAU_KEYS`) |
+| 0 | The game's own network | — | Nothing. The TAAU stand-in replaces it where the network would run on software multiplies (`RX_VK_TAAU_KEYS`). Where a fixed share's network is left out, [its fallback](#where-a-fixed-shares-network-is-left-out) draws |
 | 1, 2 | NVIDIA DLSS, DLAA | [`vk_dlss.cpp`](../../../gpu/vk/vk_dlss.cpp) | A build with NVIDIA's NGX SDK (`LONGSHOT_NGX`), an RTX GPU, NGX's runtime |
 | 3 | AMD FSR 3.1 | [`vk_fsr3.cpp`](../../../gpu/vk/vk_fsr3.cpp) | Nothing extra. AMD's shaders are compiled into every build (the `gen-shaders` crate) |
 | 4, 5 | AMD FSR 4, its native AA | [`vk_fsr4.cpp`](../../../gpu/vk/vk_fsr4.cpp) | A build with `--upscaler fsr4` and AMD's FSR 4 library on the player's PC |
@@ -101,6 +101,22 @@ players turn them on is in [advanced setup](../../user/advanced.md#optional-upsc
 - Never put NGX's core, `_nvngx.dll`, beside the game: it comes with NVIDIA's driver. Without `nvngx_dlssg.dll` in a
   folder above, frame generation takes the driver's own copy, which may be older (one that makes 1 frame at most, or
   refuses every set).
+
+## Where a fixed share's network is left out
+
+The game's own upscaler has a network for each fixed Render resolution: 67%, 58%, 50% and 33% (`fixed_share_network` in
+`vk_draw.cpp`). They need cooperative matrices, so `vk_shader.cpp` leaves them out on a GPU that is not NVIDIA's (unless
+its 16x16x16 tiles run them), on software multiplies and without f16 shaders. `upscale_stub` then draws their output with
+`fixed_share_upscale` (`shaders/fixed_share_upscale.comp`): AMD's FSR 1 EASU to the output's size, up to 2x a side. 33%
+is 3x: it is stretched linearly, as is any other program in that fallback. There is no edge smoothing of its own: the
+game runs its own morphological anti-aliasing before the upscale (programs `26fe0c70`, `685adb41` and `6637ac1d`, after
+the tone map), so the input is already smoothed.
+
+EASU takes the packed formats the game's scene uses. With the RGBA16F scene (Native HDR with PsychoV35) a fixed share
+does not reach it and is blitted, as before.
+
+`RX_VK_FIXED_SHARE_EASU=0` gives the plain linear stretch. A pipeline that cannot be made does too. The log says
+`vk: fixed shares' upscale: ...`.
 
 ## What an engine gets
 

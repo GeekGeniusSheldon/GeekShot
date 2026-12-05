@@ -315,6 +315,9 @@ helper asks you to.
   makers' ([optional upscalers](advanced.md#optional-upscalers)); AMD FSR 3.1 is in every build.
   For a non-AI alternative to the game's own upscaler, choose **Off** on the Upscaler row and select a smaller Render
   resolution. This stretches the picture with a linear filter; its appearance and performance differ from the game's network.
+  On many graphics cards that are not NVIDIA's, the Steam Deck's among them, the game's networks for 67% and 50% cannot
+  run. The **Game's own** upscaler then enlarges the picture with AMD's FSR 1 in their place, which keeps edges cleaner
+  than a plain stretch.
 - **Aspect ratio** lists the shapes of your screen's resolutions, your monitor's own marked "(monitor's)", and **Output
   resolution** that shape's sizes, your screen's own marked "(native)". A size larger than your screen is drawn at that
   size and scaled down. For a size the menu doesn't offer, type it in **Custom output size** (`<width>x<height>`, each

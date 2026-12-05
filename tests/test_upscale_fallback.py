@@ -191,6 +191,14 @@ static bool typed_upscale(VkCommandBuffer, VkImageView input, VkImageView output
     typed_calls++;
     return pipeline_ok;
 }
+// (a fixed share's network left out: vk_draw.cpp fixed_share_upscale, FSR 1 EASU; false gives it to typed_upscale)
+unsigned aa_calls = 0;
+bool aa_ok = true;
+static bool fixed_share_upscale(VkCommandBuffer, VkImageView input, VkImageView output, const Texture *in, Texture *out) {
+    assert(input == (VkImageView)101 && output == (VkImageView)102 && in == &src && out == &dst && !psycho);
+    aa_calls++;
+    return aa_ok;
+}
 void vkCmdBlitImage(VkCommandBuffer, VkImage a, VkImageLayout al, VkImage b, VkImageLayout bl,
                     uint32_t n, const VkImageBlit *r, VkFilter filter) {
     assert(a == src.image && b == dst.image && al == VK_IMAGE_LAYOUT_GENERAL &&
@@ -254,6 +262,19 @@ int main(int argc, char **argv) {
     }
     if (mode == "pipeline-failure" || mode == "fd-pipeline-failure")
         pipeline_ok = false;
+    if (mode == "pipeline-failure" || mode == "aa-failure")
+        aa_ok = false;
+    if (mode == "other")   // (a program that is no fixed share's network nor a gameplay one: the plain stretch)
+        key = 0x0123456789abcdefull;
+    // (each fixed share's key: 67%, 58%, 50%, and 33% as the default; and 50%'s with its last bit off: the plain stretch)
+    if (mode == "k67")
+        key = 0x6676619641320ba7ull;
+    if (mode == "k58")
+        key = 0xf10782f9e58b6a7cull;
+    if (mode == "k50")
+        key = 0x72ba090c70fe2614ull;
+    if (mode == "near50")
+        key = 0x72ba090c70fe2615ull;
     if (mode == "no-storage" || mode == "fd-no-storage" || mode == "9dc-same-no-storage")
         missing_storage = true;
     if (mode == "no-e5-sample" || mode == "fd-no-e5-sample")
@@ -296,7 +317,17 @@ int main(int argc, char **argv) {
     }
     assert(full_size_logs == (mode == "9dc" || mode == "9dc-same" ? 1u : 0u));
     assert(world_depth_calls == (mode == "world-depth" ? 1u : 0u));
-    if (mode == "captured" || mode == "world-depth" || mode == "fd" || mode == "9dc" || mode == "9dc-same" || mode == "same-fd") {
+    // (the default key, 0775215f8da720e6, is the 33% network's: a fixed share's, which fixed_share_upscale draws)
+    const bool fixed_share_path = mode == "captured" || mode == "world-depth" || mode == "k67" || mode == "k58" ||
+                                  mode == "k50" || mode == "aa-failure" || mode == "pipeline-failure";
+    if (aa_calls != (fixed_share_path ? 1u : 0u)) {
+        printf("RED: %s: fixed_share_upscale called %u times\n", mode.c_str(), aa_calls);
+        return 9;
+    }
+    if (mode == "captured" || mode == "world-depth" || mode == "k67" || mode == "k58" || mode == "k50") {
+        assert(typed_calls == 0 && views == 2 && blits == 0 && writes == 1 && gameplay_logs == 0 && gameplay_warnings == 0);
+    } else if (mode == "aa-failure" || mode == "other" || mode == "near50" || mode == "fd" || mode == "9dc" || mode == "9dc-same" ||
+               mode == "same-fd") {
         if (typed_calls != 1 || views != 2 || blits != 0) {
             puts("RED: RGB9E5 input still used physical-format blit");
             return 7;
@@ -327,7 +358,10 @@ def main():
     parser.add_argument('--source', type=Path, default=ROOT / 'gpu/vk/vk_draw.cpp')
     parser.add_argument('--cxx', default='clang++')
     args = parser.parse_args()
-    body = block(args.source.read_text(encoding='utf-8'), 'bool upscale_stub(')
+    draw = args.source.read_text(encoding='utf-8')
+    body = block(draw, 'bool upscale_stub(')
+    if 'bool fixed_share_network(uint64_t key)' in draw:   # (which keys fixed_share_upscale takes, as the source says)
+        body = block(draw, 'bool fixed_share_network(uint64_t key)') + '\n' + body
     env = os.environ.copy()
     with tempfile.TemporaryDirectory(prefix='upscale-fallback-') as tmp:
         tmp = Path(tmp)
@@ -342,7 +376,7 @@ def main():
             command = [args.cxx, '-std=c++20', '-include', ENV_ON_H, '-UNDEBUG', str(source), '-o', str(exe)]
             cwd = None
         subprocess.run(command, cwd=cwd, env=env, check=True)
-        cases = ('captured', 'world-depth', 'r11', 'movie', 'view', 'skip', 'mip', 'swizzle', 'fd', 'fd-r11',
+        cases = ('captured', 'world-depth', 'k67', 'k58', 'k50', 'near50', 'aa-failure', 'other', 'r11', 'movie', 'view', 'skip', 'mip', 'swizzle', 'fd', 'fd-r11',
                  'fd-view', 'fd-pipeline-failure', 'fd-no-storage', 'fd-no-e5-sample',
                  'fd-no-e5-linear', 'fd-null-input-view', 'fd-null-output-view', '9dc',
                  '9dc-same', '9dc-same-r11', '9dc-same-no-storage', '9dc-smaller', 'same-fd', 'same',

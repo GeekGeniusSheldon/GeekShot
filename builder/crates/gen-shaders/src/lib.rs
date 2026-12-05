@@ -25,6 +25,8 @@ pub const RECIPES: &str = "gpu/vk/shaders/recipes.toml";
 const CODE: &str = "builder/crates/gen-shaders/src/lib.rs";
 /// The generated shaders' folder: `STAMP` and the built-in mods' effects.
 const OUT: &str = "gen/shaders";
+/// The FidelityFX SDK's include root.
+const FFX_INCLUDE: &str = "third_party/fidelityfx-sdk/include";
 /// The FidelityFX SDK's GPU headers.
 const FFX_GPU: &str = "third_party/fidelityfx-sdk/include/FidelityFX/gpu";
 /// The upscaler's option that is 0 in each variant that does not set it.
@@ -209,6 +211,9 @@ struct Builtin {
     target: String,
     #[serde(default)]
     defines: Vec<String>,
+    /// It includes the FidelityFX SDK's GPU headers, as "FidelityFX/gpu/...".
+    #[serde(default)]
+    ffx: bool,
 }
 
 #[derive(Deserialize)]
@@ -369,6 +374,12 @@ fn jobs(root: &Path, sets: &[Set], scratch: &Path) -> Result<(Vec<Job>, BTreeSet
                     words.push(format!("--vn {array}"));
                     let mut args: Vec<OsString> = vec!["--target-env".into(), b.target.clone().into()];
                     args.extend(defines(&b.defines));
+                    if b.ffx {
+                        args.push(joined("-I", &at(root, FFX_INCLUDE)));
+                        for file in files_under(&at(root, FFX_GPU), |_| true)? {
+                            inputs.insert(rel_of(root, &file)?);
+                        }
+                    }
                     args.push(at(root, &rel).into());
                     jobs.push(Job {
                         set: *set,

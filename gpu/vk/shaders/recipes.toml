@@ -15,7 +15,7 @@ host = [
 ]
 
 # The renderer's own passes (gpu/vk/shaders/<name>_spv.h): the header, whose array is its name in capitals, its source in
-# gpu/vk/shaders, glslang's target and defines
+# gpu/vk/shaders, glslang's target and defines (ffx: it includes the FidelityFX SDK's GPU headers)
 builtin = [
     { name = "clear_f_frag", source = "clear_f.frag", target = "vulkan1.3" },
     { name = "clear_i_frag", source = "clear_i.frag", target = "vulkan1.3" },
@@ -47,6 +47,7 @@ builtin = [
     { name = "fg_scale_pq_comp", source = "fg_scale.comp", target = "vulkan1.2", defines = ["FG_SCALE_PQ"] },
     { name = "fg_synth_comp", source = "fg_synth.comp", target = "vulkan1.2" },
     { name = "fg_synth_pq_comp", source = "fg_synth.comp", target = "vulkan1.2", defines = ["FG_NATIVE_PQ"] },
+    { name = "fixed_share_upscale_comp", source = "fixed_share_upscale.comp", target = "vulkan1.3", ffx = true },
     { name = "fsr3_prep_comp", source = "fsr3_prep.comp", target = "vulkan1.3" },
     { name = "fx_copy_frag", source = "fx_copy.frag", target = "vulkan1.2" },
     { name = "fx_load_comp", source = "fx_load.comp", target = "vulkan1.2" },
