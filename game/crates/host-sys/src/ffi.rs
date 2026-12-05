@@ -34,6 +34,11 @@ unsafe extern "C" {
     /// `size` bytes of guest memory from the system region, aligned to `align`, zeroed, never freed; 0 when the region
     /// is full.
     pub fn hos_sys_alloc(size: u64, align: u64) -> u64;
+    /// The calling guest thread's nn::os TLS slot (`GetTlsValue`; host/hos_thread.c); 0 off a guest thread or past the
+    /// slots.
+    pub fn hos_guest_tls_get(slot: u32) -> u64;
+    /// Sets the calling guest thread's nn::os TLS slot (`SetTlsValue`); nothing off a guest thread or past the slots.
+    pub fn hos_guest_tls_set(slot: u32, value: u64);
     /// Frees what the host allocated and handed the game side (`hos_romfs_read`'s, `hos_zs_read_romfs`'s buffers).
     pub fn hos_free(p: *mut c_void);
     /// The claimed channel's ends handed to their one owner (host/builder_channel.c): 1 with `rd` and `wr` set, 0 none,
@@ -352,6 +357,9 @@ unsafe extern "C" {
     pub fn hos_hid_drag(dx: c_int, dy: c_int, right: c_int);
     /// Every held toggle let go.
     pub fn hos_input_clear_toggles();
+    /// host/nn_hid.c: the word the game was last given (HidNpadButton bits: the player's, the taps, the toggles, the mods'
+    /// controller and a recording in; a C `volatile uint64_t`).
+    pub static hos_hid_given: AtomicU64;
 
     // ---- input recordings (host/input_movie.c) ----
     /// 1 while a recording is recorded or played.

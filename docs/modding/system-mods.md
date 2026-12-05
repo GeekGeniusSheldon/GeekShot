@@ -433,7 +433,7 @@ until the player turns it on in the Mods tab ([its switch](#the-discord-status))
 
 ## Built-in Rust mods
 
-Some of Longshot's built-in mods are Rust: cheats, Camera centering, Scene, Settings, shadows, Grass, HDR,
+Some of Longshot's built-in mods are Rust: cheats, Camera centering, Scene, Settings, Save slots, shadows, Grass, HDR,
 Sprint and walk, Voice language and Widescreen UI. Each is Rust because it
 needs what the public API does not give a script yet, or native code on the same hit (each one's reason:
 [game/DESIGN.md](../../game/DESIGN.md#the-mod-trait)); the rest are TypeScript. The game is built with them (each folder of `game/mods/` with a `Cargo.toml` is one, a crate the

@@ -51,6 +51,7 @@ pub fn precompiled(rel: &str, src: &str) -> Option<(&'static str, &'static str)>
 
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use crate::disk::{Disk, EntryKind};
 
@@ -78,6 +79,23 @@ pub struct SystemTable {
     pub mods: Cow<'static, [SystemEntry]>,
     /// Every `"ipc"` pattern the system mods declare.
     pub ipc: Cow<'static, [Cow<'static, str>]>,
+}
+
+/// The built-in mods that load in this run, as the loader's scan chose them at the game side's start (`set_loading`).
+static LOADING: OnceLock<Vec<String>> = OnceLock::new();
+
+/// Hands over the built-in mods that load in this run (their ids), once the loader's scan has chosen them, before the
+/// game runs. Once a run: a second call is left out.
+pub fn set_loading(ids: Vec<String>) {
+    let _ = LOADING.set(ids);
+}
+
+/// Whether a built-in mod loads in this run, as the loader's scan chose it at the start: for its engine callbacks the
+/// game reaches before the mods start (the save slots' caption manager, made as the game boots), which must leave the
+/// game as it shipped when the player switched the mod off. False before the scan.
+#[must_use]
+pub fn loads_at_start(id: &str) -> bool {
+    LOADING.get().is_some_and(|l| l.iter().any(|x| x == id))
 }
 
 /// The build's table of its script system mods, from [`built`]: what the loader is given (the game's, and the tools'

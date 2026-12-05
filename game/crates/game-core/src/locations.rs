@@ -281,6 +281,76 @@ locations! {
     turf_sceneManager = "turf.sceneManager",
     /// The turf resource's class: a resource is the turf when its first word is this.
     turf_resourceVtable = "turf.resourceVtable",
+
+    // ---- the save slots mod's access (game/mods/save-slots: its README says what each is for) ----
+    /// The save manager's slot (as Save_ChooseSlot reads it).
+    saves_manager = "saves.manager",
+    /// The slot holding the caption manager's holder.
+    saves_captionRef = "saves.captionRef",
+    /// The owner of the TLS slot the manual save's query notes a changed output in.
+    saves_noticeOwner = "saves.noticeOwner",
+    /// The save and load list screen's vtable.
+    saves_listScreenVtable = "saves.listScreenVtable",
+    /// The list's button wait node's vtable.
+    saves_waitNodeVtable = "saves.waitNodeVtable",
+    /// The app menu overlay's vtable.
+    saves_overlayVtable = "saves.overlayVtable",
+    /// The current place's string.
+    saves_placeNow = "saves.placeNow",
+    /// The clock's seconds.
+    saves_clockNow = "saves.clockNow",
+    /// Seconds into calendar fields.
+    saves_calendar = "saves.calendar",
+    /// A caption record's date later than the clock's.
+    saves_dateLater = "saves.dateLater",
+    /// A caption record read again from its slot.
+    saves_recordRefresh = "saves.recordRefresh",
+    /// The caption manager's latest slot.
+    saves_setLatest = "saves.setLatest",
+    /// The caption manager's arrays sorted.
+    saves_sortCaptions = "saves.sortCaptions",
+    /// A layout's captures taken again.
+    saves_rearmCaptures = "saves.rearmCaptures",
+    /// The overlay's guides for its kind.
+    saves_overlayGuides = "saves.overlayGuides",
+    /// The overlay's first n guides shown.
+    saves_overlayShow = "saves.overlayShow",
+    /// One overlay guide's key and label.
+    saves_overlayGuide = "saves.overlayGuide",
+    /// A text pane's string set.
+    saves_layoutSetText = "saves.layoutSetText",
+    /// A layout message's text, by its file and key.
+    saves_layoutMessage = "saves.layoutMessage",
+    /// The pause overlay's message file.
+    saves_pauseMessages = "saves.pauseMessages",
+    /// The slot holding the UI's screen manager.
+    saves_screenMgrRef = "saves.screenMgrRef",
+    /// The slot holding the UI module.
+    saves_uiModuleRef = "saves.uiModuleRef",
+    /// A screen loaded by its name's hash.
+    saves_screenLoad = "saves.screenLoad",
+    /// The slot holding what unloads screens.
+    saves_screenUnloader = "saves.screenUnloader",
+    /// A screen unloaded by its name's hash.
+    saves_screenUnload = "saves.screenUnload",
+    /// Whether a screen is closed.
+    saves_screenClosed = "saves.screenClosed",
+    /// Whether a screen is open.
+    saves_screenOpened = "saves.screenOpened",
+    /// The save confirm set up.
+    saves_confirmSetup = "saves.confirmSetup",
+    /// A screen button wait entered.
+    saves_waitEnter = "saves.waitEnter",
+    /// The app menu overlay's title from its kind.
+    saves_overlayTitle = "saves.overlayTitle",
+    /// The pause menu's overlay's vtable.
+    saves_pauseOverlayVtable = "saves.pauseOverlayVtable",
+    /// The pause menu's vtable.
+    saves_pauseMenuVtable = "saves.pauseMenuVtable",
+    /// The pause overlay's first n guides shown.
+    saves_pauseGuides = "saves.pauseGuides",
+    /// One pause overlay guide's key and label.
+    saves_pauseGuide = "saves.pauseGuide",
 }
 
 /// How many named locations there are.

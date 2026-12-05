@@ -3336,6 +3336,7 @@ dependencies = [
  "sysmod-grass",
  "sysmod-hdr",
  "sysmod-prompts",
+ "sysmod-save-slots",
  "sysmod-scene",
  "sysmod-shadows",
  "sysmod-sprint-walk",
@@ -6555,6 +6556,18 @@ dependencies = [
  "api",
  "guest",
  "host-sys",
+]
+
+[[package]]
+name = "sysmod-save-slots"
+version = "0.1.0"
+dependencies = [
+ "api",
+ "game-core",
+ "game-sites",
+ "guest",
+ "host-sys",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

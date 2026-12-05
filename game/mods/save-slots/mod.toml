@@ -1,0 +1,39 @@
+#:schema https://longshot.magicbean.dev/schemas/mod.schema.json
+id = "system/save-slots"
+name = "Save slots"
+version = "1.0.0"
+description = "As many manual saves as you like (Save as New on the System page; Save then asks which to overwrite) and a set number of autosaves. One save, and Save is the game's own."
+author = "Longshot"
+license = "GPL-3.0-or-later"
+api = "0.1"
+permissions = ["hooks.unsafe"]
+sites = [
+  "save.cardFill",
+  "save.overlayGuides",
+  "save.listBegin",
+  "save.listLoad",
+  "save.listOpen",
+  "save.listCount",
+  "save.listWaitOpen",
+  "save.listName",
+  "save.listDecideAnim",
+  "save.listClose",
+  "menu.update",
+  "ui.paneDirty",
+  "menu.focus",
+]
+system = { enabled = "always" }
+
+[[settings]]
+id = "save_autosaves"
+type = "slider"
+label = "Autosaves to keep"
+help = "How many autosaves the game keeps before it replaces the oldest (it keeps 6). Lowering it keeps the autosaves you have: new ones replace the oldest of them. Manual saves have no limit. Applies after a restart."
+min = 1
+max = 40
+step = 1
+default = 6
+restart = true
+place = { tab = "gameplay", order = 350, before = "bug_report" }
+store = "options"
+presetExempt = true

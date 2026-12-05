@@ -192,6 +192,7 @@ fn features() -> Vec<EngineCallback> {
         crate::fixes::ocb_hold::ENGINE_CALLBACKS,
         crate::fixes::box_light::ENGINE_CALLBACKS,
         crate::menus::ENGINE_CALLBACKS,
+        crate::layouts::ENGINE_CALLBACKS,
         crate::render::ENGINE_CALLBACKS,
         crate::output::ENGINE_CALLBACKS,
     ] {
@@ -615,7 +616,22 @@ mod tests {
 /// The outcome sites a built-in mod owns: their engine callbacks are the mods' (`ENGINE_CALLBACKS` in each mod's
 /// `hooks`), installed by `longshot-game` at start after the core's. `longshot-game`'s tests check that its list
 /// installs exactly these.
-pub const MOD_OUTCOME_SITES: &[&str] = &["options.voiceWritten", "camera.followYaw"];
+pub const MOD_OUTCOME_SITES: &[&str] = &[
+    "options.voiceWritten",
+    "camera.followYaw",
+    "save.captionMgrSize",
+    "save.captionMgrMade",
+    "save.chooseAuto",
+    "save.chooseManual",
+    "save.captionRefresh",
+    "save.listRecord",
+    "save.listBack",
+    "save.listAnimSkip",
+    "save.listWaitUpdate",
+    "save.fileSlot",
+    "save.fileSlotOther",
+    "save.fileSlotThird",
+];
 
 #[cfg(test)]
 mod coverage {

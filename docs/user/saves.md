@@ -16,6 +16,10 @@ The pictures show Launcher **nightly-52-b1d9f7a9** on Linux with example data; o
 The launcher **backs up existing saves before replacing them**. Close Longshot, Hookshot and any emulators first;
 the launcher won't copy while they are running. Copying replaces the destination's slots; it does not merge saves.
 
+Your saves past the game's 6 (**Save as New** on the pause menu's System tab) are in folders `slot_12`, `slot_14`, ... in
+the save folder; Master Quest's past its 6 are `slot_13`, `slot_15`, ... The numbers skip on purpose, so the two quests'
+saves never share a folder. An emulator or Hookshot shows only the game's own 6 of each.
+
 ## Before you start
 
 1. **Save and quit.** Save in the game, then quit it.

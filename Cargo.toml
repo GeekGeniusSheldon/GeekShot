@@ -71,6 +71,7 @@ members = [
     "game/mods/prompts",
     "game/mods/sprint-walk",
     "game/mods/camera-centering",
+    "game/mods/save-slots",
     "game/mods/voice-language",
     "game/mods/widescreen",
 ]
@@ -151,6 +152,7 @@ sysmod-scene = { path = "game/mods/scene" }
 sysmod-shadows = { path = "game/mods/shadows" }
 sysmod-prompts = { path = "game/mods/prompts" }
 sysmod-sprint-walk = { path = "game/mods/sprint-walk" }
+sysmod-save-slots = { path = "game/mods/save-slots" }
 sysmod-voice-language = { path = "game/mods/voice-language" }
 sysmod-widescreen = { path = "game/mods/widescreen" }
 serde = { version = "1.0", features = ["derive"] }

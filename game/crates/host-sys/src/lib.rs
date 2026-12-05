@@ -54,6 +54,9 @@ fn host_str(p: *const c_char) -> Option<String> {
     Some(unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned())
 }
 
+/// The calling guest thread's own state, as the game's SDK calls keep it (at a hook site: the game's thread).
+pub mod thread;
+
 /// Guest memory: the host's window over the guest's address space.
 pub mod mem;
 

@@ -46,7 +46,7 @@ extern volatile float hos_wide_ratio, hos_wide_squeeze, hos_wide_margin;
 extern _Thread_local int64_t hos_slept_ns[2];   /* the FPS counter's Breakdown: the guest's sleeps (host/hos_thread.c) */
 #endif
 int hos_camera_trace_enabled(void);
-extern volatile uint64_t hos_hid_buttons;
+extern volatile uint64_t hos_hid_buttons;   /* (the player's at the last read, before the taps and toggles; hos_hid_given below) */
 int64_t hos_input_movie_time(HosMovieTime *t, int64_t wall_ns);   /* a clock that keeps a recording's time */
 HANDLE hos_fs_open_read(const char *path);
 int hos_mem_mapped(uint64_t addr, uint64_t n);
@@ -101,6 +101,11 @@ void hos_guest_wake32(uint64_t a, int all);
 /* `size` bytes of guest memory from the system region, aligned to `align`, zeroed, never freed; 0 when the region
    is full. */
 uint64_t hos_sys_alloc(uint64_t size, uint64_t align);
+/* The calling guest thread's nn::os TLS slot (`GetTlsValue`; host/hos_thread.c); 0 off a guest thread or past the
+   slots. */
+uint64_t hos_guest_tls_get(uint32_t slot);
+/* Sets the calling guest thread's nn::os TLS slot (`SetTlsValue`); nothing off a guest thread or past the slots. */
+void hos_guest_tls_set(uint32_t slot, uint64_t value);
 /* Frees what the host allocated and handed the game side (`hos_romfs_read`'s, `hos_zs_read_romfs`'s buffers). */
 void hos_free(void *p);
 /* The claimed channel's ends handed to their one owner (host/builder_channel.c): 1 with `rd` and `wr` set, 0 none,
@@ -426,6 +431,9 @@ void hos_hid_stick(int lx, int ly, int rx, int ry, int hold_ms);
 void hos_hid_drag(int dx, int dy, int right);
 /* Every held toggle let go. */
 void hos_input_clear_toggles(void);
+/* host/nn_hid.c: the word the game was last given (HidNpadButton bits: the player's, the taps, the toggles, the mods'
+   controller and a recording in; a C `volatile uint64_t`). */
+extern volatile uint64_t hos_hid_given;
 
 /* ---- input recordings (host/input_movie.c) */
 /* 1 while a recording is recorded or played. */

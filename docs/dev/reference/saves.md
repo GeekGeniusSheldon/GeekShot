@@ -23,6 +23,20 @@ Longshot, Hookshot and the emulators that run the game keep the same files, so a
     caption.sav         the Load screen's header and picture
 ```
 
+**Which folder a slot is.** The game has 6 slots a quest: `slot_00` to `slot_05`, and Master Quest's `slot_06` to
+`slot_11`. With the save slots system mod (`game/mods/save-slots`, on by default) each quest has 50, and past the game's
+6 the two quests take turns, so neither ever writes the other's folders:
+
+| Slots | Normal | Master Quest |
+|---|---|---|
+| 1 to 6 (the game's) | `slot_00` to `slot_05` | `slot_06` to `slot_11` |
+| 7 to 50 | `slot_12, 14, 16, ... 98` | `slot_13, 15, 17, ... 99` |
+
+So a folder number is not a slot number past `slot_11`: slot i (0 up) of the normal game is folder `i` below 6, else
+`12 + 2(i - 6)`; of Master Quest `6 + i` below 6, else `13 + 2(i - 6)` (`game/mods/save-slots/src/files.rs`). A tool
+that places, imports or lists saves goes by this (the launcher's free-slot placement assumes the game's 6). An emulator,
+or Hookshot, sees the game's 12 folders alone: the others travel with an export, unused there.
+
 The save folder is `save/<user id>/` under the [profile](profiles.md)'s `saves/` the game plays (`LONGSHOT_PROFILE`), or
 under the user folder for a game started with no profile (a developer's game folder). The user id is `5a3c9e1f0b7d24680000000000000001` in every
 Longshot and Hookshot build (`user_uid` in `host/nn_applet.c`; `host/nn_fs.c` mounts `save/<id>`).

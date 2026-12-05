@@ -3319,6 +3319,34 @@ signature = "f9403e97 d37df138 2a1f03f3 f94002f6 f94076c8 eb15011f"
 guards = [{ offset = 0x208, signature = "910022f7 f1002318" }]
 builds.e0f3ccfa = { fn = "f_802ebd20", offset = 0x1f4, to = 0x208 }
 
+# A layout about to be built from its resource (game_core::layouts, #2642): a part pane a mod asked for copied into it.
+[[site]]
+name = "layout.build"
+engine = "hos_site_layout_build"
+doc = "A layout is about to be built from its resource (x0 the layout, x1 the build's information: [[x1]] the resource)"
+shape = "event"
+thread = "worker"
+args = ["x0:ptr:layout", "x1:ptr:info"]
+# e0f3ccfa: f_81545b60, the layout's build (its panes from the resource by f_81545d60; the site ui.layoutBuilt is after it).
+signature_offset = 0x24
+signature = "f9400028 aa0003f3 aa0103f4 f9400108 f9007c08"   # (ldr x8, [x1]; mov x19, x0; mov x20, x1; ldr x8, [x8]; str x8, [x0, #0xf8])
+builds.e0f3ccfa = { fn = "f_81545b60" }
+
+# A pane's transform about to be remade (f_8154caa0): the core's, as two mods use it: the Widescreen mod forces every
+# pane's transform while the picture's shape changes; the save slots mod keeps the save list's background in place.
+[[site]]
+name = "ui.paneDirty"
+engine = "hos_site_ui_pane_dirty"
+doc = "A pane's dirty bits have been loaded (ldr w8, [x0]; x0 the pane), before bit 6 decides whether its transform is remade"
+at = "after"
+shape = "data"
+thread = "worker"
+hot = true
+args = ["x0:ptr:pane", "w8:u32:dirty"]
+signature_offset = 0x0
+signature = "b9400008 12197909"   # (ldr w8, [x0]; and w9, w8, #0xffffffbf)
+builds.e0f3ccfa = { fn = "f_8154caa0", offset = 0x0 }
+
 # ---- The named locations: a function or a datum of the game's that the game side's Rust reads by its name
 # (game/crates/game-core/src/locations.rs), each with where it is in each build (docs/dev/reference/hooks.md, "Named
 # locations").
@@ -3739,3 +3767,107 @@ symbol = "hos_rules_prices_table"
 [[table]]
 name = "rules.bottles"
 symbol = "hos_rules_bottles_table"
+
+# the save slots mod (game/mods/save-slots: its README says what each is for)
+[[location]]
+name = "saves.manager"            # (the save manager's slot, as Save_ChooseSlot f_830506a0 reads it)
+builds.e0f3ccfa = { data = 0x84e98e38 }
+[[location]]
+name = "saves.captionRef"         # (the slot holding the caption manager's holder, as f_80bce300 and the list read it)
+builds.e0f3ccfa = { data = 0x84ca1660 }
+[[location]]
+name = "saves.noticeOwner"        # (the owner of the TLS slot f_83310630 notes a changed output in: its slot at +84)
+builds.e0f3ccfa = { data = 0x84ea52a8 }
+[[location]]
+name = "saves.listScreenVtable"   # (UISystemLoadListScreen's vtable: the save and load list, made by f_83420f00)
+builds.e0f3ccfa = { data = 0x84c0eba0 }
+[[location]]
+name = "saves.waitNodeVtable"     # (SeqExecuteWaitScreenButtonInputIgnoreDecideAnim's vtable: its request's owner)
+builds.e0f3ccfa = { data = 0x84bcad08 }
+[[location]]
+name = "saves.overlayVtable"      # (UISystemOverlayScreen's vtable: the app menu overlay, its button guides)
+builds.e0f3ccfa = { data = 0x84c0f4a0 }
+[[location]]
+name = "saves.placeNow"           # (the current place's string into {ptr, cap})
+builds.e0f3ccfa = { fn = "f_805aaac0" }
+[[location]]
+name = "saves.clockNow"           # (the clock: seconds into *x0)
+builds.e0f3ccfa = { fn = "f_809d2840" }
+[[location]]
+name = "saves.calendar"           # (seconds (*x0) into calendar fields (x1))
+builds.e0f3ccfa = { fn = "f_809d4ac0" }
+[[location]]
+name = "saves.dateLater"          # (a caption record's date later than the clock's: x0 bit 0)
+builds.e0f3ccfa = { fn = "f_809d25e0" }
+[[location]]
+name = "saves.recordRefresh"      # (a caption record read again from its slot's caption: (record, slot))
+builds.e0f3ccfa = { fn = "f_80bce810" }
+[[location]]
+name = "saves.setLatest"          # (the caption manager's latest slot: (manager, slot))
+builds.e0f3ccfa = { fn = "f_80bce4c0" }
+[[location]]
+name = "saves.sortCaptions"       # (the caption manager's arrays sorted, newest first)
+builds.e0f3ccfa = { fn = "f_80bce4d0" }
+[[location]]
+name = "saves.rearmCaptures"      # (every capture of a layout and its sub-layouts taken again at its next draw)
+builds.e0f3ccfa = { fn = "f_8045b200" }
+[[location]]
+name = "saves.overlayGuides"      # (the overlay's guides for its kind: (screen))
+builds.e0f3ccfa = { fn = "f_834248e0" }
+[[location]]
+name = "saves.overlayShow"        # (the overlay's first n guides shown, the others hidden: (screen, n))
+builds.e0f3ccfa = { fn = "f_83424a20" }
+[[location]]
+name = "saves.overlayGuide"       # (one guide's key icon and label: (screen, guide, key, label))
+builds.e0f3ccfa = { fn = "f_83424b40" }
+[[location]]
+name = "saves.layoutSetText"      # (a text pane's string: (layout, pane path, &text, 1, 0))
+builds.e0f3ccfa = { fn = "f_80a87d30" }
+[[location]]
+name = "saves.layoutMessage"      # (a layout message's text: (&text, &file, &key, 1), 1 found; the overlays' guide fills' own)
+builds.e0f3ccfa = { fn = "f_80a8afe0" }
+[[location]]
+name = "saves.pauseMessages"      # (the pause overlay's message file, {"LayoutMsg/MenuOverlay_00"}: its guides' Guide_Select ...)
+builds.e0f3ccfa = { data = 0x84c08df8 }
+[[location]]
+name = "saves.screenMgrRef"       # (the slot holding the UI's screen manager: [[this]] the manager, its index at +0x48)
+builds.e0f3ccfa = { data = 0x84c9e098 }
+[[location]]
+name = "saves.uiModuleRef"        # (the slot holding the UI module: [[this]] the module, its screen loader at +0xf0)
+builds.e0f3ccfa = { data = 0x84ca0968 }
+[[location]]
+name = "saves.screenLoad"         # (a screen loaded by its name's hash: (loader, hash, 0); SeqOneShotLoadScreen's)
+builds.e0f3ccfa = { fn = "f_809e1670" }
+[[location]]
+name = "saves.screenUnloader"     # (the slot holding what unloads screens: [this] the first argument of saves.screenUnload)
+builds.e0f3ccfa = { data = 0x84eb82e0 }
+[[location]]
+name = "saves.screenUnload"       # (a screen unloaded by its name's hash: (unloader, hash); SeqExecuteCloseAndUnloadScreen's)
+builds.e0f3ccfa = { fn = "f_83be7240" }
+[[location]]
+name = "saves.screenClosed"       # (whether a screen is closed: (screen), bit 0)
+builds.e0f3ccfa = { fn = "f_80bcd3c0" }
+[[location]]
+name = "saves.screenOpened"       # (whether a screen is open: (screen), bit 0; SeqExecuteOpenScreen's update waits on it)
+builds.e0f3ccfa = { fn = "f_80a887f0" }
+[[location]]
+name = "saves.confirmSetup"       # (the save confirm set up: (screen, &mode, is title); SeqOneShotSetSaveLoadScreen's)
+builds.e0f3ccfa = { fn = "f_83425410" }
+[[location]]
+name = "saves.waitEnter"          # (a screen button wait entered: (node), its request given to its screen; slot 29)
+builds.e0f3ccfa = { fn = "f_832e8d70" }
+[[location]]
+name = "saves.overlayTitle"       # (the app menu overlay's title set from its kind: (screen))
+builds.e0f3ccfa = { fn = "f_83424980" }
+[[location]]
+name = "saves.pauseOverlayVtable" # (the pause menu's overlay, MenuOverlay_00: its prompts)
+builds.e0f3ccfa = { data = 0x84c08aa0 }
+[[location]]
+name = "saves.pauseMenuVtable"    # (the pause menu, PlusMenu_00: its pages and buttons)
+builds.e0f3ccfa = { data = 0x84c0baa8 }
+[[location]]
+name = "saves.pauseGuides"        # (the pause overlay's first n guides shown, the others hidden: (screen, n))
+builds.e0f3ccfa = { fn = "f_80a88f60" }
+[[location]]
+name = "saves.pauseGuide"         # (one pause overlay guide's key icon and label: (screen, guide, key, label))
+builds.e0f3ccfa = { fn = "f_80a8acb0" }

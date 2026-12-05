@@ -133,6 +133,7 @@ FROZEN = {   # (a key: the value its row saves, as players' files hold them)
     "game_queue_priority": "&opts.game_queue_priority",
     "game_speed": "&opts.realtime",
     "grass_distance": "&opts.grass_distance",
+    "save_autosaves": "game:SAVE_SLOTS",   # (new with the save slots system mod, 2026-11-29)
     "sim_turf_actor_blades": "&turf_density",
     "sim_turf_actor_fade_start": "&turf_fade_start",
     "sim_turf_actor_preset": "&turf_preset",

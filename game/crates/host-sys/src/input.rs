@@ -68,6 +68,22 @@ pub enum PadRead {
     Torn,
 }
 
+/// The buttons the game was last given (`hos_hid_given`, HidNpadButton bits: A 0, B 1, X 2, Y 3 ...): the
+/// player's with the taps (a click on a menu's prompt taps its button), the toggles and a recording in, as the game
+/// read them. Any thread.
+#[must_use]
+pub fn buttons_given() -> u64 {
+    #[cfg(not(feature = "fake"))]
+    {
+        // SAFETY: a host global read atomically.
+        unsafe { crate::ffi::hos_hid_given.load(core::sync::atomic::Ordering::Relaxed) }
+    }
+    #[cfg(feature = "fake")]
+    {
+        crate::fake::buttons_given()
+    }
+}
+
 /// Presses for the game, as the input movie writes them (`"0:A/200"`: pad 0's A held 200 ms).
 pub fn tap(presses: &str) {
     #[cfg(not(feature = "fake"))]

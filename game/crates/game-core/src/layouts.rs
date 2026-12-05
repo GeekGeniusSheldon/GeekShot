@@ -1,0 +1,362 @@
+//! Layouts extended as the game builds them: a part pane added to a layout, a copy of one it has (#2642).
+//!
+//! A screen's layout is built (`f_81545b60`, the site `layout.build` at its entry) from a resource the game parsed
+//! from the layout's file when its archive loaded, and keeps for every screen that builds it again. The resource
+//! (`res`, `[[x1]]` at the build) has its name at `+0x18` and one table for its panes and one for each kind of pane,
+//! four words each: the names (an array of C strings), the objects, the names' hashes, and the count (low 32 bits; the
+//! high 32 bits are the element size, 8). The panes' table is at `+0x20`; the part panes' (kind 6) at `+0xc0` in the
+//! game's layouts. A pane's record (0x44 bytes) has its parent's index at `+0x28` (u32, -1 for the root), the end of
+//! its subtree at `+0x34` (u32: the panes are in pre-order, a pane's subtree runs from it to before that index) and its
+//! index in its kind's table at `+0x42` (i16). A part's object (0x58 bytes) names its part layout at `+0x00`, points at
+//! its own `+0x48` (an empty list of overrides) from `+0x38`, and has its pane's index at `+0x40` (u32).
+//!
+//! [`add_part_copy`] asks for a part pane named `name` as a copy of the part pane `source`, the last of its parent's
+//! children. At the first build of that layout after the ask, the resource gets the copy: its record (the source's,
+//! with the new part's index and its own subtree), its part (the source's, pointing at itself, with the new pane's
+//! index), both tables grown by one in new arrays (guest memory from the system region, never freed: the resource lives
+//! as long as the run), and the subtree ends of the parent and its ancestors raised by one. That holds when the
+//! parent's subtree is the last of the layout (every ancestor's end is the count): the copy is appended to the panes in
+//! pre-order. A layout where it is not is left as it is and the log says so. Built after that, the layout has the pane
+//! and every screen that counts its parts by name sees it (the system overlay's `Pa_Guide_00`, `01` ...: 3 guide
+//! slots with `Pa_Guide_02`). Its name's hash is not the game's own (its function is not known here): nothing in the
+//! game looks a pane added this way up by its hash, only by its name, as a screen built from the layout does.
+//!
+//! A build copies its panes' kinds and flags from a template, a layout the holder built from the resource before (by
+//! the pane's index), when it has one; and a resource can have several holders, each with its own. A template built
+//! before the copy has a pane fewer, and the copy would take whatever lies past its last pane (built as a null pane).
+//! So at each build of an extended layout, a holder whose template has fewer panes than the resource lets it go, and
+//! the layout is built from the resource's records, as the template itself was (a little more work at each build).
+//!
+//! The resource is shared: a layout extended once stays extended for the run, and a copy asked for twice is made once.
+
+use std::sync::Mutex;
+
+use game_sites::{SiteCx, SiteFn};
+
+use crate::mem;
+
+/// The resource's name.
+const RES_NAME: u64 = 0x18;
+/// The panes' table.
+const PANES: u64 = 0x20;
+/// The kinds' tables: the first, the one after the last, and the space between two.
+const KIND_TABLES: (u64, u64, u64) = (0x40, 0x100, 0x20);
+/// A table's names, objects, hashes and count words.
+const T_NAMES: u64 = 0;
+const T_OBJECTS: u64 = 8;
+const T_HASHES: u64 = 0x10;
+const T_COUNT: u64 = 0x18;
+/// A pane's record: its size, its parent's index, its subtree's end, its index in its kind's table.
+const REC_SIZE: usize = 0x44;
+const REC_PARENT: u64 = 0x28;
+const REC_END: u64 = 0x34;
+const REC_KIND_INDEX: u64 = 0x42;
+/// A part's object: its size, its overrides' pointer, where that points in a part with none, its pane's index.
+const PART_SIZE: usize = 0x58;
+const PART_OVERRIDES: u64 = 0x38;
+const PART_OVERRIDES_OWN: u64 = 0x48;
+const PART_PANE: u64 = 0x40;
+/// The build's register with its build information (`[x1]` the resource's holder, `[[x1]]` the resource).
+const BUILD_INFO_REG: usize = 1;
+/// The holder's template: a layout built from the resource before, whose panes a build copies its panes' kinds and
+/// flags from, by index (`f_81545d60`: `[[x1]+0xa0]`); 0 none, and the build makes each pane from its record.
+const HOLDER_TEMPLATE: u64 = 0xa0;
+/// The template's layout (`[template+0x40]`, `f_807920f0`) and its count of panes (u16, as a built layout keeps it).
+const TEMPLATE_LAYOUT: u64 = 0x40;
+const LAYOUT_PANE_COUNT: u64 = 0x13c;
+/// The most panes a layout's table is read for (the game's have tens).
+const MAX_PANES: u32 = 4096;
+
+/// A part pane asked for: `name`, a copy of the part pane `source` of the layout `layout`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PartCopy {
+    /// The layout's name, as its resource has it (`SystemOverlay_00`).
+    pub layout: &'static str,
+    /// The part pane copied (`Pa_Guide_01`).
+    pub source: &'static str,
+    /// The new pane's name (`Pa_Guide_02`).
+    pub name: &'static str,
+}
+
+/// The copies asked for.
+static WANTED: Mutex<Vec<PartCopy>> = Mutex::new(Vec::new());
+
+/// Asks for a part pane copied into a layout from its next build on (any thread; asked twice, made once).
+pub fn add_part_copy(copy: PartCopy) {
+    let mut w = WANTED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !w.contains(&copy) {
+        w.push(copy);
+    }
+}
+
+/// The copy no longer asked for (a resource extended already keeps its pane).
+pub fn remove_part_copy(copy: PartCopy) {
+    WANTED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|c| *c != copy);
+}
+
+/// The panes whose subtree ends are raised for a pane appended under `parent`: the parent and its ancestors, when
+/// each one's subtree reaches the end of the `n` panes (`records`: each pane's parent, -1 none, and subtree end);
+/// `None` when one does not (the copy would not be in pre-order) or the tree is not one.
+#[must_use]
+pub fn ends_to_raise(records: &[(i32, u32)], parent: usize) -> Option<Vec<usize>> {
+    let n = u32::try_from(records.len()).ok()?;
+    let mut out = Vec::new();
+    let mut at = i32::try_from(parent).ok()?;
+    while at >= 0 {
+        let (up, end) = *records.get(usize::try_from(at).ok()?)?;
+        if end != n || out.len() > records.len() {
+            return None;
+        }
+        out.push(usize::try_from(at).ok()?);
+        at = up;
+    }
+    Some(out)
+}
+
+/// The 64-bit FNV-1a of a name: the copy's hash (not the game's function: see the module's notes).
+#[must_use]
+pub fn name_hash(name: &str) -> u64 {
+    name.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
+}
+
+/// A C string at `addr` (at most 128 bytes).
+fn text(addr: u64) -> Option<String> {
+    let mut buf = [0u8; 128];
+    if addr == 0 || !mem::read_bytes(addr, 0, &mut buf) {
+        return None;
+    }
+    let end = buf.iter().position(|&b| b == 0)?;
+    String::from_utf8(buf[..end].to_vec()).ok()
+}
+
+/// A table of the resource: its names', objects' and hashes' arrays and its count word.
+#[derive(Debug, Clone, Copy)]
+struct Table {
+    at: u64,
+    names: u64,
+    objects: u64,
+    hashes: u64,
+    count_word: u64,
+}
+
+impl Table {
+    fn read(res: u64, at: u64) -> Option<Self> {
+        Some(Self {
+            at,
+            names: mem::read_ptr(res, at + T_NAMES)?,
+            objects: mem::read_ptr(res, at + T_OBJECTS)?,
+            hashes: mem::read::<u64>(res, at + T_HASHES)?,
+            count_word: mem::read::<u64>(res, at + T_COUNT)?,
+        })
+    }
+
+    #[allow(clippy::cast_possible_truncation, reason = "the count is the word's low 32 bits")]
+    fn count(&self) -> u32 {
+        self.count_word as u32
+    }
+
+    fn name(&self, i: u32) -> Option<String> {
+        text(mem::read_ptr(self.names, 8 * u64::from(i))?)
+    }
+
+    fn index_of(&self, name: &str) -> Option<u32> {
+        (0..self.count().min(MAX_PANES)).find(|&i| self.name(i).as_deref() == Some(name))
+    }
+
+    /// The table grown by one in new arrays at `to` (three of `count + 1` words): the old entries, then the new one.
+    fn grown(&self, res: u64, to: u64, name: u64, object: u64, hash: u64) -> bool {
+        let n = u64::from(self.count());
+        let len = 8 * n;
+        let mut copy = vec![0u8; usize::try_from(len).unwrap_or(0)];
+        let room = 8 * (n + 1);
+        let (names, objects, hashes) = (to, to + room, to + 2 * room);
+        let mut ok = true;
+        for (from, into, last) in
+            [(self.names, names, name), (self.objects, objects, object), (self.hashes, hashes, hash)]
+        {
+            ok &= from != 0 && mem::read_bytes(from, 0, &mut copy) && mem::write_bytes(into, 0, &copy);
+            ok &= mem::write::<u64>(into, len, last);
+        }
+        ok && mem::write::<u64>(res, self.at + T_NAMES, names)
+            && mem::write::<u64>(res, self.at + T_OBJECTS, objects)
+            && mem::write::<u64>(res, self.at + T_HASHES, hashes)
+            && mem::write::<u64>(res, self.at + T_COUNT, self.count_word + 1)
+    }
+}
+
+/// The copy made in the resource `res` (its name checked): `Ok(true)` made, `Ok(false)` not this layout or made
+/// already, `Err` why it cannot be.
+fn extend(res: u64, copy: PartCopy) -> Result<bool, String> {
+    if text(mem::read_ptr(res, RES_NAME).unwrap_or(0)).as_deref() != Some(copy.layout) {
+        return Ok(false);
+    }
+    let panes = Table::read(res, PANES).ok_or("its panes' table is not readable")?;
+    let n = panes.count();
+    if n == 0 || n > MAX_PANES {
+        return Err(format!("{n} panes"));
+    }
+    if panes.index_of(copy.name).is_some() {
+        return Ok(false);
+    }
+    let src = panes.index_of(copy.source).ok_or_else(|| format!("no pane {}", copy.source))?;
+    // (its kind's table: the one of the kinds' that names it)
+    let (first, last, step) = KIND_TABLES;
+    let parts = (0..(last - first) / step)
+        .filter_map(|k| Table::read(res, first + k * step))
+        .find(|t| t.count() <= MAX_PANES && t.index_of(copy.source).is_some())
+        .ok_or_else(|| format!("{} is in no kind's table", copy.source))?;
+    let part = parts.index_of(copy.source).unwrap_or(0);
+    let records: Vec<(u64, (i32, u32))> = (0..n)
+        .map(|i| {
+            let r = mem::read_ptr(panes.objects, 8 * u64::from(i)).unwrap_or(0);
+            (r, (mem::read::<i32>(r, REC_PARENT).unwrap_or(-2), mem::read::<u32>(r, REC_END).unwrap_or(0)))
+        })
+        .collect();
+    let (src_rec, (parent, _)) = records[src as usize];
+    let tree: Vec<(i32, u32)> = records.iter().map(|(_, t)| *t).collect();
+    let raise = usize::try_from(parent)
+        .ok()
+        .and_then(|p| ends_to_raise(&tree, p))
+        .ok_or_else(|| format!("{}'s parent's panes are not the last of the layout", copy.source))?;
+    if mem::read::<i16>(src_rec, REC_KIND_INDEX).map(i64::from) != Some(i64::from(part)) {
+        return Err(format!("{}'s record and its part disagree", copy.source));
+    }
+    let part_obj = mem::read_ptr(parts.objects, 8 * u64::from(part)).ok_or("its part is not readable")?;
+
+    // One block: the name, the record, the part, then the two tables' arrays.
+    let name_len = copy.name.len() as u64 + 1;
+    let rec_at = (name_len + 15) & !15;
+    let part_at = rec_at + ((REC_SIZE as u64 + 15) & !15);
+    let panes_at = part_at + PART_SIZE as u64;
+    let parts_at = panes_at + 3 * 8 * (u64::from(n) + 1);
+    let size = parts_at + 3 * 8 * (u64::from(parts.count()) + 1);
+    let block = host_sys::mem::sys_alloc(size, 16).ok_or("the system region is full")?;
+    let (name, rec, new_part) = (block, block + rec_at, block + part_at);
+
+    let mut bytes = copy.name.as_bytes().to_vec();
+    bytes.push(0);
+    let mut rec_bytes = [0u8; REC_SIZE];
+    let mut part_bytes = [0u8; PART_SIZE];
+    let new_index = u16::try_from(parts.count()).map_err(|_| "too many parts")?;
+    let own = mem::read_ptr(part_obj, PART_OVERRIDES) == Some(part_obj + PART_OVERRIDES_OWN);
+    let copied = mem::write_bytes(name, 0, &bytes)
+        && mem::read_bytes(src_rec, 0, &mut rec_bytes)
+        && mem::write_bytes(rec, 0, &rec_bytes)
+        && mem::write::<u32>(rec, REC_END, n + 1)
+        && mem::write::<u16>(rec, REC_KIND_INDEX, new_index)
+        && mem::read_bytes(part_obj, 0, &mut part_bytes)
+        && mem::write_bytes(new_part, 0, &part_bytes)
+        && (!own || mem::write::<u64>(new_part, PART_OVERRIDES, new_part + PART_OVERRIDES_OWN))
+        && mem::write::<u32>(new_part, PART_PANE, n);
+    if !copied {
+        return Err("its record or part could not be copied".to_owned());
+    }
+    let hash = name_hash(copy.name);
+    if !(parts.grown(res, block + parts_at, name, new_part, hash)
+        && panes.grown(res, block + panes_at, name, rec, hash))
+    {
+        return Err("its tables could not be grown".to_owned());
+    }
+    for i in raise {
+        let _ = mem::write::<u32>(records[i].0, REC_END, n + 1);
+    }
+    Ok(true)
+}
+
+/// `layout.build` (a layout about to be built; x1 its build information): the copies asked for this layout made in
+/// its resource first.
+fn on_layout_build(cx: &mut SiteCx<'_, '_>) -> i32 {
+    let wanted = WANTED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    if wanted.is_empty() {
+        return 0;
+    }
+    let info = cx.guest().x(BUILD_INFO_REG);
+    let Some(holder) = mem::read_ptr(info, 0) else { return 0 };
+    let Some(res) = mem::read_ptr(holder, 0) else { return 0 };
+    // (one build at a time extends: a resource two threads build at once is extended once)
+    static EXTENDING: Mutex<()> = Mutex::new(());
+    let _one = EXTENDING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut extended = false;
+    for copy in wanted {
+        match extend(res, copy) {
+            Ok(true) => {
+                extended = true;
+                host_sys::log::info(&format!(
+                    "layouts: {} has {} now, a copy of {}",
+                    copy.layout, copy.name, copy.source
+                ));
+            }
+            Ok(false) => {
+                extended |= Table::read(res, PANES).is_some_and(|p| p.index_of(copy.name).is_some());
+            }
+            Err(why) => host_sys::log::info(&format!(
+                "layouts: {} cannot have {} ({why}): left as it is",
+                copy.layout, copy.name
+            )),
+        }
+    }
+    if extended {
+        let_stale_template_go(holder, res);
+    }
+    0
+}
+
+/// The holder's template let go when it has fewer panes than the extended resource (built before the copy).
+fn let_stale_template_go(holder: u64, res: u64) {
+    let template = mem::read::<u64>(holder, HOLDER_TEMPLATE).unwrap_or(0);
+    if template == 0 {
+        return;
+    }
+    let built = mem::read_ptr(template, TEMPLATE_LAYOUT).and_then(|l| mem::read::<u16>(l, LAYOUT_PANE_COUNT));
+    let panes = Table::read(res, PANES).map(|p| p.count());
+    if let (Some(built), Some(panes)) = (built, panes)
+        && u32::from(built) < panes
+    {
+        let _ = mem::write::<u64>(holder, HOLDER_TEMPLATE, 0);
+        let name = text(mem::read_ptr(res, RES_NAME).unwrap_or(0)).unwrap_or_default();
+        host_sys::log::info(&format!(
+            "layouts: {name}'s template of {built} panes let go ({panes} now): built from its resource from now on"
+        ));
+    }
+}
+
+/// The layouts' engine callbacks, by site.
+pub(crate) const ENGINE_CALLBACKS: &[(&str, SiteFn)] = &[("layout.build", on_layout_build)];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A made-up layout's tree in pre-order, (parent, subtree end) of its 8 panes: a root (0) with a header (1: panes
+    /// 2 and 3) and a footer (4: pane 5, and a row 6 holding a guide, 7) after it.
+    const TREE: [(i32, u32); 8] = [(-1, 8), (0, 4), (1, 3), (1, 4), (0, 8), (4, 6), (4, 8), (6, 8)];
+
+    #[test]
+    fn a_guide_appended_under_the_last_row_raises_it_and_its_ancestors() {
+        // (under the row, 6, under the footer, 4, under the root)
+        assert_eq!(ends_to_raise(&TREE, 6), Some(vec![6, 4, 0]));
+    }
+
+    #[test]
+    fn a_parent_whose_panes_are_not_the_last_is_refused() {
+        // (the header, 1: the footer's panes come after its own)
+        assert_eq!(ends_to_raise(&TREE, 1), None);
+        assert_eq!(ends_to_raise(&TREE, 99), None);
+    }
+
+    #[test]
+    fn a_copy_asked_twice_is_one() {
+        let c = PartCopy { layout: "L", source: "A", name: "B" };
+        add_part_copy(c);
+        add_part_copy(c);
+        assert_eq!(WANTED.lock().unwrap().iter().filter(|x| **x == c).count(), 1);
+        remove_part_copy(c);
+        assert!(!WANTED.lock().unwrap().contains(&c));
+    }
+
+    #[test]
+    fn the_hash_is_fnv_1a() {
+        assert_eq!(name_hash(""), 0xcbf2_9ce4_8422_2325);
+        assert_ne!(name_hash("Pa_Guide_02"), name_hash("Pa_Guide_01"));
+    }
+}

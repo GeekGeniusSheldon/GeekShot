@@ -54,6 +54,8 @@
  "AMD's own choice for this GPU: FP8 on RDNA 4, full INT8 on RDNA 3 and Strix Halo, the Navi 2 INT8 model on RX 6000, Lite on Strix Point and Van Gogh.": "AMD 為此 GPU 的自選：RDNA 4 上為 FP8，RDNA 3 和 Strix Halo 上為完整 INT8，RX 6000 上為 Navi 2 INT8 模型，Strix Point 和 Van Gogh 上為 Lite。",
  "AMD's smaller FSR 4 network. On a GPU AMD already runs Lite on, this setting does nothing.": "AMD 較小的 FSR 4 網路。在 AMD 已使用 Lite 的 GPU 上，此設定沒有作用。",
  "AMD's, from a smaller 3D, on any GPU: built from AMD's own shaders. Things that move by themselves can trail for now.": "AMD的方案，從較小的3D畫面放大，可在任何GPU上執行：以AMD自己的著色器建置。目前自行移動的物體可能會有拖影。",
+ "Autosaves to keep": "保留的自動存檔數",
+ "How many autosaves the game keeps before it replaces the oldest (it keeps 6). Lowering it keeps the autosaves you have: new ones replace the oldest of them. Manual saves have no limit. Applies after a restart.": "遊戲在取代最舊的自動存檔之前保留的數量（遊戲本身保留 6 個）。調低後現有的自動存檔會保留：新的會取代其中最舊的。手動存檔沒有數量限制。重新啟動後生效。",
  "Anti-aliasing": "反鋸齒",
  "MAKO's lightweight spatial upscaler, from a smaller 3D, on any GPU. Each frame on its own: edges are smoothed only as the Anti-aliasing row says. Sharpness sets how crisp it is.": "MAKO 的輕量空間超解析度，從較小的 3D 畫面放大，任何 GPU 都可用。逐幀獨立處理：邊緣只按「反鋸齒」一項平滑。清晰程度由銳利度決定。",
  "Aiming is inverted left and right, whatever Invert camera X says.": "無論「鏡頭X軸反轉」如何設定，瞄準的左右方向都會反轉。",

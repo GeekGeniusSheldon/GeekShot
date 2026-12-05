@@ -192,19 +192,6 @@ signature = "b9400008 34000008/ff00001f d503237f d100c3ff a9017bfd a9024ff4 9100
 builds.e0f3ccfa = { fn = "f_8154a730", offset = 0x0 }
 
 [[site]]
-name = "ui.paneDirty"
-engine = "hos_site_ui_pane_dirty"
-doc = "A pane's dirty bits have been loaded (ldr w8, [x0]; x0 the pane), before bit 6 decides whether its transform is remade"
-at = "after"
-shape = "data"
-thread = "worker"
-hot = true
-args = ["x0:ptr:pane", "w8:u32:dirty"]
-signature_offset = 0x0
-signature = "b9400008 12197909"   # (ldr w8, [x0]; and w9, w8, #0xffffffbf)
-builds.e0f3ccfa = { fn = "f_8154caa0", offset = 0x0 }
-
-[[site]]
 name = "ui.paneNoParent"
 engine = "hos_site_ui_pane_no_parent"
 doc = "A pane's transform is being made with no parent (ldp q0, q1, [sp, #0x40], where every such path joins)"

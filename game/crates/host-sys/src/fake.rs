@@ -74,6 +74,8 @@ struct Host {
     renderer_options: HashMap<i32, i32>,
     render: Render,
     taps: Vec<String>,
+    buttons_given: u64,
+    tls: [u64; 32],
     pad: PadHost,
     keys: HashMap<String, bool>,
     /// Keys pressed and let go between two reads (a tap): the host's press latch (`hos_key_take_presses`).
@@ -652,6 +654,30 @@ pub fn set_renderer_option(id: i32, value: i32) {
 
 pub(crate) fn renderer_option(id: i32) -> Option<i32> {
     with(|h| h.renderer_options.get(&id).copied())
+}
+
+/// A TLS slot of the test's one guest thread (32 slots, as the host's).
+pub(crate) fn tls_get(slot: u32) -> u64 {
+    with(|h| h.tls.get(slot as usize).copied().unwrap_or(0))
+}
+
+/// Sets a TLS slot of the test's one guest thread.
+pub fn tls_set(slot: u32, value: u64) {
+    with(|h| {
+        if let Some(s) = h.tls.get_mut(slot as usize) {
+            *s = value;
+        }
+    });
+}
+
+/// The buttons the game was last given, as a test sets them ([`set_buttons_given`]).
+pub(crate) fn buttons_given() -> u64 {
+    with(|h| h.buttons_given)
+}
+
+/// Sets the buttons the game was last given (`hos_hid_given`, HidNpadButton bits).
+pub fn set_buttons_given(bits: u64) {
+    with(|h| h.buttons_given = bits);
 }
 
 pub(crate) fn tap(presses: &str) {

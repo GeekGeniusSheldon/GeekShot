@@ -30,6 +30,7 @@ pub mod debug;
 pub mod heart_protection;
 pub mod invincible;
 pub mod items;
+pub mod layouts;
 pub mod menus;
 pub mod narration;
 pub mod nav;

@@ -13,7 +13,7 @@
 //! | keybind | `<key>` or `<key>+<pad>`, `+<pad>` for a button alone, empty for none |
 
 use std::collections::BTreeMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// The options file's lines, by key. Any thread (the menu's sets them too).
 pub trait OptionsFile: Send + Sync {
@@ -56,4 +56,22 @@ impl OptionsFile for MemOptions {
     fn set_line(&self, key: &str, text: &str) {
         self.lines.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(key.to_owned(), text.to_owned());
     }
+}
+
+/// The run's options file, as the game side read it at its start (`set_early`, by `longshot-game` once it is read).
+static EARLY: OnceLock<Arc<dyn OptionsFile>> = OnceLock::new();
+
+/// Hands over the run's options file once it is read, before the game runs and before any mod starts. Once a run: a
+/// second call is left out.
+pub fn set_early(options: Arc<dyn OptionsFile>) {
+    let _ = EARLY.set(options);
+}
+
+/// A line of the options file read before the mods start (`None` when there is no such line, or no file yet): for a
+/// built-in mod's engine callback that the game reaches before the mod runs (the save slots' caption manager, sized as
+/// the game boots), reading its own `"store": "options"` setting as the player left it. Read only: the settings
+/// service is still the one way to set it.
+#[must_use]
+pub fn early_line(key: &str) -> Option<String> {
+    EARLY.get()?.line(key)
 }

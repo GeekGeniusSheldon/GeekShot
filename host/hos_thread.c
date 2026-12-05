@@ -134,6 +134,12 @@ void hos_thread_name_copy(HosThread *t, char *out, size_t cap) {
     ReleaseSRWLockShared(&thread_name_lock);
 }
 uint64_t *hos_tls_slots(HosThread *t) { return t->tls_slots; }
+/* (game_host.h) The calling guest thread's nn::os TLS slot, as GetTlsValue and SetTlsValue read and write it: for the
+   game side at a hook site, on the game's own thread (0, and no write, off a guest thread or past the slots) */
+uint64_t hos_guest_tls_get(uint32_t slot) { return cur && slot < HOS_TLS_SLOTS ? cur->tls_slots[slot] : 0; }
+void hos_guest_tls_set(uint32_t slot, uint64_t value) {
+    if (cur && slot < HOS_TLS_SLOTS) cur->tls_slots[slot] = value;
+}
 /* The core a thread runs on. Most of TOTK's threads have no ideal core (-2, "use default") and a one-core affinity
    mask, so the mask decides; the engine keys per-core resources (its command memory arenas, for one) on
    GetCurrentCoreNumber, so threads pinned to different cores must report different ones. */

@@ -1419,7 +1419,10 @@ done:
 
 static void vibration_send(uint64_t handle, uint64_t value);
 volatile int64_t hos_hid_last_read;
-volatile uint64_t hos_hid_buttons;   /* (the buttons the game was last given: HidNpadButton bits) */
+volatile uint64_t hos_hid_buttons;   /* (the player's buttons at the last read, before the taps and toggles: cheats.c) */
+/* (the word the game was last given, HidNpadButton bits: the player's, the taps (the menus' mouse, a mod's presses), the
+   toggles, the mods' controller and a recording all in, as the game reads it; host_sys::input::buttons_given) */
+volatile uint64_t hos_hid_given;
 
 /* GetNpadStates(State* out, int count, unsigned int const& npadId): the latest state first */
 static void npad_states(Ctx *c) {
@@ -1566,6 +1569,7 @@ static void npad_states(Ctx *c) {
     }
     if (connected) oc_track(word);   /* (the note buttons of the try, for the songs: game-core's ocarina) */
     game_menu_input(word);
+    if (connected) __atomic_store_n(&hos_hid_given, word, __ATOMIC_RELAXED);   /* (read as an AtomicU64: host-sys's buttons_given) */
     int64_t s = ++sampling;
     for (int i = 0; i < count; i++) {
         uint64_t e = out + (uint64_t)i * STATE_SIZE;

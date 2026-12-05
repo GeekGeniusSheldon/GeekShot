@@ -1,0 +1,326 @@
+# The hook sites the save-slots built-in mod (system/save-slots) owns, in the core's format (game/sites/sites.toml,
+# docs/dev/reference/hooks.md): each site's definition and where it is in each supported game build (its builds.<build
+# id> entry). Read with the core's by the one reader (game/crates/site-table); each site's flag and slot is made from its
+# row (game-sites' build.rs). A build with no place for one of these sites leaves the whole mod out, and the game holds
+# it back with why.
+#
+# Twelve are outcome sites (a replace, or an entry that can return, on a worker thread: HOS_SITE_OUTCOME in
+# game/sites.def): save.captionMgrSize, save.captionMgrMade, save.chooseAuto, save.chooseManual, save.captionRefresh,
+# save.listRecord, save.listBack, save.listAnimSkip, save.listWaitUpdate and the three save.fileSlot*. No handler may be set there at run time: their engine callbacks are this mod's
+# (src/hooks.rs, ENGINE_CALLBACKS), installed by longshot-game at start, and each reads what the mod sets while it runs.
+# The others take the mod's handlers at its start (its mod.toml's sites, hooks.unsafe).
+#
+# Which of the game's functions each touches, and why: README.md beside this file.
+format = 1
+
+# ---- More slots: the caption manager made for N slots, the slot choosers over them, the cards drawn for each save.
+
+[[site]]
+name = "save.captionMgrSize"
+engine = "hos_site_save_captionmgrsize"
+doc = "The caption manager's allocation size is about to be set (mov w0, #0xb8): the callback sets x0, the size with room for N slots"
+at = "replace"
+shape = "data"
+thread = "worker"
+# e0f3ccfa: the caption manager's create (f_80ee9370): the size it allocates the manager with, 0xb8 bytes, two arrays of
+# 6 record pointers inside it. The callback asks for 16 bytes more a slot, the arrays' new home.
+signature_offset = 0x18
+signature = "aa0003f3 f9471ec0 b5000000/ff00001f 52801700 52800102 aa1303e1"   # (mov x19, x0; ldr x0, [x22, #0xe38]; cbnz x0, *; mov w0, #0xb8; mov w2, #8; mov x1, x19)
+builds.e0f3ccfa = { fn = "f_80ee9370", offset = 0x24 }
+
+[[site]]
+name = "save.captionMgrMade"
+engine = "hos_site_save_captionmgrmade"
+doc = "The caption manager has been constructed (x20 the manager), before it is published: the callback points its arrays at N places, then does the instruction's work (x0 = x20)"
+at = "replace"
+shape = "data"
+thread = "worker"
+args = ["x20:ptr:manager"]
+# e0f3ccfa: the instruction after the constructor's call (bl f_80ee8d00) in the same create, mov x0, x20, before the
+# manager is stored where the game finds it. A replace (so an engine callback, installed at start: the game makes the
+# manager as it boots, before any mod starts), whose callback sets x0 to x20 as the instruction did. The guard is the
+# constructor's call and that store.
+guards = [
+    { offset = 0x60, signature = "f9071915 94000000/fc000000 aa1403e0 f9071ed4" },   # (str x21, [x8, #0xe30]; bl *; mov x0, x20; str x20, [x22, #0xe38])
+]
+builds.e0f3ccfa = { fn = "f_80ee9370", within = "save.captionMgrSize", offset = 0x68 }
+
+[[site]]
+name = "save.chooseAuto"
+engine = "hos_site_save_chooseauto"
+doc = "An autosave's slot is about to be chosen (x0 the request: slot at +0, state at +4); a callback that answers non-zero chose it"
+can_return = true
+shape = "data"
+thread = "worker"
+args = ["x0:ptr:request"]
+# e0f3ccfa: Save_ChooseSlot (f_830506a0), the autosave's slot over the 6 slots; found by the caption manager's load and
+# its ready test (state +140 == 4).
+signature_offset = 0x24
+signature = "90000008/9f00001f 9138e108 f9400114 b4000014/ff00001f 39423288 7100111f 54000000/ff00001f"   # (adrp x8; add x8, x8, #0xe38; ldr x20, [x8]; cbz x20, *; ldrb w8, [x20, #140]; cmp w8, #4; b.eq *)
+builds.e0f3ccfa = { fn = "f_830506a0" }
+
+[[site]]
+name = "save.chooseManual"
+engine = "hos_site_save_choosemanual"
+doc = "The manual save's slot is about to be asked for (the query's evaluate, x0 the node); a callback that answers non-zero answered it"
+can_return = true
+shape = "data"
+thread = "worker"
+args = ["x0:ptr:node"]
+# e0f3ccfa: SeqQueryGameDataGetManualSaveIndex's evaluate (f_83310630, the Save module's [17]): its "Index", the slot
+# the manual save goes into. Found by its list's setup (a count of 6), the caption manager's load and its ready test.
+signature_offset = 0x30
+signature = "9100410b d2c000c8 a93bafa8 f943314a f9400149 39423128 7100111f 54000001/ff00001f"   # (add x11, x8, #16; mov x8, #0x600000000; stp x8, x11, [x29, #-72]; ldr x10, [x10, #0x660]; ldr x9, [x10]; ldrb w8, [x9, #140]; cmp w8, #4; b.ne *)
+builds.e0f3ccfa = { fn = "f_83310630" }
+
+[[site]]
+name = "save.captionRefresh"
+engine = "hos_site_save_captionrefresh"
+doc = "A saved slot's caption record is about to be looked up and refreshed (x0 points at the slot); a callback that answers non-zero did it"
+can_return = true
+shape = "data"
+thread = "worker"
+args = ["x0:ptr:slot"]
+# e0f3ccfa: the caption refresh after a save (f_80bce300, the slot at [x0]): the game looks among the first 6 places
+# only (unrolled), so past 6 it refreshed a null record. Found by the manager's load and its Normal/Master Quest choice.
+signature_offset = 0x14
+signature = "52800909 f9433108 b9400001 f9400113 39424668 7100011f 52800108 9a881128"   # (mov w9, #0x48; ldr x8, [x8, #0x660]; ldr w1, [x0]; ldr x19, [x8]; ldrb w8, [x19, #145]; cmp w8, #0; mov w8, #8; csel x8, x9, x8, ne)
+builds.e0f3ccfa = { fn = "f_80bce300" }
+
+[[site]]
+name = "save.cardFill"
+doc = "A save card is about to be filled for a list entry (x0 the card, w1 the entry, negative: hidden)"
+shape = "event"
+thread = "worker"
+args = ["x0:ptr:card", "w1:i32:entry"]
+# e0f3ccfa: SaveCard_Fill (f_833ec800, card and entry): the list shows its entries on 6 reused cards whose picture is a
+# capture taken once; the handler re-arms the card's captures so a reused card draws its new save.
+signature_offset = 0x14
+signature = "aa0003f3 37f80001/fff8001f f9401a68 b9025a61"   # (mov x19, x0; tbnz w1, #31, *; ldr x8, [x19, #48]; str w1, [x19, #600])
+builds.e0f3ccfa = { fn = "f_833ec800" }
+
+# ---- Pause, Save picks the slot in the game's own save list (src/menu.rs): Save.module's nodes, the list's OnOpen,
+# the caption lookup, the button wait's request, the overlay's button guides.
+
+[[site]]
+name = "save.overlayGuides"
+doc = "The app menu overlay is about to make its kind's button guides (x0 the overlay screen, its kind at +712)"
+shape = "event"
+thread = "worker"
+args = ["x0:ptr:screen"]
+# e0f3ccfa: the overlay's guides for its kind (f_834248e0, called by f_83424890 after the kind's write at +712): the
+# Save's overlay (kind 12) is kept, for its Save as New prompt.
+signature_offset = 0x14
+signature = "b942c808 51003109 7100113f 54000003/ff00001f 7100251f 54000000/ff00001f"   # (ldr w8, [x0, #712]; sub w9, w8, #12; cmp w9, #4; b.lo *; cmp w8, #9; b.eq *)
+builds.e0f3ccfa = { fn = "f_834248e0" }
+
+[[site]]
+name = "save.listBegin"
+doc = "A Save (Save.module) is about to set the map's data for the captions (x0 the node): its list's entries can be made"
+shape = "event"
+thread = "worker"
+args = ["x0:ptr:node"]
+# e0f3ccfa: SeqOneShotSetMapDataForCaption's calc (f_83305780; the class is in Save.module only), the Save's [22].
+signature_offset = 0x18
+signature = "910103fd f9000bff b9001bff 90000014/9f00001f aa0003f3 528da642"   # (add x29, sp, #0x40; str xzr, [sp, #0x10]; str wzr, [sp, #0x18]; adrp x20; mov x19, x0; mov w2, #0x6d32)
+builds.e0f3ccfa = { fn = "f_83305780" }
+
+[[site]]
+name = "save.listLoad"
+doc = "A load screen node has hashed its screen's name (x19 the node, w0 the hash), before it looks the screen up"
+at = "before"
+shape = "data"
+thread = "worker"
+args = ["x19:ptr:node", "w0:u32:hash"]
+# e0f3ccfa: SeqOneShotLoadScreen's calc (f_809e15c0, the class a Sequence graph makes), after the name's hash: the
+# Save's [4] loads the list in the confirm's place. Found by the screen's lookup after it; the guard is the name's loads
+# and the hash's call.
+signature_offset = 0x58
+signature = "6b08001f 1a9f3008 f868d928 b5000008/ff00001f 90000008/9f00001f aa1403e1 2a1f03e2 f944b508"   # (cmp w0, w8; csel; ldr x8, [x9, w8, sxtw #3]; cbnz x8, *; adrp x8; mov x1, x20; mov w2, wzr; ldr x8, [x8, #0x968])
+guards = [
+    { offset = 0x14, signature = "f9401008 aa0003f3 2a1f03e1 927ef508 f9400100 94000000/fc000000 90000008/9f00001f 2a0003f4" },   # (ldr x8, [x0, #0x20]; mov x19, x0; mov w1, wzr; and x8, x8, #~3; ldr x0, [x8]; bl *; adrp x8; mov w20, w0)
+]
+builds.e0f3ccfa = { fn = "f_809e15c0", offset = 0x2c }   # (adrp x8, before mov w20, w0)
+
+[[site]]
+name = "save.listOpen"
+doc = "An open screen node has hashed its screen's name (x19 the node, w0 the hash), before it keeps it and opens the screen"
+at = "before"
+shape = "data"
+thread = "worker"
+args = ["x19:ptr:node", "w0:u32:hash"]
+# e0f3ccfa: SeqExecuteOpenScreen's enter (f_832e2810), before its hash is kept (str w0, [x19, #0x20]): the Save's [6].
+# Its twin f_8278de90 is the same but for the hash's call, so the bl's word is whole here.
+signature_offset = 0x10
+signature = "f9401408 aa0003f3 2a1f03e1 927ef508 f9400100 973ac46b b9002260 90000008/9f00001f"   # (ldr x8, [x0, #0x28]; mov x19, x0; mov w1, wzr; and x8, x8, #~3; ldr x0, [x8]; bl f_801939e0; str w0, [x19, #0x20]; adrp x8)
+builds.e0f3ccfa = { fn = "f_832e2810", offset = 0x28 }
+
+[[site]]
+name = "save.listCount"
+doc = "The save list is opening: its length, the caption array's max, is loaded into w1 for its slide list (x19 the screen)"
+at = "after"
+shape = "data"
+thread = "worker"
+args = ["x19:ptr:screen", "w1:u32:count"]
+# e0f3ccfa: the save list's OnOpen (f_83420810): its length, the active caption array's max, loaded for the slide list's
+# entry count (f_83793510).
+signature_offset = 0x70
+signature = "f9433108 f9400108 39424509 7100013f 52800109 9a891149 8b090108 b9400501"   # (ldr x8, [x8, #0x660]; ldr x8, [x8]; ldrb w9, [x8, #145]; cmp w9, #0; mov w9, #8; csel x9, x10, x9, ne; add x8, x8, x9; ldr w1, [x8, #4])
+builds.e0f3ccfa = { fn = "f_83420810", offset = 0x8c }
+
+[[site]]
+name = "save.listRecord"
+engine = "hos_site_save_listrecord"
+doc = "A list entry's caption record is about to be looked up (x0 the manager, x1 where it goes, w2 the entry); a callback that answers non-zero answered it in x0"
+can_return = true
+shape = "data"
+thread = "worker"
+args = ["x0:ptr:manager", "x1:ptr:record", "w2:i32:entry"]
+# e0f3ccfa: the caption lookup (f_833cd490(manager, &record, entry)), which each card's fill asks; found by its active
+# array's choice and the bound.
+signature_offset = 0x5c
+signature = "39424408 52800909 7100011f 52800108 9a881128 8b080008 b9400109 6b09005f"   # (ldrb w8, [x0, #145]; mov w9, #0x48; cmp w8, #0; mov w8, #8; csel x8, x9, x8, ne; add x8, x0, x8; ldr w9, [x8]; cmp w2, w9)
+builds.e0f3ccfa = { fn = "f_833cd490" }
+
+[[site]]
+name = "save.listWaitOpen"
+doc = "A screen button wait (its decide animation left out) has hashed its screen's name (x19 the node, w0 the hash), before it looks the screen up"
+at = "before"
+shape = "data"
+thread = "worker"
+args = ["x19:ptr:node", "w0:u32:hash"]
+# e0f3ccfa: SeqExecuteWaitScreenButtonInputIgnoreDecideAnim's enter (f_832e8d70; the Skip title mod's
+# menu.buttonWaitNoDecideAnim is at its screen's lookup, later in it): the Save's [41] waits on the list. Found by the
+# lookup's words (as Skip title's); the guard is the name's loads and the hash's call, before the point.
+signature_offset = 0x58
+signature = "f868d928 b4000008/ff00001f 52800029 91008261 9102e100 39038269"   # (ldr x8, [x9, w8, sxtw #3]; cbz x8, *; mov w9, #1; add x1, x19, #0x20; add x0, x8, #0xb8; strb w9, [x19, #0xe0])
+guards = [
+    { offset = 0x24, signature = "f9407408 927ef508 f9400100 94000000/fc000000 2a0003e1" },   # (ldr x8, [x0, #0xe8]; and x8, x8, #~3; ldr x0, [x8]; bl *; mov w1, w0)
+]
+builds.e0f3ccfa = { fn = "f_832e8d70", offset = 0x34 }   # (mov w1, w0)
+
+[[site]]
+name = "save.listBack"
+engine = "hos_site_save_listback"
+doc = "A screen button wait's request is about to look for a decided button (x0 the request); a callback that answers non-zero answered it in x0"
+can_return = true
+shape = "data"
+thread = "worker"
+args = ["x0:ptr:request"]
+# e0f3ccfa: the button wait request's process (f_83399160, its vtable's slot 4): X (Save as New) and B answered for the
+# list; found by its reset.
+signature_offset = 0x10
+signature = "39409408 aa0103f3 aa0003f4 37000008/fff8001f f9401688 f9005e9f 3900011f b900329f"   # (ldrb w8, [x0, #0x25]; mov x19, x1; mov x20, x0; tbnz w8, #0, *; ldr x8, [x20, #0x28]; str xzr, [x20, #0xb8]; strb wzr, [x8]; str wzr, [x20, #0x30])
+builds.e0f3ccfa = { fn = "f_83399160" }
+
+[[site]]
+name = "save.listName"
+doc = "A screen button wait's request has written the decided part's name (x20 the request: the name at +40, the part at +184)"
+at = "before"
+shape = "data"
+thread = "worker"
+args = ["x20:ptr:request"]
+# e0f3ccfa: the same process, after the decided part's name is written: a card answers the confirm's Yes, its slot
+# picked.
+guards = [
+    { offset = 0x90, signature = "9100a280 94000000/fc000000 f9405e80 94000000/fc000000" },   # (add x0, x20, #0x28; bl *; ldr x0, [x20, #0xb8]; bl *)
+]
+builds.e0f3ccfa = { fn = "f_83399160", within = "save.listBack", offset = 0x98 }   # (ldr x0, [x20, #0xb8], after the name's write)
+
+[[site]]
+name = "save.listDecideAnim"
+doc = "A decide animation wait has loaded its screen's hash (x0 the node, w1 the hash)"
+at = "after"
+shape = "data"
+thread = "worker"
+args = ["x0:ptr:node", "w1:u32:hash"]
+# e0f3ccfa: SeqExecuteWaitInputButtonDecideAnim's update (f_832e7710), after its first instruction: the Save's [42]
+# waits on the list's decide animation.
+signature = "b9402001 35000001/ff00001f d65f03c0 d503237f a9be7bfd f9000bf3 910003fd 90000008/9f00001f"   # (ldr w1, [x0, #0x20]; cbnz w1, *; ret; pacibsp; stp; str x19; mov x29, sp; adrp x8)
+builds.e0f3ccfa = { fn = "f_832e7710", offset = 0x0 }
+
+[[site]]
+name = "save.listAnimSkip"
+engine = "hos_site_save_listanimskip"
+doc = "A screen animation end wait is about to look at its screen (x0 the node); a callback that answers non-zero ended the wait"
+can_return = true
+shape = "data"
+thread = "worker"
+args = ["x0:ptr:node"]
+# e0f3ccfa: SeqExecuteWaitScreenAnimEnd's update (f_832e88f0): the Save's [25] and [23] wait for the confirm's Save and
+# SaveEnd animations, which the list does not play. Found by the animation's lookup and its frame test.
+signature_offset = 0x6c
+signature = "f9400101 94000000/fc000000 b4000000/ff00001f bd401000 1e202008 54000001/ff00001f b9401a68 52b00009"   # (ldr x1, [x8]; bl *; cbz x0, *; ldr s0, [x0, #0x10]; fcmp s0, #0.0; b.ne *; ldr w8, [x19, #0x18]; mov w9, #0x80000000)
+builds.e0f3ccfa = { fn = "f_832e88f0" }
+
+[[site]]
+name = "save.listWaitUpdate"
+engine = "hos_site_save_listwaitupdate"
+doc = "A screen button wait is about to look at its request (x0 the node); a callback that answers non-zero held the wait this frame"
+can_return = true
+shape = "data"
+thread = "worker"
+args = ["x0:ptr:node"]
+# e0f3ccfa: SeqExecuteWaitScreenButtonInputIgnoreDecideAnim's update (f_832e8e10, slot 30 of saves.waitNodeVtable): the
+# Save's [41] wait, held while the list and the confirm change places in the one Save (src/switch.rs). Its request still
+# with its screen (+0x30) ends the update at once; else the answer is copied out and the node is done. A sibling wait
+# class's update (f_832e8b60) is the same instructions but for its calls, so the call at +0x28 is matched exactly.
+signature_offset = 0x1c
+signature = "f9402401 aa0003f3 9103e000 97679e62 f9406e60"   # (ldr x1, [x0, #0x48]; mov x19, x0; add x0, x0, #0xf8; bl f_80cd07c0; ldr x0, [x19, #0xd8])
+builds.e0f3ccfa = { fn = "f_832e8e10" }
+
+[[site]]
+name = "save.listClose"
+doc = "A close and unload screen node has loaded its screen's hash (x0 the node, w1 the hash)"
+at = "after"
+shape = "data"
+thread = "worker"
+args = ["x0:ptr:node", "w1:u32:hash"]
+# e0f3ccfa: SeqExecuteCloseAndUnloadScreen's update (f_832dc130), after the hash's load: the Save's [14] (after the
+# save) or [15] (No) closes the list, and the Save is over.
+signature_offset = 0x4
+signature = "d100c3ff a9017bfd a9024ff4 910043fd 90000008/9f00001f aa0003f3 f9404d08 b9402001"   # (sub sp, sp, #0x30; stp; stp; add x29, sp, #0x10; adrp x8; mov x19, x0; ldr x8, [x8, #0x98]; ldr w1, [x0, #0x20])
+builds.e0f3ccfa = { fn = "f_832dc130", offset = 0x20 }
+
+# ---- Which folder a slot is (src/files.rs): past the game's 6, normal slot_12, 14, ... and Master Quest slot_13, 15,
+# ... (the game adds 6 for Master Quest in three functions as they store a request's file slot). Each site replaces the
+# first store with the mapped number; engine callbacks, as the game names its files from its boot on.
+
+[[site]]
+name = "save.fileSlot"
+engine = "hos_site_save_fileslot"
+doc = "A request's file slot is about to be stored (str w19, [x9, #0xc]; w19 the slot, 6 higher in Master Quest, w10 bit 0): the callback stores the mapped folder number"
+at = "replace"
+shape = "data"
+thread = "worker"
+args = ["x9:ptr:request", "w19:u32:slot", "w10:u32:flags"]
+# e0f3ccfa: f_811f4910: the Master Quest flag tested (tst w10, #1), the slot + 6 chosen (csel), then stored at +0xc.
+signature_offset = 0x94
+signature = "7200015f 3200016b 3900052b 11001a6b 1a8b0273 b9000d33"   # (tst w10, #1; orr w11, w11, #1; strb w11, [x9, #1]; add w11, w19, #6; csel w19, w19, w11, eq; str w19, [x9, #0xc])
+builds.e0f3ccfa = { fn = "f_811f4910", offset = 0xa8 }
+
+[[site]]
+name = "save.fileSlotOther"
+engine = "hos_site_save_fileslotother"
+doc = "A request's file slot is about to be stored (str w8, [x10, #0x10]; w8 the slot, w9 the Master Quest flag, which then adds 6 and stores again): the callback stores the mapped folder number and clears the flag"
+at = "replace"
+shape = "data"
+thread = "worker"
+args = ["x10:ptr:request", "w8:u32:slot", "w9:u32:mq"]
+# e0f3ccfa: f_80cdc350: a negative slot skips (tbnz w8, #31), the slot stored, then with the flag + 6 stored again.
+signature_offset = 0xc4
+signature = "3944e14b 321e016b 3904e14b 37f80008/fff8001f b9001148 34000009/ff00001f 11001908 b9001148"   # (ldrb w11, [x10, #0x138]; orr; strb; tbnz w8, #31, *; str w8, [x10, #0x10]; cbz w9, *; add w8, w8, #6; str w8, [x10, #0x10])
+builds.e0f3ccfa = { fn = "f_80cdc350", offset = 0xd4 }
+
+[[site]]
+name = "save.fileSlotThird"
+engine = "hos_site_save_fileslotthird"
+doc = "A request's file slot is about to be stored (str w8, [x10, #0x10]; w8 the slot, w11 the Master Quest flag, which then adds 6 and stores again): the callback stores the mapped folder number and clears the flag"
+at = "replace"
+shape = "data"
+thread = "worker"
+args = ["x10:ptr:request", "w8:u32:slot", "w11:u32:mq"]
+# e0f3ccfa: f_832e1db0: the same as f_80cdc350's, the flag in w11.
+signature_offset = 0xec
+signature = "3944e14c 2a090189 3904e149 37f80008/fff8001f b9001148 3400000b/ff00001f 11001908 14000000/fc000000"   # (ldrb w12, [x10, #0x138]; orr w9, w12, w9; strb w9, [x10, #0x138]; tbnz w8, #31, *; str w8, [x10, #0x10]; cbz w11, *; add w8, w8, #6; b *)
+builds.e0f3ccfa = { fn = "f_832e1db0", offset = 0xfc }
