@@ -228,10 +228,19 @@ fn caps_hashes() -> (u64, i64) {
 /// (Render resolution is fixed by DLAA, the FSR 4 model by FSR 4, ...), and moving the generation on with them had the
 /// menu read and lay out every tab again over the next frames, each past the 5 ms its frame listener may, until it
 /// was stopped (its rows gone, the Sharpness slider with them, for 5 s).
+///
+/// What a declaration is made of stays in, locks or no locks: the lists a choice row fills from, the capabilities a
+/// choice needs to be offered, and the two numbers a slider's values stop at ([`CHOICE_TOPS`]: the display's refresh,
+/// and the most frames this PC's frame engine makes). A declaration keeps its `hi`, so the ceiling has to move the
+/// generation or the row keeps the stop of the engine it left: the Frame generation multiplier of a PC that switched
+/// from NVIDIA DLSS Frame Generation (2x on an RTX 40) to Built-in (no stop) would stay at 2x forever.
+///
+/// [`CHOICE_TOPS`]: crate::settings::decl::CHOICE_TOPS
 fn caps_hashes_of(c: &LsCapabilities) -> (u64, i64) {
     use std::hash::{Hash, Hasher};
     let mut lists = std::collections::hash_map::DefaultHasher::new();
-    (c.n_sizes, c.n_monitors, c.n_gpus, c.n_menu_langs, c.n_game_langs, c.refresh_mhz, c.has).hash(&mut lists);
+    (c.n_sizes, c.n_monitors, c.n_gpus, c.n_menu_langs, c.n_game_langs, c.refresh_mhz, c.dlss_fg_most, c.has)
+        .hash(&mut lists);
     (c.n_reshade_files, c.n_outputs, c.n_mics, c.n_aspects, c.n_nfc_tags).hash(&mut lists);
     for size in &c.sizes {
         (size.w, size.h, size.picture_w, size.picture_h, size.native, size.reduced, size.custom).hash(&mut lists);
@@ -2146,6 +2155,7 @@ mod tests {
             ("microphones", |c: &mut LsCapabilities| c.n_mics = 1),
             ("aspects", |c: &mut LsCapabilities| c.n_aspects = 1),
             ("NFC tags", |c: &mut LsCapabilities| c.n_nfc_tags = 1),
+            ("the frame generation ceiling", |c: &mut LsCapabilities| c.dlss_fg_most = 1),
         ] {
             let mut c = LsCapabilities::default();
             set_count(&mut c);
@@ -2199,6 +2209,30 @@ mod tests {
         }
         fake_set(Some(free), None);
         assert_eq!(caps_hashes().1, state, "back as it was");
+        fake_set(None, None);
+    }
+
+    #[test]
+    fn the_ceiling_the_frame_engine_reports_moves_the_declarations_on() {
+        use host_sys::settings_link::{LsCapabilities, fake_set};
+        let _one = FAKE_RENDERER.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        // (Frame gen. multiplier stops at the most frames this PC's engine makes: 2x on an RTX 40 at NVIDIA DLSS
+        // Frame Generation, 6x on an RTX 50, and nothing stops it at Built-in (#1486). The declaration keeps that
+        // stop, and the locks that come and go with the engine no longer move the generation (#3223), so the
+        // ceiling itself has to: a PC that leaves DLSS FG would keep its slider capped at 2x for good.)
+        let mut r = choice("frame_generation_multiplier", &[], None, 2);
+        r.kind = SettingKind::Slider { lo: 2, hi: 8, step: 1 };
+        r.default = SettingValue::Int(2);
+        r.native.choice_top = Some("dlssFgMost".into());
+        let mut gens = Vec::new();
+        for (most, want) in [(1u8, 2), (5, 6), (0, 8)] {
+            let caps = LsCapabilities { dlss_fg_most: most, ..LsCapabilities::default() };
+            fake_set(Some(caps.clone()), None);
+            assert_eq!(service_decl_json(&r, Some(&caps))["hi"], json!(want), "{want}x at dlss_fg_most {most}");
+            gens.push(generation_of(&[]));
+        }
+        assert_ne!(gens[0], gens[1], "a higher ceiling: the declarations read again, the slider stops at 6x");
+        assert_ne!(gens[1], gens[2], "and as it goes away, they read again for the full 8x");
         fake_set(None, None);
     }
 
