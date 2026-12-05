@@ -2016,7 +2016,8 @@ int test_slow_ms() {
     }();
     return slow_ms;
 }
-// (with driver_cache_only: the cache handed to the driver instead of none, predicted_check's empty one, as play hands its generation's)
+// (with driver_cache_only: the cache handed to the driver instead of none, predicted_check's empty one, notes_lost_by_driver's
+// pcache, as play hands its generation's)
 thread_local VkPipelineCache driver_ask_cache = VK_NULL_HANDLE;
 /// (with the pipeline cache: from it, or in play into the play generation's, create_cached)
 /// (the guards with the cache held from a fetch, PcacheFetch)
@@ -13899,12 +13900,17 @@ void precompile_at_create(void (*progress)(size_t done, size_t total)) {
 }
 
 /// (longshot) Whether the driver's own shader cache has lost what the notes name, at a start that would load at create calls: a
-/// sample of the notes asked without a compile, of the driver alone (an empty scratch pipeline cache: on NVIDIA ours only refers
-/// to the driver's). NVIDIA's cache is shared with every other game and evicts what it holds past its size, and a driver update
-/// empties it; the marker (precompile_built_write) still said every note had been built, so each listed pipeline was compiled in
-/// play with its draws left out (the gate route with NVIDIA's cache pointed at an empty folder: 10,263 in no cache, 702,312 draws
-/// left out in 140 s, 21 s of waits), and only the next start built them before the title (load_default's marker, which keeps
-/// them all for good). Now the warm pass runs again at this start, behind its progress
+/// sample of the notes asked without a compile, of the cache those calls are made from (ours, pcache, read from its file, with
+/// the driver's own behind it). NVIDIA's cache is shared with every other game and evicts what it holds past its size, and a
+/// driver update empties it; the marker (precompile_built_write) still said every note had been built, so each listed pipeline
+/// was compiled in play with its draws left out (the gate route with NVIDIA's cache pointed at an empty folder: 10,263 in no
+/// cache, 702,312 draws left out in 140 s, 21 s of waits), and only the next start built them before the title (load_default's
+/// marker, which keeps them all for good). Now the warm pass runs again at this start, behind its progress.
+/// Ours and not an empty scratch cache: on NVIDIA ours only refers to the driver's, so the two answer alike, but AMD's and
+/// Intel's drivers keep the pipelines in ours itself. Asked of the driver alone an RX 580 (AMD 25.8.1, 26.11.2) answered 0 of 60
+/// at every start, a run after a clean close included, and each start ran the warm pass again for 70-90 s, which found every
+/// noted pipeline in our cache and compiled none ("not written: nothing new since it was read"); a Radeon 780M, an RX 7600 and
+/// an Arc B580 the same
 bool notes_lost_by_driver() {
     if (!dev.vk13.pipelineCreationCacheControl) return false;
     constexpr size_t kSample = 48;
@@ -13913,21 +13919,18 @@ bool notes_lost_by_driver() {
     FILE* f = fopen(pipe_notes_path().c_str(), "rb");
     if (!f) return false;
     const auto t0 = std::chrono::steady_clock::now();
-    VkPipelineCacheCreateInfo cci{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
-    VkPipelineCache scratch = VK_NULL_HANDLE;
-    if (vkCreatePipelineCache(dev.device, &cci, nullptr, &scratch) != VK_SUCCESS) scratch = VK_NULL_HANDLE;
-    // (the thread's driver-only asking, the scratch cache and the file put back and let go however this ends: a throw from a
-    // borrow or a build would otherwise leave the thread asking the scratch cache's driver alone from then on)
+    // (the thread's asking and the file put back and let go however this ends: a throw from a borrow or a build would otherwise
+    // leave the thread asking without building from then on)
     struct Restore {
         FILE* f;
-        VkPipelineCache scratch;
         ~Restore() {
             driver_cache_only = false, driver_ask_cache = VK_NULL_HANDLE;
-            if (scratch) vkDestroyPipelineCache(dev.device, scratch, nullptr);
             fclose(f);
         }
-    } restore{f, scratch};
-    driver_cache_only = true, driver_ask_cache = scratch;
+    } restore{f};
+    // (driver_cache_only: nothing counted as built into pcache, pcache_built_since_save. No pcache at this start: the driver
+    // alone)
+    driver_cache_only = true, driver_ask_cache = pcache;
     size_t asked = 0, cold_n = 0;
     auto note = std::make_unique<PipeNote>();
     for (size_t i = 0; i < kSample; i++) {
