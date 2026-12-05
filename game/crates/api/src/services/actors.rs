@@ -22,8 +22,8 @@ use game_sites::MainThread;
 use crate::bindings::{
     ActorDamage, ActorEvent, ActorInfo, ActorLiftEvent, ActorQuery, ActorSpawn, ActorsApi, AnimPlayOptions,
     AnimRateOptions, AnimSlots, AnimationRule, AnimationSlot, AnswerFilter, AttachMode, AttachOptions, BehaviourQuery,
-    BonePose, BoneState, DamageSourceKind, DespawnOptions, DropKind, EventId, GameMode, HandleType, LiftState,
-    Permission, Rotation, Vec3,
+    BonePose, BoneState, DamageSourceKind, DamageType, DespawnOptions, DropKind, EventId, GameMode, HandleType,
+    LiftState, Permission, Rotation, Vec3,
 };
 use crate::call::{CallCx, ModId, Promise};
 use crate::error::{ApiError, ApiResult, ErrorClass};
@@ -551,6 +551,9 @@ impl Services {
                     source_type: src.as_ref().map(|s| s.type_name.clone()),
                     owner_key: own.as_ref().map(key_of),
                     owner_type: own.as_ref().map(|s| s.type_name.clone()),
+                    damage_type: game_core::rules::damage_type_names(hit.damage_types)
+                        .into_iter()
+                        .find_map(|n| DamageType::by_name(&(n[..1].to_lowercase() + &n[1..]))),
                     frame: self.frame_no(),
                 };
                 scripts.fire(main, self, EventId::ActorsDamaged as u16, &e.to_value(), None);

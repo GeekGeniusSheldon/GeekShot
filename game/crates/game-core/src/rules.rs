@@ -155,12 +155,16 @@ pub struct LifeRule {
     pub map_hash: u32,
     /// The actor's placement id ([`flags::actor_placement_id`]), not 0.
     pub placement: u64,
+    /// Whether the rule names a kind of damage ([`damage_types`](Self::damage_types)).
+    pub has_damage_type: bool,
+    /// The kinds of damage it names, a bit each as [`DAMAGE_TYPES`]: the hit must have one of them.
+    pub damage_types: u32,
 }
 
 // (the C's layout, as tests/game_rules_test.c and the API's rules built it)
 const _: () = {
     use core::mem::{offset_of, size_of};
-    assert!(size_of::<LifeRule>() == 80);
+    assert!(size_of::<LifeRule>() == 88);
     assert!(offset_of!(LifeRule, source_kind) == 9);
     assert!(offset_of!(LifeRule, last) == 10);
     assert!(offset_of!(LifeRule, scale) == 16);
@@ -173,7 +177,45 @@ const _: () = {
     assert!(offset_of!(LifeRule, has_map) == 60);
     assert!(offset_of!(LifeRule, map_hash) == 64);
     assert!(offset_of!(LifeRule, placement) == 72);
+    assert!(offset_of!(LifeRule, has_damage_type) == 80);
+    assert!(offset_of!(LifeRule, damage_types) == 84);
 };
+
+/// The game's kinds of external damage (its ExternalDamageTypes), by bit: a hit's are a mask of them (a blow or a shot
+/// has one or more; the game's own names, from its list of them).
+pub const DAMAGE_TYPES: [&str; 19] = [
+    "Undefined",
+    "Body",
+    "SmallWeapon",
+    "LargeWeapon",
+    "ThrustWeapon",
+    "Shield",
+    "Arrow",
+    "Bomb",
+    "Impulse",
+    "Shockwave",
+    "Fire",
+    "Durability",
+    "Beam",
+    "Spike",
+    "SlingshotBullet",
+    "Boomerang",
+    "Hookshot",
+    "Hammer",
+    "Bottle",
+];
+
+/// The bit of a kind of damage by its name ([`DAMAGE_TYPES`]), `None` for a name that is none.
+#[must_use]
+pub fn damage_type_bit(name: &str) -> Option<u32> {
+    DAMAGE_TYPES.iter().position(|n| *n == name).map(|i| 1 << i)
+}
+
+/// The names of the kinds of damage in a mask, in bit order (bits past the list are left out).
+#[must_use]
+pub fn damage_type_names(mask: u32) -> Vec<&'static str> {
+    DAMAGE_TYPES.iter().enumerate().filter(|(i, _)| mask & (1 << i) != 0).map(|(_, n)| *n).collect()
+}
 
 /// Who dealt a hit, read at the damage's write: the actor that hit (the life component's last attacker: a projectile,
 /// or the attacker for a blow) and its owner (the projectile's creator: its Shootable component's link, else its own
@@ -209,6 +251,8 @@ pub struct Hit {
     pub from: Option<SourceKind>,
     /// Who dealt it, read (a type of 0: unknown, and a rule naming that part never applies).
     pub source: HitSource,
+    /// The kinds of damage of its blow or shot, a bit each as [`DAMAGE_TYPES`] (0: none, or not read).
+    pub damage_types: u32,
     /// The hit, before any rule.
     pub hit: u32,
 }
@@ -338,7 +382,8 @@ impl LifeTable {
             taken: count(&|r| r.side == Side::Taken),
             dealt: count(&|r| r.side == Side::Dealt),
             record: u32::from(record),
-            sourced: count(&|r| r.has_source_type || r.has_source_owner),
+            // (who dealt it, Link or another, is read from the source too: game_core::rules::source_kind)
+            sourced: count(&|r| r.has_source_kind || r.has_source_type || r.has_source_owner || r.has_damage_type),
             rules,
         })
     }
@@ -507,6 +552,7 @@ fn applies(r: &LifeRule, h: &Hit) -> bool {
         && !(r.has_source_kind && h.from != Some(r.source_kind))
         && !(r.has_source_type && !named(r.source_type_hash, h.source.source_type))
         && !(r.has_source_owner && !named(r.source_owner_hash, h.source.owner_type))
+        && !(r.has_damage_type && h.damage_types & r.damage_types == 0)
         && !(r.has_damage_min && hit < i64::from(r.damage_min))
         && !(r.has_damage_max && hit > i64::from(r.damage_max))
 }
@@ -804,6 +850,53 @@ pub fn hit_source(component: u64) -> HitSource {
     out
 }
 
+/// The parts of the hit a damage's write takes, read at the write: the internal damage's, the external damage's, and
+/// whether the internal hits came from Link.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct HitParts {
+    /// The internal damage calculator's part: the game's own hits (a burn) and the mods' scripted ones.
+    pub internal: u32,
+    /// The external damage calculator's part: a blow or a shot, by the attacker [`hit_source`] reads.
+    pub external: u32,
+    /// The internal hits came from Link (the game's mark, fresh only with an internal part).
+    pub internal_from_player: bool,
+}
+
+/// The parts of the hit a life component's damage's write takes (`None` when they cannot be read). Bounded reads.
+#[must_use]
+pub fn hit_parts(component: u64) -> Option<HitParts> {
+    Some(HitParts {
+        internal: layout::INTERNAL_HIT.read(component)?,
+        external: layout::EXTERNAL_HIT.read(component)?,
+        internal_from_player: layout::INTERNAL_FROM_PLAYER.read(component)? & 1 != 0,
+    })
+}
+
+/// Who dealt a hit (`player` or `other`), from its parts and its source as [`hit_source`] read it. The game marks only
+/// its internal hits as Link's (the mark its query QueryGetLastInternalDamageIsDamagedFromPlayer reads); a blow or a
+/// shot is Link's when its owner is Link (who threw or shot it; for a blow, the attacker itself). So: Link's when the
+/// write has an internal part marked his, or an external part whose owner is Link; unknown when it has an external
+/// part whose owner cannot be read (and no internal part of his); another's otherwise (another actor's blow or shot,
+/// an internal hit not his, a hit of neither part). Pure.
+#[must_use]
+pub fn source_kind(parts: &HitParts, source: &HitSource) -> Option<SourceKind> {
+    let player = flags::hash(layout::PLAYER_NAME.as_bytes());
+    if parts.internal > 0 && parts.internal_from_player {
+        return Some(SourceKind::Player);
+    }
+    if parts.external > 0 {
+        if source.source == 0 || source.owner == 0 {
+            return None;
+        }
+        return match source.owner_type {
+            0 => None,
+            t if t == player => Some(SourceKind::Player),
+            _ => Some(SourceKind::Other),
+        };
+    }
+    Some(SourceKind::Other)
+}
+
 /// Whether a life component of that type name is Link's: his component's class, and its resource named "Player".
 fn is_player(component: u64, name: &str) -> bool {
     let vtable = Location::rules_lifeVtable.addr();
@@ -846,10 +939,16 @@ pub fn life(table: &LifeTable, target: u64, life: u64, old: u32, next: u32, hit:
     if at.checked_add(layout::PARAM_VALUE_AT) != Some(life) {
         return next;
     }
-    let from =
-        layout::LIFE_FROM_PLAYER.read(target).map(|f| if f & 1 != 0 { SourceKind::Player } else { SourceKind::Other });
-    // (who hit: read only when a rule names it or the hits are watched; a few bounded reads more at a lowering write)
-    let source = if table.sourced != 0 || table.record != 0 { hit_source(target) } else { HitSource::default() };
+    // (who hit, and whether it was Link: read only when a rule names it or the hits are watched; a few bounded reads
+    // more at a lowering write)
+    // (the attacker only for a write with an external part: the link is kept after a hit, and would name an earlier
+    // blow's attacker for a burn or a scripted hit)
+    let parts = if table.sourced != 0 || table.record != 0 { hit_parts(target) } else { None };
+    let (source, damage_types) = match parts {
+        Some(p) if p.external > 0 => (hit_source(target), layout::EXTERNAL_DAMAGE_TYPES.read(target).unwrap_or(0)),
+        _ => (HitSource::default(), 0),
+    };
+    let from = parts.and_then(|p| source_kind(&p, &source));
     let mut out = next;
     let mut ruled = hit;
     if let Some(ty) = life_type(target) {
@@ -859,7 +958,7 @@ pub fn life(table: &LifeTable, target: u64, life: u64, old: u32, next: u32, hit:
                 .read_ptr(target)
                 .and_then(|p| layout::PARAM_VALUE.read(p))
                 .and_then(|m| u32::try_from(m).ok());
-            let h = Hit { player, target_type: ty.hash, from, source, hit };
+            let h = Hit { player, target_type: ty.hash, from, source, damage_types, hit };
             // (no rule matched: the game's life, and Damage taken scales the game's hit)
             if let Some(q) = apply_hit(&table.rules, &h) {
                 // (the ruled hit itself, whole even when lethal, for Damage taken's guard that follows)
@@ -871,7 +970,7 @@ pub fn life(table: &LifeTable, target: u64, life: u64, old: u32, next: u32, hit:
     }
     // (actors.damaged: an actor whose type cannot be read is noted all the same; the list names it, or leaves it out)
     if table.record != 0 {
-        note_damage(Damage { target, old, life: out, hit: ruled, from, source });
+        note_damage(Damage { target, old, life: out, hit: ruled, from, source, damage_types });
     }
     out
 }
@@ -894,7 +993,7 @@ pub fn life_last(table: &LifeTable, target: u64, life: u64, old: u32, next: u32)
         return next;
     }
     let hit = old - next;
-    let h = Hit { player: true, target_type: ty.hash, from: None, source: HitSource::default(), hit };
+    let h = Hit { player: true, target_type: ty.hash, from: None, source: HitSource::default(), damage_types: 0, hit };
     let Some(q) = apply_last(&table.rules, &h, i64::from(hit)) else { return next };
     let cap =
         layout::LIFE_MAX.read_ptr(target).and_then(|p| layout::PARAM_VALUE.read(p)).and_then(|m| u32::try_from(m).ok());
@@ -989,6 +1088,8 @@ pub struct Damage {
     pub from: Option<SourceKind>,
     /// Who dealt it, read.
     pub source: HitSource,
+    /// The kinds of damage of its blow or shot, a bit each as [`DAMAGE_TYPES`] (0: none, or not read).
+    pub damage_types: u32,
 }
 
 const RING: u64 = 256;
@@ -1007,6 +1108,7 @@ struct Note {
     owner_serial: AtomicU32,
     source_type: AtomicU32,
     owner_type: AtomicU32,
+    damage_types: AtomicU32,
 }
 
 impl Note {
@@ -1024,6 +1126,7 @@ impl Note {
             owner_serial: AtomicU32::new(0),
             source_type: AtomicU32::new(0),
             owner_type: AtomicU32::new(0),
+            damage_types: AtomicU32::new(0),
         }
     }
 
@@ -1040,6 +1143,7 @@ impl Note {
         self.owner_serial.store(d.source.owner_serial, r);
         self.source_type.store(d.source.source_type, r);
         self.owner_type.store(d.source.owner_type, r);
+        self.damage_types.store(d.damage_types, r);
     }
 
     fn load(&self) -> Damage {
@@ -1058,6 +1162,7 @@ impl Note {
                 source_type: self.source_type.load(r),
                 owner_type: self.owner_type.load(r),
             },
+            damage_types: self.damage_types.load(r),
         }
     }
 }
@@ -1283,6 +1388,37 @@ mod tests {
         let small = [LifeRule { has_damage_max: true, damage_max: 3, ..rule(Side::Taken) }];
         assert_eq!(apply_hit(&small, &taken(4)), None);
         assert_eq!(apply_hit(&small, &taken(3)), Some(3));
+    }
+
+    #[test]
+    fn a_hit_is_links_when_the_game_marks_its_internal_part_or_its_owner_is_link() {
+        let link = flags::hash(b"Player");
+        let octorok = flags::hash(b"Enemy_Octorok");
+        let by = |owner_type: u32| HitSource {
+            source: 0x100,
+            owner: 0x100,
+            source_type: owner_type,
+            owner_type,
+            ..HitSource::default()
+        };
+        let blow = HitParts { external: 4, ..HitParts::default() };
+        let scripted = HitParts { internal: 4, internal_from_player: true, ..HitParts::default() };
+        assert_eq!(source_kind(&blow, &by(link)), Some(SourceKind::Player), "his blow or shot");
+        assert_eq!(source_kind(&blow, &by(octorok)), Some(SourceKind::Other), "an Octorok's");
+        assert_eq!(source_kind(&blow, &by(0)), None, "an owner that cannot be read");
+        let unreadable = source_kind(&blow, &HitSource::default());
+        assert_eq!(unreadable, None, "a stale or unreadable attacker");
+        assert_eq!(source_kind(&blow, &HitSource { owner: 0, ..by(link) }), None, "an unreadable owner");
+        let other = [LifeRule { has_source_kind: true, source_kind: SourceKind::Other, ..rule(Side::Taken) }];
+        assert_eq!(apply_hit(&other, &Hit { from: unreadable, ..taken(4) }), None);
+        assert_eq!(source_kind(&scripted, &HitSource::default()), Some(SourceKind::Player), "a hit the game marks his");
+        let stale = HitParts { internal_from_player: true, ..blow };
+        assert_eq!(source_kind(&stale, &by(octorok)), Some(SourceKind::Other), "the mark left from an earlier hit");
+        let burn = HitParts { internal: 4, ..HitParts::default() };
+        assert_eq!(source_kind(&burn, &by(link)), Some(SourceKind::Other), "an attacker left from an earlier blow");
+        assert_eq!(source_kind(&HitParts { external: 4, ..scripted }, &by(octorok)), Some(SourceKind::Player), "both");
+        let kind = [LifeRule { has_source_kind: true, source_kind: SourceKind::Player, ..rule(Side::Dealt) }];
+        assert_eq!(LifeTable::new(&kind, false).map(|t| t.sourced), Some(1), "a rule naming the kind reads the source");
     }
 
     #[test]

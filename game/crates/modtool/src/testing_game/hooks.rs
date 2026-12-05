@@ -1135,8 +1135,20 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
             // (who hit, and who threw it: the life component's attacker, as the game records it before the write)
             let component =
                 if target == "Player" { Some(g.world.link_life()) } else { g.world.life_component_of(target) };
+            // (what it was dealt with: one of the API's DamageType names, the game's with its first letter lowered)
+            let kind = a.get("damageType").and_then(J::as_str);
+            let mask = match kind {
+                Some(k) if !k.is_empty() => k
+                    .get(..1)
+                    .and_then(|first| game_core::rules::damage_type_bit(&(first.to_uppercase() + &k[1..])))
+                    .ok_or_else(|| {
+                        format!("damage: no kind of damage {k:?} (DamageType's names, as \"smallWeapon\")")
+                    })?,
+                _ => 0,
+            };
             if let Some(c) = component.filter(|c| *c != 0) {
                 g.world.hit_by(c, a.get("source").and_then(J::as_str), a.get("owner").and_then(J::as_str));
+                g.world.hit_with(c, mask);
             }
             let (old, life) = if target == "Player" {
                 g.world.damage_link(hit, from_player).ok_or("damage: there is no Link (enterMap or setPlayer first)")?

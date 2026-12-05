@@ -835,9 +835,10 @@ declare module "longshot/testing" {
     removeActor(key: string): this;
     /** A hit, as the game deals it where it writes a life, with the rules it was last given: "Player" (Link, the default)
      *  or an actor's key; `source` the actor's key that hit and `owner` the one that threw it (the life's attacker, as
-     *  the game records it). The life written and the hit it was. */
+     *  the game records it), `damageType` what it was dealt with (a DamageType: "smallWeapon", "slingshotBullet").
+     *  The life written and the hit it was. */
     damage(hit: { target?: string; hit: number; sourceKind?: "player" | "other" | null; source?: string | null;
-      owner?: string | null }): { life: number; hit: number };
+      owner?: string | null; damageType?: string | null }): { life: number; hit: number };
     /** The maximum life an actor of the type gets when the game sets it up, with the actor-life rules: in `map` (the
      *  host's, as state().map names it) and of the placement whose id is `placement` (16 hex digits), each optional. */
     spawnMaxLife(type: string, maxLife: number, where?: { map?: string | null; placement?: string | null }): number;

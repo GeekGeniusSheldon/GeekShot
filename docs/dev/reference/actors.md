@@ -324,15 +324,47 @@ rules (`last`, Damage taken's) do, in the core's engine callback (`game_core::ru
 read with its reader count). Which of the two a hit goes through is said in the log, the first 32 at each
 (`damage: Link's life <old> -> <new> at <site>`); not yet seen in a run. Who hit is read there, only when a rule names it or the hits are watched:
 
-- the source: the life component's external damage calculator's last attacker, an actor link at +0x238 (filled before
-  the write): a projectile, or the attacker for a blow;
+- the parts of the hit: the game sums the internal damage calculator's damage (+0x1350: its own hits, a burn, and a
+  mod's scripted hit) and the external one's (+0x228: a blow or a shot) into the hit just before the write;
+- the source, only with an external part: the external damage calculator's last attacker, an actor link at +0x238
+  (filled before the write and kept after it, so it is left out of a write with no external part): a projectile, or
+  the attacker for a blow;
 - its owner: the source's Shootable component's creator link (+0x70), else its own creator link (+0x438, what
   QueryActorGetCreatorLink reads), else the source itself;
-- the source kind: bit 0 of the life component's +0x1370, set before the write when the hit came from Link (the apply
-  copies it to +0x18b8, which QueryGetLastInternalDamageIsDamagedFromPlayer reads).
+- the source kind: `player` when the internal part is marked Link's (bit 0 of +0x1370, written with the internal part
+  and copied to +0x18b8 after the write, which QueryGetLastInternalDamageIsDamagedFromPlayer reads) or the external
+  part's owner is Link (`Player`); unknown when the external part's owner cannot be read; `other` otherwise. The game
+  marks only its internal hits: a run read the old source kind (the mark alone) `other` for Link's sword, charged
+  sword and slingshot;
+- what it was dealt with, only with an external part: the external damage's kinds (+0x2c0, its ExternalDamageTypes,
+  a bit a kind; what QueryDamageCalculatorIsOnDamageType tests), named as the game's own list of them names them
+  (`game_core::rules::DAMAGE_TYPES`: bit 7 is `Bomb`, which QueryIsDamageTypeBomb tests). Which of Link's items deals
+  which kind is from the game's attack data (each attack's `DamageType`): his sword `SmallWeapon`, a Deku stick and
+  the Biggoron's Sword `LargeWeapon`, the slingshot's seed `SlingshotBullet`, an arrow `Arrow`, a bomb or a bombchu
+  `Bomb`, the boomerang `Boomerang`, the hookshot `Hookshot`, the hammer `Hammer`, Din's Fire `Fire`. A fire or light
+  arrow carries `Arrow` alone: its element is not among the kinds. The
+  game names Link's attacks themselves (its attack identifiers) only for the jump attack and the full spin, so the kind,
+  not the identifier, is what tells his items apart.
 
-Addresses go with their serials, so a source names the actor only while it is the same one. The source kind is read
-from the code and not confirmed by a run yet. The damage watch (`actors.damaged`) publishes the table even with no rule,
+Addresses go with their serials, so a source names the actor only while it is the same one.
+
+Seen in a run (Windows 10, Radeon RDNA3, 2026-12-04, `actors.damaged` logged): Link's slingshot (a seed: the source is
+Link, no seed actor), sword, charged sword and Deku stick, and his bomb on an enemy (the source `Item_Bomb`, its owner
+Link), each `player`, as `slingshotBullet`, `smallWeapon`, `smallWeapon`, `largeWeapon` and `bomb`; his own bomb's
+blast on him `player` and `bomb`; an Octorok's rock on him, a Peahat's blows, and the Octorok's rock sent back at it by
+his shield each `other` with the enemy as the source, `body`; a Deku stick breaking `other`, no source, `durability`.
+None read unknown.
+
+A second run (the same PC, 2026-12-04; a mod tripled hits with `fire` and multiplied those with `beam` by 5): the
+Master Sword `smallWeapon`, the Biggoron's Sword `largeWeapon` (4 a blow, 8 a jump attack), the Megaton Hammer
+`hammer`, an arrow, a fire arrow and a light arrow (2, 2 and 14) `arrow` with neither rule applied, a bombchu (the
+source `Item_Bombchu`, its owner Link) `bomb`, Din's Fire `fire` (6, tripled to 18), each `player`. A fall on Link,
+fire on the ground under him, and a ReDead's bite while it holds him (1 a bite, again for as long as it holds) each
+`other`, no source, no kind: they are internal hits, which carry neither. The boomerang and the hookshot only stunned
+the enemies they hit: no damage, so no `actors.damaged`. Not run: a hit by either that deals damage, a scripted hit,
+Linux.
+
+The damage watch (`actors.damaged`) publishes the table even with no rule,
 and notes each hit after the rules in a ring the main thread takes at the acquire phase.
 
 How the rules combine for one hit: the rules of the hit's side whose `where` all hold; the hit multiplied by every
@@ -385,7 +417,8 @@ also after a map change; turned off in play, the next hit landed.
 
 - Whether the game freezes far actors, and how far: such an actor is removed and spawned again with a new key.
 - The fields marked read from the code (`lifter`, `target`, `action`, velocity, ground) on a few actors.
-- `sourceKind`: a hit by Link is `player`, one by an enemy or a fall `other`; the source and owner of an arrow.
+- `sourceKind` and `damageType` on what a run has not had yet: a boomerang or hookshot hit that deals damage (on the
+  enemies tried they only stun), a scripted hit (internal, marked Link's), and Linux.
 - Writes: a life, a position and `shown` set on an Octorok hold, and a scripted hit kills it the game's way.
 - A lit bomb lights, counts down and blows up; an answered `isDead` changes what its tree does, and nothing else.
 - Attaching: which bones follow as expected, each mode, and a child that lasts (an unbreakable one, such as

@@ -458,6 +458,13 @@ impl DamageRulesApi for Services {
                 g.has_target = true;
                 g.target_hash = hash(t);
             }
+            if let Some(d) = w.damage_type {
+                // (the schema's name is the game's with its first letter lowered)
+                let name = d.name();
+                let game = name[..1].to_uppercase() + &name[1..];
+                g.has_damage_type = true;
+                g.damage_types = game_core::rules::damage_type_bit(&game).unwrap_or(0);
+            }
             if let Some(k) = w.source_kind {
                 g.has_source_kind = true;
                 g.source_kind = if k == DamageSourceKind::Player { SourceKind::Player } else { SourceKind::Other };

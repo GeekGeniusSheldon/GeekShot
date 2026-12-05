@@ -19,15 +19,28 @@ pub const PARAM_VALUE: Field<i32> = Field::new(8);
 pub const PARAM_VALUE_AT: u64 = 8;
 /// The component's actor resource record; its name is inline at +0x58 of it ([`RESOURCE_NAME_AT`], "Player").
 pub const LIFE_RESOURCE: Field<u64> = Field::new(0x10);
-/// Bit 0: this frame's hit came from Link. Set before the damage's write; the apply copies it to +0x18b8 after the
-/// write, which QueryGetLastInternalDamageIsDamagedFromPlayer reads.
-pub const LIFE_FROM_PLAYER: Field<u8> = Field::new(0x1370);
+/// The parts of the hit the damage's write takes (the game sums them into the hit just before it, w9 at the site):
+/// the internal damage calculator's (at +0x1338) damage, this frame's internal hits (the game's own, a burn, and a
+/// mod's scripted hit), reset and summed by the apply before the write when it has some ...
+pub const INTERNAL_HIT: Field<u32> = Field::new(0x1350);
+/// ... and the external damage calculator's (at +0x210) damage: a blow or a shot, whose attacker is
+/// [`LIFE_ATTACKER_AT`].
+pub const EXTERNAL_HIT: Field<u32> = Field::new(0x228);
+/// The external damage's kinds (its ExternalDamageTypes): a bit a kind, numbered as [`crate::rules::DAMAGE_TYPES`]
+/// (what QueryDamageCalculatorIsOnDamageType tests; copied to +0x1320 after the write, which
+/// QueryGetLastDamageTypeFromExternalDamageCalculator reads). This write's only with [`EXTERNAL_HIT`] above 0.
+pub const EXTERNAL_DAMAGE_TYPES: Field<u32> = Field::new(0x2c0);
+/// Bit 0: the internal hits of this write came from Link (written by the apply before the write with the internal
+/// damage, copied to +0x18b8 after it, which QueryGetLastInternalDamageIsDamagedFromPlayer reads). Left as it was on a
+/// write with no internal hit: read only with [`INTERNAL_HIT`] above 0.
+pub const INTERNAL_FROM_PLAYER: Field<u8> = Field::new(0x1370);
 /// The resource record's name, inline.
 pub const RESOURCE_NAME_AT: u64 = 0x58;
 /// An actor type's name as read, its NUL included.
 pub const TYPE_NAME_CAP: usize = 64;
 /// The external damage calculator's last attacker: an actor link (below), this frame's hit's at the damage's write
-/// (filled before it, copied away after).
+/// (filled before it, copied away after). Kept after the hit: it names this write's attacker only with
+/// [`EXTERNAL_HIT`] above 0.
 pub const LIFE_ATTACKER_AT: u64 = 0x238;
 /// A life component's actor (whose components are at +0x270, as [`ACTOR_COMPONENTS`]).
 pub const LIFE_ACTOR: Field<u64> = Field::new(0x18);

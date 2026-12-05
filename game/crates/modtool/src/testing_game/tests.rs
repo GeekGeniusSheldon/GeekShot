@@ -1348,3 +1348,51 @@ stopping.on((e) => log.info("needs " + e.reason + " " + e.mod));"#,
         assert_eq!(status_of(&r, name).status, Status::Passed, "{name}: {r:#?}");
     }
 }
+
+/// What a hit was dealt with and who dealt it, as the game records them: a damage rule for one kind of damage applies
+/// to that kind's hits alone, and `actors.damaged` names the kind and Link (his seed, his blow) or another (an
+/// Octorok's, a fall).
+#[test]
+fn a_hits_kind_of_damage_and_whether_link_dealt_it() {
+    let s = Scratch::new("hit-kind");
+    s.write(
+        "mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/k", "name": "K", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "permissions": ["actors.read", "state.write"], "multiplayer": "all",
+  "requires": ["rules.damageDealt.add", "actors.damaged"] }"#,
+        ),
+    );
+    s.write(
+        "src/main.js",
+        r#"
+import { damageDealt } from "longshot/rules";
+import actors from "longshot/actors";
+import log from "longshot/log";
+damageDealt.add({ scale: 2, where: { damageType: "slingshotBullet" } });
+actors.damaged.on((e) => log.info(`${e.sourceKind} ${e.damageType} ${e.amount}`));
+"#,
+    );
+    s.write(
+        "test/t.test.js",
+        r#"export default {
+  "a seed is doubled, a blow is not; each hit is named": async (game, assert) => {
+    game.enterMap("test-field").setPlayer({ life: 12, maxLife: 12 });
+    game.setActor("o", { type: "Enemy_Octorok", life: 20, maxLife: 20 });
+    await game.frames(2);
+    assert.throws(() => game.damage({ hit: 1, damageType: "é" }), /no kind of damage/);
+    assert.equal(game.damage({ target: "o", hit: 1, sourceKind: "player", damageType: "slingshotBullet" }).life, 18);
+    assert.equal(game.damage({ target: "o", hit: 1, sourceKind: "player", damageType: "smallWeapon" }).life, 17);
+    game.damage({ hit: 2, source: "o", damageType: "body" });
+    game.damage({ hit: 1, sourceKind: "other" });
+    await game.frames(1);
+    assert.deepEqual(game.logs.map((l) => l.text), [
+      "player slingshotBullet 2", "player smallWeapon 1", "other body 2", "other null 1",
+    ]);
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    let t = status_of(&r, "a seed is doubled, a blow is not; each hit is named");
+    assert_eq!(t.status, Status::Passed, "{r:#?}");
+}

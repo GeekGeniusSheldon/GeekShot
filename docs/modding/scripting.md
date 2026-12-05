@@ -12,7 +12,7 @@
 > Mods that replace the game's files work today: see [Using mods](../user/using-mods.md).
 
 <!-- generated:version -->
-This guide describes API **0.1** (schema sha256 `312464ab79862429`).
+This guide describes API **0.1** (schema sha256 `bae504b0870b0660`).
 <!-- /generated:version -->
 The tables marked *from the schema* below are written by the API's generator, as are the [reference](reference.md)
 and the [permission table](permissions.md), so they always say what the API really has.
@@ -919,8 +919,8 @@ Most mods switch **while the game runs**:
   packed or a folder: the game's file layers are rebuilt at the frame of the switch (as for
   [hot reload](dev.md#files-content-and-patches)), so its files and its content stage's outputs are served, or the
   game's own again, from the next time the game reads them. A file it already holds is not read again, and no game run
-  has seen a visible change: when the game had loaded one of them the Mods tab says parts of the change may need a
-  restart to show. Turned on, a content module runs as at the start, once the mod loads;
+  has seen a visible change: when the map you are in loaded one of them the Mods tab says parts of the change may need a
+  restart to show (dev mode [reloads the map](dev.md#files-content-and-patches) instead). Turned on, a content module runs as at the start, once the mod loads;
 - its **cheats** (`cheats/`, in a mod with no code): they run only while the mod is on (their file is read at the start
   whether it is on or off);
 - its [**ReShade presets**](reshade.md) (`reshade/`): they leave the preset row when the mod is off, and a mod of

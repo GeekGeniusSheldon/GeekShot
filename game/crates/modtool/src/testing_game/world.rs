@@ -558,11 +558,12 @@ impl World {
 
     /// A hit as the game deals it where it writes a life (the site rules.lifeHit, played): the hit the game would
     /// make, through the rules the game was given (the table "rules.life", when one is published), the life written at
-    /// most the maximum and at least 0. `component` is the life component; `from_player` whether Link dealt it. The
-    /// life written.
-    fn hit_life(component: u64, old: i32, max: Option<i32>, hit: i32, from_player: bool) -> i32 {
+    /// most the maximum and at least 0. `component` is the life component. The life written.
+    fn hit_life(component: u64, old: i32, max: Option<i32>, hit: i32) -> i32 {
         use game_core::layout::rules as lr;
-        host_sys::fake::write(component + lr::LIFE_FROM_PLAYER.offset(), &[u8::from(from_player)]);
+        // (a blow or a shot: the external damage's part of the hit, the internal one none)
+        host_sys::fake::write_u32(component + lr::EXTERNAL_HIT.offset(), u32::try_from(hit.max(0)).unwrap_or(0));
+        host_sys::fake::write_u32(component + lr::INTERNAL_HIT.offset(), 0);
         let next = (old - hit).max(0);
         let at = read_u64(component + lr::LIFE_CURRENT.offset()) + lr::PARAM_VALUE_AT;
         let to_u = |n: i32| u32::try_from(n.max(0)).unwrap_or(0);
@@ -585,6 +586,23 @@ impl World {
         self.link_to(component + lr::LIFE_ATTACKER_AT, src);
         if let Some(s) = src {
             self.link_to(s + lr::ACTOR_CREATOR_AT, own.filter(|o| *o != s));
+        }
+    }
+
+    /// What the next hit is dealt with, as the game's external damage records it: its kinds of damage, a bit each
+    /// (game_core::rules::DAMAGE_TYPES; 0 none).
+    pub fn hit_with(&mut self, component: u64, damage_types: u32) {
+        use game_core::layout::rules as lr;
+        host_sys::fake::write_u32(component + lr::EXTERNAL_DAMAGE_TYPES.offset(), damage_types);
+    }
+
+    /// A hit Link dealt with nothing named as its source: his blow, so the component's last attacker is Link, as the
+    /// game records a blow of his (a source already named is kept).
+    fn link_attacks(&mut self, component: u64, from_player: bool) {
+        use game_core::layout::rules as lr;
+        if from_player && game_core::rules::link_actor(component + lr::LIFE_ATTACKER_AT).is_none() {
+            let link = self.link;
+            self.link_to(component + lr::LIFE_ATTACKER_AT, Some(link));
         }
     }
 
@@ -624,7 +642,8 @@ impl World {
         // (the component's parameters as his flags have them)
         host_sys::fake::write(read_u64(lc + la::LIFE_CURRENT.offset()) + 8, &old.to_le_bytes());
         host_sys::fake::write(read_u64(lc + la::LIFE_MAX.offset()) + 8, &max.unwrap_or(old).to_le_bytes());
-        let life = Self::hit_life(lc, old, max, hit, from_player);
+        self.link_attacks(lc, from_player);
+        let life = Self::hit_life(lc, old, max, hit);
         self.set_number(Self::LIFE, i64::from(life));
         Some((old, life))
     }
@@ -639,7 +658,8 @@ impl World {
             let b = host_sys::fake::read(mp + 8, 4);
             i32::from_le_bytes([b[0], b[1], b[2], b[3]])
         });
-        let life = Self::hit_life(lc, old, max, hit, from_player);
+        self.link_attacks(lc, from_player);
+        let life = Self::hit_life(lc, old, max, hit);
         self.set_actor(key, &ActorSpec { life: Some(Some(life)), ..ActorSpec::default() });
         Some((old, life))
     }

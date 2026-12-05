@@ -586,6 +586,31 @@ values = [
   { name = "other", doc = "Anything else." },
 ]
 
+[[enum]]
+name = "DamageType"
+since = "0.1"
+doc = """A kind of damage a blow or a shot deals, by the game's own names for them (its ExternalDamageTypes): what a hit was dealt with. A hit can have more than one. Seen in runs (Windows, 2026-12-04): Link's sword (the Master Sword too) `smallWeapon`; a Deku stick and the Biggoron's Sword `largeWeapon`; a seed `slingshotBullet`; an arrow, a fire arrow and a light arrow `arrow` alone; a bomb and a bombchu `bomb`; the Megaton Hammer `hammer`; Din's Fire `fire`; an enemy's blow or shot `body`; a Deku stick breaking `durability`. The others are from the game's attack data, not run yet: docs/dev/reference/actors.md."""
+values = [
+  { name = "body", doc = "A body: a charge, a bite, a Deku nut's stun." },
+  { name = "smallWeapon", doc = "A one-handed weapon: Link's sword, the Master Sword too (a blow and a charged one)." },
+  { name = "largeWeapon", doc = "A large weapon: a Deku stick, the Biggoron's Sword." },
+  { name = "thrustWeapon", doc = "A thrust." },
+  { name = "shield", doc = "A shield." },
+  { name = "arrow", doc = "An arrow: fire and light arrows too, which carry no `fire` or `beam`." },
+  { name = "bomb", doc = "A bomb's blast: a bomb, a bombchu." },
+  { name = "impulse", doc = "An impulse." },
+  { name = "shockwave", doc = "A shockwave." },
+  { name = "fire", doc = "Fire: Din's Fire (not a fire arrow, which is `arrow`)." },
+  { name = "durability", doc = "Wear." },
+  { name = "beam", doc = "A beam." },
+  { name = "spike", doc = "Spikes." },
+  { name = "slingshotBullet", doc = "A slingshot's seed." },
+  { name = "boomerang", doc = "The boomerang, where it deals damage (on most enemies it only stuns, which is no hit)." },
+  { name = "hookshot", doc = "The hookshot or the longshot, where it deals damage (on most enemies it only stuns, which is no hit)." },
+  { name = "hammer", doc = "The Megaton Hammer." },
+  { name = "bottle", doc = "A bottle." },
+]
+
 [[record]]
 name = "DamageRange"
 since = "0.1"
@@ -616,9 +641,10 @@ doc = """Which hits a rule applies to: every field given must hold (a field left
 the game's own, before any rule changed it."""
 fields = [
   { name = "target", type = "string", doc = "The hit actor's type, by the game's own name (an actor's `type`, such as `Enemy_Octorok`). Link is `Player`. Its type, not its `file`: the rule is applied where the game writes a life, which has the life component, not the actor." },
-  { name = "sourceKind", type = "DamageSourceKind", doc = "Who dealt it, as the game marks the hit (read from its code, not confirmed by a run yet: docs/dev/reference/actors.md)." },
+  { name = "sourceKind", type = "DamageSourceKind", doc = "Who dealt it: `player` for Link's blow or what he threw or shot (its owner is Link, so his own bomb's blast on him too), `other` for another actor's (its shot sent back by his shield stays its own) or a hit with no source (a fall)." },
   { name = "source", type = "DamageSource", doc = "Who dealt it, by type: `{ type }` what hit (a projectile, or the attacker), `{ owner }` who threw or shot it. A hit whose source cannot be read (a fall, a trap without an actor) never matches a rule with `source`." },
   { name = "damage", type = "DamageRange", doc = "How big the hit is." },
+  { name = "damageType", type = "DamageType", doc = "What it was dealt with: the hit's blow or shot has this kind of damage among its kinds (`ActorDamage.damageType` is the first of them). A hit with no blow or shot (a fall, fire on the ground, an enemy's hold such as a ReDead's bite, a mod's scripted hit) never matches a rule with it." },
 ]
 
 [[record]]
@@ -996,11 +1022,12 @@ fields = [
   { name = "file", type = "string", doc = "Its actor file's name (`ActorInfo.file`); empty when it could not be read." },
   { name = "amount", type = "QuarterHearts", doc = "The hit, after the mods' damage rules: the whole hit, even past the life it had left. For Link, before the Insert menu's Damage taken scales it." },
   { name = "life", type = "QuarterHearts", doc = "Its life after the hit, as the rules left it (0 when the hit was lethal)." },
-  { name = "sourceKind", type = "DamageSourceKind?", doc = "Who dealt it, as the game marks the hit (read from its code, not confirmed by a run yet); null when it could not be read." },
-  { name = "sourceKey", type = "string?", doc = "The key of the actor that hit (`list({ key })` gives it): the projectile (a rock, an arrow, a bomb) or the attacker itself for a blow; null when the hit has none the list has (a fall), or it could not be read." },
+  { name = "sourceKind", type = "DamageSourceKind?", doc = "Who dealt it: `player` for Link's blow or what he threw or shot (its owner is Link, so his own bomb's blast on him too), `other` for another actor's (its shot sent back by his shield stays its own) or a hit with no source (a fall); null when the owner could not be read." },
+  { name = "sourceKey", type = "string?", doc = "The key of the actor that hit (`list({ key })` gives it): the projectile (a rock, an arrow, a bomb) or the attacker itself for a blow; null when the hit has none the list has (a fall, fire on the ground, an enemy's hold such as a ReDead's bite, or a mod's scripted hit, which are no blow or shot), or it could not be read." },
   { name = "sourceType", type = "string?", doc = "That actor's type, by the game's own name; null with it." },
   { name = "ownerKey", type = "string?", doc = "The key of who threw or shot it, where the game links the projectile to its creator; the attacker itself for a blow; null when unknown." },
   { name = "ownerType", type = "string?", doc = "The owner's type; null with it." },
+  { name = "damageType", type = "DamageType?", doc = "What it was dealt with: the first of its blow's or shot's kinds of damage, in the game's order (Link's sword `smallWeapon`, a Deku stick `largeWeapon`, a seed `slingshotBullet`, a bomb `bomb`, any arrow `arrow`, Din's Fire `fire`); null for a hit with no blow or shot (a fall, fire on the ground, an enemy's hold such as a ReDead's bite, a mod's scripted hit) or when it could not be read. A damage rule's `where.damageType` matches any of the hit's kinds." },
   { name = "frame", type = "int", doc = "The game frame it was seen at." },
 ]
 
