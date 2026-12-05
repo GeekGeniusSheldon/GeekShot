@@ -12,6 +12,7 @@ static int toggle_flags, toggle_reset;
 static struct { unsigned sprint_resets; int sprint, sprint_toggle; } binds;
 static int controls_case, mouse_mode, native_free = 1, mouse_pointing;
 static int mouse_let_go, game_menu_mouse, side_binds;   /* (the game's menus and the mouse's side buttons: menu_side_case) */
+static int hud_on_mouse, hud_toggles;   /* (the HUD key on the middle button; the toggles it made: menu_side_case) */
 static int held_keys[256], walk_mode, walk_speed;
 static int player_stamps;   /* (host/nn_hid.c player_used: the input the game menus' cursor hides by; held_input_case) */
 static uint64_t physical_buttons;
@@ -149,6 +150,7 @@ void binds_load(void) {
     key_bind[HOS_KEY_WALK][0] = VK_CAPITAL;
     key_bind[B_ZL][0] = 'Z';
     if (side_binds) key_bind[B_A][1] = VK_XBUTTON1, key_bind[B_Y][1] = VK_LBUTTON, key_bind[HOS_KEY_WALK][1] = VK_XBUTTON2;
+    key_bind[HOS_KEY_TOGGLE_HUD][0] = hud_on_mouse ? VK_MBUTTON : 0;
 }
 /* the native mouse look (no camera found: the motion goes to mouse_stick) and the mouse's sensitivity, which
    read_input calls */
@@ -367,7 +369,7 @@ static void hold_background_case(void) {
    clicks (host/display.c game_menu_press). The side buttons are no menu's, so they stay their controls' there, as a
    key does: Mouse 4 on A confirms a choice of the text box (Longshot #1306). Through the real read_input. */
 static void menu_side_case(void) {
-    const uint64_t a = 1ULL << B_A;
+    const uint64_t a = 1ULL << B_A, y = 1ULL << B_Y;
     const int tilt = 32767 * 35 / 100;
     front = controls_case = side_binds = 1;
     mouse_mode = 1;   /* (Native: the fake camera has the capture until mouse_let_go) */
@@ -396,8 +398,41 @@ static void menu_side_case(void) {
     game_menu_mouse = 1; packet(0, 0, 0, 0);
     held_keys[VK_XBUTTON1] = 0; packet(0, 0, 0, 0);
     held_keys[VK_XBUTTON1] = 1; packet(a, 0, 0, 0);
-    game_menu_mouse = 0; packet(0, 0, 0, 0);          /* the menu closed, the mouse still free: no longer A */
+    game_menu_mouse = 0; packet(a, 0, 0, 0);          /* the menu closed, the mouse still free: still the same press, as a key's */
     held_keys[VK_XBUTTON1] = 0; packet(0, 0, 0, 0);
+    held_keys[VK_XBUTTON1] = 1; packet(0, 0, 0, 0);   /* pressed with the mouse free: not the game's */
+    held_keys[VK_XBUTTON1] = 0; packet(0, 0, 0, 0);
+    /* held as the capture ends (the song sheet, shown while ZL is held, takes the mouse: Longshot #1130): the press stays
+       the control's until it is let go. The left button is Y here; a press made in the menu is its click, never Y */
+    mouse_let_go = game_menu_mouse = 0; packet(0, 0, 0, 0);
+    held_keys[VK_LBUTTON] = 1; packet(y, 0, 0, 0);
+    mouse_let_go = game_menu_mouse = 1; packet(y, 0, 0, 0);
+    packet(y, 0, 0, 0);
+    held_keys[VK_LBUTTON] = 0; packet(0, 0, 0, 0);
+    held_keys[VK_LBUTTON] = 1; packet(0, 0, 0, 0);
+    held_keys[VK_LBUTTON] = 0; packet(0, 0, 0, 0);
+    mouse_let_go = game_menu_mouse = 0; packet(0, 0, 0, 0);
+    /* the game's window goes behind another one while a press counts (hold the left button, Alt+Tab, let go over there):
+       the click that brings the window back is nobody's, the mouse not captured yet. The player's mouse is not read
+       while the window is behind, so the press must not wait there to count again */
+    held_keys[VK_LBUTTON] = 1; packet(y, 0, 0, 0);
+    front = 0; packet(0, 0, 0, 0);
+    held_keys[VK_LBUTTON] = 0; packet(0, 0, 0, 0);
+    front = 1; mouse_let_go = 1; held_keys[VK_LBUTTON] = 1; packet(0, 0, 0, 0);   /* the click that gives the window the focus */
+    held_keys[VK_LBUTTON] = 0; packet(0, 0, 0, 0);
+    /* the HUD key on a mouse button (the middle one here), held while the mouse is freed (Esc) and taken again: one
+       press, as a key's, so one toggle. The held press counts, so the HUD key reads it down all the while */
+    hud_on_mouse = 1; mouse_let_go = game_menu_mouse = 0; packet(0, 0, 0, 0);
+    held_keys[VK_MBUTTON] = 1; packet(0, 0, 0, 0);
+    CHECK(hud_toggles == 1);
+    mouse_let_go = 1; packet(0, 0, 0, 0);
+    mouse_let_go = 0; packet(0, 0, 0, 0);
+    CHECK(hud_toggles == 1);
+    held_keys[VK_MBUTTON] = 0; packet(0, 0, 0, 0);
+    held_keys[VK_MBUTTON] = 1; packet(0, 0, 0, 0);   /* a new press is a second toggle */
+    CHECK(hud_toggles == 2);
+    held_keys[VK_MBUTTON] = 0; packet(0, 0, 0, 0);
+    hud_on_mouse = 0; hud_toggles = 0; mouse_let_go = 1; packet(0, 0, 0, 0);
     /* Mouse camera Off: the mouse is never the game's, in its menus neither */
     mouse_mode = 2; game_menu_mouse = 1; packet(0, 0, 0, 0);
     held_keys[VK_XBUTTON1] = 1; packet(0, 0, 0, 0);

@@ -405,7 +405,7 @@ class WalkKeyTests(unittest.TestCase):
         default = int(re.search(r"pub const WALK_SPEED_DEFAULT: i64 = (\d+);", rows).group(1))
         speed = (lo, hi)
         read_input = block(hid, "static void read_input(")
-        self.assertIn("game_walk_read(bound_down(HOS_KEY_WALK, captured), !hos_input_held())", read_input)
+        self.assertIn("game_walk_read(bound_down(HOS_KEY_WALK, 1), !hos_input_held())", read_input)
         self.assertIn("game_walk_stick(", read_input)
         self.assertIn("game_walk_read(0, 0);", read_input, "behind another window a toggled walk is not kept")
         # (documented where the rows and the ini's keys are)

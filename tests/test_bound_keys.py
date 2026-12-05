@@ -1,9 +1,10 @@
 """The controls as the host reads them (host/nn_hid.c): its copy of the game's bindings, against fake key states and a
-stand-in for the game's table. A mouse button only while the mouse is captured and only once the click that captured it
-was let go (the side buttons also while one of the game's menus has the mouse, Longshot #1306), either gamepad slot
-pressing the same button through one Hold/Toggle latch, the HUD shortcut owning its inputs, a read keeping the bindings
-it began with, and Enter with Alt still no key. The table's own rules (defaults, rebinds, Sprint's layout, the Layout
-presets) are the game's: game/crates/binds' tests.
+stand-in for the game's table. A mouse button only from a press made while the mouse is captured, once the click that
+captured it was let go, and then until it is let go, also after the capture ended (the ocarina's song sheet, shown while
+ZL is held, takes the mouse: Longshot #1130; the side buttons also while one of the game's menus has the mouse, Longshot
+#1306), either gamepad slot pressing the same button through one Hold/Toggle latch, the HUD shortcut owning its inputs,
+a read keeping the bindings it began with, and Enter with Alt still no key. The table's own rules (defaults, rebinds,
+Sprint's layout, the Layout presets) are the game's: game/crates/binds' tests.
 python -I -B tests/test_bound_keys.py   (needs a C compiler)
 """
 import shutil
@@ -104,8 +105,27 @@ int main(void) {
     release(), mouse_buttons_arm(1, 0), held[VK_LBUTTON] = 1, mouse_buttons_arm(1, 0);
     CHECK(bound_down(HOS_SW_Y, 1));
     CHECK(!bound_down(HOS_SW_Y, 0));   /* not while the mouse is not captured */
+    /* the capture ends with the button still held (one of the game's menus took the mouse: the ocarina's song sheet,
+       shown while ZL is held): the press stays the game's until the button is let go, as a key's does. Dropped at
+       once, the song sheet the right button opened closed again (Longshot #1130) */
     mouse_buttons_arm(0, 0);
-    CHECK(!bound_down(HOS_SW_Y, 1));   /* a new capture arms again */
+    CHECK(bound_down(HOS_SW_Y, 1));
+    mouse_buttons_arm(0, 0);
+    CHECK(bound_down(HOS_SW_Y, 1) && !bound_down(HOS_SW_ZL, 1));   /* (for as long as it is held; no other button) */
+    mouse_buttons_arm(1, 0);
+    CHECK(bound_down(HOS_SW_Y, 1));   /* the capture back with it still held: still the same press */
+    mouse_buttons_arm(0, 0), release(), mouse_buttons_arm(0, 0);
+    CHECK(!bound_down(HOS_SW_Y, 1));   /* let go: over */
+    held[VK_LBUTTON] = 1, mouse_buttons_arm(0, 0);
+    CHECK(!bound_down(HOS_SW_Y, 1));   /* a press made while the mouse is free is the menu's click, not the game's */
+    mouse_buttons_arm(1, 0);
+    CHECK(!bound_down(HOS_SW_Y, 1));   /* and a new capture arms again: not until it was let go */
+    release(), mouse_buttons_arm(1, 0), held[VK_RBUTTON] = 1, mouse_buttons_arm(1, 0);
+    CHECK(bound_down(HOS_SW_ZL, 1));   /* the right button, ZL: the report's case */
+    mouse_buttons_arm(0, 0);
+    CHECK(bound_down(HOS_SW_ZL, 1));
+    release(), mouse_buttons_arm(0, 0);
+    CHECK(!bound_down(HOS_SW_ZL, 1));
     /* one of the game's menus has the mouse: the side buttons stay their controls', the other three are its clicks */
     game_bind(HOS_BIND_KEY, HOS_SW_B, 1, VK_XBUTTON1), game_bind(HOS_BIND_KEY, HOS_SW_X, 1, VK_XBUTTON2);
     game_bind(HOS_BIND_KEY, HOS_SW_R, 1, VK_MBUTTON);
@@ -114,8 +134,10 @@ int main(void) {
     mouse_buttons_arm(0, 1);
     CHECK(bound_down(HOS_SW_B, 1) && bound_down(HOS_SW_X, 1));
     CHECK(!bound_down(HOS_SW_Y, 1) && !bound_down(HOS_SW_ZL, 1) && !bound_down(HOS_SW_R, 1));
-    mouse_buttons_arm(0, 0);
-    CHECK(!bound_down(HOS_SW_B, 1));
+    mouse_buttons_arm(0, 0);           /* the menu closed and the mouse is free: a press it got stays until let go */
+    CHECK(bound_down(HOS_SW_B, 1));
+    release(), mouse_buttons_arm(0, 0), held[VK_XBUTTON1] = 1, mouse_buttons_arm(0, 0);
+    CHECK(!bound_down(HOS_SW_B, 1));   /* pressed while the mouse is free: not the game's */
     mouse_buttons_arm(0, 1);           /* held as the next menu opens: only after it was let go */
     CHECK(!bound_down(HOS_SW_B, 1));
     release(), mouse_buttons_arm(0, 1), held[VK_XBUTTON1] = 1, mouse_buttons_arm(1, 0), mouse_buttons_arm(0, 1);
@@ -190,6 +212,10 @@ class BoundKeysTests(unittest.TestCase):
         for needle in ("bound_down(HOS_KEY_MOVE_UP,", "bound_down(HOS_KEY_CAM_RIGHT,", "mouse_buttons_arm(", "bound_down(i, 1)"):
             self.assertIn(needle, read, "read_input does not read the bound keys: " + needle)
         self.assertNotIn("key('W')", read, "read_input still reads WASD itself")
+        loop = read[:read.index("bound_down(i, 1)")].rstrip().splitlines()[-3:]
+        self.assertNotIn("if (captured)", "\n".join(loop),
+                         "read_input reads the mouse's buttons only while the mouse is captured: a press held as the "
+                         "capture ends is dropped")
         with tempfile.TemporaryDirectory(prefix="longshot-bound-keys-") as tmp:
             tmp = Path(tmp)
             (tmp / "t.c").write_text(PRELUDE + code + MAIN, encoding="utf-8")
