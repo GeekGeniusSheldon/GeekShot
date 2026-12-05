@@ -41,10 +41,12 @@ def main():
 #include <assert.h>
 #include <setjmp.h>
 #include <stdarg.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 typedef unsigned UINT;
 typedef long LONG;
+static int64_t hos_now_ns(void) { return 0; }
 static int restart_asked, order, exited, window_logs, not_taken, clean_ends, speaker_closed, vibration_closed;
 static int via_builder, restart_asks, exit_code;   /* (game/game.h game_restart_via_builder: the builder's channel took it) */
 int game_restart_via_builder(void) { assert(order == 1 && restart_asked); restart_asks++; return via_builder; }

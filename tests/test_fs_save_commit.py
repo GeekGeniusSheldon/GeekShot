@@ -177,6 +177,8 @@ BOOL __wrap_DeleteFileA(LPCSTR path) {
 # (the shared close tail, host/hos_close.c's hos_close_finish, compiled in; its other calls do nothing here: what it
 # waits for is nn_fs.c's)
 CLOSE = r'''
+#include <stdint.h>
+int64_t hos_now_ns(void);
 void hos_log(const char *fmt, ...);
 void hos_log_flush(void) {}
 void hos_input_movie_close(void) {}

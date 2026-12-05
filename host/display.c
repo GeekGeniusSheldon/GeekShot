@@ -992,6 +992,12 @@ static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         hos_restart_ask();
         /* fall through */
     case WM_CLOSE:
+        /* Release cursor capture and hide the window immediately so the player
+           doesn't see a frozen game window while pipeline cache save, swapchain
+           retirement, and save/pad cleanup finish synchronously. The HWND stays
+           valid while hidden so Vulkan swapchain teardown still succeeds. */
+        mouse_capture(w, 0);
+        ShowWindow(w, SW_HIDE);
         rx_close_asked();   /* (a start still preparing the shaders keeps what it made) */
         hos_window_closed_exit();
         return 0;
