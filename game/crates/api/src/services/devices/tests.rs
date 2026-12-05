@@ -19,6 +19,37 @@ fn asked() -> Vec<String> {
 }
 
 #[test]
+fn output_device_switch_is_cached_for_the_run() {
+    const CHILD: &str = "LONGSHOT_TEST_OUTPUT_DEVICE_CHILD";
+    if let Some(case) = std::env::var_os(CHILD) {
+        let forced = case == "forced";
+        let mut d = Devices::default();
+        let mut s = LsSettings::new(0);
+        d.frame(&s, false, true);
+        asked();
+        field(&mut s.output_device_id, "id-1");
+        d.frame(&s, false, true);
+        assert_eq!(d.output_want, if forced { "" } else { "id-1" });
+        assert_eq!(asked(), if forced { vec![] } else { vec!["output id-1".to_owned()] });
+        let mut status = LsRendererStatus::default();
+        d.status(&mut status);
+        assert_eq!(status.row_bits & link::ROW_OUTPUT_FORCED != 0, forced);
+        return;
+    }
+    for case in ["unforced", "forced"] {
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+        child.args(["--exact", "services::devices::tests::output_device_switch_is_cached_for_the_run"])
+            .env(CHILD, case);
+        if case == "forced" {
+            child.env("HOS_AUDIO_DEVICE", "7");
+        } else {
+            child.env_remove("HOS_AUDIO_DEVICE");
+        }
+        assert!(child.status().unwrap().success(), "{case} child failed");
+    }
+}
+
+#[test]
 fn a_saved_microphone_name_is_one_short_line() {
     assert_eq!(mic_key("Mic\r\nname=1  "), "Mic  name=1");
     let long = "é".repeat(40);

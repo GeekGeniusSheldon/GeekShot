@@ -29,9 +29,35 @@ pub type ScreenSize = (u32, u32);
 #[cfg(not(feature = "fake"))]
 const MODES_MOST: i32 = 4096;
 
-/// The monitor the window is on's size, and the main one's: cheap, asked while the game runs.
+/// The monitor the window is on's size, and the main one's, kept for 100 ms per thread.
 #[must_use]
 pub fn screen_sizes() -> (Option<ScreenSize>, Option<ScreenSize>) {
+    #[cfg(not(feature = "fake"))]
+    {
+        SCREEN_SIZES.with(|cache| {
+            if let Some((at, sizes)) = *cache.borrow() {
+                if at.elapsed() < std::time::Duration::from_millis(100) {
+                    return sizes;
+                }
+            }
+            screen_sizes_fresh()
+        })
+    }
+    #[cfg(feature = "fake")]
+    {
+        screen_sizes_fresh()
+    }
+}
+
+#[cfg(not(feature = "fake"))]
+thread_local! {
+    static SCREEN_SIZES: std::cell::RefCell<Option<(std::time::Instant, (Option<ScreenSize>, Option<ScreenSize>))>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Read the sizes again when the window's monitor changes, and refresh this thread's cache.
+#[must_use]
+pub fn screen_sizes_fresh() -> (Option<ScreenSize>, Option<ScreenSize>) {
     #[cfg(not(feature = "fake"))]
     {
         let size =
@@ -43,7 +69,9 @@ pub fn screen_sizes() -> (Option<ScreenSize>, Option<ScreenSize>) {
         // SAFETY: two writable ints.
         let main = (unsafe { crate::ffi::hos_screen_primary(&raw mut pw, &raw mut ph) } != 0).then(|| size(pw, ph));
         let (window, main) = (window.flatten(), main.flatten());
-        (window.or(main), main)
+        let sizes = (window.or(main), main);
+        SCREEN_SIZES.with(|cache| *cache.borrow_mut() = Some((std::time::Instant::now(), sizes)));
+        sizes
     }
     #[cfg(feature = "fake")]
     {

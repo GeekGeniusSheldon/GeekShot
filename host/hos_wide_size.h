@@ -55,9 +55,25 @@ static inline double hos_wide_clamp(double want) {
    output made a 7680 x 2160 picture whose pool at the output's size ran out as Kokiri Forest loaded (a null pointer, issue
    1031), and a pool for that whole picture, 1.4 GB, failed the game's own reservation at boot. HOS_WIDE_MAX_PX=<pixels>
    overrides it (3840 x 2160's, 8294400, as before). */
+/* HOS_WIDE_MAX_PX's value (0 where it is not set), read once: a getenv takes the C runtime's lock and walks the whole
+   environment, and the Insert menu works out the picture's size many times a frame on the game's main thread (its
+   capabilities and the renderer's status, asked each frame: ~5 % of that thread's time in getenv, 4 Dec). The
+   environment is set before any thread reads it (game_host.c hos_switch_set). Each translation unit keeps its own; a
+   thread that still sees -1 reads it again and stores the same value (relaxed atomics: no torn read) */
+static inline double hos_wide_max_env(void) {
+    static double v = -1.0;
+    double got;
+    __atomic_load(&v, &got, __ATOMIC_RELAXED);
+    if (got < 0.0) {
+        const char *e = getenv("HOS_WIDE_MAX_PX");
+        got = e ? atof(e) : 0.0;
+        if (!(got > 0.0)) got = 0.0;
+        __atomic_store(&v, &got, __ATOMIC_RELAXED);
+    }
+    return got;
+}
 static inline double hos_wide_max_px(void) {
-    const char *e = getenv("HOS_WIDE_MAX_PX");
-    const double v = e ? atof(e) : 0.0;
+    const double v = hos_wide_max_env();
     return v >= 640.0 * 360.0 ? v : 5120.0 * 2160.0;
 }
 
@@ -79,9 +95,8 @@ static inline void hos_wide_size(unsigned out_h, double r, double max_px, unsign
    output (3840 x 2160 at 32:9 on a 5120 x 1440 screen) is a different shape from its output and stays on the
    5120 x 2160 budget. An explicit HOS_WIDE_MAX_PX is the budget for a native output too. */
 static inline void hos_wide_picture(unsigned ow, unsigned oh, double r, double max_px, unsigned *w, unsigned *h) {
-    const char *e = getenv("HOS_WIDE_MAX_PX");
     hos_wide_size(oh, r, max_px, w, h);
-    if (e && atof(e) >= 640.0 * 360.0) return;
+    if (hos_wide_max_env() >= 640.0 * 360.0) return;
     if (!oh || !hos_output_size_valid(ow, oh)) return;
     const double got = (double)ow / (double)oh;
     const double off = got > r ? got / r - 1.0 : r / got - 1.0;
