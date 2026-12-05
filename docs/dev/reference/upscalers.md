@@ -17,9 +17,10 @@ so new engines are added at the end.
 | 1, 2 | NVIDIA DLSS, DLAA | [`vk_dlss.cpp`](../../../gpu/vk/vk_dlss.cpp) | A build with NVIDIA's NGX SDK (`LONGSHOT_NGX`), an RTX GPU, NGX's runtime |
 | 3 | AMD FSR 3.1 | [`vk_fsr3.cpp`](../../../gpu/vk/vk_fsr3.cpp) | Nothing extra. AMD's shaders are compiled into every build (the `gen-shaders` crate) |
 | 4, 5 | AMD FSR 4, its native AA | [`vk_fsr4.cpp`](../../../gpu/vk/vk_fsr4.cpp) | A build with `--upscaler fsr4` and AMD's FSR 4 library on the player's PC |
-| 6 | Off | `temporal_off` in [`vk_temporal.cpp`](../../../gpu/vk/vk_temporal.cpp) | Nothing. The network is skipped and its input is stretched with a linear filter |
+| 6 | Off | `temporal_spatial` in [`vk_temporal.cpp`](../../../gpu/vk/vk_temporal.cpp) | Nothing. The network is skipped and its input is stretched with a linear filter |
 | 9 | Snapdragon GSR 2 | [`vk_sgsr2.cpp`](../../../gpu/vk/vk_sgsr2.cpp) | Push descriptors. Built into every build |
 | 7, 8 | Intel XeSS, its Native AA | [`vk_xess.cpp`](../../../gpu/vk/vk_xess.cpp) | Windows, and Intel's `libxess.dll` beside the game |
+| 10 | MAKO Scaler | [`mako_scale.comp`](../../../gpu/vk/shaders/mako_scale.comp), `temporal_spatial` | Nothing. Built into every build |
 
 No vendor library ships with Longshot. Each engine reports why it cannot run (`dlss_why`, `fsr4_why`, `xess_why`), and
 the menu offers only the engines that can.
@@ -40,6 +41,30 @@ DLSS, FSR 4, XeSS, FSR 3.1 and GSR 2 are engines of one **temporal chain** (`vk_
 the inputs, keeps the history and writes the result into the network's output. An engine only turns the inputs into a
 picture (`TemporalEngine`: `start`, `prepare`, `evaluate`, `release`, `memory`, `hdr`). With `RX_VK_FSR3_CHAIN=0`, FSR 3.1
 instead runs on its own inputs (`vk_fsr3_inputs.cpp`), which carry the camera's motion only.
+
+### MAKO Scaler
+
+[MAKO](https://github.com/eugeniosegala/MAKO)'s open spatial upscaler (GPL-3.0-or-later; the pinned original is in
+[`third_party/mako`](../../../third_party/mako/PROVENANCE.md)). It is not an engine of the temporal chain: it is the
+second spatial choice, beside Off, and goes everywhere Off does (`temporal_spatial` in
+[`vk_temporal.cpp`](../../../gpu/vk/vk_temporal.cpp)). The game's network is left out and `stretch_record` runs MAKO's
+shader on its input instead, one dispatch, from one frame: no depth, motion, jitter, history or texture LOD bias, and no
+anti-aliasing of its own ([the game's](#the-games-own-anti-aliasing) still runs). So:
+
+- **HUD:** it runs before the HUD is drawn, so the HUD is never scaled by it, and frame generation takes its HUD-less
+  copy right after it, as after any upscaler.
+- **Frame generation:** Fixed and Auto work with AMD FSR 3.1 FG (its depth and motion are the chain's,
+  `temporal_fg_inputs`) or the built-in maker. DLSS FG needs a temporal upscaler.
+- **Resolution:** Dynamic resolution and the fixed shares of FSR 3.1 (33% to 100%, and Dynamic resolution's 42%). At
+  100% it only sharpens.
+- **HDR:** under Expanded the picture at this point is the SDR one (expanded at present). Under Native HDR, and with
+  PsychoV35's RGBA16F scene, highlights are past 1: the contrast and the sharpening are measured against the light 1
+  stands for around the pixel, and no light goes past the brightest of the four nearest texels.
+- **Sharpness:** the row drives MAKO's own sharpening, and Longshot's RCAS pass is not run over its picture
+  (`temporal_mako_drew`). At 0 it is a sharpened-cubic reconstruction with anti-ringing and no sharpening pass.
+
+If its shader cannot be made, the log says so and the input is stretched linearly, as with Off (and the Sharpness row's
+pass sharpens it).
 
 ### Snapdragon GSR 2
 
@@ -283,7 +308,7 @@ chain's images.
 
 The game anti-aliases the 3D itself, after its tone map and before the upscale: `26fe0c70ab9fc547` finds the edges,
 `685adb41edc19de7` makes blend weights from them, and `6637ac1d052d22d4` blends and encodes the picture the upscale takes.
-It runs with the game's own upscaler, with Off, and at 100%.
+It runs with the game's own upscaler, with Off, with MAKO Scaler, and at 100%.
 
 While NVIDIA DLSS or DLAA draws that upscale (`temporal_dlss_drawing`: in this frame or the one or two before), the
 weights dispatch is replaced by a clear of the weights image, so the third program passes the picture through

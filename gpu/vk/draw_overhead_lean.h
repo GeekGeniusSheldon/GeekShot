@@ -58,8 +58,9 @@ struct CheckStats {
 }
 
 [[gnu::always_inline]] inline bool skin_check_needed(bool env_skin_active, int opts_dlss, int opts_framegen,
-                                                     int off_row_val) noexcept {
-    return env_skin_active || (opts_dlss != 0 && opts_dlss != off_row_val) || opts_framegen != 0;
+                                                     int off_row_val, int mako_row_val = -1) noexcept {
+    // (Off and MAKO Scaler take nothing from the skinned draws: both spatial)
+    return env_skin_active || (opts_dlss != 0 && opts_dlss != off_row_val && opts_dlss != mako_row_val) || opts_framegen != 0;
 }
 
 [[gnu::always_inline]] inline bool hidden_depth_draw_needed(int hidden_mode, bool has_skinned_depth,

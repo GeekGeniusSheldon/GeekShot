@@ -477,7 +477,7 @@ int main(int argc, char** argv) {
         for (int to : {ur::FSR4, ur::FSR3, ur::FSR4_AA, ur::XESS, ur::XESS_AA, ur::GAME, ur::OFF}) {
             opts.dlss = to;
             dlssg_before_present(true);   /* a game frame, the menu closed */
-            CHECK(temporal_mode() == ur::DLSS && temporal_wanted() && !temporal_off() && !fsr3_chosen() && !fsr3_wanted());
+            CHECK(temporal_mode() == ur::DLSS && temporal_wanted() && !temporal_spatial() && !fsr3_chosen() && !fsr3_wanted());
             CHECK(s.active && s.mode == sl::DLSSGMode::eOn && s.frames == 1);   /* DLSS-G on, at 2x */
         }
         opts.dlss = ur::DLAA;   /* back to DLAA: at once */
@@ -489,7 +489,9 @@ int main(int argc, char** argv) {
         opts.dlss = ur::FSR3;
         CHECK(fsr3_chosen() && temporal_mode() == ur::FSR3);
         opts.dlss = ur::OFF;
-        CHECK(temporal_off());
+        CHECK(temporal_spatial());
+        opts.dlss = ur::MAKO;
+        CHECK(temporal_spatial());
         std::printf("PASS: under Streamline an Upscaler other than DLSS or DLAA waits for the restart, DLSS and DLSS-G going on; "
                     "DLSS to DLAA, and without Streamline any change, at once\n");
     } else {

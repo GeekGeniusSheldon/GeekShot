@@ -58,6 +58,7 @@ inline const char* engine_name(int u) {
     case ur::XESS: case ur::XESS_AA: return "XeSS";
     case ur::OFF: return "off";
     case ur::SGSR2: return "GSR 2";
+    case ur::MAKO: return "MAKO";
     default: return "Built-in";
     }
 }
@@ -100,7 +101,15 @@ inline void footer_lines(const Sample* s, int upscaler, int resolution, std::str
         out[1] = label + "linear blit, no AA" + missing;
         return;
     case Route::Stretch:
-        out[1] = native ? "Upscaling: off, no AA" : "Upscaling: off (stretched)";
+        if (s->engine == ur::MAKO) {
+            const char* const stop = stop_name(s->engine, share);
+            if (native) out[1] = "AA: none (MAKO)";
+            else if (stop) out[1] = std::string("Upscaling: MAKO ") + stop;
+            else out[1] = "Upscaling: MAKO " + std::to_string(share) + "%";
+            if (!native && ur::percent(resolution) == 0) out[1] += " (Auto)";
+            return;
+        }
+        out[1] = (native ? "Upscaling: off, no AA" : "Upscaling: off (stretched)") + (upscaler == ur::MAKO ? missing : "");
         return;
     case Route::Engine:
         break;

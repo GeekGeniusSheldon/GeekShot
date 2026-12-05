@@ -138,7 +138,7 @@ void end_pass(VkCommandBuffer) {}
 // temporal_rejected_network, which then draws the gameplay upscale in place of a network that did not translate)
 bool temporal_draws = false;
 bool temporal_wanted() { return temporal_draws; }
-bool temporal_off() { return false; }
+bool temporal_spatial() { return false; }
 bool scene_rgba16f() { return psycho; }
 namespace fsr3_inputs { bool wanted() { return false; } }   // (FSR 3.1, off here too)
 // (the mods' World roots' depth test: wanted only in the world-depth case, given the pass's scene and picture)

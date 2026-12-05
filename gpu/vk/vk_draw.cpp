@@ -11047,7 +11047,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
         } else if (lean_mode == 2) {
             const bool ubo_ok = draw_overhead_lean::scene_draw_ubo_ready(s.ubo[0][0].addr, s.ubo[0][0].size);
             if (!ubo_ok || !temporal_scene_on) {
-                const bool leg = ubo_ok && (temporal_wanted() || temporal_off() || temporal_fg_inputs() ||
+                const bool leg = ubo_ok && (temporal_wanted() || temporal_spatial() || temporal_fg_inputs() ||
                                             reshade::depth_requested.load(std::memory_order_relaxed));
                 const bool after = draw_overhead_lean::temporal_note_scene_needed(
                     kEnvTemporalOrFg, upscaler_row, opts.framegen, reshade::depth_requested.load(std::memory_order_relaxed));
@@ -11332,7 +11332,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
     SkinnedDraw skinned;
     static const int kHiddenMeshMode = temporal_hidden_mesh_mode();
     const bool skin_on = draw_overhead_lean::skin_check_needed(
-        kEnvTemporalOrFg, upscaler_row, opts.framegen, upscaler_rows::OFF);
+        kEnvTemporalOrFg, upscaler_row, opts.framegen, upscaler_rows::OFF, upscaler_rows::MAKO);
     if (lean_mode == 1) {
         if (skin_on) [[unlikely]] skin_check(s, p, d, at, skinned);
         // (longshot) a hidden mesh's depth draw is left out here: before actor motion takes it, before its descriptors
@@ -11344,7 +11344,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
         skin_check(s, p, d, at, skinned);
         if (lean_mode == 2 && !skin_on) [[unlikely]] {
             const bool after = draw_overhead_lean::skin_check_needed(
-                kEnvTemporalOrFg, upscaler_row, opts.framegen, upscaler_rows::OFF);
+                kEnvTemporalOrFg, upscaler_row, opts.framegen, upscaler_rows::OFF, upscaler_rows::MAKO);
             draw_lean_note_check("skin_check", skinned.depth == nullptr || after, true, 0, skinned.depth != nullptr);
         }
         const bool hidden_need = draw_overhead_lean::hidden_depth_draw_needed(
@@ -11517,7 +11517,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
     const bool pre_recorded = (lean_mode != 1 || skin_on) && temporal_pre_bloom(cmd, p.key, gfx_sampled(), at.color, at.n);
     if (lean_mode == 2 && !skin_on) [[unlikely]] {
         const bool after = draw_overhead_lean::skin_check_needed(
-            kEnvTemporalOrFg, upscaler_row, opts.framegen, upscaler_rows::OFF);
+            kEnvTemporalOrFg, upscaler_row, opts.framegen, upscaler_rows::OFF, upscaler_rows::MAKO);
         draw_lean_note_check("temporal_pre_bloom", !pre_recorded || after, true, 0, pre_recorded);
     }
     if (pre_recorded) cb.reset();
@@ -12209,7 +12209,7 @@ bool upscale_stub(VkCommandBuffer cmd, const NvnState& s, uint64_t key) {
         end_pass(cmd);
         temporal_world_depth(cmd, false, src, dst, 0);
     }
-    if ((temporal_wanted() || temporal_off() || fsr3_inputs::wanted()) && temporal_rejected_network(cmd, key, src, &in, dst, &out)) {
+    if ((temporal_wanted() || temporal_spatial() || fsr3_inputs::wanted()) && temporal_rejected_network(cmd, key, src, &in, dst, &out)) {
         // (HOS_FRAME_SKIP_TAIL: this is the gameplay upscale, drawn here because its network did not translate (a GPU without
         // cooperative matrices: AMD's RX 6000 and older). The frame limiter's part ends before it as before the networks that
         // translated (dispatch: upscale_program), which this path returned ahead of: Skip Upscaler Wait never applied there,
@@ -12655,7 +12655,7 @@ bool temporal_stand_in(VkCommandBuffer cmd, const NvnState& s, const Program& p)
     // 0775215f8da720e6 at 2048x1152), by their shape: a network sampling one texture into one image. temporal_upscale takes those
     // only when the texture is this frame's scene, in the gameplay networks' input format, and the image the picture)
     // (Off: the network's stretch; with no engine, frame generation's inputs alone: temporal_fg_inputs, the network runs)
-    if ((!temporal_wanted() && !temporal_off() && !temporal_fg_inputs()) || p.stages.empty()) return false;
+    if ((!temporal_wanted() && !temporal_spatial() && !temporal_fg_inputs()) || p.stages.empty()) return false;
     const Stage& st = p.stages[0];
     if (!gameplay_network(p.key) && !(st.info.uses_cooperative_matrix && st.info.texture_descriptors.size() == 1 &&
                                       st.info.image_descriptors.size() == 1))
@@ -12751,14 +12751,14 @@ static void route_network_drawn(const NvnState& s, const Program& p) {
 }
 /// (longshot) A gameplay upscale's picture written, whoever wrote it: the mods' world layer drawn in it (vk_world_layer.h, part
 /// of the scene: under the effects), the Sharpness row over it (vk_sharpen.h: a mod's grain goes on after it; in: the
-/// upscale's input), the mods' screen effects after it (vk_effects.h; mods false: a picture in a format they do not take,
+/// upscale's input; not over MAKO Scaler's picture, which it sharpened itself), the mods' screen effects after it (vk_effects.h; mods false: a picture in a format they do not take,
 /// Sharpness alone where it takes it), then ReShade's, then frame generation's HUD-less copy of it, so made frames carry
 /// them all (others false: not these two)
 static void finish_upscale_picture(VkCommandBuffer cmd, Texture* picture, uint32_t level, const Texture* in, bool mods = true,
                                    bool others = true) {
     if (picture && mods && !level && world_layer_any() && world_layer_run(cmd, picture)) bound().reset();
     const bool sharp = mods || (picture && in && temporal_sharpen_pair(in->format, picture->format));
-    if (picture && sharp && !level && sharpen_on() && sharpen_run(cmd, picture, in)) bound().reset();
+    if (picture && sharp && !level && sharpen_on() && !temporal_mako_drew(picture) && sharpen_run(cmd, picture, in)) bound().reset();
     if (picture && mods && !level && fx_any() && fx_run(cmd, MKWVK_FX_AFTER_UPSCALE, picture, VK_FORMAT_UNDEFINED))
         bound().reset();
     if (!others) return;
@@ -12792,7 +12792,7 @@ static bool temporal_rejected_network(VkCommandBuffer cmd, uint64_t key, Texture
     // another upscaler draws. Without it, on a card that leaves these networks out, FSR 3.1's own Render resolution steps
     // would be a plain stretch)
     const bool fsr3 = fsr3_upscale(cmd, key, false, src, in_view, dst, out_view, 0);
-    const bool done = fsr3 || ((temporal_wanted() || temporal_off() || temporal_fg_inputs()) &&
+    const bool done = fsr3 || ((temporal_wanted() || temporal_spatial() || temporal_fg_inputs()) &&
                                temporal_upscale(cmd, key, false, src, in_view, dst, out_view, 0));
     bound().reset();
     if (!done) return false;

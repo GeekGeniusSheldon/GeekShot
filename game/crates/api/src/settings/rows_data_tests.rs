@@ -361,28 +361,19 @@ fn the_rows_lines_by_value_are_the_old_renderers() {
         Some(t("As soon as it is ready. Frame generation's fixed multipliers show each frame at its own time."))
     );
     assert_eq!(a.hint(&d, "invert_mouse_vertical", 0), None, "no line Off");
-    for (dlss, model, resolution, line) in [
-        (2, 0, 1, "A good start with this upscaler: around 40%."),
-        (1, 0, 3, "A good start with this upscaler: around 40%."),
-        (1, 0, 4, "A good start with this upscaler: around 50%."),
-        (2, 0, 4, "A good start with this upscaler: around 40%."),
-        (1, 1, 4, "This DLSS model is already sharp: around 30% is a good start."),
-        (2, 2, 1, "This DLSS model is already sharp: around 30% is a good start."),
-        (3, 2, 3, "A good start with this upscaler: around 50%."),
-        (4, 2, 4, "A good start with this upscaler: around 40%."),
-        (5, 0, 1, "A good start with this upscaler: around 40%."),
-        (7, 1, 3, "A good start with this upscaler: around 40%."),
-        (8, 0, 1, "A good start with this upscaler: around 40%."),
-        (0, 1, 4, "A good start with this upscaler: around 30%."),
-    ] {
+    // (one line for every upscaler, model and Render resolution)
+    for (dlss, model, resolution) in [(0, 1, 4), (1, 0, 3), (1, 1, 4), (3, 2, 3), (6, 0, 1), (9, 0, 1), (10, 0, 4)] {
         a.settings.insert("dlss", dlss);
         a.settings.insert("dlss_model", model);
         a.settings.insert("resolution", resolution);
-        assert_eq!(a.hint(&d, "sharpness", 40), Some(t(line)), "{dlss} {model} {resolution}");
+        for value in [0, 60] {
+            assert_eq!(
+                a.hint(&d, "sharpness", value),
+                Some(t("A good start with this upscaler: around 50–80%.")),
+                "{dlss} {model} {resolution}"
+            );
+        }
     }
-    a.settings.insert("dlss", 6);
-    assert_eq!(a.hint(&d, "sharpness", 0), Some(t("Off: the picture as it is.")));
-    assert_eq!(a.hint(&d, "sharpness", 30), None, "no upscaler: no number");
     a.settings.insert("dlss", 0);
     let mult4 = a.hint(&d, "frame_generation_multiplier", 4).unwrap();
     assert_eq!(mult4["key"], "%s\n%s");

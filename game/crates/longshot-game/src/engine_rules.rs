@@ -7,7 +7,7 @@
 //! Values here are the options file's (a choice's `first` plus its index), as [`crate::options_store`] reads them.
 
 /// The Upscaler row's values (`upscaler_rows.h`): the game's own network, DLSS, DLAA, FSR 3.1, FSR 4, its native AA, Off,
-/// XeSS and its Native AA, Snapdragon GSR 2.
+/// XeSS and its Native AA, Snapdragon GSR 2, MAKO Scaler.
 pub mod up {
     /// The game's own network.
     pub const GAME: i64 = 0;
@@ -29,8 +29,10 @@ pub mod up {
     pub const XESS_AA: i64 = 8;
     /// Snapdragon GSR 2.
     pub const SGSR2: i64 = 9;
+    /// MAKO's spatial upscaler.
+    pub const MAKO: i64 = 10;
     /// How many.
-    pub const COUNT: i64 = 10;
+    pub const COUNT: i64 = 11;
 }
 
 /// The Render resolution's values' shares of the output in percent (`kPercent`): 0 Auto, then 100, 75, 67, 50, 58, 33,
@@ -40,7 +42,7 @@ pub const PERCENT: [i64; 10] = [0, 100, 75, 67, 50, 58, 33, 42, 83, 92];
 pub(crate) const GAME_STEPS: [i64; 5] = [0, 1, 2, 3, 4];
 /// DLSS's, FSR 4's and XeSS's modes (`kDlssSteps`).
 pub const DLSS_STEPS: [i64; 5] = [0, 3, 5, 4, 6];
-/// FSR 3.1's and Snapdragon GSR 2's (`kFsr3Steps`).
+/// FSR 3.1's, Snapdragon GSR 2's and MAKO Scaler's (`kFsr3Steps`).
 pub const FSR3_STEPS: [i64; 9] = [0, 1, 9, 8, 2, 3, 5, 4, 6];
 /// Off's (`kOffSteps`).
 pub const OFF_STEPS: [i64; 6] = [0, 1, 2, 3, 4, 6];
@@ -73,7 +75,7 @@ fn has_native(engine: i64) -> bool {
 }
 
 fn steps(u: i64) -> &'static [i64] {
-    if u == up::FSR3 || u == up::SGSR2 {
+    if u == up::FSR3 || u == up::SGSR2 || u == up::MAKO {
         &FSR3_STEPS
     } else if scales_by_mode(u) {
         &DLSS_STEPS
@@ -497,7 +499,7 @@ mod tests {
         assert_eq!(c_array(&src, "kOffSteps"), OFF_STEPS);
         assert_eq!(c_array(&src, "kSlider"), SLIDER);
         assert!(src.contains(
-            "enum { GAME = 0, DLSS = 1, DLAA = 2, FSR3 = 3, FSR4 = 4, FSR4_AA = 5, OFF = 6, XESS = 7, XESS_AA = 8, SGSR2 = 9, kUpscalers = 10 };"
+            "enum { GAME = 0, DLSS = 1, DLAA = 2, FSR3 = 3, FSR4 = 4, FSR4_AA = 5, OFF = 6, XESS = 7, XESS_AA = 8, SGSR2 = 9, MAKO = 10, kUpscalers = 11 };"
         ));
     }
 

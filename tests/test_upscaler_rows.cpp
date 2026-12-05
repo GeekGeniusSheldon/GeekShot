@@ -95,10 +95,18 @@ int main() {
         using ur::OFF;
         const unsigned menu_min = ur::bit(GAME) | ur::bit(OFF);   // (the menu's mask on a PC with nothing else)
         CHECK("Off keeps its saved value, Intel XeSS after it", OFF == 6 && ur::XESS == 7 && ur::XESS_AA == 8 &&
-                                                                   ur::SGSR2 == 9 && ur::kUpscalers == 10);
+                                                                   ur::SGSR2 == 9 && ur::MAKO == 10 && ur::kUpscalers == 11);
         CHECK("GSR 2 takes FSR 3.1's modes and has no Native", ur::scales_by_mode(ur::SGSR2) && !ur::full_scale(ur::SGSR2) &&
               ur::native_of(ur::SGSR2) == -1 && ur::step(ur::SGSR2, 0, 1) == 1 && ur::snap_render(ur::SGSR2, 9) == 9 &&
               ur::takes_rgba16f_scene(ur::SGSR2) && !ur::supports_nr(ur::SGSR2));
+        // MAKO Scaler: spatial as Off is, with FSR 3.1's stops and no engine's rules
+        CHECK("MAKO is not an engine", !ur::is_dlss(ur::MAKO) && !ur::is_fsr4(ur::MAKO) && !ur::full_scale(ur::MAKO) &&
+              !ur::scales_by_mode(ur::MAKO) && !ur::takes_rgba16f_scene(ur::MAKO) && !ur::supports_nr(ur::MAKO) &&
+              ur::native_of(ur::MAKO) < 0 && ur::family(ur::MAKO) == ur::FAMILY_NONE);
+        CHECK("MAKO takes FSR 3.1's stops", ur::step(ur::MAKO, 0, 1) == 1 && ur::step(ur::MAKO, 1, 1) == 9 &&
+              ur::step(ur::MAKO, 6, 1) == 0 && ur::snap_render(ur::MAKO, 6) == 6 && ur::snap_render(ur::MAKO, 8) == 8);
+        CHECK("MAKO asks no LOD bias", ur::upscale_lod_bias_for(ur::MAKO, 5000, -1.0f) == 0.0f &&
+              ur::upscale_lod_bias_for(ur::MAKO, 0, -1.0f) == 0.0f);
         CHECK("the row is not fixed where Off is", !ur::upscaler_fixed(menu_min));
         CHECK("Off is not an engine", !ur::is_dlss(OFF) && !ur::is_fsr4(OFF) && !ur::full_scale(OFF) && !ur::scales_by_mode(OFF));
         CHECK("the model row waits with Off", ur::model_fixed(OFF, false));

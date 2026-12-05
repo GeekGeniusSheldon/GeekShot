@@ -35,15 +35,20 @@ bool temporal_colour_pair(VkFormat input, VkFormat output);
 /// upscaler too
 bool temporal_sharpen_pair(VkFormat input, VkFormat output);
 bool temporal_wanted();       // (temporal_mode() != GAME)
-/// (longshot) No engine (temporal_mode() is GAME: the game's own upscaler or the Upscaler's Off) and AMD FSR 3.1's frame
+/// (longshot) No engine (temporal_mode() is GAME: the game's own upscaler, the Upscaler's Off or MAKO Scaler) and AMD FSR 3.1's frame
 /// interpolation asked for (vk_fsr3fi.h frames_wanted): the chain still takes the scene's camera and skinned draws, and makes
 /// the motion at the gameplay upscale's dispatch for that interpolation (actor motion in it), leaving the picture to the
 /// network. Its inputs are then as good as with an engine drawing
 bool temporal_fg_inputs();
-/// The Upscaler row's Off (upscaler_rows.h OFF) with no engine running over it for this run (temporal_mode() is GAME): no
-/// upscaler at all. temporal_upscale then leaves the game's network out too and stretches its input to its output with a plain
-/// linear filter
-bool temporal_off();
+/// The Upscaler row's Off or MAKO Scaler (upscaler_rows.h OFF, MAKO) with no engine running over it for this run
+/// (temporal_mode() is GAME): the spatial choices. temporal_upscale then leaves the game's network out too and scales its input
+/// to its output from the one frame: with Off a plain linear filter, with MAKO its shader. No depth, motion or jitter
+bool temporal_spatial();
+/// The Upscaler row as it runs (vk_dlssg.h dlssg_upscaler)
+int temporal_row();
+/// Whether MAKO Scaler wrote `picture` in this frame, asked once: it sharpens by the Sharpness row itself, so the picture
+/// is not sharpened again (vk_draw.cpp finish_upscale_picture)
+bool temporal_mako_drew(const Texture* picture);
 /// DLAA or FSR's native anti-aliasing: the 3D drawn at full scale, whatever the Render resolution row says
 bool temporal_full_scale();
 /// NVIDIA DLSS or DLAA is the Upscaler and drew the game's upscale in this frame or the one or two before: not while it
@@ -103,8 +108,8 @@ bool temporal_hdr_input();
 /// share): its input as it samples it (in, in_view) and its output's storage view (out at level 0). known: one of the
 /// gameplay networks by its key; else a network of that shape (the fixed shares' own), taken only when its input is this
 /// frame's scene and its output the picture, and left to run without a word otherwise. true: the engine wrote the output
-/// (the dispatch is left out); false: the network runs, the reason logged. With the Upscaler Off (temporal_off) the same
-/// dispatches get the linear stretch in place of an engine
+/// (the dispatch is left out); false: the network runs, the reason logged. With a spatial choice (temporal_spatial)
+/// the same dispatches get its scaler in place of an engine
 bool temporal_upscale(VkCommandBuffer cmd, uint64_t key, bool known, Texture* in, VkImageView in_view, Texture* out,
                       VkImageView out_view, uint32_t out_level);
 /// (longshot) The same dispatches, whichever upscaler then draws (vk_draw.cpp world_depth_at, before any of them): while a mod's

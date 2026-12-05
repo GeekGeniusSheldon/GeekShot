@@ -533,11 +533,12 @@ options = [
   "Intel XeSS",
   "Intel XeSS Native AA",
   "Snapdragon GSR 2",
+  "MAKO Scaler",
 ]
 hints = [
   "The game's own network.",
-  "NVIDIA's, from a smaller 3D. Softer than the game's own: set Sharpness to around 40%. Things that move by themselves can trail for now.",
-  "NVIDIA's, the 3D at full size with its edges smoothed; the slowest. Softer than the game's own: set Sharpness to around 40%. Things that move by themselves can trail for now.",
+  "NVIDIA's, from a smaller 3D. Softer than the game's own: set Sharpness to around 50–80%. Things that move by themselves can trail for now.",
+  "NVIDIA's, the 3D at full size with its edges smoothed; the slowest. Softer than the game's own: set Sharpness to around 50–80%. Things that move by themselves can trail for now.",
   "AMD's, from a smaller 3D, on any GPU: built from AMD's own shaders. Things that move by themselves can trail for now.",
   "AMD's machine-learned upscaler, from a smaller 3D, with AMD's files beside the game. Things that move by themselves can trail for now.",
   "AMD's machine-learned upscaler, the 3D at full size with its edges smoothed; the slowest.",
@@ -545,8 +546,9 @@ hints = [
   "Intel's machine-learned upscaler, from a smaller 3D, with Intel's libxess.dll beside the game. Things that move by themselves can trail for now.",
   "Intel's machine-learned upscaler, the 3D at full size with its edges smoothed; the slowest.",
   "Qualcomm's lightweight upscaler, from a smaller 3D, on any GPU. Things that move by themselves can trail for now.",
+  "MAKO's lightweight spatial upscaler, from a smaller 3D, on any GPU. Each frame on its own: only the game's own anti-aliasing smooths edges. Sharpness sets how crisp it is.",
 ]
-choiceNeeds = ["", "dlss", "dlaa", "fsr3", "fsr4", "fsr4Aa", "", "xess", "xessAa", "sgsr2"]
+choiceNeeds = ["", "dlss", "dlaa", "fsr3", "fsr4", "fsr4Aa", "", "xess", "xessAa", "sgsr2", ""]
 label = "Upscaler"
 help = "What scales the 3D up to the Output resolution. DLSS, FSR, XeSS and GSR 2 also do anti-aliasing: for it at full size (DLAA, native AA), turn Dynamic resolution off and set Render resolution to 100%."
 store = "options"
@@ -623,7 +625,7 @@ type = "toggle"
 default = true
 # (every upscaler but Off, 6: with none there is no upscale to leave behind; "Game's own", 0, is one)
 shownIf = "dlss"
-shownIn = [1, 2, 3, 4, 5, 7, 8, 9, 0]
+shownIn = [1, 2, 3, 4, 5, 7, 8, 9, 10, 0]
 label = "Skip Upscaler Wait"
 help = "The game starts its next frame while the upscaler finishes the last one. Changes at once. May increase FPS when using upscalers."
 store = "options"
@@ -679,13 +681,13 @@ place = { tab = "graphics", after = "handheld_profile", order = 37 }
 id = "resolution"
 hintWhen = [
   { when = "value < 0 || value > 9" },
-  { when = "dlss == 1 && (value == 0)", text = "The game lowers it when the GPU is busy, and DLSS follows. Set Sharpness to around 40%." },
+  { when = "dlss == 1 && (value == 0)", text = "The game lowers it when the GPU is busy, and DLSS follows. Set Sharpness to around 50–80%." },
   { when = "dlss == 1 && (value == 1)" },
   { when = "dlss == 1 && (value == 2 || value == 8 || value == 9)", text = "Between Native and Quality: sharper than Quality, a little slower." },
-  { when = "dlss == 1 && (value == 3)", text = "DLSS's Quality mode: its sharpest from a smaller 3D. Set Sharpness to around 40%." },
-  { when = "dlss == 1 && (value == 4)", text = "Faster, and softer. Set Sharpness to around 50%." },
-  { when = "dlss == 1 && (value == 5)", text = "Between Quality and Performance. Set Sharpness to around 40%." },
-  { when = "dlss == 1 && (value == 6)", text = "DLSS's fastest mode, and its softest. Set Sharpness to around 50%." },
+  { when = "dlss == 1 && (value == 3)", text = "DLSS's Quality mode: its sharpest from a smaller 3D. Set Sharpness to around 50–80%." },
+  { when = "dlss == 1 && (value == 4)", text = "Faster, and softer. Set Sharpness to around 50–80%." },
+  { when = "dlss == 1 && (value == 5)", text = "Between Quality and Performance. Set Sharpness to around 50–80%." },
+  { when = "dlss == 1 && (value == 6)", text = "DLSS's fastest mode, and its softest. Set Sharpness to around 50–80%." },
   { when = "dlss == 1 && (value == 7)", text = "Between Performance and Ultra Performance." },
   { when = "dlss == 2", text = "DLAA: the 3D at the picture's full size, anti-aliased by DLSS. The sharpest, and the heaviest." },
   { when = "dlss == 3 && (value == 0)", text = "The game lowers it when the GPU is busy, and FSR follows." },
@@ -697,7 +699,7 @@ hintWhen = [
   { when = "dlss == 3 && (value == 6)", text = "FSR's Ultra Performance mode, 3x: its fastest, and its softest." },
   { when = "dlss == 3 && (value == 7)" },
   { when = "dlss == 4 && (value == 0)", text = "The game lowers it when the GPU is busy, and FSR follows." },
-  { when = "dlss == 4 && (value == 1)", text = "FSR 3.1's native AA: the 3D at the picture's full size, anti-aliased by FSR. The sharpest, and the heaviest." },
+  { when = "dlss == 4 && (value == 1)", text = "FSR 4's native AA: the 3D at the picture's full size. The sharpest, and the heaviest." },
   { when = "dlss == 4 && (value == 2 || value == 8 || value == 9)", text = "Between native AA and Quality: sharper than Quality, a little slower." },
   { when = "dlss == 4 && (value == 3)", text = "FSR's Quality mode, 1.5x: the sharpest of AMD's upscaling modes." },
   { when = "dlss == 4 && (value == 4)", text = "FSR's Performance mode, 2x: faster, and softer." },
@@ -718,6 +720,7 @@ hintWhen = [
   { when = "dlss == 7 && (value == 8 || value == 9)", text = "XeSS's Ultra Quality Plus mode, 1.3x: sharper than Ultra Quality, a little slower." },
   { when = "dlss == 8", text = "XeSS's Native AA: the 3D at the picture's full size. The sharpest, and the heaviest." },
   { when = "dlss == 9 && (value == 1)", text = "GSR 2's native AA: the 3D at the picture's full size. The sharpest, and the heaviest." },
+  { when = "dlss == 10 && (value == 1)", text = "The 3D at the output's full size: MAKO only sharpens it, with only the game's own anti-aliasing on its edges." },
   { when = "value == 0", text = "The game lowers it when the GPU is busy." },
   { when = "value == 1", text = "The 3D at the output's full size: the sharpest, and the slowest." },
   { when = "value == 2 || value == 3 || value == 4 || value == 5 || value == 6 || value == 7 || value == 8 || value == 9", text = "A steady size: lower is faster, and softer." },
@@ -744,13 +747,7 @@ place = { tab = "graphics", after = "handheld_profile", order = 40 }
 [[settings]]
 id = "sharpness"
 hintWhen = [
-  { when = "(dlss == 1 || dlss == 2) && (dlss_model == 1 || dlss_model == 2)", text = "This DLSS model is already sharp: around 30% is a good start." },
-  { when = "dlss == 1 && (resolution == 4 || resolution == 6 || resolution == 7)", text = "A good start with this upscaler: around 50%." },
-  { when = "dlss == 1 || dlss == 2", text = "A good start with this upscaler: around 40%." },
-  { when = "dlss == 3", text = "A good start with this upscaler: around 50%." },
-  { when = "dlss == 4 || dlss == 5 || dlss == 7 || dlss == 8", text = "A good start with this upscaler: around 40%." },
-  { when = "dlss == 0", text = "A good start with this upscaler: around 30%." },
-  { when = "value == 0", text = "Off: the picture as it is." },
+  { when = "dlss >= 0", text = "A good start with this upscaler: around 50–80%." },
 ]
 type = "slider"
 min = 0

@@ -154,31 +154,33 @@ def main():
     if "fsr4_why() == FSR_OK" not in available:
         raise SystemExit("upscalers_available does not ask vk_fsr4.cpp whether FSR 4 runs here")
     # Off: offered on every PC, shown as what runs, and the game's network left out for it where DLSS's and FSR 4's are
+    if "ur::bit(ur::MAKO)" not in available:
+        raise SystemExit("upscalers_available does not offer MAKO Scaler everywhere")
     if "ur::bit(ur::OFF)" not in available:
         raise SystemExit("upscalers_available does not offer Off (no upscaler) everywhere")
-    if "temporal_off()" not in function(menu, "int upscaler() {"):
-        raise SystemExit("upscaler(): the row does not show Off while it runs")
+    if "temporal_spatial() ? temporal_row()" not in function(menu, "int upscaler() {"):
+        raise SystemExit("upscaler(): the row does not show Off or MAKO Scaler while it runs")
     # (the row as it runs, temporal_row: under Streamline a change to Off waits for the restart)
-    if "bool temporal_off() { return temporal_row() == ur::OFF && temporal_mode() == ur::GAME; }" not in temporal:
-        raise SystemExit("temporal_off: Off is not the row's Off with no engine over it (RX_VK_DLSS, RX_VK_FSR4, FSR 3.1)")
+    if "bool temporal_spatial() { return (temporal_row() == ur::OFF || temporal_row() == ur::MAKO) && temporal_mode() == ur::GAME; }" not in temporal:
+        raise SystemExit("temporal_spatial: not the row's Off or MAKO Scaler with no engine over it (RX_VK_DLSS, RX_VK_FSR4, FSR 3.1)")
     upscale = function(temporal, "bool temporal_upscale(")
-    if "temporal_off() && stretch(" not in upscale:
+    if "temporal_spatial() && stretch(" not in upscale:
         raise SystemExit("temporal_upscale: the Upscaler's Off does not stretch in place of the game's network")
     # (its recording is stretch_record's, which DLAA before the bloom shares)
     stretch = function(temporal, "bool stretch(") + function(temporal, "bool stretch_record(")
-    if "stretch_record(cmd, in_view, out, out_view, ow, oh)" not in function(temporal, "bool stretch("):
+    if "stretch_record(cmd, in_view, out, out_view, ow, oh, &mako)" not in function(temporal, "bool stretch("):
         raise SystemExit("stretch does not record through stretch_record")
     for need in ("s.linear, in_view", "s.out_layout", "c.valid", "in->width != c.width",
-                 "!temporal_colour_pair(in->format, out->format)", "rgba ? s.stretch_rgba : s.out"):
+                 "!temporal_colour_pair(in->format, out->format)", "rgba ? s.stretch_rgba : s.out", "scaler ? s.mako[rgba]"):
         if need not in stretch:
             raise SystemExit("stretch: %s is missing (Off's linear stretch of the scene only, into the picture)" % need)
-    if "!temporal_wanted() && !temporal_off()" not in function(temporal, "void temporal_note_scene_draw("):
+    if "!temporal_wanted() && !temporal_spatial()" not in function(temporal, "void temporal_note_scene_draw("):
         raise SystemExit("temporal_note_scene_draw: no scene camera with Off, so the fixed shares' networks are never stretched")
     draw = (ROOT / "gpu" / "vk" / "vk_draw.cpp").read_text(encoding="utf-8")
     # (and with no engine, frame generation's inputs alone: temporal_fg_inputs)
-    if "(!temporal_wanted() && !temporal_off() && !temporal_fg_inputs())" not in function(draw, "bool temporal_stand_in("):
+    if "(!temporal_wanted() && !temporal_spatial() && !temporal_fg_inputs())" not in function(draw, "bool temporal_stand_in("):
         raise SystemExit("temporal_stand_in: the game's network runs with Off")
-    if "(temporal_wanted() || temporal_off() || fsr3_inputs::wanted()) && temporal_rejected_network(" not in function(draw, "bool upscale_stub("):
+    if "(temporal_wanted() || temporal_spatial() || fsr3_inputs::wanted()) && temporal_rejected_network(" not in function(draw, "bool upscale_stub("):
         raise SystemExit("upscale_stub: a network that did not translate is not stretched with Off, or not offered to FSR 3.1")
     rejected = function(draw[draw.rindex("static bool temporal_rejected_network("):], "static bool")   # (the definition)
     fsr3 = rejected.find("fsr3_upscale(cmd, key, false, src, in_view, dst, out_view, 0)")

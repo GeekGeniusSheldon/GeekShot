@@ -10,7 +10,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 LEFT_OUT = {"tracy"}
 # (a credit's licence words as the PROVENANCE files may write them)
-SPELLINGS = {"BSD-3-Clause": ("BSD",), "GPL-2.0": ("GPLv2", "GPL"), "GPL-2.0-or-later": ("GPL",), "zlib": ("zlib",),
+SPELLINGS = {"BSD-3-Clause": ("BSD",), "GPL-2.0": ("GPLv2", "GPL"), "GPL-2.0-or-later": ("GPL",), "GPL-3.0-or-later": ("GPL",), "zlib": ("zlib",),
              "SIL Open Font License 1.1": ("Open Font License",), "CC0": ("CC0",), "MIT": ("MIT",),
              "Apache-2.0": ("Apache",), "Public domain": ("public domain", "Public domain")}
 

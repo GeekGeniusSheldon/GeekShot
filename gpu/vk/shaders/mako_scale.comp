@@ -1,0 +1,117 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#version 450
+// (longshot) The Upscaler row's MAKO Scaler (gpu/vk/vk_temporal.cpp stretch_record): MAKO's open spatial upscaler, from
+// engine/mako-render/src/shaders/spatial_scaling.comp of https://github.com/eugeniosegala/MAKO at commit
+// a77e5781eb01c7d24a8a52f7e64184853d5692b6 (third_party/mako). Copyright (C) 2025-2026 Eugenio Segala and contributors.
+// A 4x4 sharpened-cubic reconstruction in nine filtered samples, held between the four nearest texels, eased towards
+// bilinear where it would ring, then MAKO's contrast-aware sharpening by the Sharpness row. It takes the game's upscale
+// network's place: the input is the scene's colour, square-root encoded; the output is linear (squared back), as
+// dlss_out.comp's. Spatial: one frame, no depth, motion or jitter, and no anti-aliasing of its own.
+// Changes from upstream:
+//  - push constants for the uniform block, a combined sampler, bindings 0 and 1; B10G11R11 or RGBA16F output
+//    (MAKO_RGBA16F); no FP16 and no direct-to-swapchain variant
+//  - the input without NaN, infinities and negative light; the output squared, alpha 1
+//  - HDR: the contrast, the edges and the sharpening's envelope are measured against the light 1 stands for around the
+//    pixel (1, or the brightest of the four nearest texels past it), and no light goes past it or the brightest of them.
+//    Input of 0 to 1 gives upstream's result
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 0) uniform sampler2D src;
+#ifdef MAKO_RGBA16F
+layout(binding = 1, rgba16f) uniform writeonly image2D dst;
+#else
+layout(binding = 1, r11f_g11f_b10f) uniform writeonly image2D dst;
+#endif
+layout(push_constant) uniform P {
+    ivec2 size;        // the output's
+    float sharpness;   // the Sharpness row, 0 to 1
+} pc;
+
+float luma(vec3 color) { return dot(color, vec3(0.2126, 0.7152, 0.0722)); }
+float top_of(vec3 l) { return max(l.r, max(l.g, l.b)); }
+
+vec4 sharpenedCubicWeights(float fraction) {
+    float f2 = fraction * fraction;
+    float f3 = f2 * fraction;
+    // Catmull-Rom uses a tension of 0.5. A higher tension establishes a
+    // crisper reconstruction before the separately configurable sharpening
+    // pass while the local clamp and anti-ringing logic below bound halos.
+    const float reconstructionTension = 0.8;
+    return vec4(
+        reconstructionTension * (-fraction + 2.0 * f2 - f3),
+        1.0 + (reconstructionTension - 3.0) * f2 + (2.0 - reconstructionTension) * f3,
+        reconstructionTension * fraction + (3.0 - 2.0 * reconstructionTension) * f2 + (reconstructionTension - 2.0) * f3,
+        reconstructionTension * (-f2 + f3)
+    );
+}
+
+// The pixel from the reconstruction and its four nearest texels: the clamp, the anti-ringing and the sharpening
+vec3 mako_resolve(vec3 reconstructed, vec3 center00, vec3 center10, vec3 center01, vec3 center11, float fx, float fy,
+                  float sharpness) {
+    vec3 bilinear = mix(mix(center00, center10, fx), mix(center01, center11, fx), fy);
+    vec3 localMinimum = min(min(center00, center10), min(center01, center11));
+    vec3 localMaximum = max(max(center00, center10), max(center01, center11));
+    reconstructed = clamp(reconstructed, localMinimum, localMaximum);
+
+    float range = max(1.0, top_of(localMaximum));
+    float minimumLuma = min(min(luma(center00), luma(center10)), min(luma(center01), luma(center11)));
+    float maximumLuma = max(max(luma(center00), luma(center10)), max(luma(center01), luma(center11)));
+    float contrast = (maximumLuma - minimumLuma) / range;
+    float ringingRisk = smoothstep(0.06, 0.30, contrast);
+    vec3 baseColor = mix(reconstructed, bilinear, ringingRisk * 0.22);
+
+    vec3 localAverage = 0.25 * (center00 + center10 + center01 + center11);
+    float horizontalEdge = (abs(luma(center10) - luma(center00)) + abs(luma(center11) - luma(center01))) / range;
+    float verticalEdge = (abs(luma(center01) - luma(center00)) + abs(luma(center11) - luma(center10))) / range;
+    float edgeDirectionConfidence = abs(horizontalEdge - verticalEdge) / (horizontalEdge + verticalEdge + 0.0001);
+    const float sharpeningBaseline = 3.0;
+    float sharpeningGain = sharpeningBaseline * sharpness * mix(0.18, 0.32, edgeDirectionConfidence) *
+        mix(1.0, 0.55, ringingRisk);
+    vec3 sharpened = baseColor + (baseColor - localAverage) * sharpeningGain;
+
+    // Scale the contrast-relative sharpening envelope with the threefold
+    // baseline, but never permit the unbounded overshoot that produces bright
+    // halos around UI and text.
+    float envelope = range * sharpeningBaseline * (0.02 + contrast * 0.08);
+    sharpened = clamp(sharpened, localMinimum - envelope, localMaximum + envelope);
+    // (upstream's UNORM output holds 0 to 1; here the picture is float)
+    return clamp(sharpened, vec3(0.0), max(localMaximum, vec3(1.0)));
+}
+
+vec3 clean(vec3 c) { return any(isnan(c)) ? vec3(0.0) : clamp(c, vec3(0.0), vec3(65000.0)); }
+vec3 texel(ivec2 at) { return clean(texelFetch(src, clamp(at, ivec2(0), textureSize(src, 0) - 1), 0).rgb); }
+vec3 filtered(float x, float y) { return textureLod(src, vec2(x, y), 0.0).rgb; }
+
+void main() {
+    const ivec2 g = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(g, pc.size))) return;
+    const vec2 sourceSize = vec2(textureSize(src, 0));
+    const vec2 sourcePosition = (vec2(g) + vec2(0.5)) * sourceSize / vec2(pc.size) - vec2(0.5);
+    const ivec2 sourceBase = ivec2(floor(sourcePosition));
+    const vec2 fraction = fract(sourcePosition);
+    const vec4 wx = sharpenedCubicWeights(fraction.x);
+    const vec4 wy = sharpenedCubicWeights(fraction.y);
+
+    // The two positive inner sharpened-cubic lobes can be folded into one linear
+    // sample. The three resulting positions per axis produce the same
+    // separable 4x4 reconstruction with nine filtered samples.
+    const vec3 sx = vec3(wx.x, wx.y + wx.z, wx.w);
+    const vec3 sy = vec3(wy.x, wy.y + wy.z, wy.w);
+    const vec3 px = (vec3(float(sourceBase.x - 1), float(sourceBase.x) + wx.z / sx.y, float(sourceBase.x + 2)) +
+                     vec3(0.5)) / sourceSize.x;
+    const vec3 py = (vec3(float(sourceBase.y - 1), float(sourceBase.y) + wy.z / sy.y, float(sourceBase.y + 2)) +
+                     vec3(0.5)) / sourceSize.y;
+    vec3 reconstructed = filtered(px.x, py.x) * (sx.x * sy.x) + filtered(px.y, py.x) * (sx.y * sy.x) +
+                         filtered(px.z, py.x) * (sx.z * sy.x) + filtered(px.x, py.y) * (sx.x * sy.y) +
+                         filtered(px.y, py.y) * (sx.y * sy.y) + filtered(px.z, py.y) * (sx.z * sy.y) +
+                         filtered(px.x, py.z) * (sx.x * sy.z) + filtered(px.y, py.z) * (sx.y * sy.z) +
+                         filtered(px.z, py.z) * (sx.z * sy.z);
+
+    const vec3 c00 = texel(sourceBase), c10 = texel(sourceBase + ivec2(1, 0));
+    const vec3 c01 = texel(sourceBase + ivec2(0, 1)), c11 = texel(sourceBase + ivec2(1, 1));
+    // (a NaN or an infinity among the sixteen: the nearest four alone)
+    if (any(isnan(reconstructed)) || any(isinf(reconstructed)))
+        reconstructed = mix(mix(c00, c10, fraction.x), mix(c01, c11, fraction.x), fraction.y);
+    vec3 o = mako_resolve(reconstructed, c00, c10, c01, c11, fraction.x, fraction.y, pc.sharpness);
+    o *= o;
+    imageStore(dst, g, vec4(o, 1.0));
+}

@@ -565,6 +565,7 @@ export const UPSCALER = {
   XESS: 7,
   XESS_AA: 8,
   SGSR2: 9,
+  MAKO: 10,
 } as const;
 
 /** Fixed Render resolution stop percents by INI value 0..9 (`gpu/vk/upscaler_rows.h kPercent`). */
@@ -614,7 +615,7 @@ export function upscalerLabels(d: SettingsHostDecl, values: readonly number[], t
 }
 
 /** The Upscaler (`dlss`) row's values as it lists them: Off first, then the engines alone (the game's own, DLSS,
- *  FSR 3.1, FSR 4, XeSS, GSR 2), each that runs here (`d.notPickable` leaves out the others, but the engine of `now`). DLAA, FSR 4's and XeSS's
+ *  FSR 3.1, FSR 4, XeSS, GSR 2, MAKO), each that runs here (`d.notPickable` leaves out the others, but the engine of `now`). DLAA, FSR 4's and XeSS's
  *  native AA are their engine's 100% on the Render resolution row, so the row shows their engine while they run. */
 export function upscalerEngines(d: SettingsHostDecl, now: number): number[] {
   const engine = upscalerEngine(now);
@@ -634,7 +635,7 @@ export function upscalerEngines(d: SettingsHostDecl, now: number): number[] {
 export function resolutionStops(upscaler: number): readonly number[] {
   if (nativeUpscalerOf(upscaler) !== null)
     return SLIDER_STOPS;
-  if (upscaler === UPSCALER.FSR3 || upscaler === UPSCALER.SGSR2)
+  if (upscaler === UPSCALER.FSR3 || upscaler === UPSCALER.SGSR2 || upscaler === UPSCALER.MAKO)
     return FSR3_STOPS;
   if (upscaler === UPSCALER.OFF)
     return OFF_STOPS;

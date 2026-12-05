@@ -60,6 +60,8 @@ builtin = [
     { name = "hdr_pq_comp", source = "hdr_pq.comp", target = "vulkan1.2" },
     { name = "history_blend_comp", source = "history_blend.comp", target = "vulkan1.3" },
     { name = "late_fix_comp", source = "late_fix.comp", target = "vulkan1.3" },
+    { name = "mako_scale_comp", source = "mako_scale.comp", target = "vulkan1.3" },
+    { name = "mako_scale_rgba_comp", source = "mako_scale.comp", target = "vulkan1.3", defines = ["MAKO_RGBA16F"] },
     { name = "model_frag", source = "model.frag", target = "vulkan1.2" },
     { name = "model_vert", source = "model.vert", target = "vulkan1.2" },
     { name = "movie_upscale_comp", source = "movie_upscale.comp", target = "vulkan1.3" },

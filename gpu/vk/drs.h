@@ -154,7 +154,7 @@ inline int stops_for(int upscaler, int out[kMaxStops], int min_percent = kMinPer
     };
     for (int i = 0; i < raw_n; i++) push_stop(raw[i]);
     if (floor_pct <= 42 &&
-        (upscaler == ur::FSR3 || upscaler == ur::SGSR2 || upscaler == ur::FSR4 || upscaler == ur::XESS || upscaler == ur::OFF)) {
+        (upscaler == ur::FSR3 || upscaler == ur::SGSR2 || upscaler == ur::FSR4 || upscaler == ur::XESS || upscaler == ur::OFF || upscaler == ur::MAKO)) {
         push_stop(7);   // 42% (5/12)
     }
     // Sort ascending by percent (lowest scale at index 0, highest at index n - 1).

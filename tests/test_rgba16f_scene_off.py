@@ -49,13 +49,24 @@ struct State {
  std::mutex mu; Camera cam;
  int stretch_rgba=0,stretch_rgba_set=0,stretch_rgba_layout=0;
  int out=11,out_layout=12,linear=13;
+ int mako[2]={41,42}, mako_layout[2]={51,52};
+ const Texture* mako_picture=nullptr;
+ uint64_t mako_frame=0;
 };
 State state;
 State& st() { return state; }
+bool mako_makes=true;
+bool make_mako(bool) { return mako_makes; }
 int mode=ur::OFF, enabled=-1;
 bool tone=true, pipelines=true, rgba_pipeline=true;
-int temporal_mode() { return mode==ur::OFF ? ur::GAME : mode; }
-bool temporal_off() { return mode==ur::OFF; }
+int temporal_mode() { return mode==ur::OFF || mode==ur::MAKO ? ur::GAME : mode; }
+int temporal_row() { return mode; }
+bool temporal_spatial() { return mode==ur::OFF || mode==ur::MAKO; }
+// MAKO Scaler: its pipeline in the linear one's place, the Sharpness row pushed with the size
+struct LsSettings { int sharpness=0; } settings;
+const LsSettings& settings_now() { return settings; }
+float pushed_sharpness=-1;
+size_t pushed_size=0;
 bool scene_rgba16f() { return tone; }
 int env_switch(const char*) { return enabled; }
 // (the FPS counter footer's record, upscale_route.h: nobody reads it here, so nothing is published for it)
@@ -82,12 +93,15 @@ void vkCmdPushDescriptorSetKHR(int,int,int layout,int,int,const VkWriteDescripto
  bound_layout=layout; assert(w[0].pImageInfo->sampler==13);
  assert(w[0].pImageInfo->imageView==31 && w[1].pImageInfo->imageView==32);
 }
-void vkCmdPushConstants(int,int layout,int,int,size_t,const void*) { assert(layout==bound_layout); }
+void vkCmdPushConstants(int,int layout,int,int,size_t size,const void* data) {
+ assert(layout==bound_layout); pushed_size=size;
+ pushed_sharpness = size==12 ? ((const float*)data)[2] : -1;
+}
 void vkCmdDispatch(int,uint32_t x,uint32_t y,int) { ++dispatches;groups_x=x;groups_y=y; }
 /* PRODUCTION */
 bool run(Texture& in,Texture& out,bool known=true,uint32_t level=0) {
  // temporal_upscale calls stretch only for the effective GAME mode with Off selected.
- if (temporal_mode()!=ur::GAME || !temporal_off()) return false;
+ if (temporal_mode()!=ur::GAME || !temporal_spatial()) return false;
  return stretch(1,123,known,&in,31,&out,32,level);
 }
 int main() {
@@ -115,16 +129,27 @@ int main() {
  in.format=out.format=97;state.stretch_rgba=0;rgba_pipeline=false;
  assert(!run(in,out));assert(dispatches==before);rgba_pipeline=true;
  assert(run(in,out)); // Failed allocation can retry.
- in.format=out.format=122;assert(run(in,out));assert(bound_pipe==11 && bound_layout==12);
+ in.format=out.format=122;assert(run(in,out));assert(bound_pipe==11 && bound_layout==12 && pushed_size==8);
+ // (Off's picture is sharpened by the Sharpness row's pass: not taken for MAKO's)
+ assert(!temporal_mako_drew(&out));
+ mode=ur::MAKO; settings.sharpness=80;
+ assert(run(in,out)); assert(bound_pipe==41 && bound_layout==51 && pushed_size==12);
+ assert(pushed_sharpness>0.79f && pushed_sharpness<0.81f);
+ assert(!temporal_mako_drew(&in) && temporal_mako_drew(&out) && !temporal_mako_drew(&out));  // once, that picture
+ in.format=out.format=97;assert(run(in,out));assert(bound_pipe==42 && bound_layout==52 && temporal_mako_drew(&out));
+ // MAKO's shader not made: the linear stretch draws, and the Sharpness pass still sharpens it
+ mako_makes=false;in.format=out.format=122;
+ assert(run(in,out)); assert(bound_pipe==11 && pushed_size==8 && !temporal_mako_drew(&out));
 }
 '''
-    signatures = ['bool temporal_scene_format(', 'bool temporal_colour_pair(', 'bool stretch_record(', 'bool stretch(']
+    signatures = ['bool temporal_scene_format(', 'bool temporal_colour_pair(', 'bool stretch_record(', 'bool stretch(',
+                  'bool temporal_mako_drew(']
     # On the unfixed source this helper is absent and stretch rejects RGBA before dispatch.
     # Compile that real implementation too, so the baseline fails at the native-path assertion.
     if 'bool make_rgba_stretch(' in source:
         signatures.insert(2, 'bool make_rgba_stretch(')
     production = '\n'.join(function(source, signature) for signature in signatures)
-    assert 'if (mode == ur::GAME) return temporal_off() && stretch(' in function(source, 'bool temporal_upscale(')
+    assert 'if (mode == ur::GAME) return temporal_spatial() && stretch(' in function(source, 'bool temporal_upscale(')
     fixture = fixture.replace('/* PRODUCTION */', production)
     with tempfile.TemporaryDirectory(prefix='rgba16f-scene-off-') as folder:
         cpp, exe = Path(folder)/'test.cpp', Path(folder)/'test.exe'

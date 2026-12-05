@@ -11,11 +11,12 @@ namespace mkwvk::upscaler_rows {
 /// The Upscaler row (opts.dlss, RX_VK_DLSS): the game's own network, NVIDIA DLSS, NVIDIA DLAA, AMD FSR 3.1 (built from AMD's
 /// shader sources: gpu/vk/vk_fsr3.cpp), AMD FSR 4 and its native anti-aliasing (AMD's library, a build with FSR 4:
 /// gpu/vk/vk_fsr4.cpp), and Off: no upscaler at all, the game's network left out too and its input stretched to the output
-/// with a plain linear filter (vk_temporal.cpp temporal_off: the fastest, and the roughest picture), then Intel XeSS Super
+/// with a plain linear filter (vk_temporal.cpp temporal_spatial: the fastest, and the roughest picture), then Intel XeSS Super
 /// Resolution and its Native AA (Intel's libxess.dll beside the game, Windows only: gpu/vk/vk_xess.cpp), then Qualcomm's
-/// Snapdragon GSR 2 (built in, any GPU: gpu/vk/vk_sgsr2.cpp). The saved values keep
+/// Snapdragon GSR 2 (built in, any GPU: gpu/vk/vk_sgsr2.cpp), then MAKO's open spatial upscaler (built in, any GPU:
+/// shaders/mako_scale.comp): spatial as Off is, no engine, in the same place (vk_temporal.cpp temporal_spatial). The saved values keep
 /// their meaning: each came after the ones before, so a saved 1 or 2 is still DLSS or DLAA, a saved 3 FSR 3.1 and a saved 6 Off
-enum { GAME = 0, DLSS = 1, DLAA = 2, FSR3 = 3, FSR4 = 4, FSR4_AA = 5, OFF = 6, XESS = 7, XESS_AA = 8, SGSR2 = 9, kUpscalers = 10 };
+enum { GAME = 0, DLSS = 1, DLAA = 2, FSR3 = 3, FSR4 = 4, FSR4_AA = 5, OFF = 6, XESS = 7, XESS_AA = 8, SGSR2 = 9, MAKO = 10, kUpscalers = 11 };
 /// One bit per upscaler that can run here (1 << GAME and 1 << OFF always: the menu's upscalers_available()): what the row
 /// steps through
 inline unsigned bit(int upscaler) { return 1u << upscaler; }
@@ -57,6 +58,7 @@ inline int percent(int v) { return v > 0 && v < kValues ? kPercent[v] : 0; }
 /// full size)
 /// Off: the game's and 33% (no network to have one for each share: any size is stretched the same way), Auto too (the game's
 /// dynamic size, stretched as it comes)
+/// MAKO Scaler: FSR 3.1's stops (any size is scaled the same way; 100 % is its sharpening alone)
 /// FSR 3.1 and Snapdragon GSR 2 (no Native of their own, so not on the slider): Auto, 100 % (FSR 3.1's native AA: it takes any size up to the
 /// output), then the slider's stops, 92 % down to 33 % (players asked for sharper than Quality without going to full size)
 constexpr int kGameSteps[] = {0, 1, 2, 3, 4};
@@ -64,7 +66,7 @@ constexpr int kDlssSteps[] = {0, 3, 5, 4, 6};
 constexpr int kFsr3Steps[] = {0, 1, 9, 8, 2, 3, 5, 4, 6};
 constexpr int kOffSteps[] = {0, 1, 2, 3, 4, 6};
 inline const int* steps(int upscaler, int& n) {
-    if (upscaler == FSR3 || upscaler == SGSR2) return n = sizeof kFsr3Steps / sizeof kFsr3Steps[0], kFsr3Steps;
+    if (upscaler == FSR3 || upscaler == SGSR2 || upscaler == MAKO) return n = sizeof kFsr3Steps / sizeof kFsr3Steps[0], kFsr3Steps;
     if (scales_by_mode(upscaler)) return n = sizeof kDlssSteps / sizeof kDlssSteps[0], kDlssSteps;
     if (upscaler == OFF) return n = sizeof kOffSteps / sizeof kOffSteps[0], kOffSteps;
     return n = sizeof kGameSteps / sizeof kGameSteps[0], kGameSteps;
@@ -205,7 +207,7 @@ inline bool render_size(int upscaler, int v, uint32_t ow, uint32_t oh, uint32_t&
 ///    -1 the upscaler was given the render size's own texture detail (Quality -0.17, Native AA and Auto nothing)
 ///  - XeSS: log2(share / 0.75) below 75 % (the mips the output's size wants), 0 at Auto and above. XeSS's guide asks for
 ///    log2(render / output) on top of the game's bias at native size, the same here: the game's -0.5 at 3/4
-///  - the game's own, Off and XeSS's native AA: 0
+///  - the game's own, Off, MAKO Scaler and XeSS's native AA: 0
 inline float upscale_lod_bias_for(int upscaler, int share, float offset) {
     if (is_dlss(upscaler) || is_fsr4(upscaler) || upscaler == FSR3 || upscaler == SGSR2) {
         const float r = full_scale(upscaler) ? 1.0f : share > 0 ? (float)share / 10000.0f : 0.75f;

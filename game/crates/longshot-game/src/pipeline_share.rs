@@ -35,7 +35,7 @@ const FIELDS: [&str; 8] = [
     "Pipelines",
 ];
 /// By the engine an Upscaler value runs (`gpu/vk/upscaler_rows.h`'s numbers).
-const UPSCALERS: [&str; 10] = [
+const UPSCALERS: [&str; 11] = [
     "Game's own",
     "NVIDIA DLSS",
     "NVIDIA DLAA",
@@ -46,6 +46,7 @@ const UPSCALERS: [&str; 10] = [
     "Intel XeSS",
     "Intel XeSS Native AA",
     "Snapdragon GSR 2",
+    "MAKO Scaler",
 ];
 /// The Render resolution value's share of the output, in percent (`gpu/vk/upscaler_rows.h` `kPercent`).
 const PERCENT: [u32; 10] = [0, 100, 75, 67, 50, 58, 33, 42, 83, 92];
@@ -170,7 +171,7 @@ fn output_text(w: u32, h: u32, handheld: bool, game_own: bool, ultrawide: bool) 
 
 /// The upscaler and the 3D's size, in the report's English.
 fn upscaler_text(upscaler: i32, resolution: i32, render: (u32, u32)) -> String {
-    // (gpu/vk/upscaler_rows.h: DLSS 1, DLAA 2, FSR 3 3, FSR 4 4 and 5, XeSS 7 and 8, SGSR 2 9)
+    // (gpu/vk/upscaler_rows.h: DLSS 1, DLAA 2, FSR 3 3, FSR 4 4 and 5, XeSS 7 and 8, SGSR 2 9, MAKO 10)
     let (up, (w, h)) = (upscaler, render);
     let engine = match up {
         2 => 1,

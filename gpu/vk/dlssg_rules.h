@@ -54,7 +54,7 @@ inline int upscaler(const Start& s) { return s.upscaler_switch >= 0 ? s.upscaler
 /// Whether the Upscaler names a temporal Upscaler: DLSS-G makes its frames from one's depth and motion, and without one the
 /// renderer's own frame generation makes them, as without Streamline. The row alone, not whether its engine runs on this
 /// GPU: that is not known before Vulkan
-inline bool temporal(const Start& s) { return upscaler(s) != 0 && upscaler(s) != 6; }
+inline bool temporal(const Start& s) { return upscaler(s) != 0 && upscaler(s) != 6 && upscaler(s) != 10; }
 
 /// The Upscalers Streamline is started with (upscaler_rows.h): NVIDIA DLSS (1) and DLAA (2). With another one the frames are
 /// made as without Streamline: NGX's DLSS-G where that Upscaler's engine runs, else the renderer's own frame generation.

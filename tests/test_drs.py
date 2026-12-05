@@ -460,6 +460,10 @@ static void test_drs_min_scale_floors() {
         CHECK(n == 5 && ur::percent(stops[0]) == 42 && ur::percent(stops[1]) == 50 && ur::percent(stops[n - 1]) == 100);
     }
     {
+        const int n = drs::stops_for(ur::MAKO, stops, 42);
+        CHECK(n == 8 && ur::percent(stops[0]) == 42 && ur::percent(stops[1]) == 50 && ur::percent(stops[n - 1]) == 100);
+    }
+    {
         const int n = drs::stops_for(ur::DLSS, stops, 42);
         CHECK(n == 6 && ur::percent(stops[0]) == 50 && ur::percent(stops[n - 1]) == 92);
     }

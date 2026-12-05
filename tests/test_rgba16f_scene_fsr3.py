@@ -37,7 +37,7 @@ namespace upscaler_rows=mkwvk::upscaler_rows;
 bool display_hdr=false,enabled=false;int hdr=0,tone=0,mode=ur::FSR3;
 bool scene_rgba16f(){return display_hdr && hdr==2 && tone==1;}
 int temporal_mode(){return mode;}
-bool temporal_off(){return mode==ur::OFF;}
+bool temporal_spatial(){return mode==ur::OFF || mode==ur::MAKO;}
 int env_switch(const char*){return enabled?1:0;}
 using VkFormat=int;
 constexpr int VK_FORMAT_B10G11R11_UFLOAT_PACK32=122,VK_FORMAT_R16G16B16A16_SFLOAT=97;

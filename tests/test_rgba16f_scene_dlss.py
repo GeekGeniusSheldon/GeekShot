@@ -51,7 +51,7 @@ int mode=ur::DLSS;
 bool tone=false;
 int temporal_mode() { return mode; }
 bool scene_rgba16f() { return tone; }
-bool temporal_off() { return mode==ur::OFF; }
+bool temporal_spatial() { return mode==ur::OFF || mode==ur::MAKO; }
 int env_switch(const char* n) { const char* e=std::getenv(n); return e && *e ? std::atoi(e) : -1; }
 unsigned logs=0;
 std::string route;
@@ -74,7 +74,7 @@ int main() {
     for (int t=0;t<2;++t) {
       tone=t;
       for (int f=0;f<256;++f) {
-        const bool rgba_mode=mode==ur::OFF || ur::takes_rgba16f_scene(mode);
+        const bool rgba_mode=mode==ur::OFF || mode==ur::MAKO || ur::takes_rgba16f_scene(mode);
         const bool expected=f==122 || (tone && rgba_mode && f==97);
         assert(temporal_scene_format(f)==expected);
         for (int output=0;output<256;++output) {
