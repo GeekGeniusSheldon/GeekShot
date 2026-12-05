@@ -324,19 +324,19 @@ fn the_engine_callbacks_find_the_font_and_rewrite_the_texts() {
     fake::write_u64(box_ + 8, status);
     fake::write_u32(status, 1);
     fake::write_u32(status + 4, 0x20000);
-    set_now(2, &other_bind());
+    let controller = other_bind();
     text_draw(box_);
     assert_eq!(fake::read(text, t.len()), t, "before the font changed: the texts as the game has them");
 
     // (the font written anew: the texts follow, the box laid out again as its status allows)
     let mut moved = f.clone();
     moved[0] ^= 1;
-    assert_eq!(font_write(&mut moved), FontWrite::Moved, "the font's head not what the game holds");
+    assert_eq!(font_write(&mut moved, 2, &controller), FontWrite::Moved, "the font's head not what the game holds");
     let mut short = f[..f.len() - 4].to_vec();
-    assert_eq!(font_write(&mut short), FontWrite::None, "another length");
+    assert_eq!(font_write(&mut short, 2, &controller), FontWrite::None, "another length");
     let mut new = f.clone();
     assert!(bind_font(&mut new, 2, &other_bind()) > 0);
-    assert_eq!(font_write(&mut new), FontWrite::Written);
+    assert_eq!(font_write(&mut new, 2, &controller), FontWrite::Written);
     assert_eq!(fake::read(font_at, new.len()), new);
     text_draw(box_);
     let now = fake::read(text, t.len());
@@ -351,18 +351,59 @@ fn the_engine_callbacks_find_the_font_and_rewrite_the_texts() {
     );
 
     // (the keyboard face: a button on a key takes a slot, pointed at the key's icon where the game keeps the font)
-    set_now(KEYBOARD, &default_bind());
+    let keys = default_bind();
+    let mut keyboard = f.clone();
+    assert!(bind_font(&mut keyboard, KEYBOARD, &keys) > 0);
+    let controller_text = now;
     fake::write(text, &t);
+    text_layout(box_);
+    assert_eq!(fake::read(text, t.len()), controller_text, "the replacement font is pending");
+
+    let mut moved = keyboard.clone();
+    moved[0] ^= 1;
+    let mut short = keyboard[..keyboard.len() - 4].to_vec();
+    for (candidate, expected) in [(&mut moved, FontWrite::Moved), (&mut short, FontWrite::None)] {
+        assert_eq!(font_write(candidate, KEYBOARD, &keys), expected);
+        assert_eq!(fake::read(font_at, new.len()), new);
+        fake::write(text, &t);
+        text_layout(box_);
+        assert_eq!(fake::read(text, t.len()), controller_text, "the replacement font was rejected");
+    }
+
+    assert_eq!(font_write(&mut keyboard, KEYBOARD, &keys), FontWrite::Written);
+    fake::write(text, &t);
+    assert!(text_needs_refresh(box_), "the new installed mapping invalidates the old text");
+    assert_eq!(fake::read(text, t.len()), t, "the refresh probe leaves the original text alone");
+    assert_eq!(fake::read(font_at, keyboard.len()), keyboard, "the probe does not allocate a keyboard slot");
+
+    // (the already requested layout runs after another face and bindings have been installed)
+    let mut newest = f.clone();
+    let newest_face = 3;
+    assert!(bind_font(&mut newest, newest_face, &keys) > 0);
+    assert_eq!(font_write(&mut newest, newest_face, &keys), FontWrite::Written);
+    text_layout(box_);
+    let now = fake::read(text, t.len());
+    let newest_a = text_code(SWITCH_CODE[0], newest_face, &keys, true, &[], |_, _| None).unwrap();
+    assert_ne!(newest_a, a, "the latest controller mapping differs from the earlier one");
+    assert_ne!(newest_a, SLOT_BASE, "the probe's anticipated keyboard code was superseded");
+    assert_eq!(&now[3..6], &utf8(newest_a), "native layout uses the most recently installed font");
+    assert!(lock(&LIVE_FONT).slots.is_empty(), "the superseded keyboard slot remains unused");
+    assert!(!text_needs_refresh(box_), "native layout clears the pending refresh");
+    assert_eq!(fake::read(font_at, newest.len()), newest);
+
+    // (a later keyboard install can still use the first slot)
+    assert_eq!(font_write(&mut keyboard, KEYBOARD, &keys), FontWrite::Written);
     text_layout(box_);
     let now = fake::read(text, t.len());
     assert_eq!(&now[3..6], &utf8(SLOT_BASE), "A on E: the first slot");
+    assert!(!text_needs_refresh(box_), "the native layout has refreshed the text");
     let q = fake::read(font_at, f.len());
-    let mut want = new.clone();
+    let mut want = keyboard.clone();
     assert!(font_point(&mut want, SLOT_BASE, KEY_BASE + 0x45));
     assert_eq!(q, want, "the slot pointed at E's icon");
     // (the next font written keeps the slot on its key)
     let mut again = f.clone();
-    assert_eq!(font_write(&mut again), FontWrite::Written);
+    assert_eq!(font_write(&mut again, KEYBOARD, &keys), FontWrite::Written);
     let mut want = f.clone();
     assert!(font_point(&mut want, SLOT_BASE, KEY_BASE + 0x45));
     assert_eq!(fake::read(font_at, f.len()), want);

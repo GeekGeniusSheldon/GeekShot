@@ -33,10 +33,17 @@ const VTABLE: u64 = 0;
 const MINIMAP_FRAME: [f32; 4] = [1200.0, 1860.0, -1040.0, -360.0];
 
 thread_local! {
+    /// The PlayerStatus screen owns its item text calculations on this thread.
+    static PLAYER_STATUS: Cell<bool> = const { Cell::new(false) };
     /// The map screen's scope on this thread, while its update runs (the panes it places read it).
     static SCOPE: Cell<Scope> = const { Cell::new(Scope { map: MapMode::Unscoped, minimap: IDENTITY }) };
     /// The map screens this thread updated last, and the map each drew (`refresh_map_mode`'s ring).
     static SEEN: Cell<([(u64, MapMode); 4], usize)> = const { Cell::new(([(0, MapMode::Unscoped); 4], 0)) };
+}
+
+/// Whether this thread is updating UIPlayerStatusScreen.
+pub(crate) fn in_player_status() -> bool {
+    PLAYER_STATUS.with(Cell::get)
 }
 
 /// The scope the panes placed on this thread are in.
@@ -67,6 +74,7 @@ pub(crate) fn show_hud() {
 pub struct HudUpdate {
     collapsed: Option<(u64, [u32; 4])>,
     previous: Option<Scope>,
+    previous_player_status: bool,
 }
 
 /// A map screen's mode changed on this thread: its panes' cached transforms are made again. One thread may update
@@ -109,24 +117,28 @@ fn log_guide(screen: u64, vtable: u64) -> bool {
 
 /// Before a HUD screen's update (`screen`, the update's x0).
 pub fn hud_update_begin(screen: u64) -> HudUpdate {
-    let mut u = HudUpdate::default();
+    let running = RUNNING.load(Ordering::Acquire);
+    let by_a_mod = screen != 0 && game_core::pause::hud_hidden();
+    let vtable =
+        if screen != 0 && (running || by_a_mod) { game_core::mem::read::<u64>(screen, VTABLE).unwrap_or(0) } else { 0 };
+    let previous_player_status = PLAYER_STATUS.with(|scope| {
+        scope.replace(running && vtable == crate::layout::PLAYER_STATUS_VTABLE && game_core::prompts::live_font_ready())
+    });
+    let mut u = HudUpdate { previous_player_status, ..HudUpdate::default() };
     if screen == 0 {
         return u;
     }
-    let by_a_mod = game_core::pause::hud_hidden();
-    let vtable = || game_core::mem::read::<u64>(screen, VTABLE).unwrap_or(0);
     if by_a_mod {
-        game_core::pause::hud_screen_updated(vtable());
+        game_core::pause::hud_screen_updated(vtable);
     }
-    if !RUNNING.load(Ordering::Acquire) {
-        if by_a_mod && ((is_map_screen(screen) && is_minimap(screen)) || mod_hides(screen, vtable())) {
+    if !running {
+        if by_a_mod && ((is_map_screen(screen) && is_minimap(screen)) || mod_hides(screen, vtable)) {
             u.collapsed = collapse_projection(screen).map(|saved| (screen, saved));
         }
         return u;
     }
     let hidden = HUD_HIDDEN.load(Ordering::Relaxed);
-    if !is_map_screen(screen) {
-        let vtable = vtable();
+    if vtable != crate::layout::MAP_SCREEN_VTABLE {
         if (hidden && is_gameplay_hud_screen(vtable)) || (by_a_mod && mod_hides(screen, vtable)) {
             u.collapsed = collapse_projection(screen).map(|saved| (screen, saved));
         }
@@ -164,6 +176,7 @@ pub fn hud_update_begin(screen: u64) -> HudUpdate {
 
 /// After the update: what its begin changed put back.
 pub fn hud_update_end(u: HudUpdate) {
+    PLAYER_STATUS.with(|scope| scope.set(u.previous_player_status));
     if let Some((screen, saved)) = u.collapsed {
         restore_projection(screen, saved);
     }
@@ -413,6 +426,17 @@ mod tests {
         hud_update_end(u);
         assert_eq!(scope(), Scope { map: MapMode::Unscoped, minimap: IDENTITY });
         assert!(!toggle_hud(), "no toggle while off");
+    }
+
+    #[test]
+    fn a_nested_update_clears_and_restores_the_item_owner_scope() {
+        assert!(!in_player_status());
+        PLAYER_STATUS.with(|scope| scope.set(true));
+        let update = hud_update_begin(0);
+        assert!(!in_player_status());
+        hud_update_end(update);
+        assert!(in_player_status());
+        PLAYER_STATUS.with(|scope| scope.set(false));
     }
 
     #[test]

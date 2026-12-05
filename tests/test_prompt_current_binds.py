@@ -1,6 +1,6 @@
 """Game-free: the controls the button prompts follow (BINDS): host/prompts_binds.c's hos_prompts_current_binds, compiled as
-it is over a stand-in game_binding: each Switch button's pad input, then its first key (the second slot's when the first is
-clear or not a key), then the first key of each way the keys move. A movement key changed without the buttons' part
+it is over a stand-in game_binds_read: each Switch button's pad input, then its first key (the second slot's when the first is
+clear), then the first key of each way the keys move. A movement key changed without the buttons' part
 changing is noticed, and each set of movement keys gives its own controls.
 
 python -I -B tests/test_prompt_current_binds.py [--cc gcc]
@@ -16,10 +16,10 @@ RUN_ALL_ARGS = ["--cc", "{cc}"]
 ROOT = Path(__file__).resolve().parents[1]
 SW_N = 16
 BIND = {0: 0, 1: 10, 3: 17}   # (a few Switch buttons' pad inputs; the others unbound: -1)
-KEYS = {0: (0x45, 0), 1: (0, 0x01), 2: (0x07, 0), 4: (0x100, 0x46), 5: (0x100, 0)}   # (first, second slot)
+KEYS = {0: (0x45, 0), 1: (0, 0x01), 2: (0x07, 0), 4: (0, 0x46), 5: (0, 0)}   # (first, second slot)
 WASD = ((0x57, 0), (0x53, 0), (0x41, 0), (0x44, 0))
 MOVES = {"W A S D": WASD, "up on I": ((0x49, 0),) + WASD[1:], "up on I, second slot": ((0, 0x49),) + WASD[1:],
-         "up unbound": ((0, 0),) + WASD[1:], "down past the keys": (WASD[0], (0x1FF, 0x4B)) + WASD[2:]}
+         "up unbound": ((0, 0),) + WASD[1:], "down on K": (WASD[0], (0x4B, 0)) + WASD[2:]}
 
 
 def check(cond, what):
@@ -42,14 +42,18 @@ def main():
     harness = "\n".join([
         "#include <stdio.h>", "#include <stdlib.h>", '#include "host/prompts_parts.h"',
         "static int move_key[4][2];",
-        "int game_binding(int set, int button, int slot) {",
-        "    if (set == HOS_BIND_KEY) {",
-        "        if (button >= HOS_KEY_MOVE_UP && button <= HOS_KEY_MOVE_RIGHT) return move_key[button - HOS_KEY_MOVE_UP][slot];",
-        *("        if (button == %d) return slot ? %d : %d;" % (b, k[1], k[0]) for b, k in KEYS.items()),
-        "        return 0;",
+        "static int snapshot_reads;",
+        "void game_binds_read(GameBinds *out) {",
+        "    snapshot_reads++;",
+        "    *out = (GameBinds){0};",
+        "    for (int b = 0; b < HOS_SW_N; b++) out->pad[b][0] = -1;",
+        *("    out->pad[%d][0] = %d;" % row for row in BIND.items()),
+        *("    out->key[%d][0] = %d; out->key[%d][1] = %d;" % (b, keys[0], b, keys[1])
+          for b, keys in KEYS.items()),
+        "    for (int m = 0; m < 4; m++) {",
+        "        out->key[HOS_KEY_MOVE_UP + m][0] = (uint8_t)move_key[m][0];",
+        "        out->key[HOS_KEY_MOVE_UP + m][1] = (uint8_t)move_key[m][1];",
         "    }",
-        *("    if (button == %d) return %d;" % kv for kv in BIND.items()),
-        "    return -1;",
         "}",
         "int main(void) {",
         "    const char *m = getenv(\"MOVE_KEYS\");",
@@ -57,6 +61,7 @@ def main():
         "                     &move_key[2][0], &move_key[2][1], &move_key[3][0], &move_key[3][1]) != 8) return 2;",
         "    int bind[BINDS] = {0};",
         "    hos_prompts_current_binds(bind);",
+        '    if (snapshot_reads != 1) return 3;',
         "    for (int i = 0; i < BINDS; i++) printf(\"%d\\n\", bind[i]);",
         "    return 0;",
         "}", ""])

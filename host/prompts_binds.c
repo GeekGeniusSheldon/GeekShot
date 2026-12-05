@@ -1,18 +1,21 @@
-/* (longshot) The controls the button prompts follow (host/prompts.c), as the Controls page sets them (game_binding). tests/test_prompt_current_binds.py compiles this file. */
+/* (longshot) The controls the button prompts follow (host/prompts.c), from the published control table (game_binds_read). tests/test_prompt_current_binds.py compiles this file. */
 #include "prompts_parts.h"
 
 _Static_assert(BINDS == GAME_PROMPTS_BINDS, "game.h's controls for the prompts are these");
 
 /* the first key bound to Switch button b (a Windows key code, the second slot's when the first is clear), 0 none */
-static int first_key(int b) {
-    int k = game_binding(HOS_BIND_KEY, b, 0);
-    if (k <= 0 || k > 0xFF) k = game_binding(HOS_BIND_KEY, b, 1);
-    return k > 0 && k <= 0xFF ? k : 0;
+static int first_key(const GameBinds *binds, int b) {
+    const int key = binds->key[b][0];
+    return key != 0 ? key : binds->key[b][1];
 }
 
-/* the controls now (BINDS: game_binding's, as the Controls page sets them): the pad input bound to each Switch button, then its
-   first key, then the first key of each way the keys move */
+/* one published binding table: the pad input and first key of each Switch button, then the first movement keys */
 void hos_prompts_current_binds(int *bind) {
-    for (int b = 0; b < HOS_SW_N; b++) bind[b] = game_binding(HOS_BIND_PAD, b, 0), bind[HOS_SW_N + b] = first_key(b);
-    for (int m = 0; m < 4; m++) bind[BUTTON_BINDS + m] = first_key(HOS_KEY_MOVE_UP + m);
+    GameBinds binds = {0};
+    game_binds_read(&binds);
+    for (int b = 0; b < HOS_SW_N; b++) {
+        bind[b] = binds.pad[b][0];
+        bind[HOS_SW_N + b] = first_key(&binds, b);
+    }
+    for (int m = 0; m < 4; m++) bind[BUTTON_BINDS + m] = first_key(&binds, HOS_KEY_MOVE_UP + m);
 }

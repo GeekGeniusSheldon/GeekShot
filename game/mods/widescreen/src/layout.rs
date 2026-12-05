@@ -107,6 +107,18 @@ pub const DIRTY_REG: usize = 8;
 pub const CALC_PANE_REG: usize = 0;
 /// The dirty bit that has f_8154caa0 remake a pane's transform (f_8154cab0).
 pub const DIRTY_TRANSFORM: u32 = 0x40;
+/// The native calculation's text layout and draw invalidation bits.
+pub const DIRTY_TEXT: u32 = 0x120000;
+/// A text pane's supported dirty bits, compared before requesting a text rebuild.
+pub const PANE_ALLOWED_DIRTY: Field<u32> = Field::new(4);
+/// A text pane's attachment. Its +8 points to the box, whose +8 points back at the pane.
+pub const PANE_TEXT_LINK: Field<u64> = Field::new(8);
+/// The TextBox pointer in the pane's attachment.
+pub const TEXT_LINK_BOX: Field<u64> = Field::new(8);
+/// The TextBox's backlink to its owning Pane.
+pub const TEXT_BOX_PANE: Field<u64> = Field::new(8);
+/// Pane flag type for the native text box.
+pub const PANE_TEXT: u32 = 2;
 /// The dirty bit that has the game remake a pane's rectangle.
 pub const DIRTY_RECT: u32 = 4;
 /// `ui.paneParent` (after `ldr w8, [x0, #0x30]`): the parent pane (x0).
@@ -224,7 +236,11 @@ pub const MAP_IS_MINIMAP: Field<u8> = Field::new(0x2350);
 /// The gameplay HUD's screens, by vtable: UIPlayerStatusScreen (hearts, magic, items), PlayerStatus3D_00 (the dive
 /// gauge), UIDoCommandScreen (the action prompts), UIActionGuideScreen, UICtrlGuideScreen, UIHorseGaugeScreen.
 pub const GAMEPLAY_HUD_VTABLES: [u64; 6] =
-    [0x84c0_b710, 0x84c0_afe0, 0x84c0_5a50, 0x84c0_2d48, 0x84c0_5318, 0x84c0_7400];
+    [PLAYER_STATUS_VTABLE, 0x84c0_afe0, 0x84c0_5a50, 0x84c0_2d48, 0x84c0_5318, 0x84c0_7400];
+
+/// UIPlayerStatusScreen, which owns the item and shortcut prompts.
+pub const PLAYER_STATUS_VTABLE: u64 = 0x84c0_b710;
+
 /// The screens a mod's `hideGameHud` hides besides the minimap, by vtable (each the screen update's slot-88 table
 /// below its type name's table): the text box (MessageDialogScreen) and its speaker's name (UIDemoNicknameScreen), the
 /// message screens (UIMessageInGameScreen, UIMessageDemoScreen, UIBalloonMessageScreen, UITalkScreen) and

@@ -300,7 +300,7 @@ static void live_textures(const char *dir, int face, const int *bind, int n64) {
 static int tex_n64_part, tex_n64_served;   /* (the Ocarina controls row the textures show: Switch 2 here) */
 static int ocarina_n64(void) { return 0; }
 static void live_layouts(const char *dir, int face, const int *bind) { (void)dir; (void)bind; written_face = face; }
-static void live_font(const char *dir, int face) { (void)dir; (void)face; }
+static void live_font(const char *dir, int face, const int *bind) { (void)dir; (void)face; (void)bind; }
 %(parts_live)s
 %(live_update)s
 int main(void) {

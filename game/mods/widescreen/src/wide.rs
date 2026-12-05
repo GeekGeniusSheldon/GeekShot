@@ -430,13 +430,46 @@ pub fn save_picture(g: &mut GuestCtx<'_>, ratio: f32) {
 
 /// `ui.calcDirty`: the calculate pass returns at once for a pane with no dirty bits, so a pane that never changes
 /// would never remake its transform. While `forced`, its transform bit is set where the pass reads the bits (w8, and
-/// the pane's own word), so it reaches f_8154caa0.
+/// the pane's own word), so it reaches f_8154caa0. A stale item label requests the native text rebuild in its
+/// owning player-status update.
 pub fn calc_dirty(g: &mut GuestCtx<'_>, forced: bool) {
-    if forced {
-        let bits = g.w(layout::DIRTY_REG) | layout::DIRTY_TRANSFORM;
-        g.set_x(layout::DIRTY_REG, g.x(layout::DIRTY_REG) | u64::from(layout::DIRTY_TRANSFORM));
-        let _ = layout::PANE_DIRTY.write(g.x(layout::CALC_PANE_REG), bits);
+    let pane = Pane(g.x(layout::CALC_PANE_REG));
+    let current = g.w(layout::DIRTY_REG);
+    let mut added = if forced { layout::DIRTY_TRANSFORM } else { 0 };
+    if crate::screen::in_player_status()
+        && current & layout::DIRTY_TEXT != layout::DIRTY_TEXT
+        && item_prompt_box(pane).is_some_and(game_core::prompts::text_needs_refresh)
+    {
+        added |= layout::DIRTY_TEXT;
     }
+    if added != 0 {
+        g.set_x(layout::DIRTY_REG, g.x(layout::DIRTY_REG) | u64::from(added));
+        let _ = layout::PANE_DIRTY.write(pane.0, current | added);
+    }
+}
+
+/// Only the two native item prompt panes, with a current, reciprocal text-box attachment.
+fn item_prompt_box(pane: Pane) -> Option<u64> {
+    let kind = (layout::PANE_FLAGS.read(pane.0)? >> layout::PANE_TYPE_SHIFT) & 0xf;
+    if kind != layout::PANE_TEXT || layout::PANE_ALLOWED_DIRTY.read(pane.0)? & layout::DIRTY_TEXT != layout::DIRTY_TEXT
+    {
+        return None;
+    }
+    let layout = pane.layout()?;
+    let name = layout.name_ptr()?;
+    let wanted = if guest_is(name, "PaItemBtn_00") {
+        "T_Assign_00"
+    } else if guest_is(name, "PlayerStatus_00") {
+        "T_ShortCut_00"
+    } else {
+        return None;
+    };
+    if !layout.holds(pane) || !guest_is(layout.pane_name_ptr(pane)?, wanted) {
+        return None;
+    }
+    let link = layout::PANE_TEXT_LINK.read_ptr(pane.0)?;
+    let text_box = layout::TEXT_LINK_BOX.read_ptr(link)?;
+    (layout::TEXT_BOX_PANE.read_ptr(text_box) == Some(pane.0)).then_some(text_box)
 }
 
 /// `ui.paneDirty`: every pane remakes its transform while `forced` (w8, the pane's dirty bits, gets the transform bit).
@@ -1208,6 +1241,40 @@ mod tests {
         assert_eq!(p.name().as_deref(), Some("Pa_HeartGauge_00"));
         assert!(guest_is(0x9000_0700, "Pa_HeartGauge_00"));
         assert!(!guest_is(0x9000_0700, "Pa_HeartGauge"));
+    }
+
+    #[test]
+    fn item_prompt_belongs_to_the_current_native_text_box() {
+        fake::reset();
+        let base = 0x9000_0000u64;
+        fake::map(base, 0x1000);
+        let [pane, res, names, layout_name, pane_name, link, box_] =
+            [0x200, 0x400, 0x500, 0x510, 0x560, 0x600, 0x700].map(|offset| base + offset);
+        assert!(layout::LAYOUT_PANES.write(base, pane));
+        assert!(layout::LAYOUT_COUNT.write(base, 1));
+        assert!(layout::LAYOUT_RES.write(base, res));
+        assert!(layout::RES_NAME.write(res, layout_name));
+        assert!(layout::RES_PANE_NAMES.write(res, names));
+        fake::write_u64(names, pane_name);
+        assert!(layout::PANE_FLAGS.write(pane, layout::PANE_TEXT << layout::PANE_TYPE_SHIFT));
+        assert!(layout::PANE_LAYOUT.write(pane, base));
+        assert!(layout::PANE_ALLOWED_DIRTY.write(pane, layout::DIRTY_TEXT));
+        assert!(layout::PANE_TEXT_LINK.write(pane, link));
+        assert!(layout::TEXT_LINK_BOX.write(link, box_));
+        assert!(layout::TEXT_BOX_PANE.write(box_, pane));
+
+        fake::write(layout_name, b"PlayerStatus_00\0");
+        fake::write(pane_name, b"T_ShortCut_00\0");
+        assert_eq!(item_prompt_box(Pane(pane)), Some(box_));
+        fake::write(layout_name, b"PaItemBtn_00\0");
+        assert_eq!(item_prompt_box(Pane(pane)), None, "the names must be paired");
+        fake::write(pane_name, b"T_Assign_00\0");
+        assert_eq!(item_prompt_box(Pane(pane)), Some(box_));
+        assert!(layout::TEXT_BOX_PANE.write(box_, pane + layout::PANE_SIZE));
+        assert_eq!(item_prompt_box(Pane(pane)), None, "a box reused by another pane is rejected");
+        assert!(layout::TEXT_BOX_PANE.write(box_, pane));
+        assert!(layout::LAYOUT_COUNT.write(base, 0));
+        assert_eq!(item_prompt_box(Pane(pane)), None, "the retired pane is outside the array");
     }
 
     #[test]

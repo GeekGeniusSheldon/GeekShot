@@ -16,7 +16,7 @@
 //! idDelta ([`bind_font`], [`font_point`]).
 
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 // ---- the codes (vk_api.h's HOS_SW_*, HOS_PAD_*, HOS_PROMPT_*; builder/crates/build-assets/src/prompts) ----
 
@@ -368,10 +368,8 @@ fn cmap_point(cmap: &mut [u8], code: u32, to: u32) -> bool {
 
 // ---- what the game runs with (the host's prompts.c sets it) ----
 
-/// The face and the controls the game is to show now (`None` before the host served the prompts).
-static NOW: Mutex<Option<(i32, [i32; BINDS])>> = Mutex::new(None);
-/// The font written anew since the start: the texts' codes are rewritten from then on.
-static FONT_CHANGES: AtomicU32 = AtomicU32::new(0);
+/// The font has been replaced since startup: the texts' codes are rewritten from then on.
+static FONT_READY: AtomicBool = AtomicBool::new(false);
 /// The build drew the keyboard face.
 static KEYBOARD_BUILT: AtomicBool = AtomicBool::new(false);
 /// The served font: its length (header included; 0 none served) and its first 64 bytes decrypted (the tables'
@@ -382,17 +380,19 @@ static FONT_AT: AtomicU64 = AtomicU64::new(0);
 /// The last FreeType face found to be another font: its glyphs not looked at again.
 static OTHER_FACE: AtomicU64 = AtomicU64::new(0);
 
-/// The keyboard's codes given out: each one's Switch button (or `SW_N` + a stick icon) and key.
-static SLOTS_GIVEN: Mutex<Vec<(u8, u8)>> = Mutex::new(Vec::new());
+struct LiveFont {
+    /// The face and controls used to build the installed live font.
+    installed: Option<(i32, [i32; BINDS])>,
+    /// Each allocated keyboard code's Switch button (or `SW_N` + a stick icon) and key.
+    slots: Vec<(u8, u8)>,
+}
+
+// Serializes font installation, keyboard slot writes and the text changes that use them.
+static LIVE_FONT: Mutex<LiveFont> = Mutex::new(LiveFont { installed: None, slots: Vec::new() });
 static SLOTS_FULL_SAID: AtomicBool = AtomicBool::new(false);
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
-/// The host: the face and the controls the game is to show now.
-pub fn set_now(face: i32, bind: &[i32; BINDS]) {
-    *lock(&NOW) = Some((face, *bind));
 }
 
 /// The host: the build drew the keyboard face (or not).
@@ -430,20 +430,19 @@ fn guest_u32(a: u64) -> Option<u32> {
     Some(u32::from_le_bytes(b))
 }
 
-/// [`font_point`] on the font where the game keeps it (`at`, `n` bytes): its cmap read, pointed and written back.
-fn guest_font_point(at: u64, n: usize, code: u32, to: u32) -> bool {
+/// Prepare the guest font's cmap change. A refresh probe only tests whether this can be applied.
+fn guest_font_point(at: u64, n: usize, code: u32, to: u32, apply: bool) -> bool {
     let tables = guest_read(at, 12).map_or(0, |h| rd16(&h, 4) as usize);
     let Some(dir) = guest_read(at, n.min(12 + 16 * tables)) else { return false };
     let Some(Ok((off, len))) = cmap_in(&dir, n) else { return false };
     let Some(mut cmap) = guest_read(at + off as u64, len) else { return false };
-    cmap_point(&mut cmap, code, to) && guest::write_bytes(at + off as u64, &cmap).is_ok()
+    cmap_point(&mut cmap, code, to) && (!apply || guest::write_bytes(at + off as u64, &cmap).is_ok())
 }
 
 /// The code of Switch button `b` (or stick icon `b - SW_N`) on key `k` in a text, given out the first time and pointed
 /// at the key's icon where the game keeps the font; `None` when the key has no icon, the font is not found, or all are
 /// given out.
-fn key_slot(b: usize, k: i32) -> Option<u32> {
-    let mut slots = lock(&SLOTS_GIVEN);
+fn key_slot(slots: &mut Vec<(u8, u8)>, b: usize, k: i32, apply: bool) -> Option<u32> {
     if let Some(s) = slots.iter().position(|&(sb, sk)| usize::from(sb) == b && i32::from(sk) == k) {
         return Some(SLOT_BASE + s as u32);
     }
@@ -453,13 +452,15 @@ fn key_slot(b: usize, k: i32) -> Option<u32> {
     // (the slot lock held: the host's writes of the font, font_write, wait)
     if s < SLOTS
         && at != 0
-        && guest_font_point(at, n.saturating_sub(8) as usize, SLOT_BASE + s as u32, KEY_BASE + k as u32)
+        && guest_font_point(at, n.saturating_sub(8) as usize, SLOT_BASE + s as u32, KEY_BASE + k as u32, apply)
     {
-        slots.push((b as u8, k as u8));
+        if apply {
+            slots.push((b as u8, k as u8));
+        }
         return Some(SLOT_BASE + s as u32);
     }
     // (said once: every text after asks again)
-    if s == SLOTS && !SLOTS_FULL_SAID.swap(true, Ordering::Relaxed) {
+    if apply && s == SLOTS && !SLOTS_FULL_SAID.swap(true, Ordering::Relaxed) {
         host_sys::log::info(&format!(
             "prompts: the {SLOTS} codes for buttons on keys are all given out: a key bound from now on shows the \
              Switch's icon in texts until the next start"
@@ -468,14 +469,15 @@ fn key_slot(b: usize, k: i32) -> Option<u32> {
     None
 }
 
-/// The box's codes for the buttons as they are now; `true` when it changed them. The box: the text box pane, its text
-/// at +0xf0 in UTF-8 (often the layout's own), its length in bytes at +0x124.
-fn text_rewrite(box_: u64) -> bool {
-    if FONT_CHANGES.load(Ordering::Acquire) == 0 {
-        return false;
-    }
-    let Some((face, bind)) = *lock(&NOW) else { return false };
-    if !(0..FACES).contains(&face) {
+/// Whether a live font has been installed and the HUD can use its text mapping.
+#[must_use]
+pub fn live_font_ready() -> bool {
+    FONT_READY.load(Ordering::Acquire)
+}
+
+/// Check or rewrite the button codes of a native text box. The text is at +0xf0 in UTF-8, length at +0x124.
+fn text_update(box_: u64, apply: bool) -> bool {
+    if !live_font_ready() {
         return false;
     }
     let (Some(text), Some(len)) = (guest_u64(box_ + 0xf0), guest_u32(box_ + 0x124)) else { return false };
@@ -483,11 +485,24 @@ fn text_rewrite(box_: u64) -> bool {
         return false;
     }
     let Some(mut s) = guest_read(text, len as usize) else { return false };
+    let mut live = lock(&LIVE_FONT);
+    let Some((face, bind)) = live.installed else { return false };
     let built = KEYBOARD_BUILT.load(Ordering::Relaxed);
-    // (the codes given out before this text: one it is given now is written, never read back from it)
-    let slots = lock(&SLOTS_GIVEN).clone();
-    // (the game's text, on the thread laying it out or drawing it: written back only when changed)
-    rewrite(&mut s, |c| text_code(c, face, &bind, built, &slots, key_slot)) && guest::write_bytes(text, &s).is_ok()
+    // (only decode slots that existed before this rewrite. New slots are written to the same installed font.)
+    let slots = live.slots.clone();
+    rewrite(&mut s, |c| text_code(c, face, &bind, built, &slots, |b, k| key_slot(&mut live.slots, b, k, apply)))
+        && (!apply || guest::write_bytes(text, &s).is_ok())
+}
+
+/// Whether the HUD's owning layout pass needs to refresh its current text box for the installed font.
+/// This does not change the textbox, the font or its keyboard slots.
+#[must_use]
+pub fn text_needs_refresh(box_: u64) -> bool {
+    text_update(box_, false)
+}
+
+fn text_rewrite(box_: u64) -> bool {
+    text_update(box_, true)
 }
 
 /// The box's status bits set (at +8: 0x20000 laid out, 0x100000 drawn), as the word after them allows.
@@ -574,28 +589,30 @@ pub enum FontWrite {
 
 /// The host's new font (`otf`: decrypted, behind its header) written where the game keeps it, the keyboard's codes
 /// given out kept on their keys, when the font is still there (its tables' directory, which a binding leaves as is).
-pub fn font_write(otf: &mut [u8]) -> FontWrite {
+pub fn font_write(otf: &mut [u8], face: i32, bind: &[i32; BINDS]) -> FontWrite {
+    if !(0..FACES).contains(&face) {
+        return FontWrite::None;
+    }
+    let mut live = lock(&LIVE_FONT);
     let n = lock(&FONT_SERVED).0;
     let at = font_at();
     if at == 0 || otf.len() + 8 != n as usize || otf.len() < 64 {
         return FontWrite::None;
     }
-    // (the slot lock held: key_slot's writes of the font wait)
-    let slots = lock(&SLOTS_GIVEN);
     let Some(q) = guest_read(at, 64).filter(|_| host_sys::mem::range(at, otf.len() as u64).is_some()) else {
         return FontWrite::None;
     };
     if q[..] != otf[..64] {
         return FontWrite::Moved;
     }
-    for (s, &(_, k)) in slots.iter().enumerate() {
+    for (s, &(_, k)) in live.slots.iter().enumerate() {
         font_point(otf, SLOT_BASE + s as u32, KEY_BASE + u32::from(k));
     }
     if guest::write_bytes(at, otf).is_err() {
         return FontWrite::None;
     }
-    drop(slots);
-    FONT_CHANGES.fetch_add(1, Ordering::AcqRel);
+    live.installed = Some((face, *bind));
+    FONT_READY.store(true, Ordering::Release);
     FontWrite::Written
 }
 

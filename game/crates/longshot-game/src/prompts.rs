@@ -308,19 +308,6 @@ unsafe fn binds(bind: *const c_int) -> [i32; BINDS] {
     unsafe { core::ptr::read_unaligned(bind.cast::<[i32; BINDS]>()) }
 }
 
-/// The face (`HOS_PROMPT_*`) and the controls (`GAME_PROMPTS_BINDS` ints) the game is to show now.
-///
-/// # Safety
-///
-/// `bind` readable for `GAME_PROMPTS_BINDS` ints (or null: nothing changes).
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn game_prompts_now(face: c_int, bind: *const c_int) {
-    if !bind.is_null() {
-        // SAFETY: the caller's contract.
-        game_core::prompts::set_now(face, &unsafe { binds(bind) });
-    }
-}
-
 /// The build drew the keyboard face (1) or not (0).
 #[unsafe(no_mangle)]
 pub extern "C" fn game_prompts_keyboard_built(on: c_int) {
@@ -346,19 +333,20 @@ pub extern "C" fn game_prompts_font_at() -> u64 {
     game_core::prompts::font_at()
 }
 
-/// A new font (`otf`, `n` bytes decrypted, behind its header) written where the game keeps it, the keys' codes given
-/// out kept: 1 written (the texts follow from now on), 0 the font is no longer there, -1 nothing to write over.
+/// Installs the font built for `face` and `bind` and publishes that same mapping for text. Keeps allocated key slots.
+/// Returns 1 when written, 0 when the font has moved, and -1 when there is nothing to write over.
 ///
 /// # Safety
 ///
-/// `otf` writable for `n` bytes (it is changed: the keys' codes pointed).
+/// `otf` writable for `n` decrypted bytes after the file header; `bind` readable for `GAME_PROMPTS_BINDS` ints.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn game_prompts_font_write(otf: *mut u8, n: usize) -> c_int {
-    if otf.is_null() {
+pub unsafe extern "C" fn game_prompts_font_write(otf: *mut u8, n: usize, face: c_int, bind: *const c_int) -> c_int {
+    if otf.is_null() || bind.is_null() {
         return -1;
     }
     // SAFETY: the caller's contract.
-    match game_core::prompts::font_write(unsafe { core::slice::from_raw_parts_mut(otf, n) }) {
+    let (bind, otf) = unsafe { (binds(bind), core::slice::from_raw_parts_mut(otf, n)) };
+    match game_core::prompts::font_write(otf, face, &bind) {
         FontWrite::Written => 1,
         FontWrite::Moved => 0,
         FontWrite::None => -1,

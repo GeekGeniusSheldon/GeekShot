@@ -1424,13 +1424,6 @@ int game_prompts_layouts_write(const struct GamePromptsRun *rs,
                                size_t *put_back,
                                size_t *outside);
 
-// The face (`HOS_PROMPT_*`) and the controls (`GAME_PROMPTS_BINDS` ints) the game is to show now.
-//
-// # Safety
-//
-// `bind` readable for `GAME_PROMPTS_BINDS` ints (or null: nothing changes).
-void game_prompts_now(int face, const int *bind);
-
 // The build drew the keyboard face (1) or not (0).
 void game_prompts_keyboard_built(int on);
 
@@ -1444,13 +1437,13 @@ void game_prompts_font_served(uint32_t n, const uint8_t *head);
 // Where the game keeps the served font (`font.glyphRender` found it), 0 not yet.
 uint64_t game_prompts_font_at(void);
 
-// A new font (`otf`, `n` bytes decrypted, behind its header) written where the game keeps it, the keys' codes given
-// out kept: 1 written (the texts follow from now on), 0 the font is no longer there, -1 nothing to write over.
+// Installs the font built for `face` and `bind` and publishes that same mapping for text. Keeps allocated key slots.
+// Returns 1 when written, 0 when the font has moved, and -1 when there is nothing to write over.
 //
 // # Safety
 //
-// `otf` writable for `n` bytes (it is changed: the keys' codes pointed).
-int game_prompts_font_write(uint8_t *otf, size_t n);
+// `otf` writable for `n` decrypted bytes after the file header; `bind` readable for `GAME_PROMPTS_BINDS` ints.
+int game_prompts_font_write(uint8_t *otf, size_t n, int face, const int *bind);
 
 // The face and the controls into the decrypted font's format 4 subtables (`otf`, `n` bytes, behind its header): how
 // many buttons bound.
