@@ -207,7 +207,7 @@ impl GameFiles for FakeGame {
     fn patches(&self, _: &Path, _: Option<&Path>, _: &Path, _: &Reporter) -> Result<Patches> {
         Ok(Patches::default())
     }
-    fn image(&self, _: &Path, _: &Patches, _: &BTreeSet<String>, image: &Path, _: &Reporter) -> Result<()> {
+    fn image(&self, _: &Path, _: &mut Patches, _: &BTreeSet<String>, image: &Path, _: &Reporter) -> Result<()> {
         if !image.join("image.bin").is_file() {
             write_image(image, &[]);
         }
@@ -774,7 +774,7 @@ impl GameFiles for SwitchedGame {
             modules: Vec::new(),
         })
     }
-    fn image(&self, _: &Path, p: &Patches, _: &BTreeSet<String>, image: &Path, _: &Reporter) -> Result<()> {
+    fn image(&self, _: &Path, p: &mut Patches, _: &BTreeSet<String>, image: &Path, _: &Reporter) -> Result<()> {
         let writes: Vec<(u64, u8)> = p.files.iter().filter(|f| f.takes()).flat_map(|f| f.writes.clone()).collect();
         write_image(image, &writes);
         Ok(())

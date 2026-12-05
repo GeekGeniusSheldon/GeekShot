@@ -193,7 +193,7 @@ impl GameFiles for SyntheticRead {
     fn patches(&self, exefs: &Path, profile: Option<&Path>, tables: &Path, r: &Reporter) -> Result<Patches> {
         ReadStage.patches(exefs, profile, tables, r)
     }
-    fn image(&self, exefs: &Path, p: &Patches, hle: &BTreeSet<String>, image: &Path, r: &Reporter) -> Result<()> {
+    fn image(&self, exefs: &Path, p: &mut Patches, hle: &BTreeSet<String>, image: &Path, r: &Reporter) -> Result<()> {
         ReadStage.image(exefs, p, hle, image, r)
     }
     fn romfs(&self, game: &GameSource, out: &Path, staging: &Path, r: &Reporter) -> Result<RomfsPlaced> {

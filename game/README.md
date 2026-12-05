@@ -185,8 +185,9 @@ What stands in for something not in this tree yet, or binds what will move:
   `exefs`, `vslot` sites (`game_sites::vslot`, a host call's thunk in the slot; no site of the supported build's table
   is one), and switching without a build for mods of ExeFS patches (`exefs_switch.txt`, `longshot-game`'s `switches.rs` over
   `loader::switch`; a function a mod's code changes translated for each state of its switches, `hos_patch_on`). Code modules (`exefs/subsdk*`) are placed after the
-  game's last module and translated (`game_files::modules`, `exefs_modules.txt`); one that makes code memory at its
-  start-up is left out. Not built:
+  game's last module and translated (`game_files::modules`, `exefs_modules.txt`); one the build cannot place, one that
+  uses a system call the host does not have, or one that imports a symbol nothing placed before it exports is left out
+  (a start-up that makes code memory among them). Not built:
   running an exlaunch-style start-up at build time in a confined emulator, reading a package's `sites.toml`
   before the game has unpacked it, and a table checker without a build (`Longshot.exe mod check` reads a table, and `mod sites port`
   finds its sites in a lift's image of another build, with the lift's own search).

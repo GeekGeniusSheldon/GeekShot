@@ -104,8 +104,17 @@ pub trait GameFiles: Sync {
     /// kind, those that would stop a hook site (`tables`) refused.
     fn patches(&self, exefs: &Path, profile: Option<&Path>, tables: &Path, r: &Reporter) -> Result<Patches>;
     /// The image written into `image` (`image.bin`, `image.json`, each only when it changed): the modules laid out,
-    /// patched, relocated and bound; `hle`, the symbols the host implements.
-    fn image(&self, exefs: &Path, patches: &Patches, hle: &BTreeSet<String>, image: &Path, r: &Reporter) -> Result<()>;
+    /// patched, relocated and bound; `hle`, the symbols the host implements. A mod module that cannot be placed at the
+    /// base it would get, or that imports a symbol nothing placed before it exports, is marked left out on `patches`
+    /// and the build goes on.
+    fn image(
+        &self,
+        exefs: &Path,
+        patches: &mut Patches,
+        hle: &BTreeSet<String>,
+        image: &Path,
+        r: &Reporter,
+    ) -> Result<()>;
     /// The romfs placed for the game in game folder `out`: the .nup's index, its note and the damaged files' list
     /// written in `staging` (the finish's folder: they go in at the swap), or an unpacked dump's folder linked into
     /// `out` (26 GB is not staged). What the swap removes is said in the answer. Runs beside the lift: it logs, and

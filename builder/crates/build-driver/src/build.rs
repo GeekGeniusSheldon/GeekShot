@@ -613,7 +613,7 @@ pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<
             }
             r.progress(0.5);
             let hle = crate::hle::for_exefs(&p.root, &p.work.exefs, r)?;
-            st.game.image(&p.work.exefs, &patches, &hle, &p.work.image, r)?;
+            st.game.image(&p.work.exefs, &mut patches, &hle, &p.work.image, r)?;
             r.progress(1.0);
             clock.done("read");
 
@@ -649,7 +649,7 @@ pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<
                         r.log(format!("exefs: {detail}. Fixing those mods as selected for this build."));
                         game_files::switches::fix(&mut patches.files, &mods);
                         patches.update_lists(&game_files::nso::Nso::load(&p.work.exefs.join("main"))?);
-                        st.game.image(&p.work.exefs, &patches, &hle, &p.work.image, r)?;
+                        st.game.image(&p.work.exefs, &mut patches, &hle, &p.work.image, r)?;
                     }
                     result => break result?,
                 }
@@ -1060,8 +1060,8 @@ pub fn read_only(
     r.stage(Stage::Read, "Reading your game files");
     std::fs::create_dir_all(out).at(out)?;
     st.game.read_exefs(game, &work.exefs, &work.finish(), r)?;
-    let patches = st.game.patches(&work.exefs, profile, &root.join("game"), r)?;
-    st.game.image(&work.exefs, &patches, &crate::hle::for_exefs(root, &work.exefs, r)?, &work.image, r)?;
+    let mut patches = st.game.patches(&work.exefs, profile, &root.join("game"), r)?;
+    st.game.image(&work.exefs, &mut patches, &crate::hle::for_exefs(root, &work.exefs, r)?, &work.image, r)?;
     r.progress(1.0);
     Ok(())
 }

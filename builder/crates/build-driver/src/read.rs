@@ -124,10 +124,12 @@ impl GameFiles for ReadStage {
         Ok(result)
     }
 
-    fn image(&self, exefs: &Path, p: &Patches, hle: &BTreeSet<String>, image: &Path, r: &Reporter) -> Result<()> {
+    fn image(&self, exefs: &Path, p: &mut Patches, hle: &BTreeSet<String>, image: &Path, r: &Reporter) -> Result<()> {
         let opts = image::build::Options { hle: hle.clone(), ..Default::default() };
-        let mut modules = nso::load_exefs(exefs)?;
-        modules.extend(game_files::modules::load(&p.modules)?);
+        let game = nso::load_exefs(exefs)?;
+        let mods = image::build::take_modules(&game, &mut p.modules, &opts, &mut |line| r.log(line))?;
+        let mut modules = game;
+        modules.extend(mods);
         let built = image::build::Image::build(modules, &p.files, &opts)?;
         built.write(image)?;
         r.log(format!(

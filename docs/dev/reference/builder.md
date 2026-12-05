@@ -235,7 +235,9 @@ longshot-builder dev lift --work <dir> --repo <checkout> --exefs <dir>/exefs    
 (`--sync-all-at-calls`, `--mark-each`, `--no-simplify`), `--unit-cost`, `--force`.
 
 1. **Discovery** (`cfg`): the entries from the image alone (the modules' symbols, relocations, unwind tables, BL and
-   ADR targets, the HLE hooks), the functions walked, the jump tables, PLT stubs and setjmp owners. `--entries` adds
+   ADR targets, the HLE hooks, and a mod module's MOVZ+MOVK constant added to another register and then called or
+   jumped to, when that constant is a 4-aligned offset in main and a call does not land inside a function main's
+   unwind table covers), the functions walked, the jump tables, PLT stubs and setjmp owners. `--entries` adds
    entries, `--devirt` devirtualised calls. Two seconds on the game.
 2. **The edits** (`edits`): the sites `sites` places from `game`'s tables, the supported build's patches,
    `host/`'s and `game/`'s `ENTRY_HOOK_SYM` hooks, planned per function and written in as each function is built

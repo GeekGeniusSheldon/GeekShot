@@ -11,12 +11,15 @@
 //!   unless it is in the set; any other unresolved symbol binds to a trampoline (16-byte slots from 0x07000000, no
 //!   code: a call there calls the host's `imp_<name>`), so a call to it stops with its name instead of jumping to 0.
 //! - Relocations: RELATIVE (and DT_RELR's) write base + addend; ABS64, GLOB_DAT and JUMP_SLOT symbol + addend (the
-//!   AArch64 ELF ABI's S + A, as rtld writes them). Any other type stops the build.
+//!   AArch64 ELF ABI's S + A, as rtld writes them). Any other type stops the build. A mod's module is not here when
+//!   [`take_modules`] cannot place it (that module is left out, and the build goes on); a module of the game still
+//!   stops the build.
 //!
 //! `image.json` says what is where: the modules, their segments and bss, the hooks, the unresolved imports, each
 //! module's init array (relocated), and the exported functions.
 
 use build_core::{Error, IoContext, Result};
+use game_files::modules::TOTAL_MAX;
 use game_files::nso::{DT_FINI, DT_INIT, Nso, RelocKind};
 use game_files::patches::{self, Applied, PatchFile};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -88,6 +91,127 @@ fn page_align(v: u64) -> u64 {
 pub fn eden_size(m: &Nso) -> u64 {
     let d = &m.segments[2];
     page_align(d.offset + d.size + m.bss_size)
+}
+
+/// The mod modules the image places, after `game`. One whose relative relocation is past the address space at the base
+/// it would get, that imports a symbol nothing placed before it exports (and the host's `hle` set does not provide),
+/// or whose file would take the modules taken before it past [`TOTAL_MAX`], is marked left out on `files` and does not
+/// take a base, export anything or count towards that room. The rest are still placed, in the list's order. The game's
+/// own modules are not in `files`.
+pub fn take_modules(
+    game: &[Nso],
+    files: &mut [game_files::modules::ModuleFile],
+    opts: &Options,
+    log: &mut dyn FnMut(String),
+) -> Result<Vec<Nso>> {
+    let mut base = CODE_39BIT + opts.aslr;
+    for m in game {
+        base += eden_size(m) + if m.name == "rtld" && opts.program_args { ARGS_SIZE } else { 0 };
+    }
+    let mut exports = BTreeSet::new();
+    for m in game {
+        defined_names(m, &mut exports);
+    }
+    let mut taken = Vec::new();
+    let mut index = 0usize;
+    let mut total = 0u64;
+    for file in files.iter_mut() {
+        if !file.built {
+            continue;
+        }
+        let raw =
+            std::fs::read(&file.path).map_err(|e| Error::format(file.path.display().to_string(), e.to_string()))?;
+        let nso = Nso::parse(format!("mod{index}.{}", file.file), &raw)?;
+        let len = raw.len() as u64;
+        let why = cannot_place(&nso, base, &exports, &opts.hle).or_else(|| {
+            (total.saturating_add(len) > TOTAL_MAX).then(|| {
+                format!("the mods above it in the list take the {} MB the build gives modules", TOTAL_MAX >> 20)
+            })
+        });
+        if let Some(why) = why {
+            file.built = false;
+            file.note = why.clone();
+            log(format!("exefs: left out  {}/exefs/{} ({why})", file.mod_name, file.file));
+            continue;
+        }
+        defined_names(&nso, &mut exports);
+        base += eden_size(&nso);
+        total += len;
+        index += 1;
+        taken.push(nso);
+    }
+    Ok(taken)
+}
+
+fn defined_names(nso: &Nso, exports: &mut BTreeSet<String>) {
+    for s in &nso.symbols {
+        if s.defined && !s.name.is_empty() {
+            exports.insert(s.name.clone());
+        }
+    }
+}
+
+/// Why this module cannot be placed at `base`, given what is already exported.
+fn cannot_place(nso: &Nso, base: u64, exports: &BTreeSet<String>, hle: &BTreeSet<String>) -> Option<String> {
+    let slot = eden_size(nso);
+    if nso.image.len() as u64 > slot {
+        return Some(format!(
+            "its two headers disagree about its size ({:#x} bytes loaded, {:#x} in the file's header)",
+            nso.image.len(),
+            slot
+        ));
+    }
+    if let Some(r) =
+        nso.relocs.iter().find(|r| r.kind == RelocKind::Relative && base.checked_add_signed(r.addend).is_none())
+    {
+        return Some(format!("a relative relocation at {:#x} is past the address space", r.offset));
+    }
+    let lost = missing_imports(nso, exports, hle);
+    if lost.is_empty() { None } else { Some(import_note(&lost)) }
+}
+
+/// The names this module's symbol relocations (ABS64, GLOB_DAT, JUMP_SLOT) bind that [`Image::relocate`] would leave
+/// to a trampoline: the module does not define them, nothing already placed exports them, the host's `hle` set does not
+/// have them, and the module binds them strongly ([`weak_bindings`]: a weak one resolves to 0). A symbol no relocation
+/// names is never bound.
+fn missing_imports(nso: &Nso, exports: &BTreeSet<String>, hle: &BTreeSet<String>) -> Vec<String> {
+    let own: BTreeSet<&str> =
+        nso.symbols.iter().filter(|s| s.defined && !s.name.is_empty()).map(|s| s.name.as_str()).collect();
+    let weak = weak_bindings(nso);
+    let mut lost = BTreeSet::new();
+    for r in &nso.relocs {
+        if !matches!(r.kind, RelocKind::Abs64 | RelocKind::GlobDat | RelocKind::JumpSlot) {
+            continue;
+        }
+        // (a relocation with no symbol: `game_files::modules::refusal` left its module out)
+        let Some(name) = nso.symbol_of(r).map(|s| &s.name) else { continue };
+        if name.is_empty() || weak.get(name).copied().unwrap_or(false) {
+            continue;
+        }
+        if own.contains(name.as_str()) || exports.contains(name) || hle.contains(name) {
+            continue;
+        }
+        lost.insert(one_line(name));
+    }
+    lost.into_iter().collect()
+}
+
+/// A module's binding of each name: weak when its last symbol of that name is ([`Image::relocate`] binds by it).
+fn weak_bindings(nso: &Nso) -> HashMap<String, bool> {
+    nso.symbols.iter().map(|s| (s.name.clone(), s.is_weak())).collect()
+}
+
+/// One line, at most 80 characters: a tab or a line break in a symbol name stays in the note as a space.
+fn one_line(name: &str) -> String {
+    name.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(80).collect()
+}
+
+fn import_note(lost: &[String]) -> String {
+    let n = lost.len();
+    let plural = if n == 1 { "" } else { "s" };
+    let shown =
+        if n <= 3 { lost.join(", ") } else { format!("{}, {}, {} and {} more", lost[0], lost[1], lost[2], n - 3) };
+    format!("it imports {n} symbol{plural} nothing placed before it exports ({shown})")
 }
 
 impl Image {
@@ -204,8 +328,7 @@ impl Image {
         for mi in 0..self.modules.len() {
             let (base, name) = (self.modules[mi].base, self.modules[mi].nso.name.clone());
             // (a name's binding in this module: its last symbol of that name)
-            let weak: HashMap<String, bool> =
-                self.modules[mi].nso.symbols.iter().map(|s| (s.name.clone(), s.is_weak())).collect();
+            let weak = weak_bindings(&self.modules[mi].nso);
             let relocs = std::mem::take(&mut self.modules[mi].nso.relocs);
             for r in &relocs {
                 // (each word inside its own module: a damaged NSO's offset past its end is refused, never written
@@ -545,5 +668,229 @@ mod tests {
         assert_eq!(img.u64_at(img.base + 0x358).unwrap(), TRAMP_BASE + 16, "an HLE'd weak import gets its trampoline");
         assert_eq!(c_ident("_ZN2nn2os4Wait"), "imp__ZN2nn2os4Wait");
         assert_eq!(c_ident("a.b$c"), "imp_a_b_c");
+    }
+
+    /// Symbol 2 (`imp`) defined, so the module imports nothing the game must provide.
+    fn defines_imp(raw: &mut [u8]) {
+        raw[0x236..0x238].copy_from_slice(&1u16.to_le_bytes());
+    }
+
+    #[test]
+    fn a_mod_module_the_image_cannot_place_is_left_out_and_the_build_finishes() {
+        let d = std::env::temp_dir().join(format!("image-mod-leave-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let exefs = d.join("a").join("exefs");
+        std::fs::create_dir_all(&exefs).unwrap();
+        let mut good = synthetic();
+        defines_imp(&mut good);
+        let mut unknown = synthetic();
+        unknown[0x288..0x290].copy_from_slice(&999u64.to_le_bytes());
+        let mut outside = synthetic();
+        outside[0x280..0x288].copy_from_slice(&0x0070_0000u64.to_le_bytes());
+        let mut no_sym = synthetic();
+        no_sym[0x2D0..0x2D8].copy_from_slice(&1026u64.to_le_bytes());
+        let mut good2 = synthetic();
+        defines_imp(&mut good2);
+        std::fs::write(exefs.join("subsdk0"), &good).unwrap();
+        std::fs::write(exefs.join("subsdk1"), &unknown).unwrap();
+        std::fs::write(exefs.join("subsdk2"), &outside).unwrap();
+        std::fs::write(exefs.join("subsdk3"), &no_sym).unwrap();
+        std::fs::write(exefs.join("subsdk9"), &good2).unwrap();
+        let files = game_files::modules::collect(&[("a".into(), d.join("a"), true)], &mut |_| {});
+        let note = |file: &str| files.iter().find(|f| f.file == file).unwrap();
+        assert!(!note("subsdk1").built, "unknown relocation built in: {}", note("subsdk1").note);
+        assert!(
+            note("subsdk1").note.contains("does not apply") && note("subsdk1").note.contains("999"),
+            "{}",
+            note("subsdk1").note
+        );
+        assert!(!note("subsdk2").built && note("subsdk2").note.contains("outside"), "{}", note("subsdk2").note);
+        assert!(!note("subsdk3").built && note("subsdk3").note.contains("no symbol"), "{}", note("subsdk3").note);
+        assert!(note("subsdk0").built && note("subsdk9").built);
+        let mut modules = vec![Nso::parse("main".into(), &synthetic()).unwrap()];
+        modules.extend(game_files::modules::load(&files).unwrap());
+        let patch = game_files::patches::PatchFile {
+            mod_name: "a".into(),
+            file: "E0.ips".into(),
+            hash: "0".into(),
+            kind: game_files::patches::Kind::Data,
+            note: String::new(),
+            on: true,
+            writes: vec![(0x40, 0xAB)],
+            switch: None,
+        };
+        let img = Image::build(modules, &[patch], &Options::default()).expect("one bad module stops the build");
+        assert_eq!(img.mem[0x40], 0xAB, "main's patch is built in");
+        let names: Vec<&str> = img.modules.iter().map(|m| m.nso.name.as_str()).collect();
+        assert!(
+            names.contains(&"main") && names.contains(&"mod0.subsdk0") && names.contains(&"mod1.subsdk9"),
+            "{names:?}"
+        );
+        assert!(names.iter().all(|n| !n.contains("subsdk1") && !n.contains("subsdk2") && !n.contains("subsdk3")));
+        let list = game_files::modules::list_text(&files);
+        assert!(list.contains("subsdk1\t") && list.contains("\tleft\t") && list.contains("\tbuilt\t"));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    fn put_mod(dir: &std::path::Path, name: &str, file: &str, bytes: &[u8]) -> game_files::modules::ModuleFile {
+        let exefs = dir.join(name).join("exefs");
+        std::fs::create_dir_all(&exefs).unwrap();
+        std::fs::write(exefs.join(file), bytes).unwrap();
+        game_files::modules::collect(&[(name.to_string(), dir.join(name), true)], &mut |_| {})
+            .into_iter()
+            .find(|f| f.file == file)
+            .unwrap()
+    }
+
+    #[test]
+    fn an_import_nothing_placed_before_it_exports_is_left_out() {
+        let d = std::env::temp_dir().join(format!("image-mod-import-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let game = vec![Nso::parse("main".into(), &synthetic()).unwrap()];
+        let mut defined = synthetic();
+        defines_imp(&mut defined);
+        let mut imports_exp = defined.clone();
+        imports_exp[0x21E..0x220].copy_from_slice(&0u16.to_le_bytes());
+        let mut odd = synthetic();
+        let phrase = b"a name\twith a tab\nand a second line\tmodule\t";
+        odd[0x400..0x400 + phrase.len()].copy_from_slice(phrase);
+        odd[0x230..0x234].copy_from_slice(&0x1A0u32.to_le_bytes());
+
+        let mut lost = vec![put_mod(&d, "lost", "subsdk0", &synthetic())];
+        let none = take_modules(&game, &mut lost, &Options::default(), &mut |_| {}).unwrap();
+        assert!(none.is_empty() && !lost[0].built && lost[0].note.contains("imp"), "{}", lost[0].note);
+
+        let mut weak = vec![put_mod(&d, "weak", "subsdk0", &defined)];
+        assert_eq!(take_modules(&game, &mut weak, &Options::default(), &mut |_| {}).unwrap().len(), 1, "a weak import");
+
+        let mut known = vec![put_mod(&d, "known", "subsdk0", &imports_exp)];
+        assert_eq!(
+            take_modules(&game, &mut known, &Options::default(), &mut |_| {}).unwrap().len(),
+            1,
+            "the game exports it: {}",
+            known[0].note
+        );
+
+        let mut hosted = vec![put_mod(&d, "hosted", "subsdk0", &synthetic())];
+        let opts = Options { hle: ["imp".to_string()].into(), ..Options::default() };
+        assert_eq!(take_modules(&game, &mut hosted, &opts, &mut |_| {}).unwrap().len(), 1, "the host provides it");
+
+        let mut earlier = vec![put_mod(&d, "def", "subsdk0", &defined), put_mod(&d, "use", "subsdk0", &synthetic())];
+        assert_eq!(take_modules(&game, &mut earlier, &Options::default(), &mut |_| {}).unwrap().len(), 2);
+
+        let mut later = vec![put_mod(&d, "use2", "subsdk0", &synthetic()), put_mod(&d, "def2", "subsdk0", &defined)];
+        let taken = take_modules(&game, &mut later, &Options::default(), &mut |_| {}).unwrap();
+        assert!(!later[0].built && later[1].built && taken.len() == 1, "a later module's export: {}", later[0].note);
+        assert_eq!(taken[0].name, "mod0.subsdk0");
+
+        let mut named = vec![put_mod(&d, "odd", "subsdk0", &odd)];
+        let _ = take_modules(&game, &mut named, &Options::default(), &mut |_| {}).unwrap();
+        let note = &named[0].note;
+        assert!(
+            !named[0].built
+                && !note.contains('\t')
+                && !note.contains('\n')
+                && note.contains("a name with a tab and a second line module"),
+            "{note}"
+        );
+        assert_eq!(
+            import_note(&["a".into(), "b".into(), "c".into(), "d".into()]),
+            "it imports 4 symbols nothing placed before it exports (a, b, c and 1 more)"
+        );
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_relative_relocation_past_the_address_space_is_left_out() {
+        let d = std::env::temp_dir().join(format!("image-mod-relative-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let mut relative = synthetic();
+        defines_imp(&mut relative);
+        relative[0x290..0x298].copy_from_slice(&i64::MIN.to_le_bytes());
+        let mut good = synthetic();
+        defines_imp(&mut good);
+        let mut files = vec![put_mod(&d, "far", "subsdk0", &relative), put_mod(&d, "ok", "subsdk1", &good)];
+        let game = vec![Nso::parse("main".into(), &synthetic()).unwrap()];
+        let taken = take_modules(&game, &mut files, &Options::default(), &mut |_| {}).unwrap();
+        assert!(!files[0].built && files[0].note.contains("past the address space"), "{}", files[0].note);
+        assert!(files[1].built && taken.len() == 1 && taken[0].name == "mod0.subsdk1");
+        let mut modules = game;
+        modules.extend(taken);
+        let patch = game_files::patches::PatchFile {
+            mod_name: "ok".into(),
+            file: "E0.ips".into(),
+            hash: "0".into(),
+            kind: game_files::patches::Kind::Data,
+            note: String::new(),
+            on: true,
+            writes: vec![(0x40, 0xAB)],
+            switch: None,
+        };
+        let img = Image::build(modules, &[patch], &Options::default()).expect("the relative module stops the build");
+        assert_eq!(img.mem[0x40], 0xAB);
+        assert_eq!(img.modules[1].base, CODE_39BIT + 0x1000, "a left-out module takes no room");
+        let list = game_files::modules::list_text(&files);
+        assert!(list.contains("subsdk0\t") && list.contains("\tleft\t") && list.contains("past the address space"));
+        assert!(list.contains("subsdk1\t") && list.contains("\tbuilt\t"));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn only_a_name_a_relocation_binds_is_an_import() {
+        let d = std::env::temp_dir().join(format!("image-mod-unbound-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        // (imp stays an undefined, non-weak symbol, but the GLOB_DAT at 0x350 names exp: no relocation binds imp)
+        let mut unbound = synthetic();
+        unbound[0x2B8..0x2C0].copy_from_slice(&((1u64 << 32) | 1025).to_le_bytes());
+        // (symbol 3, weak, renamed imp: the module's last symbol of that name is weak, so its GLOB_DAT binds weak)
+        let mut weak_last = synthetic();
+        weak_last[0x248..0x24C].copy_from_slice(&5u32.to_le_bytes());
+        let game = vec![Nso::parse("main".into(), &unbound).unwrap()];
+        let mut files = vec![put_mod(&d, "unbound", "subsdk0", &unbound), put_mod(&d, "weak", "subsdk1", &weak_last)];
+        let taken = take_modules(&game, &mut files, &Options::default(), &mut |_| {}).unwrap();
+        assert!(files[0].built, "an undefined symbol no relocation names is left out: {}", files[0].note);
+        assert!(files[1].built, "a name the module binds weak is left out: {}", files[1].note);
+        // (the image binds them as the check said: nothing unresolved, the weak-bound slot 0)
+        let mut modules = game;
+        modules.extend(taken);
+        let img = Image::build(modules, &[], &Options::default()).unwrap();
+        assert!(img.unresolved.is_empty(), "{:?}", img.unresolved);
+        assert_eq!(img.u64_at(img.modules[2].base + 0x350).unwrap(), 0);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_module_left_out_at_placement_leaves_its_room_to_later_ones() {
+        // (the modules' files may take 128 MB: lost and big are 64 MB each, so small fits only when lost, whose import
+        // nothing exports, is not counted; over, 64 MB more, is still past the limit)
+        let d = std::env::temp_dir().join(format!("image-mod-room-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let mut good = synthetic();
+        defines_imp(&mut good);
+        let put = |name: &str, bytes: &[u8], len: u64| {
+            let exefs = d.join(name).join("exefs");
+            std::fs::create_dir_all(&exefs).unwrap();
+            std::fs::write(exefs.join("subsdk0"), bytes).unwrap();
+            let f = std::fs::OpenOptions::new().write(true).open(exefs.join("subsdk0")).unwrap();
+            f.set_len(len.max(bytes.len() as u64)).unwrap();
+            (name.to_string(), d.join(name), true)
+        };
+        let most = game_files::modules::FILE_MAX;
+        let mods = [
+            put("lost", &synthetic(), most),
+            put("big", &good, most),
+            put("small", &good, 0),
+            put("over", &good, most),
+        ];
+        let mut files = game_files::modules::collect(&mods, &mut |_| {});
+        let game = vec![Nso::parse("main".into(), &synthetic()).unwrap()];
+        let taken = take_modules(&game, &mut files, &Options::default(), &mut |_| {}).unwrap();
+        let state: Vec<(&str, bool, &str)> =
+            files.iter().map(|f| (f.mod_name.as_str(), f.built, f.note.as_str())).collect();
+        assert!(!files[0].built && files[0].note.contains("imports"), "{state:?}");
+        assert!(files[1].built && files[2].built, "the room of a module left out is still taken: {state:?}");
+        assert!(!files[3].built && files[3].note.contains("128 MB"), "{state:?}");
+        assert_eq!(taken.len(), 2);
+        std::fs::remove_dir_all(&d).unwrap();
     }
 }

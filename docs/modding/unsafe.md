@@ -277,10 +277,12 @@ The other unsafe code route is the one emulator mods already use, and it needs n
 - **Code modules** (`exefs/subsdk0` .. `subsdk9`, a compiled module beside the patches) are built in with the game
   when their mod is on (a manifest mod's under `exefs` with its code accepted: they are in its code's hash): placed
   after the game's last module (no address of the game moves), relocated and bound as the game's, translated, and
-  started after the game's modules. A module is **left out**, with why, when it is not a module the loader reads, is
-  larger than 64 MB, or makes or maps code memory at its start-up (exlaunch and the like write branches into the game's
-  code then, and translated code has none to write into). Running such a start-up at build time is deferred: the
-  module is left out with that reason, in the build's log and on the Mods tab. A replacement `main`, `sdk` or `rtld`
+  started after the game's modules. A module is **left out**, with why, when the build cannot take it: it is not a
+  module the loader reads, its layout or a relocation cannot be placed, it uses a system call the host does not have,
+  or it imports a symbol nothing placed before it exports. One that makes or maps code memory at its start-up
+  (exlaunch and the like write branches into the game's code then, and translated code has none to write into) is one
+  of those. Running such a start-up at build time is deferred: the module is left out with that reason, in the build's
+  log and on the Mods tab. A replacement `main`, `sdk` or `rtld`
   is never loaded. The mod's page in the Mods tab says for each module, on its Code modules line, "built in", "waits
   for a build" or "left out" (`exefs_modules.txt` in the game folder).
 

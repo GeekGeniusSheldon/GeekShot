@@ -243,10 +243,11 @@ listed as such.
 ## What doesn't work
 
 - **Code modules that hook the game at their start.** A mod whose `exefs` folder holds a `subsdk` file brings its own
-  program code. It is built into the game with the mod's patches (build the game again after adding it), unless it
-  writes into the game's code when it starts (exlaunch and similar): Longshot cannot run that start-up yet, so that kind
-  is left out, and the mod's page in the Mods tab says so for each module on its **Code modules** line ("built in",
-  "waits for a build" or "left out: ... not supported yet").
+  program code. It is built into the game with the mod's patches (build the game again after adding it). It is left
+  out when the file cannot be placed, when it uses a system call the host does not have, or when it imports a function
+  nothing placed before it provides. A module that writes into the game's code when it starts (exlaunch and similar)
+  is one of those: Longshot cannot run that start-up yet. The mod's page in the Mods tab says which, for each module,
+  on its **Code modules** line ("built in", "waits for a build" or "left out: ..." with the reason).
 
 Longshot rewords one of the game's texts for a PC (a hint that names the console's built-in microphone). A mod that
 has its own copy of that text file wins over the rewording.
