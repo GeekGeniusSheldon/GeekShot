@@ -110,7 +110,8 @@ checked again. Cargo takes a workspace crate's files' times for whether it chang
 new, so the build records each tracked file's SHA-256 in the target folder (`scripts/ci_source_times.py record`) and
 dates unchanged files back after a restore (`apply`). The generated shaders (`gen/shaders/` and the outputs its `STAMP`
 names) are written anew in each run and watched by build scripts (`game/crates/api`'s), so they are recorded and dated
-the same way: without it, api and every crate above it, the builder too, compile again on each run.
+the same way: without it, api and every crate above it, the builder too, compile again on each run. A stable restores
+and saves the downloads alone: no target folder ([releases](releases.md)).
 
 ### What a pull request runs
 

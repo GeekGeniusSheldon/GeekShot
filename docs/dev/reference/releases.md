@@ -94,9 +94,9 @@ run there by hand with its tag and **publish** on:
 | Job | What it does | Run by |
 |---|---|---|
 | The version | names the version: a tag is checked; a push gets the nightly name, after waiting for more merges and only when it brings something for the notes | `release.py check-tag`, `nightly-age`, `nightly-news`, `nightly-name` |
-| longshot-builder (Linux) | builds [`longshot-packager`](../../../builder/crates/longshot-packager/README.md), the job's tool, for itself (`scripts/longshot_builder.py packager`: the release profile, never shipped); checks `tools.lock` has every tool the packs carry and every line's archive is in Longshot's store with its size and SHA-256 (a release uploads no tool, and stops on a line whose archive isn't there: [bumping a tool](#bumping-a-tool)); compiles the program it ships once (the dist profile, linked by tools.lock's clang against its sysroot, glibc 2.35, the game's floor; `scripts/longshot_builder.py link-tools` fetches both first, each checked by its size and SHA-256), which carries nothing yet; installs `tools.lock`'s linux-x64 tools, builds the third-party objects, builds the game's Rust from the same tree with the pinned Rust (`scripts/longshot_builder.py game-rust`), packs the sources, objects, that library (at `longshot-rs/prebuilt/linux-x64/`, which a build of the carried tree alone links) and tools (`release sources`, taking each member that did not change from the last release's pack), and appends the pack to a copy of the program, the release's file (`release attach`, read back; its headers then checked); then starts a player's build's dry run from that file, makes the stamps, the deltas from the channel's last 2 releases and a nightly's from the latest stable (their full files through the server's LAN address; fewer than 2 while more releases have the platform's files is a warning, and so is the latest stable's file that could not be had, though no stable with it yet is not) and the manifest, and uploads all of it (over the LAN: the workflow's `lan_artifacts.py`). Only the release's own caches are restored ([ci](ci.md#the-releases-cache)) | *Linux*: `scripts/longshot_builder.py packager`, `build`; `longshot-packager tools check`, `tools check --require`, `tools install`, `release last-objects`, `compile --third-party-objects`, `scripts/longshot_builder.py game-rust`, `release sources`, `release attach`, `scripts/longshot_builder.py check`, `longshot-packager release dry-run`, `release fetch-bases --keep`, `longshot-builder dev stamps`, `release deltas` (what `release files` runs together) |
-| longshot-builder (Windows) | the same for windows-x64, beside the Linux job, not after it: it builds its own `longshot-packager` for its Linux runner, cross-builds the program it ships once, on Linux with llvm-mingw's Linux build, attaches its pack and checks it under Wine. The dry run of a player's Windows build is the packager's own `compile --dry-run` (the builder's code, from the same commit) over the pack's tree, unpacked | *Windows*: `scripts/longshot_builder.py llvm-mingw`, `packager`, `build`, `check`; `longshot-packager tools`, `release last-objects`, `compile`, `scripts/longshot_builder.py game-rust`, `release sources`, `attach`, `unpack`, `dry-run`, `fetch-bases`, `deltas` |
-| Sign and publish | compiling nothing: makes RecompLauncher's zips from the two builders, checks every platform's files are there, writes and signs `SHA256SUMS`, checks the signature with the key the launcher trusts, writes the notes, uploads everything to a draft and publishes it; a nightly also deletes the nightlies past the newest 20 that are 5 days old or more | `release.py sums`, `sign`, `verify`, `notes`, `publish`, `prune` |
+| longshot-builder (Linux) | builds [`longshot-packager`](../../../builder/crates/longshot-packager/README.md), the job's tool, for itself (`scripts/longshot_builder.py packager`: the release profile, never shipped); checks `tools.lock` has every tool the packs carry and every line's archive is in Longshot's store with its size and SHA-256 (a release uploads no tool, and stops on a line whose archive isn't there: [bumping a tool](#bumping-a-tool)); compiles the program it ships once (the dist profile, linked by tools.lock's clang against its sysroot, glibc 2.35, the game's floor; `scripts/longshot_builder.py link-tools` fetches both first, each checked by its size and SHA-256), which carries nothing yet; installs `tools.lock`'s linux-x64 tools, builds the third-party objects (a nightly takes the unchanged ones from the last release), builds the game's Rust from the same tree with the pinned Rust (`scripts/longshot_builder.py game-rust`), packs the sources, objects, that library (at `longshot-rs/prebuilt/linux-x64/`, which a build of the carried tree alone links) and tools (`release sources`, in a nightly taking each member that did not change from the last release's pack), and appends the pack to a copy of the program, the release's file (`release attach`, read back; its headers then checked); then starts a player's build's dry run from that file, makes the stamps, the deltas from the channel's last 2 releases and a nightly's from the latest stable (their full files through the server's LAN address; fewer than 2 while more releases have the platform's files is a warning, and so is the latest stable's file that could not be had, though no stable with it yet is not) and the manifest, and uploads all of it (over the LAN: the workflow's `lan_artifacts.py`). Only the release's own caches are restored ([ci](ci.md#the-releases-cache)) | *Linux*: `scripts/longshot_builder.py packager`, `build`; `longshot-packager tools check`, `tools check --require`, `tools install`, `release last-objects` (nightlies), `compile --third-party-objects`, `scripts/longshot_builder.py game-rust`, `release sources`, `release attach`, `scripts/longshot_builder.py check`, `longshot-packager release dry-run`, `release fetch-bases --keep`, `longshot-builder dev stamps`, `release deltas` (what `release files` runs together) |
+| longshot-builder (Windows) | the same for windows-x64, beside the Linux job, not after it: it builds its own `longshot-packager` for its Linux runner, cross-builds the program it ships once, on Linux with llvm-mingw's Linux build, attaches its pack and checks it under Wine. The dry run of a player's Windows build is the packager's own `compile --dry-run` (the builder's code, from the same commit) over the pack's tree, unpacked | *Windows*: `scripts/longshot_builder.py llvm-mingw`, `packager`, `build`, `check`; `longshot-packager tools`, `release last-objects` (nightlies), `compile`, `scripts/longshot_builder.py game-rust`, `release sources`, `attach`, `unpack`, `dry-run`, `fetch-bases`, `deltas` |
+| Sign and publish | compiling nothing: makes RecompLauncher's zips from the two builders, checks every platform's files are there, writes and signs `SHA256SUMS`, checks the signature with the key the launcher trusts, writes the notes, uploads everything to a draft and publishes it; records its `SHA256SUMS` and signature ([records](#records-of-every-release)); a nightly then deletes the nightlies past the newest 20 that are 5 days old or more | `release.py sums`, `sign`, `verify`, `notes`, `publish`, Release's `record.py`, `release.py prune` |
 
 - **The two build jobs depend on the version alone**, and each runs on whichever release runner is free
   (`trusted-build`), with that runner's own cache.
@@ -108,7 +108,11 @@ run there by hand with its tag and **publish** on:
   ([ci](ci.md#what-a-pull-request-runs)).
 - **Every job runs on Linux.** The Windows files are cross-built; what only Windows can check is a
   [Windows tester's](#windows-tester).
-- **The third-party objects come from the last release where they can.** Before compiling them, each build job runs
+- **A stable is built from no compiled cache.** It restores no compiled file
+  from the runner's cache and takes no third-party object or pack member from an earlier release; downloads are still
+  kept, each checked by its SHA-256 where used. The two reuses below are a nightly's. A run by hand with **clean** on
+  builds a nightly as a stable is built.
+- **A nightly's third-party objects come from the last release where they can.** Before compiling them, each build job runs
   `longshot-packager release last-objects`: the channel's newest release with the platform's file (up to 3 tried,
   newest first) has its `SHA256SUMS` checked against `SHA256SUMS.sig` with the keys the builder trusts, as a player's
   update checks it, then its full file by the SHA-256 the signed sums give, and only then is its pack read (appended,
@@ -121,7 +125,7 @@ run there by hand with its tag and **publish** on:
   This keeps the rule that nothing a release ships comes from a cache: the objects taken are a published release's own,
   signed with the release key and checked before a byte of them is used, never a runner's cache that anyone could
   have written.
-- **The pack's members that did not change come from the last release too.** `last-objects` keeps that release's whole
+- **A nightly's unchanged pack members come from the last release too.** `last-objects` keeps that release's whole
   pack (`<out>/sources.pack`), read from the file its signed sums named, and `release sources --reuse` takes from it
   each member whose key is this build's: every member of a release's pack ends with a zstd skippable frame holding the
   SHA-256 of its raw bytes and of what compressed them (the zstd program's `-V` and the member's arguments,
@@ -295,6 +299,31 @@ whoever can push to `main` or a `v*` tag here, since that is what gets built and
 
 Releases are uploaded over Release's runners' own network, past Cloudflare, which cuts uploads at 100 MB (its
 README), as are the [CI images](ci.md#the-ci-images) and the [tools' archives](#bumping-a-tool).
+
+## Records of every release
+
+Nightlies are pruned, so each release, nightly or stable, also leaves its `SHA256SUMS` and `SHA256SUMS.sig` in the
+organization's package store, where nothing prunes them (the launcher's releases under `launcher-checksums`). Records
+start with the first release published after 2026-12-05, which also records every release still up then; one pruned
+before has none.
+
+```
+https://git.magicbean.dev/api/packages/MagicBeanDev/generic/longshot-checksums/<tag>/SHA256SUMS
+https://git.magicbean.dev/api/packages/MagicBeanDev/generic/longshot-checksums/<tag>/SHA256SUMS.sig
+```
+
+To check an old download, fetch both for its tag into one folder, then run
+`python -I ../Tooling/scripts/release.py verify <folder>/SHA256SUMS` from this checkout and compare the file's SHA-256
+(`sha256sum`; on Windows `Get-FileHash`) with its line.
+
+- **After a [key rotation](#rotating-the-key)**, an older record is signed by a key `main` no longer has: run `verify`
+  from a checkout of a commit before the old key was removed. If that key leaked, its signature alone proves nothing:
+  trust the record only if the package store shows it was uploaded before the leak.
+- **A tag published twice** also has `<tag>.again-<8 hex>` (the start of that `SHA256SUMS`'s own SHA-256), listed among
+  [the package's versions](https://git.magicbean.dev/MagicBeanDev/-/packages/generic/longshot-checksums/versions).
+
+How they are written: [MagicBeanAdmin/Release's
+README](https://git.magicbean.dev/MagicBeanAdmin/Release#records-of-every-release).
 
 ## tools.lock
 
@@ -606,7 +635,7 @@ What a repository needs before its first release (the organization's secret is s
    `PUBLISH_TOKEN`, a token that writes this repository. Don't protect `nightly-*` tags here, or the prune can't delete
    them. `longshot-builder dev tools` and `release.py` run by hand (`add`, `publish`, `prune`) take your own token as
    `RELEASE_TOKEN`.
-   `PACKAGES_TOKEN`, for the CI images and the tools: the token of BeanTools (an account in a team with
+   `PACKAGES_TOKEN`, for the releases' records, the CI images and the tools: the token of BeanTools (an account in a team with
    *Packages: Write* alone, `write:package`).
 3. **The release runners' LAN address** for uploads past Cloudflare's 100 MB limit: Release's README.
 4. **The attachment limits** in Forgejo's `app.ini`: `[attachment] MAX_SIZE` at least the largest file, and
