@@ -241,8 +241,9 @@ lyon_tessellation = "=1.0.20"
 cbindgen = { version = "=0.29.4", default-features = false }
 
 [workspace.lints.rust]
-# (deny, not forbid: build-core/src/sys.rs's Windows module (Win32), build-core/src/vulkan.rs (the Vulkan loader's queries,
-# doctor's) and game-files/src/disk.rs's statvfs allow it)
+# (deny, not forbid: a module or function that reaches the system itself (a system or C library call, a raw handle or
+# descriptor, a mapped file) allows it, each unsafe block with a SAFETY comment: docs/dev/standards.md, "The builder is
+# Rust")
 unsafe_code = "deny"
 missing_docs = "warn"
 

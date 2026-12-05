@@ -703,9 +703,14 @@ python -I tests/test_lifter_semantics.py --cargo cargo --cxx clang++    #  tools
 ```
 
 - `tests/test_lifter.py` runs rustfmt's check, clippy with warnings as errors, and `cargo test`. The workspace lints
-  deny `unsafe` and ask for docs on every public item. Three modules allow it, each for plain system queries:
-  `build-core/src/sys.rs`'s Windows module (Win32), `build-core/src/vulkan.rs` (the Vulkan loader asked for its GPUs,
-  `doctor`'s) and `game-files/src/disk.rs`'s (`statvfs`, the Windows volume queries).
+  deny `unsafe` and ask for docs on every public item. A module or function that reaches the system itself (a call
+  into the system or a C library, or a raw handle or descriptor taken, a file mapped into memory) allows it
+  (`#[allow(unsafe_code)]`): `build-core/src/sys.rs`'s Windows module (Win32), `vulkan.rs` (the Vulkan loader asked
+  for its GPUs, `doctor`'s), `game-files/src/disk.rs` (`statvfs`, the Windows volume queries), the sandboxes' and the
+  game's file service (`sandbox_windows.rs`, `sandbox_linux.rs`, `files_windows.rs`, `files_linux.rs`), the pads and
+  the controller drivers (`pads.rs`'s SDL3, `switch2.rs`'s WinUSB and HID), the game's log and crash record
+  (`game_log.rs`, `crash_block.rs`), and the network broker's sockets among them; each `unsafe` block says why it
+  holds in a `// SAFETY:` comment above it (one may cover a short run of plain calls).
 - `crates/a64/tests/llvm_mc.rs` checks the decoder against LLVM's disassembler (`llvm-mc -mcpu=cortex-a78c -M
   no-aliases`) word for word: random words in every encoding group, both must agree on whether each is an instruction
   and on its text. `LIFTER_WORDS=<n>` sets the words per group (40000 by default; 400000 has been run).
