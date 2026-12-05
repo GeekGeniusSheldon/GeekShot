@@ -248,7 +248,10 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
                                             opcode == 0x98e || opcode == 0xb6c || opcode == 0x9a8 || (renameable & (1U << f));
                 if (reg >= 255 || reg + 3 < reserved_base) continue;   // (a quad below may reach up)
                 // A vector load can write reserved registers even when its first destination is below them.
-                const bool load_dest = f == 0 && (opcode == 0x381 || opcode == 0x981);
+                // (longshot) the local and shared loads too (LDL 0x983, LDS 0x984: their size at the same bits): a
+                // 128-bit LDL into R204 with the reserved registers from R206 wrote plain R206-R207 (issue 2243)
+                const bool load_dest =
+                    f == 0 && (opcode == 0x381 || opcode == 0x981 || opcode == 0x983 || opcode == 0x984);
                 const u32 load_size = insn.Bits(73, 3);
                 const u32 width = load_dest && load_size == 6 ? 4U : load_dest && load_size == 5 ? 2U : 1U;
                 if (register_field && reg + width > reserved_base) any_high = true;

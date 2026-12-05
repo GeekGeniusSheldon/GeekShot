@@ -6,6 +6,7 @@
 //   clang++ -std=c++20 -I gpu/vk/eden -I gpu/vk/compat gpu/vk/tests/regmap_marker_test.cpp -o regmap_marker_test
 #include <cstdio>
 #include <map>
+#include <vector>
 
 #include "shader_recompiler/frontend/ampere/lower_to_maxwell.h"
 
@@ -56,6 +57,54 @@ bool check_load_width(u32 size, bool uniform_address) {
     const RegisterRun upper_pair{206, 206, 2};
     return end == first + 2 && lowered.instructions[first] == RegisterMapPrefix(&upper_pair, 1);
 }
+// (longshot) The same for a local (LDL, 0x983) or shared (LDS, 0x984) load into R204: LDL lowers to one 32-bit load a
+// register, LDS to one load as wide. A prefix maps the registers of the word after it only, so each lowered load's
+// destinations are read through the prefixes just before it: R204 and R205 stay plain, R206 and R207 are extended
+// registers 462 and 463 (issue 2243).
+bool check_scalar_load_width(u32 opcode, u32 size) {
+    using namespace Shader::Ampere;
+    const Instruction load = opcode == 0x983
+        ? Instruction{{0x08cc7983, 0, 0x00100000U | (size << 9), 0x000fe200}}  // LDL R204, [R8]
+        : Instruction{{0x08cc7984, 0, size << 9, 0x000fe200}};                 // LDS R204, [R8]
+    const Instruction program[] = {
+        {{0x00247ab9, 0x0001e400, 0x00000a00, 0x000fe200}},  // ULDC.64 UR36
+        load,
+        {{0x0000794d, 0, 0x03800000, 0x000fea00}},  // EXIT
+    };
+    const auto lowered = LowerToMaxwell(program);
+    if (!lowered) return false;
+    std::vector<u32> written;
+    std::map<u32, u32> current;
+    u32 prefixes = 0;
+    for (u32 i = lowered.source_instruction_offsets[1]; i < lowered.source_instruction_offsets[2]; ++i) {
+        const u64 w = lowered.instructions[i];
+        if ((w >> 48) == 0xefe0) {
+            ++prefixes;
+            constexpr u32 number_at[2]{0, 20}, target_at[2]{8, 28};
+            for (u32 r = 0; r < static_cast<u32>((w >> 40) & 3) && r < 2; ++r)
+                for (u32 k = 0; k <= static_cast<u32>((w >> (36 + 2 * r)) & 3); ++k)
+                    current[static_cast<u32>((w >> number_at[r]) & 0xff) + k] =
+                        static_cast<u32>((w >> target_at[r]) & 0xff) + k;
+            continue;
+        }
+        const u32 dest = static_cast<u32>(w & 0xff), width = 1U << (((w >> 48) & 7) - 4);   // (Maxwell's size, 48-50)
+        for (u32 k = 0; k < width; ++k) {
+            const auto mapped = current.find(dest + k);
+            written.push_back(mapped == current.end() ? dest + k : 256 + mapped->second);
+        }
+        current.clear();
+    }
+    const std::vector<u32> expected = size == 6 ? std::vector<u32>{204, 205, 462, 463}
+                                    : size == 5 ? std::vector<u32>{204, 205} : std::vector<u32>{204};
+    // (the 32- and 64-bit loads stay below R206: no prefix at all)
+    const bool ok = written == expected && (size == 6 || prefixes == 0);
+    if (!ok) {
+        std::fprintf(stderr, "  %s R204 (%u-bit) wrote:", opcode == 0x983 ? "LDL" : "LDS", 32U << (size - 4));
+        for (const u32 r : written) std::fprintf(stderr, " %u", r);
+        std::fprintf(stderr, " (%u prefixes)\n", prefixes);
+    }
+    return ok;
+}
 }  // namespace
 
 int main() {
@@ -81,6 +130,15 @@ int main() {
             if (!check_load_width(size, uniform_address)) {
                 std::fprintf(stderr, "incorrect register map for %u-bit LDG R204, [%s]\n",
                              32U << (size - 4), uniform_address ? "UR0" : "R8");
+                failures++;
+            }
+        }
+    }
+    for (const u32 opcode : {0x983U, 0x984U}) {
+        for (const u32 size : {4U, 5U, 6U}) {
+            if (!check_scalar_load_width(opcode, size)) {
+                std::fprintf(stderr, "incorrect register map for %u-bit %s R204, [R8]\n", 32U << (size - 4),
+                             opcode == 0x983 ? "LDL" : "LDS");
                 failures++;
             }
         }
