@@ -1,9 +1,9 @@
 //! Whether the Insert menu is open, and every way it opens and closes: its keys (F1, Insert, and Esc where the Menu
-//! shortcut row says), the controller's menu button, Select with Start and the touchpad, the hosted page's Back and
-//! `@close`, the restart question that holds a close, a mod's permission prompt, a mod's debug page, the compact key
-//! and the test runs' script (`RX_VK_MENU_SCRIPT`). The renderer knows no menu: it asks what the UI hosts and which keys
-//! are the game's ([`Menu::begin`]), hands over the present's input ([`Menu::present`]) and the UI's answer
-//! ([`Menu::presented`]).
+//! shortcut row says), the controller's menu button (Home, a back button or the touchpad), Select with Start, the
+//! hosted page's Back and `@close`, the restart question that holds a close, a mod's permission prompt, a mod's debug
+//! page, the compact key and the test runs' script (`RX_VK_MENU_SCRIPT`). The renderer knows no menu: it asks what the
+//! UI hosts and which keys are the game's ([`Menu::begin`]), hands over the present's input ([`Menu::present`]) and the
+//! UI's answer ([`Menu::presented`]).
 //!
 //! One state behind one `Mutex` ([`with`]): the renderer's presents come one at a time (its present lock), the game's
 //! thread asks to hold or close it and reads whether it is open, the control bridge's reads its status. Nothing under
@@ -292,7 +292,7 @@ pub struct Begin {
     pub now_ns: u64,
     /// The Menu shortcut row.
     pub shortcut: i32,
-    /// The Controller menu button row.
+    /// The Controller menu button row: 0 None, 1 Home, 2 GL, 3 GR, 4 the touchpad.
     pub menu_button: i32,
     /// The mods' permission prompt waiting (0 none).
     pub prompt: u32,
@@ -551,9 +551,12 @@ impl Menu {
             1 => Some(pad::GUIDE),
             2 => Some(pad::LPADDLE1),
             3 => Some(pad::RPADDLE1),
+            // (#2623: the touchpad's click only when it is the row's choice; under the others it does nothing, the
+            // game has no touchpad)
+            4 => Some(pad::TOUCHPAD),
             _ => None,
         };
-        let mut toggle = f1 || insert || hit(pad::TOUCHPAD) || button.is_some_and(hit) || chord_now;
+        let mut toggle = f1 || insert || button.is_some_and(hit) || chord_now;
         let (_, back_button) = confirm_back(i.bound.0, i.bound.1);
         let mut back = self.open && hit(back_button);
 

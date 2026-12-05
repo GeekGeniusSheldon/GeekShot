@@ -2,8 +2,11 @@
 
 SDL numbers the touchpad click button 20 (SDL_CONTROLLER_BUTTON_TOUCHPAD in SDL2, SDL_GAMEPAD_BUTTON_TOUCHPAD in SDL3),
 past the buttons host/pad_sdl.c reads for the game. Its poll turns that button into HOS_PAD_TOUCHPAD, and
-the menu (api services/menu_input.rs) toggles with it as with F1: the menu opens, and closes again, as the key does. The touchpad is not
-one of the inputs the Controls page binds, so its bit is past HOS_PAD_N.
+the menu (api services/menu_input.rs) toggles with it as with F1 when it is the Controller menu button: the menu opens,
+and closes again, as the key does. The touchpad is not one of the inputs the Controls page binds, so its bit is past
+HOS_PAD_N. Under the row's other choices the click does nothing (#2623): menu_input's own test
+the_touchpad_opens_it_only_as_the_controller_s_button runs that (cargo test -p api menu_input); this checks
+that game/mods/interface/mod.toml's row offers Touchpad as its fifth choice, value 4, the one menu_input.rs reads.
 
 The poll's button block is compiled over a stand-in SDL, which reports one button at a time.
 It also checks that all four paddle buttons have their own bindable bits.
@@ -21,11 +24,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 RUN_ALL_ARGS = ["--cxx", "{cxx}"]
 
 ROOT = Path(__file__).resolve().parents[1]
-
-
-def need(text, pattern, what):
-    if not re.search(pattern, text, re.S):
-        raise SystemExit("FAIL: " + what)
 
 
 def main():
@@ -81,12 +79,19 @@ int main(void) {
                         "-o", str(exe)], check=True)
         subprocess.run([str(exe)], check=True)
 
-    # (the menu's, api services/menu_input.rs: the touchpad toggles it as F1 does; its test
-    # the_controller_s_button_the_chord_and_the_touchpad runs it)
-    rust = (ROOT / "game/crates/api/src/services/menu_input.rs").read_text(encoding="utf-8")
-    need(rust, r"let mut toggle = f1 \|\| insert \|\| hit\(pad::TOUCHPAD\)",
-         "menu_input.rs: a touchpad click does not open the menu as F1")
-    print("PASS: a DualShock 4 / DualSense touchpad click opens the menu as F1")
+    # (#2623) the row offers it: its fifth and last choice, value 4, is Touchpad (menu_input.rs's
+    # the_touchpad_opens_it_only_as_the_controller_s_button runs the menu under each value)
+    toml = (ROOT / "game/mods/interface/mod.toml").read_text(encoding="utf-8")
+    m = re.search(r'^\[\[settings\]\]\nid = "controller_menu_button"\n(.*?)(?=^\[\[settings\]\]|\Z)', toml, re.M | re.S)
+    if not m:
+        raise SystemExit("FAIL: mod.toml: no controller_menu_button row")
+    o = re.search(r"^options = \[(.*?)\]$", m.group(1), re.M | re.S)
+    if not o:
+        raise SystemExit("FAIL: mod.toml: Controller menu button has no options line")
+    choices = re.findall(r'"([^"]*)"', o.group(1))
+    if choices != ["None", "Home", "Back left (GL)", "Back right (GR)", "Touchpad"]:
+        raise SystemExit("FAIL: mod.toml: Controller menu button does not offer Touchpad as its fifth choice: %r" % choices)
+    print("PASS: Controller menu button offers Touchpad, value 4")
 
 
 if __name__ == "__main__":

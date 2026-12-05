@@ -970,8 +970,9 @@ static void pads_poll(void) {
             for (int k = BTN_RPADDLE1; k <= BTN_LPADDLE2; k++)
                 if (hos_sdl_pad_button(gc, k)) sig |= 1ULL << (HOS_PAD_RPADDLE1 + k - BTN_RPADDLE1);
             b |= sig;
-            /* (longshot) a DualShock 4's or DualSense's touchpad click: it opens the Insert menu as F1 does (gpu/vk/settings/).
-               SDL numbers it 20, past the buttons above; an SDL without it answers 0 */
+            /* (longshot) a DualShock 4's or DualSense's touchpad click: it opens the Insert menu as F1 does when it is the
+               Controller menu button (api services/menu_input.rs). SDL numbers it 20, past the buttons above; an SDL without
+               it answers 0 */
             if (hos_sdl_pad_button(gc, BTN_TOUCHPAD)) b |= 1ULL << HOS_PAD_TOUCHPAD;
             /* (longshot) A trigger presses once it has read let go for a second since the pad was opened (trigger_pull,
                #2327). */

@@ -112,8 +112,9 @@ enum { HOS_PAD_SOUTH, HOS_PAD_EAST, HOS_PAD_WEST, HOS_PAD_NORTH, HOS_PAD_BACK, H
 /* (longshot) the inputs that have prompt artwork (host/prompts.c, builder/crates/build-assets/src/prompts's PADS): the prompt font's code
    points go by this count, so the paddles past it show their Switch button's default icon */
 enum { HOS_PAD_ART_N = HOS_PAD_RTRIGGER + 1 };
-/* (longshot) a DualShock 4's or DualSense's touchpad click, which opens the Insert menu as F1 does (host/pad_sdl.c,
-   gpu/vk/settings/): its own bit past HOS_PAD_N, so it is not one of the inputs the Controls page binds */
+/* (longshot) a DualShock 4's or DualSense's touchpad click, which opens the Insert menu as F1 does when it is the Controller
+   menu button (host/pad_sdl.c, game/crates/api/src/services/menu_input.rs): its own bit past HOS_PAD_N, so it is not one
+   of the inputs the Controls page binds */
 enum { HOS_PAD_TOUCHPAD = 31 };
 /* The sets of the controls' inputs (MkwVkHost.binding; game.h game_binding, game_bind, game_rebind_control):
    HOS_BIND_SPRINT_AUTO reads what Sprint's layout moved (button and slot unused; game/crates/binds). */

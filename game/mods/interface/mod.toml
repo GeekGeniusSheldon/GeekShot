@@ -91,10 +91,10 @@ place = { tab = "controls", section = "keyboard_mouse", order = 80 }
 [[settings]]
 id = "controller_menu_button"
 type = "choice"
-options = ["None", "Home", "Back left (GL)", "Back right (GR)"]
+options = ["None", "Home", "Back left (GL)", "Back right (GR)", "Touchpad"]
 default = 1
 label = "Controller menu button"
-help = "Which of the controller's buttons opens and closes this menu, so that no keyboard is needed: Home, or one of the back buttons of a pad that has them (GL and GR on a Switch 2 Pro Controller). None leaves all of them to the game."
+help = "Which of the controller's buttons opens and closes this menu, so that no keyboard is needed: Home, one of the back buttons of a pad that has them (GL and GR on a Switch 2 Pro Controller), or the touchpad's click on a DualShock 4 or DualSense. None leaves all of them to the game."
 store = "options"
 presetExempt = true
 abi = ["renderer", "host"]

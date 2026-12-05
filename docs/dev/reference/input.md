@@ -119,8 +119,8 @@ let go to cancel: ZR held 250 ms or more, never squeezed to fire, then let go, g
 alone for 50 ms more.
 
 **Touchpad as Map and Pause** (`touchpad_map_pause=`, off): a click's half, by where the finger is as it begins, holds
-Minus (left) or Plus (right) while the click does; that click then opens no menu (one whose finger cannot be read still
-does).
+Minus (left) or Plus (right) while the click does; that click then opens no menu. A click whose finger cannot be read opens
+the menu only when Controller menu button is set to Touchpad.
 
 **RenHDrum's options:** *DualSense: accent each note* (`dualsense_crisp_notes=`, on, a USB cable only: RenHDrum's C ABI has no
 setting for its Bluetooth accents, which stay off), *Lift weak

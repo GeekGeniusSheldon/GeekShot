@@ -114,7 +114,7 @@ fn the_controller_s_button_the_chord_and_the_touchpad() {
         (2, 1 << pad::LPADDLE1),
         (3, 1 << pad::RPADDLE1),
         (0, 1 << pad::BACK | 1 << pad::START),
-        (0, 1 << pad::TOUCHPAD),
+        (4, 1 << pad::TOUCHPAD),
     ] {
         let mut r = Rig::new();
         r.at.menu_button = row;
@@ -132,12 +132,41 @@ fn the_controller_s_button_the_chord_and_the_touchpad() {
 }
 
 #[test]
+fn the_touchpad_opens_it_only_as_the_controller_s_button() {
+    // (#2623: a DualShock 4's or DualSense's touchpad click opened the menu at None and Home too)
+    for row in [0, 1, 2, 3, 5, -1] {
+        let mut r = Rig::new();
+        r.at.menu_button = row;
+        r.at.pad = 1 << pad::TOUCHPAD;
+        assert!(!r.tick(), "the touchpad opens nothing with the row at {row}");
+        r.at.pad = 0;
+        assert!(!r.tick());
+    }
+    let mut r = Rig::new();
+    r.at.menu_button = 4;
+    r.at.pad = 1 << pad::GUIDE;
+    assert!(!r.tick(), "Home is the game's with the row at Touchpad");
+    // (held as the row changes to Touchpad: it opens the menu at its next click, not at once)
+    let mut r = Rig::new();
+    r.at.menu_button = 1;
+    r.at.pad = 1 << pad::TOUCHPAD;
+    assert!(!r.tick());
+    r.at.menu_button = 4;
+    assert!(!r.tick(), "held: no click yet");
+    r.at.pad = 0;
+    assert!(!r.tick());
+    r.at.pad = 1 << pad::TOUCHPAD;
+    assert!(r.tick(), "the next click opens it");
+}
+
+#[test]
 fn a_text_field_does_not_hold_the_controller_in_the_menu() {
     // (#3028, #3129: the controller's menu button and Select+Start close it while a field has the keyboard)
     for (row, held) in [
         (1, 1u32 << pad::GUIDE),
         (2, 1 << pad::LPADDLE1),
         (3, 1 << pad::RPADDLE1),
+        (4, 1 << pad::TOUCHPAD),
         (0, 1 << pad::BACK | 1 << pad::START),
     ] {
         let mut r = Rig::new();
