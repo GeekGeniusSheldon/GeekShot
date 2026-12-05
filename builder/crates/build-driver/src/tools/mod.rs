@@ -200,7 +200,7 @@ mod tests {
         assert_eq!(headers("linux-x64"), headers("windows-x64"));
         assert_eq!(
             compiler_stamp(&lock, "linux-x64").as_deref(),
-            Some("5904ef80aa42616b0282769d08518012a32230f6e3640131610ecf65ffe13896"),
+            Some("193ef47f252de19003f92ae9aac2f7014083f43d5ae8187668a67acfa7a47189"),
             "the compiler changed: players' shader caches are made again (say so in the pull request)"
         );
     }

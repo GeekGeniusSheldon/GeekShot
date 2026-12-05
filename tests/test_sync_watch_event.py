@@ -76,6 +76,9 @@ bool env_on_or(const char* name, int) { EXPECT(!std::strcmp(name, "RX_VK_SYNC_WA
 template <class... T> void logf(const char*, T...) {}
 std::atomic<int> hold{60};
 int hold_ms() { return hold; }
+// (the game's settings at the start, game/settings_abi.h: hold_gpu_ms 0, Auto, its 1000 ms, as RX_VK_HOLD_GPU_MS unset was)
+struct { int hold_gpu_ms = 0; } start_settings;
+const auto& settings_start() { return start_settings; }
 std::mutex sync_order_mu;
 std::atomic<int> blocked_n{0};
 std::chrono::steady_clock::time_point blocked_since;

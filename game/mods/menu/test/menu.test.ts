@@ -445,7 +445,7 @@ const PLACED: Record<string, readonly string[]> = {
   developer: [
     "save_pipeline_list", "game_queue_priority", "frame_pacing", "threaded_rendering", "descriptor_reuse",
     "sampler_cache", "robust_buffers", "present_queue", "astc_as_rgba8", "intel_shader_compiles",
-    "intel_quick_compute_builds", "overlay",
+    "intel_quick_compute_builds", "overlay", "pause_menu_button",
   ],
   // (the cheats, on Debug's Cheats page, grouped; the inventory's pages after it)
   cheats: [

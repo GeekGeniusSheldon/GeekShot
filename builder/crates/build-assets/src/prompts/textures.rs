@@ -155,6 +155,7 @@ pub fn face_layers(face: &str, inp: &Inputs<'_>, log: &mut dyn FnMut(String)) ->
     for (name, s) in NOTES {
         let t = inp.tex(name)?;
         let (w, h) = (t.width, t.height);
+        #[allow(clippy::needless_range_loop, reason = "the keyboard's 256 keys run past PADS, read only for a pad")]
         for p in 0..note_inputs {
             if !keep(s, p) {
                 continue;
@@ -475,7 +476,7 @@ mod tests {
                     .iter()
                     .find(|l| l.texture == name && l.sw == sw(button) as u8 && l.pad == key)
                     .expect("each bound key has a texture for each note");
-                assert!(layer.im.data.chunks_exact(4).any(|p| p[3] != 0));
+                assert!(layer.im.data.as_chunks::<4>().0.iter().any(|p| p[3] != 0));
                 &layer.im.data
             };
             assert_ne!(glyph(b'E'), glyph(b'Q'), "{name} must distinguish E from Q");

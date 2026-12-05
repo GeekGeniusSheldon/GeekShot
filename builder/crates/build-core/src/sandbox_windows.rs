@@ -1690,7 +1690,7 @@ mod os {
         {
             let mut s = start_said.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             // (at most host/sandbox_win_plan.h's SBXW_NOTE_MAX bytes of lines, as the game reads them)
-            s.note = super::note_lines(&said);
+            s.note = note_lines(&said);
             s.needs = needs.split('|').filter(|n| !n.is_empty()).map(str::to_owned).collect();
         }
         let handles = pairs.iter().map(|(_, c)| handle_text(c.as_raw_handle())).collect::<Vec<_>>().join(",");

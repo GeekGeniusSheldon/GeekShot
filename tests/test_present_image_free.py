@@ -90,6 +90,9 @@ struct Device { int device = 1; VkSwapchainKHR swapchain = 1; uint64_t swapchain
 struct Frame { VkCommandPool pool = 11; VkCommandBuffer cmd = 12; VkFence done = 13; VkSemaphore acquired = 0, retired_acquire = 0; };
 namespace fps_stats { enum { kGpuWait, kPace }; }
 namespace gpu_wait_stats { struct Exclude { Exclude() {} }; }   // (vk_work.h: a wait left out of the GPU wait counts)
+using VkImage = uint64_t; using VkImageView = uint64_t; using VkFormat = int; struct PresentRect;   // (the helpers' declaration
+// of vk_framegen.cpp's framegen_hudless_for_dlssg, #3202)
+namespace ui { void popouts_fence_done(VkFence) {} }   // (vk_paint.cpp: the pop-outs' reads of the frame's fence, #3175)
 struct FpsRtWait { explicit FpsRtWait(int) {} };   // (the render thread's own wait for RX_VK_RT_HOME=1's guard: nothing here)
 void fps_wait(int, int64_t) {}
 int64_t fps_clock() { return 0; }

@@ -146,7 +146,11 @@ fn installed_versions_reuse_their_own_builds_with_one_profile() {
             assert!(plan["rebuild"].is_null(), "{plan}");
             run("build", &[]);
             run("build", &["--upscaler", name]);
-            assert_eq!(fs::read_to_string(profile.join("profile.json")).unwrap(), profile_json);
+            // (the profile's own settings as they were; the builder records the profile's mods once, #3105)
+            let mut kept: Value = serde_json::from_str(&profile_json).unwrap();
+            kept["mods_recorded"] = json!(1);
+            let now: Value = serde_json::from_str(&fs::read_to_string(profile.join("profile.json")).unwrap()).unwrap();
+            assert_eq!(now, kept);
             if legacy_fsr && *name == "fsr4" {
                 fs::write(
                     &record,

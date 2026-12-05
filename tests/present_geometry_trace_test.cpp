@@ -23,6 +23,7 @@ struct VkImageSubresourceRange { int aspect, mip, levels, layer, layers; };
 struct {
     struct { uint32_t width = 1720, height = 720; } swap_extent;
     bool hdr = false;
+    VkFormat swap_format = VK_FORMAT_UNDEFINED;
     std::vector<VkImageView> swap_views{17};
 } dev;
 std::atomic<bool> present_native_pq{false};
@@ -49,6 +50,12 @@ void vkCmdClearColorImage(int, VkImage, int, const VkClearColorValue*, int, cons
 void image_barrier(int, VkImage, int, int) {}
 void full_barrier(int) {}
 void dlssg_backbuffer(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t) {}   // (vk_dlssg.cpp: Streamline's, not traced)
+bool dlssg_active() { return false; }   // (vk_dlssg.cpp: Streamline's DLSS-G off here, so no HUD-less copy, #3202)
+bool dlssg_hudless_wanted() { return false; }
+bool framegen_hudless_for_dlssg(int, VkImageView, uint32_t, uint32_t, const int*, bool, bool, const PresentRect&, uint32_t,
+                                uint32_t, VkFormat, VkImage*, VkImageView*) { return false; }
+void dlssg_hudless(int, VkImage, VkImageView, VkFormat, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t) {}
+namespace ui { void popouts_fence(uint64_t) {} }   // (vk_paint.cpp: the pop-outs' reads wait for the frame's fence, #3175)
 VkImageView framegen_scaled_view() { return 19; }
 VkImage framegen_hdr(int, VkImageView, uint32_t, uint32_t, const int*, uint32_t, uint32_t, bool, int mode = 0) {
     hdr_colour = mode;
@@ -63,7 +70,7 @@ void blit_crop_to_rect(int, VkImage, uint32_t, uint32_t, const int*, VkImage, in
 void present(VkImage src = 1, uint32_t sw = 3440, uint32_t sh = 1440, const int* crop = nullptr, VkImageView view = 2,
              [[maybe_unused]] bool allow_scale = true, [[maybe_unused]] bool source_srgb = false,
              [[maybe_unused]] VkFormat framegen_format = VK_FORMAT_UNDEFINED) {
-    struct { int cmd = 1; } f; VkImage dst = 3;
+    struct { int cmd = 1; uint64_t done = 4; } f; VkImage dst = 3;
     [[maybe_unused]] const unsigned index = 0;
     /* ACTUAL_DRAW */
     /* ACTUAL_TRACE */

@@ -1,8 +1,9 @@
 """The Ampere -> Maxwell lowering takes DEPBAR's scoreboard-list form and CS2R SRZ into a high register pair.
 
-Both stopped OoT mesh programs from lowering: DEPBAR.LE SB0, 0x0, {4,3,2,1} as "native dependency barrier mode", and
-CS2R R238/R250, SRZ as "native special-register read" or "native program uses lowering scratch registers". DEPBAR is a
-scoreboard wait (nothing in the IR); CS2R's pair now goes through the extended registers (REGMAP_nx2) like the ALU forms.
+Both stopped the game's mesh programs from lowering: DEPBAR.LE SB0, 0x0, {4,3,2,1} as "native dependency barrier
+mode", and CS2R R238/R250, SRZ as "native special-register read" or "native program uses lowering scratch registers".
+DEPBAR is a scoreboard wait (nothing in the IR); CS2R's pair now goes through the extended registers (REGMAP_nx2) like
+the ALU forms.
 python -I -B tests/test_lower_cs2r_depbar.py [--cxx clang++]
 """
 import argparse

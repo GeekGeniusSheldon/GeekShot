@@ -194,11 +194,18 @@ def check_popouts(c):
     c.true("vk_ui.cpp: a popped-out root drawn into its own picture, before anything draws it over the game's",
            0 <= pop < draw.find("draw_batches(dl, f, g.first, g.count);") and "draw_popout(f, g);" in draw[pop:pop + 120])
     paint = (VK / "vk_paint.cpp").read_text(encoding="utf-8")
-    c.true("vk_paint.cpp: a pop-out's picture read once present_image's slots have passed (kFramesLater only where their "
-           "count changed since), with buffers for one at every present",
-           "constexpr int kPopReads = 5;" in paint and "reads[kPopReads];" in paint
-           and "now - at >= kFramesLater || (at > pop_slots_at && slots == pop_slots && now - at > (int64_t)slots)" in paint
-           and "if (r.done(presents) && (!newest || r.at > newest->at)) newest = &r;" in paint)
+    collect = block(paint, "void popouts_collect(void (*show)(uint64_t, const void*, uint32_t, uint32_t, uint32_t)) {")
+    c.true("vk_paint.cpp: a pop-out's picture read once its present's fence has signaled, the newest done one alone, with "
+           "buffers for one at every present slot and a done one not collected yet",
+           "constexpr int kPopReads = kPresentSlotsMax + 1;" in paint and "reads[kPopReads];" in paint
+           and "r->at = presents, r->w = p.w, r->h = p.h, r->fence = pop_fence;" in paint
+           and "if (r.fence && vkWaitForFences(dev.device, 1, &r.fence, VK_TRUE, 0) == VK_SUCCESS) r.fence = VK_NULL_HANDLE;"
+           in collect and "if (!r.fence && (!newest || r.at > newest->at)) newest = &r;" in collect
+           and "if (r.at >= 0 && r.fence == fence) r.fence = VK_NULL_HANDLE;" in block(paint, "void popouts_fence_done(VkFence fence) {"))
+    present = (VK / "vk_replay.cpp").read_text(encoding="utf-8")
+    done, reset = present.find("    ui::popouts_fence_done(f.done);"), present.find("vkResetFences(dev.device, 1, &f.done)")
+    c.true("vk_replay.cpp: the present marks the pop-outs' reads of a frame slot's fence done before it resets that fence, "
+           "and gives them its fence", 0 <= done < reset and "    ui::popouts_fence(f.done);" in present)
     sdl = (ROOT / "host/posix/display_sdl.c").read_text(encoding="utf-8")
     loop =block(sdl, "void hos_display_loop(void) {")
     route, close = loop.find("if (popout_event(&e)) continue;"), loop.find("case HOS_SDL_EV_CLOSE:")

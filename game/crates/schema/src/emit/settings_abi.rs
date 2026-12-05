@@ -226,7 +226,7 @@ pub fn rust(fields: &[Field]) -> String {
     }
     o.push_str("}\n\n");
     o.push_str("/// Each setting the snapshot holds: (its key, its codec, its readers, restart).\n");
-    let _ = writeln!(o, "pub const SETTINGS: [(&str, &str, &[&str], bool); {}] = [", fields.len());
+    let _ = writeln!(o, "pub static SETTINGS: [(&str, &str, &[&str], bool); {}] = [", fields.len());
     for f in fields {
         let readers: Vec<String> = f.readers.iter().map(|r| format!("{r:?}")).collect();
         let _ = writeln!(o, "    ({:?}, {:?}, &[{}], {}),", f.key, f.codec, readers.join(", "), f.restart);

@@ -1472,9 +1472,11 @@ mod tests {
         let (w, walk) = watch();
         w.reshade(Path::new("/dev/looks"));
         w.start_for_tests("/p/mods", "/p/profile.json", &["/dev/looks"]);
-        walk.set("/dev/looks/reshade", 1);
+        // (the folder as the watch joins it: a `\` before `reshade` on Windows)
+        let presets = Path::new("/dev/looks").join("reshade");
+        walk.set(&presets.to_string_lossy(), 1);
         let _ = w.settle_at(0, true, true, true);
-        walk.set("/dev/looks/reshade", 2);
+        walk.set(&presets.to_string_lossy(), 2);
         let _ = w.settle_at(1, true, true, true);
         assert!(!due(&w).reshade, "one walk: an editor may still be writing");
         let _ = w.settle_at(2, true, true, true);

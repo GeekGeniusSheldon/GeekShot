@@ -232,6 +232,8 @@ uint64_t memory_check_capture_seq() { return 0; }
 void memory_check_expect_capture(uint64_t) {}
 void gf_note_value(uint64_t) {}
 void sync_watch() {}
+std::atomic<bool> order_watch_on{false};   // (#2030: whether the watch sleeps until a queue stops, stored before it starts)
+bool sync_watch_event_on() { return false; }
 void update_blocked() {}
 void bh_note_waits(const uint64_t*, int) {}
 TurfActorSnapshot synchronous_snapshot;
