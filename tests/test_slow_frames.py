@@ -115,6 +115,18 @@ def sources():
         need("else hos_sample_write(out, line);" in sampler, path + ": the sampler's lines are not written through hos_sample_write")
         need("CreateThread(NULL, 0, sample_all_thread, (void *)slow, 0, NULL);" in block(src, "void hos_prof_start(void) {"),
              path + ": HOS_SLOW_FRAMES starts no sampler")
+        if path == "host/posix/prof.c":
+            # (an ask to list the threads again (hos_prof_relist, the headless renderer start's short thread) made while the
+            # sampler waits reaches the sweep after that wait, and no sweep follows a .go file taken away in it: the wait, then
+            # the .go file's check, the ask read and compared, the sweep; the wait once, at the loop's top)
+            order = ("for (;;) {\n        /*", "Sleep(ring ? hos_slow_frames_every_ms() : 2);", "if (!ring && access(go, F_OK))",
+                     "const unsigned gen = __atomic_load_n(&relist_gen, __ATOMIC_ACQUIRE);", "gen != listed_gen",
+                     "const int64_t sweep_ns = hos_now_ns();")
+            at = [sampler.find(s) for s in order]
+            need(-1 not in at and at == sorted(at) and sampler.count("Sleep(ring ? hos_slow_frames_every_ms() : 2);") == 1
+                 and sampler.count("relist_gen") == 1 and sampler.count("access(go, F_OK)") == 1,
+                 path + ": the sampler reads the ask to list the threads again, or the .go file, before its wait: a sweep late")
+            # (and the ask itself moves that generation on: compiled() runs hos_prof_relist as cut from here)
     backend = (ROOT / "host/rx_backend.c").read_text(encoding="utf-8")
     present = block(backend, "static void nvn_present_with_generation(")
     need("hos_slow_frame_present();" in present, "the shared native present does not tell the recorder")
@@ -140,11 +152,38 @@ def sources():
          "longshot_env.txt takes HOS_SLOW_FRAMES, a path")
 
 
+# (host/posix/prof.c's ask to the all-thread sampler, as cut from it: each call moves the generation the sampler compares on)
+RELIST = r'''
+#include <stdio.h>
+@@GEN@@
+@@RELIST@@
+int main(void) {
+    const unsigned a = relist_gen;
+    hos_prof_relist();
+    const unsigned b = relist_gen;
+    hos_prof_relist();
+    if (b != a + 1 || relist_gen != a + 2) {
+        printf("slow frames: hos_prof_relist moved the generation %u -> %u -> %u, not one a call\n", a, b, relist_gen);
+        return 1;
+    }
+    return 0;
+}
+'''
+
+
 def compiled():
     cc = os.environ.get("CC") or shutil.which("clang") or shutil.which("gcc") or shutil.which("cc")
     if not cc:
         print("slow frames: no C compiler, the compiled part skipped")
         return
+    prof = (ROOT / "host/posix/prof.c").read_text(encoding="utf-8")
+    gen = "static volatile unsigned relist_gen;"
+    need(prof.count(gen) == 1, "host/posix/prof.c: no one `%s`" % gen)
+    with tempfile.TemporaryDirectory() as d:
+        (Path(d) / "relist.c").write_text(RELIST.replace("@@GEN@@", gen).replace("@@RELIST@@", block(prof, "void hos_prof_relist(void)")),
+                                          encoding="utf-8")
+        subprocess.run([cc, "-std=c11", "-Wall", "-Werror", str(Path(d) / "relist.c"), "-o", str(Path(d) / "relist")], check=True)
+        need(subprocess.run([str(Path(d) / "relist")]).returncode == 0, "host/posix/prof.c: hos_prof_relist does not move the generation")
     with tempfile.TemporaryDirectory() as d:
         (Path(d) / "hos.h").write_text(STUB_HOS, encoding="utf-8")
         (Path(d) / "driver.c").write_text(DRIVER, encoding="utf-8")

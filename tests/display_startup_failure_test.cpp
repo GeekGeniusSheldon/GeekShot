@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <cwchar>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -14,13 +15,15 @@
 #define HOS_GAME_TITLE "authored window"
 static const char* hos_game_title(const char* fallback) { return fallback; } // (host/hos_paths.h: no game folder here)
 using HANDLE = void*;
+using DWORD = unsigned;
+#define WINAPI
 constexpr int TRUE = 1, FALSE = 0;
-constexpr unsigned WAIT_OBJECT_0 = 0;
+constexpr unsigned INFINITE = ~0u, WAIT_OBJECT_0 = 0;
 constexpr unsigned HOS_SDL_VIDEO = 1, HOS_SDL_EVENTS = 2;
 struct HosSdlEvent {};
 struct ProcessExit { int code; };
 static int sdl_ready, start_asked, visible_window_started;
-static int game_argc, game_token, event_token;
+static int game_argc, game_token, event_token, start_token, current_token;
 static char** game_argv;
 static int hos_posix_window[4];
 [[maybe_unused]] static HANDLE renderer_up;
@@ -28,6 +31,11 @@ static void* window;
 float hos_aspect_ratio = 16.0f / 9;
 static std::string mode;
 static unsigned loads, inits, windows, threads, offscreen, signals, sleeps, flushes, waited, prepares;
+// (the headless start's own thread, host/posix/display_sdl.c headless_renderer_start: made, named by itself, waited for, closed)
+static unsigned start_threads, start_named, start_waited, start_closed;
+// (and the all-thread sampler asked to list it at once, host/posix/prof.c hos_prof_relist: named first, before the start)
+static unsigned start_relisted;
+static bool in_start;
 static std::vector<std::string> logs;
 
 static void require(bool condition, const char* message) {
@@ -84,8 +92,14 @@ static HANDLE CreateEventA(void*, int, int, void*) { return &event_token; }
     throw std::runtime_error("startup entered the hidden-window sleep loop");
 }
 [[maybe_unused, noreturn]] static void ExitProcess(unsigned code) { throw ProcessExit{static_cast<int>(code)}; }
+[[maybe_unused]] static void hos_prof_relist() {   // (a source from before the sampler's ask calls none)
+    require(in_start && start_named == 1 && !offscreen,
+            "the sampler asked to list the start's thread off it, before it was named or after the start");
+    ++start_relisted;
+}
 static int rx_start(void* hwnd) {
     require(!hwnd, "unexpected renderer start in authored fixture");
+    require(in_start, "the headless renderer started on the game's thread, not on a thread of its own");
     ++offscreen;
     return 1;
 }
@@ -104,17 +118,39 @@ static unsigned game_thread(void*) {
 }
 static HANDLE CreateThread(void*, unsigned, unsigned (*entry)(void*), void* arg, unsigned, void*) {
     if (mode == "thread_failure") return nullptr;
+    if (entry != game_thread) {   // (the headless renderer start's thread)
+        ++start_threads;
+        in_start = true;
+        entry(arg);
+        in_start = false;
+        return &start_token;
+    }
     ++threads;
     entry(arg); // Deterministic startup handshake only; not a concurrency test.
     return &game_token;
 }
-static void SetThreadDescription(HANDLE h, const wchar_t*) { require(h == &game_token, "wrong game thread"); }
-// (hos_display_wait_windowless's: the game's thread waited for, 50 ms at a time; it has ended here)
+[[maybe_unused]] static HANDLE GetCurrentThread() { return &current_token; }   // (a source from before the headless start's own thread calls none)
+static void SetThreadDescription(HANDLE h, const wchar_t* name) {
+    if (h == &current_token) {   // (the start's thread names itself)
+        require(in_start && !std::wcscmp(name, L"mkw_vk_start"), "the start's thread not named by itself");
+        ++start_named;
+        return;
+    }
+    require(h == &game_token, "wrong game thread");
+}
+// (headless_renderer_start's: the start's own thread waited for until it ends; hos_display_wait_windowless's: the game's
+// thread waited for, 50 ms at a time; it has ended here)
 static unsigned WaitForSingleObject(HANDLE h, unsigned timeout) {
+    if (h == &start_token) {
+        require(timeout == INFINITE, "changed the start's wait");
+        ++start_waited;
+        return WAIT_OBJECT_0;
+    }
     require(h == &game_token && timeout == 50, "changed game-thread wait");
     ++waited;
     return WAIT_OBJECT_0;
 }
+[[maybe_unused]] static void CloseHandle(HANDLE h) { require(h == &start_token, "closed another handle"); ++start_closed; }
 static volatile int restart_asked, close_asked;   // (display_sdl.c's: the menu's Restart now and Quit, not asked here)
 static void hos_restart_ask() {}
 static void rx_close_asked() {}
@@ -191,6 +227,9 @@ int main(int argc, char** argv) {
         } else if (mode == "headless") {
             require(status == 0 && threads == 1 && offscreen == 1 && waited == 1,
                     "changed explicit headless/offscreen behavior");
+            require(start_threads == 1 && start_named == 1 && start_waited == 1 && start_closed == 1,
+                    "the headless renderer did not start on a thread of its own, named, waited for and closed");
+            require(start_relisted == 1, "the all-thread sampler was not asked to list the start's thread");
             require(!loads && !inits && !windows && !visible_window_started && !flushes,
                     "explicit headless used the display");
         } else if (mode == "visible_success" || mode == "launcher_startup" || mode == "headless_zero" || path_value) {

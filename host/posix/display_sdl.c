@@ -473,7 +473,8 @@ static DWORD WINAPI renderer_main(void *p) {
 }
 
 /* (longshot) host/display.c's: the game's first work for the GPU waits for the renderer (nvn_native.c), so nothing it submits while
-   the shaders are prepared is lost. Without a window the renderer starts on the game's own thread, before this is asked */
+   the shaders are prepared is lost. Without a window the renderer has started before this is asked: the game's thread waited
+   for it (headless_renderer_start) */
 void hos_renderer_wait(void) {
     if (env_on("HOS_NO_RENDERER_WAIT")) return;
     if (renderer_up) WaitForSingleObject(renderer_up, INFINITE);
@@ -599,10 +600,38 @@ int hos_display_init(void) {
     return 1;
 }
 
+/* (longshot) Without a window the renderer starts on a thread of its own, as renderer_main does with one, and the game's thread
+   waits for it. Started on the game's thread, the renderer's module (longshot_vk.so, which has its own copy of win32_posix.c)
+   took that thread's affinity for the process's when it was loaded, and hos_thread_pin had kept the game's thread off the
+   reserved core: usable_cpus and usable_cores counted the process without it ("CPUs 8 (6 usable, 3 cores)" on a Steam Deck
+   started headless, "8 usable, 4 cores" when it prepares or starts with a window) and Threaded rendering's Auto counted 3
+   cores, and the module's threads were kept to that mask. A thread made by CreateThread starts with the process's affinity
+   (win32_posix.c thread_entry), so the module now sees what a windowed start sees. Named mkw_vk_start, so that the all-thread
+   sampler (host/posix/prof.c: guest threads and mkw_vk*) still sees the renderer's start, as it did on the game's thread: once
+   named, the thread asks the sampler to take its thread list again at its next sweep (hos_prof_relist), not up to 5 s later,
+   when a short start would be over */
+void hos_prof_relist(void);   /* (host/posix/prof.c) */
+static DWORD WINAPI headless_renderer_main(void *p) {
+    (void)p;
+    SetThreadDescription(GetCurrentThread(), L"mkw_vk_start");   /* (itself, before the start: its pthread id is its own) */
+    hos_prof_relist();   /* (named: the all-thread sampler, if one runs, lists it at its next sweep) */
+    rx_start(NULL);
+    return 0;
+}
+static void headless_renderer_start(void) {
+    HANDLE t = CreateThread(NULL, 0, headless_renderer_main, NULL, 0, NULL);
+    if (!t) {   /* (no thread: on this one, as before) */
+        rx_start(NULL);
+        return;
+    }
+    WaitForSingleObject(t, INFINITE);
+    CloseHandle(t);
+}
+
 /* the game's thread, when NVN is up (hos_main.c): the window is made on the main thread, which waits for this */
 void hos_display_start(void) {
     if (env_on("HOS_HEADLESS") || !sdl_ready) {   /* no window: the renderer still draws, offscreen (screenshots) */
-        rx_start(NULL);
+        headless_renderer_start();
         return;
     }
     renderer_up = CreateEventA(NULL, TRUE, FALSE, NULL);

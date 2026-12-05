@@ -49,10 +49,13 @@ def main():
     loop = loop[:loop.index("    vk_window.window = window;")] + "    ++visible_window_started;\n}\n"
     app_main = function(host, "int main(int argc, char **argv)").replace("int main(", "int app_main(", 1)
     # Include the real title helper used by both initialization and window creation.
+    # (and the headless start's own thread, where the source has it: host/posix/display_sdl.c headless_renderer_start)
+    start = [function(display, s) for s in ("static DWORD WINAPI headless_renderer_main(", "static void headless_renderer_start(")
+             if s in display]
     actual = "\n\n".join([function(display, "static int hos_env_set("),
                              function(display, "static const char *window_title("),
-                             function(display, "int hos_display_init(void)"),
-                             function(display, "void hos_display_start(void)"),
+                             function(display, "int hos_display_init(void)")] + start +
+                            [function(display, "void hos_display_start(void)"),
                              function(display, "void hos_display_wait_windowless(HANDLE game)"), loop, app_main])
     flags = subprocess.CREATE_NO_WINDOW | subprocess.BELOW_NORMAL_PRIORITY_CLASS if os.name == "nt" else 0
     env = dict(os.environ)
