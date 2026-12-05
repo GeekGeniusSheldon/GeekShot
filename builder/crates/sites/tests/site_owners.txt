@@ -27,6 +27,8 @@ pauseButtons.screen	core
 pauseButtons.page	core
 pauseButtons.state	core
 pauseButtons.gone	core
+menu.guideSet	core
+menu.pauseGuideSet	core
 text.boxDraw	core
 text.boxLayout	core
 font.glyphRender	core

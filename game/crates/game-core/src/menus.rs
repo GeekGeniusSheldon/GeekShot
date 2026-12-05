@@ -268,9 +268,159 @@ fn list_boxes(h: &mut Hit) {
     h.rect[..h.n].copy_from_slice(&out[..h.n]);
 }
 
-/// Whether the mouse is on the "Back" prompt at the bottom right (no button's).
+/// Whether the mouse is on the "Back" prompt at the bottom right (no button's): the fixed box, for a screen whose
+/// prompts were not filled through the guide sites below.
 fn on_back_prompt(x: f32, y: f32) -> bool {
     y > -1080.0 && y < -960.0 && (1600.0..1900.0).contains(&x)
+}
+
+// ---- the overlays' prompts, clickable (#2642)
+//
+// The system screens' overlay (`SystemOverlay_00`) and the pause menu's (`MenuOverlay_00`) show button guides at the
+// bottom right, each filled by the game's guide fill (`f_83424b40`, `f_80a8acb0`: the overlay, the guide, its key, its
+// label). The sites `menu.guideSet` and `menu.pauseGuideSet` (their entries) note each guide's key, a mod's guides
+// too; a click off the buttons on a guide that is shown taps its key.
+
+/// The system overlay's layout units over the middle 16:9's (the bits of an f32): 1 as the game draws it; the
+/// middle's share of the width while a picture of another shape has it kept whole over the whole picture (the
+/// Widescreen mod's, each present: [`set_system_overlay_units`]).
+static SYSTEM_OVERLAY_UNITS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x3f80_0000);
+
+/// Tells the prompts' clicks how the system overlay is drawn: its layout's units over the middle 16:9's across (1 as
+/// the game draws it; `16/9 / ratio` while the overlay covers the whole picture of that ratio).
+pub fn set_system_overlay_units(k: f32) {
+    let k = if k.is_finite() && k > 0.0 { k } else { 1.0 };
+    SYSTEM_OVERLAY_UNITS.store(k.to_bits(), Ordering::Relaxed);
+}
+
+fn system_overlay_units() -> f32 {
+    f32::from_bits(SYSTEM_OVERLAY_UNITS.load(Ordering::Relaxed))
+}
+
+/// The guides' keys as their fills set them: (overlay, guide, key), the last 64.
+static GUIDE_KEYS: Mutex<Vec<(u64, u32, u32)>> = Mutex::new(Vec::new());
+
+/// Notes a guide's key (any thread).
+fn note_guide(overlay: u64, guide: u32, key: u32) {
+    let mut keys = GUIDE_KEYS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    keys.retain(|&(o, g, _)| (o, g) != (overlay, guide));
+    if keys.len() >= 64 {
+        keys.remove(0);
+    }
+    keys.push((overlay, guide, key));
+}
+
+/// The press a guide's key taps: the game's guide keys (None, A, B, X, Y, L, ZL, R, ZR, ...); the sticks and the
+/// others are not clicked.
+#[must_use]
+fn guide_tap(key: u32) -> Option<&'static str> {
+    Some(match key {
+        1 => "0:A/80",
+        2 => "0:B/80",
+        3 => "0:X/80",
+        4 => "0:Y/80",
+        5 => "0:L/80",
+        6 => "0:ZL/80",
+        7 => "0:R/80",
+        8 => "0:ZR/80",
+        _ => return None,
+    })
+}
+
+/// A pane's box on the screen (its rectangle through its matrix, as a button's box), `None` when it has none.
+fn pane_rect(pane: u64) -> Option<Rect> {
+    let m = peek_f32s::<12>(pane.wrapping_add(layout::BOX_MATRIX))?;
+    let b = peek_f32s::<4>(pane.wrapping_add(layout::BOX_RECT))?;
+    let (sx, sy, tx, ty) = (m[0], m[4], m[9], m[10]);
+    if !(sx > 1e-3 && sy > 1e-3 && b[2].abs() > 0.0 && b[3].abs() > 0.0) {
+        return None;
+    }
+    let (xa, xb) = (tx + sx * b[0], tx + sx * (b[0] + b[2]));
+    let (ya, yb) = (ty + sy * b[1], ty + sy * (b[1] + b[3]));
+    Some(Rect { x0: xa.min(xb), x1: xa.max(xb), y0: ya.min(yb), y1: ya.max(yb) })
+}
+
+/// The key of the shown guide under (x, y), on a noted overlay: `None` off them. (x, y) in the middle 16:9's layout
+/// units, the window showing the picture fit; the system overlay's across in its own ([`set_system_overlay_units`]: the
+/// Widescreen mod keeps it over the whole picture of another shape).
+fn prompt_at(x: f32, y: f32) -> Option<u32> {
+    let keys = GUIDE_KEYS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    keys.into_iter().find_map(|(overlay, guide, key)| {
+        let ((count_at, panes_at), x) = match mem::read::<u64>(overlay, 0)? {
+            layout::SYSTEM_OVERLAY_VTABLE => (layout::SYSTEM_OVERLAY_GUIDES, x * system_overlay_units()),
+            layout::PAUSE_OVERLAY_VTABLE => (layout::PAUSE_OVERLAY_GUIDES, x),
+            _ => return None,
+        };
+        let count = mem::read::<i32>(overlay, count_at)?;
+        if i64::from(guide) >= i64::from(count) {
+            return None;
+        }
+        let pane = mem::read_ptr(mem::read_ptr(overlay, panes_at)?, 8 * u64::from(guide))?;
+        let shown = mem::read::<u32>(pane, layout::GUIDE_PANE_FLAGS)? & 1 != 0;
+        let alpha = mem::read::<f32>(pane, layout::GUIDE_PANE_ALPHA)?;
+        let r = pane_rect(pane)?;
+        (shown && alpha > 0.5 && x >= r.x0 && x <= r.x1 && y >= r.y0 && y <= r.y1).then_some(key)
+    })
+}
+
+/// Whether `overlay` is the system screens' overlay (for the trace's hidden guides).
+fn overlay_is_system(overlay: u64) -> bool {
+    mem::read::<u64>(overlay, 0) == Some(layout::SYSTEM_OVERLAY_VTABLE)
+}
+
+/// With the menus' trace (`HOS_MENU_TRACE=1`), the shown prompts' boxes and keys, logged when they change.
+fn trace_prompts() {
+    static LAST: Mutex<String> = Mutex::new(String::new());
+    let keys = GUIDE_KEYS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    let mut line = String::new();
+    for (overlay, guide, key) in keys {
+        let r = (|| {
+            let (count_at, panes_at) = match mem::read::<u64>(overlay, 0) {
+                Some(layout::SYSTEM_OVERLAY_VTABLE) => layout::SYSTEM_OVERLAY_GUIDES,
+                Some(layout::PAUSE_OVERLAY_VTABLE) => layout::PAUSE_OVERLAY_GUIDES,
+                _ => return Err("gone".to_owned()),
+            };
+            let count = mem::read::<i32>(overlay, count_at).unwrap_or(-1);
+            if i64::from(guide) >= i64::from(count) {
+                return Err(format!("past the count {count}"));
+            }
+            let pane = mem::read_ptr(mem::read_ptr(overlay, panes_at).unwrap_or(0), 8 * u64::from(guide)).unwrap_or(0);
+            let flags = mem::read::<u32>(pane, layout::GUIDE_PANE_FLAGS).unwrap_or(0);
+            let alpha = mem::read::<f32>(pane, layout::GUIDE_PANE_ALPHA).unwrap_or(-1.0);
+            if flags & 1 == 0 || alpha <= 0.5 {
+                return Err(format!("pane {pane:#x} flags {flags:#x} alpha {alpha}"));
+            }
+            pane_rect(pane).ok_or_else(|| format!("pane {pane:#x}: no rect"))
+        })();
+        let r = match r {
+            Ok(r) => r,
+            Err(why) if why != "gone" && overlay_is_system(overlay) => {
+                line.push_str(&format!(" [{guide}: key {key}, hidden: {why}]"));
+                continue;
+            }
+            Err(_) => continue,
+        };
+        line.push_str(&format!(
+            " [{guide}: key {key}, x {:.0}..{:.0}, y {:.0}..{:.0}]",
+            f64::from(r.x0),
+            f64::from(r.x1),
+            f64::from(r.y0),
+            f64::from(r.y1)
+        ));
+    }
+    let mut last = LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if *last != line {
+        host_sys::log::info(&format!("menu: the prompts shown:{}", if line.is_empty() { " none" } else { &line }));
+        *last = line;
+    }
+}
+
+/// menu.guideSet and menu.pauseGuideSet (the entries of the two overlays' guide fills): the guide's key noted.
+pub(crate) fn on_guide_set(cx: &mut SiteCx<'_, '_>) -> i32 {
+    let g = cx.guest();
+    let (o, i, k) = layout::GUIDE_SET_REGS;
+    note_guide(g.x(o), g.w(i), g.w(k));
+    0
 }
 
 /// The buttons shown and the smallest under the mouse (a slot inside a panel).
@@ -287,9 +437,6 @@ fn hit_test(screen: u64, h: &mut Hit) {
         }
     });
     list_boxes(h);
-    if on_back_prompt(h.x, h.y) {
-        return;
-    }
     for i in 0..h.n {
         let r = h.rect[i];
         if h.x < r.x0 || h.x > r.x1 || h.y < r.y0 || h.y > r.y1 {
@@ -1018,16 +1165,33 @@ impl Mouse {
         if page >= 0 && pressed & MOUSE_LEFT != 0 && self.hit.hit == 0 {
             self.panel_click(page, map, now);
         }
-        // The "Back" prompt at the bottom right (B), on every screen with one (the title's load list, the pause menu,
-        // the map): a click there off the buttons.
-        if pressed & MOUSE_LEFT != 0 && self.hit.hit == 0 && on_back_prompt(self.hit.x, self.hit.y) {
-            host_sys::input::tap("0:B/80");
+        // A prompt at the bottom right, off the buttons: a guide the overlays' fills noted taps its key (Back's B,
+        // a mod's X ...); else the "Back" prompt's fixed box (B), on every screen with one (the title's load list, the
+        // pause menu, the map).
+        if pressed & MOUSE_LEFT != 0 && self.hit.hit == 0 {
+            let (x, y) = (self.hit.x, self.hit.y);
+            let tap = match prompt_at(x, y).and_then(guide_tap) {
+                Some(tap) => Some(tap),
+                None if on_back_prompt(x, y) => Some("0:B/80"),
+                None => None,
+            };
             if trace() {
                 host_sys::log::info(&format!(
-                    "menu: the Back prompt clicked ({:.0}, {:.0})",
-                    f64::from(self.hit.x),
-                    f64::from(self.hit.y)
+                    "menu: a click off the buttons ({:.0}, {:.0}; window {w}x{h}): the prompt {:?}",
+                    f64::from(x),
+                    f64::from(y),
+                    prompt_at(x, y)
                 ));
+            }
+            if let Some(tap) = tap {
+                host_sys::input::tap(tap);
+                if trace() {
+                    host_sys::log::info(&format!(
+                        "menu: a prompt clicked ({:.0}, {:.0}): {tap}",
+                        f64::from(x),
+                        f64::from(y)
+                    ));
+                }
             }
         }
         // a click: the button under it decided (A: after the focus has landed, at the next update, when it moved
@@ -1531,16 +1695,96 @@ pub(crate) fn on_menu_update(cx: &mut SiteCx<'_, '_>) -> i32 {
     let g = cx.guest();
     let screen = g.x(layout::UPDATE_SCREEN_REG);
     tick(g, screen);
+    if trace() {
+        trace_prompts();
+    }
     0
 }
 
 /// This module's engine callbacks, by site (for `engine::install`).
-pub(crate) const ENGINE_CALLBACKS: &[(&str, SiteFn)] =
-    &[("menu.focus", on_menu_focus), ("menu.update", on_menu_update)];
+pub(crate) const ENGINE_CALLBACKS: &[(&str, SiteFn)] = &[
+    ("menu.focus", on_menu_focus),
+    ("menu.update", on_menu_update),
+    ("menu.guideSet", on_guide_set),
+    ("menu.pauseGuideSet", on_guide_set),
+];
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_guide_s_key_taps_its_button_and_the_last_fill_wins() {
+        assert_eq!(guide_tap(2), Some("0:B/80"));
+        assert_eq!(guide_tap(3), Some("0:X/80"));
+        assert_eq!(guide_tap(0), None, "no key");
+        assert_eq!(guide_tap(19), None, "a stick's: not clicked");
+        note_guide(0x1000, 0, 1);
+        note_guide(0x1000, 0, 3);
+        let keys = GUIDE_KEYS.lock().unwrap().clone();
+        assert_eq!(keys.iter().filter(|e| (e.0, e.1) == (0x1000, 0)).count(), 1);
+        assert!(keys.contains(&(0x1000, 0, 3)));
+    }
+
+    #[test]
+    fn a_click_finds_the_shown_prompt_under_it_in_the_overlay_s_units() {
+        const OVERLAY: u64 = 0x5200_0000;
+        const PANES: u64 = 0x5200_1000;
+        const PANE: u64 = 0x5200_2000;
+        host_sys::fake::reset();
+        host_sys::fake::map(OVERLAY, 0x4000);
+        let (count_at, panes_at) = layout::SYSTEM_OVERLAY_GUIDES;
+        host_sys::fake::write_u64(OVERLAY, layout::SYSTEM_OVERLAY_VTABLE);
+        host_sys::fake::write_u32(OVERLAY + count_at, 1);
+        host_sys::fake::write_u64(OVERLAY + panes_at, PANES);
+        host_sys::fake::write_u64(PANES, PANE);
+        let f = |at: u64, v: f32| host_sys::fake::write_u32(PANE + at, v.to_bits());
+        f(layout::BOX_MATRIX, 1.0);
+        f(layout::BOX_MATRIX + 16, 1.0);
+        f(layout::BOX_MATRIX + 36, 800.0);
+        f(layout::BOX_MATRIX + 40, -1000.0);
+        for (i, v) in [-100.0, -50.0, 200.0, 100.0].into_iter().enumerate() {
+            f(layout::BOX_RECT + 4 * i as u64, v);
+        }
+        f(layout::GUIDE_PANE_ALPHA, 1.0);
+        host_sys::fake::write_u32(PANE + layout::GUIDE_PANE_FLAGS, 1);
+        note_guide(OVERLAY, 0, 3);
+        assert_eq!(prompt_at(800.0, -1000.0), Some(3), "on it");
+        assert_eq!(prompt_at(950.0, -1000.0), None, "beside it");
+        // A button overlapping the guide wins; off the button the guide remains available.
+        const SCREEN: u64 = 0x5200_3000;
+        const ENTRY: u64 = SCREEN + 0x100;
+        const BUTTON: u64 = SCREEN + 0x200;
+        const BOX: u64 = SCREEN + 0x300;
+        host_sys::fake::write_u64(SCREEN + 144, ENTRY);
+        host_sys::fake::write_u64(ENTRY + 24, BUTTON);
+        host_sys::fake::write_u64(BUTTON + 0x58, BOX);
+        let b = |at: u64, v: f32| host_sys::fake::write_u32(BOX + at, v.to_bits());
+        b(layout::BOX_MATRIX, 1.0);
+        b(layout::BOX_MATRIX + 16, 1.0);
+        b(layout::BOX_MATRIX + 36, 800.0);
+        b(layout::BOX_MATRIX + 40, -1000.0);
+        for (i, v) in [-50.0, -40.0, 100.0, 80.0].into_iter().enumerate() {
+            b(layout::BOX_RECT + 4 * i as u64, v);
+        }
+        let mut h = Hit { x: 800.0, y: -1000.0, ..Hit::EMPTY };
+        hit_test(SCREEN, &mut h);
+        assert_eq!(h.hit, BUTTON, "button over guide");
+        h.y = -1045.0;
+        hit_test(SCREEN, &mut h);
+        assert_eq!(h.hit, 0, "off button");
+        assert_eq!(prompt_at(h.x, h.y), Some(3), "on guide");
+        // (a wider picture, the overlay over the whole of it: 1000 in the middle 16:9 is 750 in the overlay's units)
+        set_system_overlay_units(0.75);
+        assert_eq!(prompt_at(1000.0, -1000.0), Some(3));
+        assert_eq!(prompt_at(800.0, -1000.0), None);
+        set_system_overlay_units(1.0);
+        host_sys::fake::write_u32(PANE + layout::GUIDE_PANE_FLAGS, 0);
+        assert_eq!(prompt_at(800.0, -1000.0), None, "hidden");
+        host_sys::fake::write_u32(PANE + layout::GUIDE_PANE_FLAGS, 1);
+        host_sys::fake::write_u64(OVERLAY, 0);
+        assert_eq!(prompt_at(800.0, -1000.0), None, "the overlay is gone");
+    }
 
     fn rect(x0: f32, y0: f32, x1: f32, y1: f32) -> Rect {
         Rect { x0, y0, x1, y1 }

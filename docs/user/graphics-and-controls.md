@@ -565,7 +565,8 @@ tab's Sprint setting is On. The five note rows (the
 instrument's notes) are unset until you bind them to inputs of your own.
 
 **Mouse in the game's menus (Windows):** the title screen, the pause menu, the map and the save dialogs free the mouse.
-Point at an entry and left-click to choose it (A), right-click to go back (B); the wheel turns the pause menu's pages,
+Point at an entry and left-click to choose it (A), right-click to go back (B); a click on a button prompt at the bottom
+right (Select, Back, Default Settings ...) presses its button; the wheel turns the pause menu's pages,
 and the map screen's on Key Items or over its tabs, scrolls lists and zooms the map, and dragging pans the map.
 
 **Item carousel (Windows):** while <kbd>Q</kbd> or <kbd>R</kbd> (L or R) is held, the wheel turns the row of items a

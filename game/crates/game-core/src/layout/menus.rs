@@ -83,6 +83,23 @@ pub const BUTTON_BOX: Field<u64> = Field::new(0x58);
 pub const BOX_MATRIX: u64 = 0x28;
 /// ... its rectangle (x, y, w, h about the box's origin).
 pub const BOX_RECT: u64 = 0x84;
+
+// ---- the overlays' prompts (their button guides: a key icon and a label, bottom right)
+
+/// The system screens' overlay (`SystemOverlay_00`: Save, Load, Options ...).
+pub const SYSTEM_OVERLAY_VTABLE: u64 = 0x84c0_f4a0;
+/// ... its guides shown (i32) and its guide panes (a pointer to them).
+pub const SYSTEM_OVERLAY_GUIDES: (u64, u64) = (0x2b8, 0x2c0);
+/// The pause menu's overlay (`MenuOverlay_00`).
+pub const PAUSE_OVERLAY_VTABLE: u64 = 0x84c0_8aa0;
+/// ... its guides made (i32) and its guide panes.
+pub const PAUSE_OVERLAY_GUIDES: (u64, u64) = (0x338, 0x340);
+/// A pane's flags (bit 0: shown) and its alpha as drawn.
+pub const GUIDE_PANE_FLAGS: u64 = 0xa8;
+/// ... its alpha as drawn (its parents' too).
+pub const GUIDE_PANE_ALPHA: u64 = 0x78;
+/// The sites' registers: the overlay, the guide, its key (the guide fill's x0, w1, w2).
+pub const GUIDE_SET_REGS: (usize, usize, usize) = (0, 1, 2);
 /// The second box's scale.
 pub const BOX2_SCALE: u64 = 0xd8;
 /// The second box's translation (centred on the slot's picture).

@@ -504,6 +504,9 @@ impl Ui {
             title_ex,
         ]
         .map(f32::to_bits);
+        // (the menus' prompt clicks: the system overlay's units span the whole picture while it is kept whole)
+        let overlay_units = if r > 0.0 && keep_mask & KEEP_SYSTEM_OVERLAY != 0 && !overlay { GAME / r } else { 1.0 };
+        game_core::menus::set_system_overlay_units(overlay_units);
         let mut line = None;
         if self.last != Some(now) {
             if self.shape.menus != ui.menus {

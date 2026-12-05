@@ -232,6 +232,30 @@ signature_offset = 0x1c
 signature = "91266108 f9000008 39469808"   # (add x8, x8, #0x998; str x8, [x0]; ldrb w8, [x0, #0x1a6])
 builds.e0f3ccfa = { fn = "f_80aa2ad0" }
 
+# The overlays' prompts made clickable (game_core::menus, #2642): each guide's key noted as the game (or a mod) fills it.
+[[site]]
+name = "menu.guideSet"
+engine = "hos_site_menu_guide_set"
+doc = "The system screens' overlay is about to fill a button guide (x0 the overlay, w1 the guide, w2 its key, w3 its label)"
+shape = "event"
+thread = "worker"
+args = ["x0:ptr:overlay", "w1:u32:guide", "w2:u32:key"]
+# e0f3ccfa: f_83424b40, SystemOverlay_00's guide fill (its icon and label texts set through Layout_SetText).
+signature_offset = 0x18
+signature = "aa0003f3 d10063a0 aa0303f5 aa0203f6 2a0103f4"   # (mov x19, x0; sub x0, x29, #0x18; mov x21, x3; mov x22, x2; mov w20, w1)
+builds.e0f3ccfa = { fn = "f_83424b40" }
+
+[[site]]
+name = "menu.pauseGuideSet"
+engine = "hos_site_menu_pause_guide_set"
+doc = "The pause menu's overlay is about to fill a button guide (x0 the overlay, w1 the guide, w2 its key, w3 its label)"
+shape = "event"
+thread = "worker"
+args = ["x0:ptr:overlay", "w1:u32:guide", "w2:u32:key"]
+# e0f3ccfa: f_80a8acb0, MenuOverlay_00's guide fill (f_80a897b0 calls it for each of the overlay's states).
+signature = "d503237f d102c3ff a9087bfd f9004bf5 a90a4ff4 910203fd 92800008"   # (pacibsp; sub sp, sp, #0xb0; stp x29, x30, [sp, #0x80]; str x21, [sp, #0x90]; stp x20, x19, [sp, #0xa0]; add x29, sp, #0x80; mov x8, #-1)
+builds.e0f3ccfa = { fn = "f_80a8acb0" }
+
 # The button prompts changed while the game runs (the core's callbacks: game/crates/game-core/src/prompts.rs).
 [[site]]
 name = "text.boxDraw"
