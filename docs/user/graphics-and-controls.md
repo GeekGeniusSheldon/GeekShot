@@ -295,9 +295,11 @@ helper asks you to.
   usefulness varies by player and scene.
 
 - **Quality preset** sets Render resolution, Window scaling filter, Sharpness, Frame pacing, Game speed, Profile and
-  Shadow resolution for a card with that much memory. It leaves the Upscaler and Frame generation as you chose them:
-  with DLSS, FSR 3.1 or FSR 4, the preset's resolution becomes their nearest mode. Changing most other rows yourself
-  sets it to Custom.
+  Shadow resolution for a card with that much memory. It leaves Frame generation as you chose it, and the Upscaler
+  too, except that **Auto (this PC)** picks one. DLSS, FSR 4 and XeSS reach 100% only as DLAA or native AA, which a
+  preset does not choose, so one that asks for 100% gives them 92%. A DLAA or native AA already chosen stays at full size
+  on the presets other than **Auto (this PC)**, which picks the Upscaler itself.
+  Changing most other rows yourself sets it to Custom.
 - **Simulated turf** defaults to the **Game's** renderer, which uses the original turf shaders and buffers.
   Select **Longshot** to show the **Turf preset**, **Density**, **Reach**, and **Fade start** controls. Both renderers can
   be selected during play. The first switch may pause briefly as the turf shaders are prepared.

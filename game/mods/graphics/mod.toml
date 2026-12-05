@@ -440,15 +440,15 @@ type = "choice"
 options = ["Custom", "Minimum (4GB)", "Low (6GB)", "Balanced (8GB)", "High (12GB)", "Ultra (16GB+)", "Auto (this PC)"]
 hints = [
   "Each row as you set it. Changing most rows yourself comes back to Custom.",
-  "Resolution 50% (with DLSS its nearest mode), Lanczos, Sharpness 30%, the Handheld Profile.",
-  "Resolution 75% (with DLSS its nearest mode), Lanczos, Sharpness 30%.",
-  "Resolution 100% (with DLSS its nearest mode), Catmull-Rom, Sharpness 30%.",
-  "Resolution 100% (with DLSS its nearest mode), Lanczos, Sharpness 40%.",
-  "Resolution 100% (with DLSS its nearest mode), Lanczos, Sharpness 50%.",
+  "Resolution 50%, Lanczos, Sharpness 30%, the Handheld Profile.",
+  "Resolution 75%, Lanczos, Sharpness 30%.",
+  "Resolution 100% (92% with DLSS, FSR 4 or XeSS), Catmull-Rom, Sharpness 30%.",
+  "Resolution 100% (92% with DLSS, FSR 4 or XeSS), Lanczos, Sharpness 40%.",
+  "Resolution 100% (92% with DLSS, FSR 4 or XeSS), Lanczos, Sharpness 50%.",
   "Chosen for this PC from its graphics card, video memory and screen, and chosen again when they change. The log's \"Auto (this PC)\" line says why.",
 ]
 label = "Quality preset"
-help = "Sets the scaling rows and Shadow resolution for a GPU with that much memory. The Upscaler and Frame generation stay yours."
+help = "Sets the scaling rows and Shadow resolution for a GPU with that much memory. Frame generation stays yours, and so does the Upscaler, except that Auto (this PC) picks one. The other presets keep a chosen DLAA or native AA, at full size."
 store = "options"
 abi = ["renderer"]
 place = { tab = "graphics" }
