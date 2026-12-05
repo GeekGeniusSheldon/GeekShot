@@ -200,8 +200,7 @@ inline void (*g_wake_by_address)(void* addr) = nullptr;
 
 /// (longshot) The Insert menu's Threaded rendering, the recorder's half of it (threaded_rendering.h; settings/settings.cpp
 /// recorder_thread_wanted, set by vk_replay.cpp before anything runs): true, the recorder thread, as RX_VK_RECORDER=thread
-/// (the row On, its Auto from 4 cores with mirrored buffer pools, or Auto alone with 4 or more cores when only mirrors are
-/// absent).
+/// (the row On, or its Auto where the run is safe, at any core count).
 /// Asked only with RX_VK_RECORDER unset: the switch, when set, is over the row. Null: no menu (the checks), off
 inline bool (*g_setting_thread)() = nullptr;
 /// RX_VK_RECORDER: sync, defer, thread; anything else, off. Unset: off, or thread where the Threaded rendering row says so

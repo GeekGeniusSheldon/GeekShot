@@ -222,7 +222,7 @@ PCS = [
                 8100, 7402, 16100, 4, 4, 2, 0, 1, 1, 0, 0, 1, 1, 32, 32, 0xFF),
          on="acquire_ahead fetch_bounds networks_left_out gather_offset position_invariant intel_compile_gate compute_builds_serial pcache_fetch_lock "
             "split_before_draw allowance_at_count_rule ub_snapshot small_vram_textures astc_bc_all squeeze_damped "
-            "auto_render_third native_zstd_keep_core",
+            "auto_render_third threaded_auto_recorder native_zstd_keep_core",
          num=(64, 0, 0, 2, 0, 16, 2560, 2025, 616, 462, 512, -1, 256, 0, 32, 16, 90, 1, 2, 2, 2, 2, 2, 0)),
     # (Lunar Lake's Arc 140V, the facts its log gives. No margin on the colour passes' EQUAL: with the game's EQUAL the
     # ground has no holes in Kokiri Forest, and the margin's LESS_OR_EQUAL drew the ivy's, leaves' and grass's whole quads)

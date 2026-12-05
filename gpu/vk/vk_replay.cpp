@@ -8620,8 +8620,8 @@ bool async_on() {
 }
 // (the recorder's half of the Threaded rendering row: with RX_VK_RECORDER unset, vk_recorder.h's mode_from_env asks the row
 // through this, set before anything runs; the checks that build vk_recorder.h alone leave it null, the recorder off. The
-// recorder thread's half (recorder_thread_wanted: On, Auto from 4 cores with mirrored pools, or Auto alone with 4 or more cores
-// when only buffer-pool mirrors are absent), not the render thread's: each reader keeps its own half so the rule alone
+// recorder thread's half (recorder_thread_wanted: On, or Auto where the run is safe), not the render thread's: each reader
+// keeps its own half so the rule alone
 // decides)
 [[maybe_unused]] const bool rec_setting_hooked = (rec::g_setting_thread = recorder_thread_wanted, true);
 

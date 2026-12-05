@@ -229,7 +229,7 @@ elements retain their usual placement, including the width limit on very wide sc
 | | Player: Damage taken | Half, Normal, Double, Quadruple (on the Cheats page, live, while Enable cheats is on; Half rounds damage up to a quarter heart; Heart protection wins) | Normal |
 | | Developer: Save my pipeline list | Saves a zip of the pipelines your play built into Downloads ([send your pipeline list](reporting-and-contributing.md#send-your-pipeline-list)) | |
 | | Developer: Frame pacing | Off, On | Off; a quality preset turns it on |
-| | Developer: Threaded rendering | Auto, On, Off (after a restart). Auto is On with 4 or more processor cores for the game, Off with fewer or where it is not safe (recorder thread alone with 4 or more when buffer pools have no mirrors) | Auto |
+| | Developer: Threaded rendering | Auto, On, Off (after a restart). Auto is On with 4 or more processor cores for the game, the recorder thread alone with fewer or when buffer pools have no mirrors, Off where it is not safe | Auto |
 | | Developer: Descriptor reuse | Off, On (changes at once) | On |
 | | Developer: Sampler cache | Off, On (changes at once) | Off |
 | | Developer: Robust buffers | Auto, Off, On (after a restart) | Auto |
@@ -437,9 +437,9 @@ helper asks you to.
   remembered as that card, not its place in the list.
 - **Threaded rendering:** On draws the picture on threads of its own (a render thread and a recorder thread) while the
   game goes on to its next frame, for a higher frame rate on a processor with cores to spare; it can still show
-  flashes. Auto counts the processor's cores for the game: both threads with 4 or more, Off with fewer or where it is
-  not safe. On integrated GPUs (whose buffer pools are not mirrored by default), Auto keeps the render thread off and
-  runs the recorder thread alone with 4 or more cores (such as a 4-core Steam Deck), staying Off with fewer. The count is
+  flashes. Auto counts the processor's cores for the game: both threads with 4 or more, the recorder thread alone with
+  fewer, Off where it is not safe. On integrated GPUs (whose buffer pools are not mirrored by default), Auto keeps the
+  render thread off and runs the recorder thread alone. The count is
   of the cores the game may run on: a launcher or tool that limits the game to some logical processors limits it too (two
   cores' four threads count as 2). Where the cores can't be read, it counts logical processors. It applies after a restart.
 - **Robust buffers** drops a read past a buffer's end instead of stopping the GPU: Auto is on, on every card.

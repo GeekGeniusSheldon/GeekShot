@@ -86,8 +86,8 @@ void antilag_row_changed(int on);
 int antilag_row();
 /// (longshot) The Threaded rendering row as this run resolved it, once, at the start (threaded_rendering.h's rule: On, or what
 /// Auto picks for this PC), in its two halves: render_thread_wanted, the render thread (On; Auto from 4 cores when buffer pools
-/// are mirrored), and recorder_thread_wanted, the recorder thread (On; Auto from 4 cores with mirrors, or alone with serial
-/// replay at 4 or more cores when only buffer-pool mirrors are absent). What the row says,
+/// are mirrored), and recorder_thread_wanted, the recorder thread (On; Auto at any core count where the run is safe, alone
+/// with serial replay below 4 cores or when only buffer-pool mirrors are absent). What the row says,
 /// not the environment's switches: RX_VK_ASYNC and RX_VK_RECORDER, when set, are read over it by their own readers
 /// (vk_replay.cpp render_thread_mode, vk_recorder.h mode_from_env). A change of the row applies at the next start. Any thread
 bool render_thread_wanted();

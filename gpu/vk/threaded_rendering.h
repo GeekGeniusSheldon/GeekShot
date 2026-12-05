@@ -9,15 +9,14 @@
 //          the recorder thread (what RX_VK_RECORDER=thread gives) together, whatever the CPU
 //   Auto   (the default) decided from the physical cores among the logical processors the process may run on (its
 //          affinity mask, not the PC's count; a core with two usable SMT siblings counts once: vk_progcache.cpp usable_cores,
-//          cores_of below), in two tiers:
-//            kAutoCores (4) or more: the render thread and the recorder thread, as On;
-//            fewer: off, as Off.
-//          Where only buffer-pool mirrors are absent (integrated GPUs where !f.discrete(), or buffer_mirrors=Off), the render
-//          thread stays off while without_mirrors() runs the recorder thread alone with serial replay at
-//          kAutoRecorderOnlyCores (4) or more physical cores, and leaves fewer systems off.
-//          And off where the mode is not safe, whatever the CPU (the caller says so: the capture off, RX_VK_LOW_SPEC, a
-//          frame dump, a benchmark replay). All of that behind kAutoEnabled, below, which is on: turned off, Auto is Off on
-//          every PC.
+//          cores_of below). The recorder thread runs whatever the count; the render thread from kAutoCores (4).
+//          Where buffer-pool mirrors are absent (integrated GPUs where !f.discrete(), or buffer_mirrors=Off), the render
+//          thread stays off at any count (without_mirrors()) and the recorder thread runs alone with serial replay.
+//          Both stay off where the mode is not safe, whatever the CPU (the caller says so: the capture off, RX_VK_LOW_SPEC,
+//          a frame dump, a benchmark replay). All of that behind kAutoEnabled, below, which is on: turned off, Auto is Off
+//          on every PC.
+//
+// The recorder thread below 4 cores is not measured (4 Dec 2026): it is on there by choice, to be tried on the Test Farm.
 //
 // The tiers as first measured (18 Nov 2026: a Ryzen 9 9950X3D with SMT off, held to N cores by its affinity, Castle Town's
 // market entrance, two runs each; fps, then the share of frames of 16.7 ms or more):
@@ -72,31 +71,24 @@ enum { AUTO = 0, ON = 1, OFF = 2 };   // (the row's values, in V-Sync's order: A
 /// everywhere and the row changes nobody's default; nothing else needs to change to turn Auto off again. Still open with it
 /// on: the game's large GPU-written tables (Hyrule Field's culling tables) can be read a frame old behind the game.
 constexpr bool kAutoEnabled = true;
-/// (longshot) Auto's tier, in physical cores the process may run on (the game's own threads, the render thread and the
-/// recorder beside one another): from kAutoCores the render thread and the recorder thread. On 4 cores on 18 Nov the render
+/// (longshot) Auto's render-thread tier, in physical cores the process may run on (the game's own threads, the render thread
+/// and the recorder beside one another): from kAutoCores the render thread beside the recorder thread. On 4 cores on 18 Nov the render
 /// thread alone was 67.6 / 67.9 fps against 60.9 / 62.1 for both, and 65.5 / 65.0 serial; on 22 Nov's code both threads
 /// were +22 % on a mask of 4 cores and 8 threads and +13 % on 4 of 4 (the tables above). The count follows the process's
 /// affinity mask, not the PC's cores: a 4-core, 8-thread CPU held to 2 cores' 4 siblings counts 2. Where the core masks
 /// cannot be read, usable_cores counts logical processors instead (its fallback, older than this tier)
 constexpr unsigned kAutoCores = 4;
-/// (longshot) Physical-core threshold for running the recorder thread alone under Auto when buffer-pool mirrors are absent
-/// (integrated GPUs where !f.discrete(), or buffer_mirrors=Off): only the render thread runs a frame ahead of replay and needs
-/// buffer-pool mirrors, while the recorder thread replays synchronously under replay_mu and offloads only Vulkan command
-/// recording and submits (RX_VK_RECORDER_PARTS). At 4 physical cores the tier covers the 4- and 5-core non-mirrored
-/// handhelds, the Steam Deck included (measured there 3 Dec 2026: 2.2-6.4 ms a frame faster, GPU time unchanged)
-inline constexpr unsigned kAutoRecorderOnlyCores = 4;
-
 enum class Why {
     On,                 // the row says On
     Off,                // the row says Off
     AutoGate,           // Auto, kAutoEnabled off: off everywhere
     AutoUnsafe,         // Auto, and the mode is not safe on this run
-    AutoFewCores,       // Auto, fewer than kAutoCores cores (or their count unknown: 0): off
-    AutoRecorderOnly,   // Auto, kAutoRecorderOnlyCores or more, pools have no mirrors: recorder thread alone
+    AutoFewCores,       // Auto, fewer than kAutoCores cores (or their count unknown: 0): the recorder thread alone
+    AutoRecorderOnly,   // Auto, kAutoCores or more, pools have no mirrors: the recorder thread alone
     AutoBothThreads,    // Auto, kAutoCores or more: the render thread and the recorder thread
 };
-/// The row's answer in two halves, each read by its own reader. With buffer-pool mirrors both threads come together; without
-/// mirrors, without_mirrors() can pick the recorder thread alone at kAutoRecorderOnlyCores or more physical cores
+/// The row's answer in two halves, each read by its own reader. The render thread comes only with the recorder thread; Auto
+/// runs the recorder thread alone below kAutoCores, or where the buffer pools have no mirrors
 struct Choice {
     bool render_thread;     // the render thread, RX_VK_ASYNC=1's (vk_replay.cpp render_thread_mode; the host's poll by it)
     bool recorder_thread;   // the recorder thread, RX_VK_RECORDER=thread's (vk_recorder.h mode_from_env)
@@ -106,7 +98,7 @@ struct Choice {
 /// What Auto picks for `cores` physical cores where the mode is safe, the gate aside
 constexpr Choice auto_picks(unsigned cores) {
     if (cores >= kAutoCores) return {true, true, Why::AutoBothThreads};
-    return {false, false, Why::AutoFewCores};
+    return {false, true, Why::AutoFewCores};
 }
 
 /// The rule, from the row's value, the physical cores the process may run on and whether the mode is unsafe on this run: no
@@ -126,13 +118,11 @@ constexpr bool auto_picked(const Choice& c) { return c.why == Why::AutoBothThrea
 
 /// (longshot) Auto's fallback when buffer-pool mirrors are absent (integrated GPUs where !f.discrete(), or buffer_mirrors=Off):
 /// only the render thread runs a frame ahead of replay and needs mirrors, whereas the recorder thread replays synchronously
-/// under replay_mu and offloads only Vulkan command recording and submits (RX_VK_RECORDER_PARTS). Keep the render thread off;
-/// at kAutoRecorderOnlyCores (4) or more physical cores run the recorder thread alone, and below that turn both off (leaving
-/// fewer non-mirrored systems off; the 4-core Steam Deck was measured on 3 Dec 2026)
-constexpr Choice without_mirrors(const Choice& c, unsigned cores) {
+/// under replay_mu and offloads only Vulkan command recording and submits (RX_VK_RECORDER_PARTS). So the render thread stays
+/// off and the recorder thread runs alone (measured on a 4-core Steam Deck, 3 Dec 2026)
+constexpr Choice without_mirrors(const Choice& c) {
     if (c.why != Why::AutoBothThreads) return c;
-    if (cores >= kAutoRecorderOnlyCores) return {false, true, Why::AutoRecorderOnly};
-    return {false, false, Why::AutoUnsafe};
+    return {false, true, Why::AutoRecorderOnly};
 }
 
 /// (longshot) Auto's count: the physical cores among the logical processors the process may run on. `core_masks`: one mask
@@ -158,8 +148,8 @@ inline void describe(char* out, size_t size, const Choice& c, unsigned cores, un
         return;
     case Why::AutoUnsafe: std::snprintf(out, size, "Auto: off (not safe on this run: %s)", unsafe ? unsafe : "?"); return;
     case Why::AutoFewCores:
-        std::snprintf(out, size, "Auto: off (%u cores of %u logical processors; the render thread and the recorder thread "
-                      "from %u cores)", cores, cpus, kAutoCores);
+        std::snprintf(out, size, "Auto: the recorder thread only (%u cores of %u logical processors; the render thread from %u "
+                      "cores)", cores, cpus, kAutoCores);
         return;
     case Why::AutoRecorderOnly:
         std::snprintf(out, size,

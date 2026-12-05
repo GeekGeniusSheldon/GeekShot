@@ -165,7 +165,7 @@ hintWhen = [
 type = "choice"
 options = ["Auto", "On", "Off"]
 hints = [
-  "On with 4 or more processor cores for the game, Off with fewer or where ruled out (recorder thread alone with 4 or more when buffer pools have no mirrors).",
+  "On with 4 or more processor cores for the game, the recorder thread alone with fewer or without buffer-pool mirrors, Off where ruled out.",
   "The picture is drawn on threads of its own while the game goes on to its next frame. Still being tested: it can show flashes.",
   "The picture is drawn on the game's own thread, as before.",
 ]
