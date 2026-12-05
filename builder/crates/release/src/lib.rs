@@ -1,5 +1,5 @@
-//! Longshot's releases as a player's builder installs them (docs/dev/reference/releases.md): `longshot-builder fetch`
-//! and `self-update`. The Longshot Launcher did this in C# (Core/LongshotBuildRelease.cs, Releases.cs,
+//! Longshot's releases as a player's builder installs them (docs/dev/reference/releases.md): `longshot-builder fetch`.
+//! The Longshot Launcher did this in C# (Core/LongshotBuildRelease.cs, Releases.cs,
 //! ReleaseTrust.cs, CdnFetcher.cs, SelfUpdate.cs, App/ZstdPatcher.cs); it now asks the builder.
 //!
 //! - [`versions`]: the channels and the version order.
@@ -10,7 +10,7 @@
 //! - [`chain`]: a chain of up to 5 deltas through earlier releases, within a look-back of 20.
 //! - [`patch`]: a delta applied (`zstd --patch-from --long=30`), by ruzstd.
 //! - [`install`]: all of it: a version's program into a version folder, by a delta, a chain or the full file.
-//! - [`swap`]: a program replaced by a new one while it runs (self-update), and a Windows program made windowed.
+//! - [`swap`]: retrying held files and changing a Windows program's PE subsystem.
 
 pub mod chain;
 pub mod curl;
