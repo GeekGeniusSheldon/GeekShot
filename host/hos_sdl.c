@@ -209,10 +209,27 @@ int hos_sdl_load(void) {
     return version;
 }
 
+/* (longshot) each subsystem started once: SDL counts a subsystem's starts in 8 bits (src/SDL.c's Uint8
+   SDL_SubsystemRefCount, an SDL_assert its only check), so the 256th start wrapped the count to 0 and the next one
+   started it again. For sound that runs SDL_QuitAudio, which destroys every stream opened with
+   SDL_OpenAudioDeviceStream: rec_ready starts sound for each microphone list and open, a microphone chosen by name is
+   looked up every 5 s (nn_audio_in.c), and the game then read the freed stream (#1524). Nothing here stops SDL, so a
+   subsystem once started stays started. Under a lock: SDL_InitSubSystem is not safe from two threads at once (the
+   microphones' list and the sound's output can ask first together) */
 int hos_sdl_init(uint32_t subsystems) {
+    static SRWLOCK lock = SRWLOCK_INIT;
+    static uint32_t started;   /* the subsystems started (lock) */
     if (!hos_sdl_load()) return 0;
-    return version == 3 ? CALL(_Bool (*)(uint32_t), InitSubSystem)(subsystems)
-                        : CALL(int (*)(uint32_t), InitSubSystem)(subsystems) == 0;
+    AcquireSRWLockExclusive(&lock);
+    const uint32_t want = subsystems & ~started;
+    int ok = 1;
+    if (want) {
+        ok = version == 3 ? CALL(_Bool (*)(uint32_t), InitSubSystem)(want)
+                          : CALL(int (*)(uint32_t), InitSubSystem)(want) == 0;
+        if (ok) started |= want;
+    }
+    ReleaseSRWLockExclusive(&lock);
+    return ok;
 }
 void hos_sdl_hint(const char *name, const char *value) {
     if (!hos_sdl_load()) return;

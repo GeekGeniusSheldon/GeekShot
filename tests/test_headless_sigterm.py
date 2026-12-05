@@ -42,6 +42,10 @@ static LONG InterlockedCompareExchange(volatile LONG *p, LONG value, LONG compar
     return old;
 }
 static LONG InterlockedExchange(volatile LONG *p, LONG value) { const LONG old = *p; *p = value; return old; }
+typedef struct { int held; } SRWLOCK;   /* (hos_sdl_init's lock: one thread here) */
+#define SRWLOCK_INIT {0}
+static void AcquireSRWLockExclusive(SRWLOCK *l) { l->held = 1; }
+static void ReleaseSRWLockExclusive(SRWLOCK *l) { l->held = 0; }
 static void Sleep(unsigned ms) { (void)ms; }
 static void hos_log(const char *fmt, ...) { (void)fmt; }
 
@@ -108,7 +112,7 @@ def main():
     failures = []
     with tempfile.TemporaryDirectory(prefix="sdl-headless-signals-") as tmp:
         c, exe = Path(tmp) / "signals.c", Path(tmp) / "signals"
-        c.write_text(FIXTURE.replace("LOAD", load).replace("INIT", init), encoding="utf-8")
+        c.write_text(FIXTURE.replace("\nLOAD\n", f"\n{load}\n").replace("\nINIT\n", f"\n{init}\n"), encoding="utf-8")
         subprocess.run([args.cc, "-std=c11", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function",
                         "-I", str(ROOT / "gpu" / "vk" / "compat"), str(c), "-o", str(exe)], check=True)
         cases = [(sdl, first, headless) for sdl in (3, 2) for first in ("audio", "gamepad") for headless in (True, False)]
