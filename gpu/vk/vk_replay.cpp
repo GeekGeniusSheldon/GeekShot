@@ -107,6 +107,7 @@ void take_shown_samples(double& sum_ms, int64_t& count) {
 }
 void hang_watch_start();   // (EvilOOT, vk_hangdump.cpp: RX_VK_HANG_DUMP)
 void gpu_hang_watch_start();   // (below: a GPU that stops finishing work, reported and ended)
+int display_refresh_mhz();   // (vk_main.cpp: the window's display, mHz, 0 not known)
 struct CondNote { int64_t present; uint64_t addr, x, y; int mode; bool on; };   // (the last render conditions, for a dark frame)
 CondNote cond_ring[1 << 15];
 uint32_t cond_ring_at = 0;
@@ -9907,6 +9908,7 @@ void fill_replay_table(MkwVkRenderer& t) {
     t.turf_stats = turf_stats;
     t.shot_full = shot_full;   // (version 86: a mod's gfx.screenshot)
     t.frame_samples = fill_frame_samples;   // (version 87: longshot/stats history's raw frames)
+    t.display_refresh_mhz = display_refresh_mhz;   // (version 98: the host's menu pacing)
     t.nvn_register_texture = register_texture_queued;
     t.nvn_event_signal = event_signal_queued;
     t.option_set = renderer_option_set;

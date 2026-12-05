@@ -31,6 +31,9 @@ PREFIX = r'''
 #include <string.h>
 typedef long long LONG64;
 static volatile int present_interval = 1;
+static int movie_raised;   /* (no movie here) */
+static int menu_mhz;   /* (nor a menu) */
+static int game_loading(void) { return 0; }
 static int64_t next_frame_at, window_start, frames_in_window, shown_at[16];
 static volatile LONG64 presents, shown_count;
 static volatile uint64_t hos_mkw_pacer;
@@ -143,6 +146,10 @@ def main():
     enable = block(source, "int hos_vi_present_trace_enabled(") if "int hos_vi_present_trace_enabled(" in source else ""
     helper = block(source, "static void present_trace(") if "static void present_trace(" in source else ""
     actual = block(source, "void hos_vi_native_presented(")
+    if "static int64_t present_period(" in source:   # (the presents' period and slack, beside the cap's code)
+        start = source.index("static int64_t present_period(")
+        end = source.index("\n", source.index("static int64_t present_slack(", start))
+        actual = source[start:end] + "\n" + actual
     present = block(native, "NV(nvnQueuePresentTexture) {")
     states = []
     with tempfile.TemporaryDirectory(prefix="present-trace-") as tmp:

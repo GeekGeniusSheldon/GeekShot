@@ -74,6 +74,23 @@ pub extern "C" fn game_movie_seen_ns() -> i64 {
     game_core::video::movie_seen_ns().unwrap_or(0)
 }
 
+/// Whether a menu of the game's is up, 1 or 0: the title screen or the file select ([`game_core::menus::title_up`]),
+/// the pause menu or the game over screen ([`game_core::pause::MENU_TYPES`]). The host runs and presents them at the
+/// display's refresh (`host/nn_vi.c`'s `fps_refresh`). Any thread.
+#[unsafe(no_mangle)]
+pub extern "C" fn game_menu_up() -> i32 {
+    let paused = game_core::pause::types().is_some_and(|held| held & game_core::pause::MENU_TYPES != 0);
+    i32::from(paused || game_core::menus::title_up())
+}
+
+/// Whether a loading screen is up, 1 or 0: a map loads ([`game_core::session::loading`]) and the title screen is not up,
+/// on which the game's flag stays set. The host presents a loading screen at 60 a second at most (`host/nn_vi.c`'s
+/// `present_period`). Any thread.
+#[unsafe(no_mangle)]
+pub extern "C" fn game_loading() -> i32 {
+    i32::from(game_core::session::loading() && !game_core::menus::title_up())
+}
+
 /// The fast-forward multiplier the host wants this frame, in percent: 100 when the Fast-forward trigger is off or not
 /// held, else the Fast-forward speed setting (150 to 400). The host calls it once per present, just before
 /// `game_presented`, so the real-time step that frame reads the new speed (`game_core::video::set_fast_forward_percent`).

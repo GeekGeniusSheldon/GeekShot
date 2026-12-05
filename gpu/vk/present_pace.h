@@ -23,11 +23,12 @@
 //    kSpareNs: the slots follow the game's frames with that much to spare, not a period of added delay;
 //  - only while the game's thread is held by its own cap (at its window acquire), not by the renderer: when it waits in
 //    its present instead (for the main thread's signal or for room in the render thread's queue: below its cap, or a
-//    movie the host paces at 240 while the menu's cap is 60), the presents are what holds it, and a held present would
+//    movie that comes faster than the menu's cap), the presents are what holds it, and a held present would
 //    hold the game, at the cap's rate (a movie's pictures skipped again, #73). That wait, each taken to 2 ms at most,
 //    is smoothed over 16 frames: over 1 ms the frames go out as they come, until it is under 0.5 ms (vk_framegen.cpp
 //    fixed_clock's rule for frame generation's timeline). So do they while the game's presents come under 0.9 period
-//    apart (smoothed over 8): a movie let go comes at the host's 240, and the line would hold it again;
+//    apart (smoothed over 8): a movie's 60 a second under a lower cap, which the line would hold (host/nn_vi.c
+//    present_period);
 //  - where the frames' work after the game's present grows past the period the line costs frames (a frame faster than
 //    the period waits, a slower one moves the line): once kLateMost of the last 32 frames came late it stops, the frames
 //    going out as they come, and it paces again once kCalm frames in a row came at the cap's rate on average.
@@ -82,7 +83,7 @@ inline int64_t due(Line& l, int64_t now, int64_t game_at, int64_t game_wait, int
     if (l.game_last && game_at > l.game_last && game_at - l.game_last < 100000000)
         l.game_gap = l.game_gap ? l.game_gap + (game_at - l.game_last - l.game_gap) / 8 : game_at - l.game_last;
     l.game_last = game_at;
-    const bool fast = l.game_gap && l.game_gap * 10 < period * 9;   // (a movie at the host's 240)
+    const bool fast = l.game_gap && l.game_gap * 10 < period * 9;   // (a movie's 60 under a lower cap)
     if (l.game_wait > kHeldNs || fast) l.held = true;
     else if (l.game_wait < kHeldNs / 2) l.held = false;
     if (l.held) {   // (the line starts again once the game's cap holds it)

@@ -71,6 +71,14 @@ volatile uint32_t hos_fixed_scale_bits;
 // (game/game.h: the movie player's last update, and the game's part of each present, the cap it was handed)
 int64_t movie_seen_ns;
 int64_t game_movie_seen_ns() { return movie_seen_ns; }
+int menu_up_now;   // (game/game.h game_menu_up: the title and file select, the pause menu or game over)
+int game_menu_up() { return menu_up_now; }
+int insert_menu_now;   // (rx_menu_open: the Insert menu)
+int rx_menu_open() { return insert_menu_now; }
+int loading_now;   // (game/game.h game_loading: a map loads)
+int game_loading() { return loading_now; }
+int refresh_mhz_now;   // (rx_display_refresh_mhz: 0 not known)
+int rx_display_refresh_mhz() { return refresh_mhz_now; }
 uint32_t presented_cap;
 void game_presented(int64_t, uint32_t cap) { presented_cap = cap; }
 // (fast-forward, #2800: nn_vi.c hands the game the held trigger's speed just before game_presented. Pacing does not
@@ -152,7 +160,10 @@ void host_row(char** args) {
     slept_ns = 0;
     schedule_show(clock_ns);
     hos_vi_native_acquire(1);
-    expect(slept_ns == (no_pacing ? 0 : tick * interval), name, "host texture acquire sleep");
+    // (a movie raises the game's limiter and ticker to 240 whatever the cap; its presents are 60 a second)
+    const bool movie_raised = host_cap == 240 && movie_age_ns >= 0 && movie_age_ns < 250000000;
+    const int64_t shown = movie_raised ? 1000000000LL / 60 : tick * interval;
+    expect(slept_ns == (no_pacing ? 0 : shown), name, "host texture acquire sleep");
 
     expect(fps_cap_now() == overlay_cap, name, "FPS overlay cap");
     const double target = overlay_cap ? 1000.0 / overlay_cap : 0;
@@ -163,13 +174,82 @@ void host_row(char** args) {
     _ZN2nn2vi24QueryDisplayVrrSupportedEPbPKNS0_7DisplayE();
     expect(guest[0] == 0 && guest_result == 0, name, "guest QueryDisplayVrrSupported");
 
-    if (host_cap == 240 && overlay_cap == 60) {
+    if (movie_age_ns < 0) {
+        // (a loading screen is presented at 60 a second at most; a cap under 60 stays)
+        loading_now = 1;
+        clock_ns += 1000000000LL;
+        schedule_show(clock_ns);
+        slept_ns = 0;
+        hos_vi_native_acquire(1);
+        const int64_t most = 1000000000LL / 60, loads = tick * interval < most ? most : tick * interval;
+        expect(slept_ns == (no_pacing ? 0 : loads), name, "presents while a map loads");
+        loading_now = 0;
+    }
+
+    {
+        // (a menu is presented at the display's refresh, over or under the cap, a movie behind it or not, the game's
+        // limiter with it; a refresh not known leaves the cap or the movie's 60; a load comes first)
+        const int cap_period_rows = host_cap < 60 ? 1 : interval;
+        for (const int insert : {0, 1}) {
+            for (const int mhz : {0, 59940, 120000, 360000}) {
+                menu_up_now = !insert, insert_menu_now = insert, refresh_mhz_now = mhz;
+                clock_ns += 1000000000LL;
+                if (movie_raised) movie_seen_ns = clock_ns;
+                realtime_step(clock_ns);
+                const int hz = (mhz + 500) / 1000;
+                const int limit = !mhz ? host_cap : movie_raised && hz < 240 ? 240 : hz;
+                expect(fps_max() == limit && presented_cap == (uint32_t)limit, name, "the game's rate in a menu");
+                schedule_show(clock_ns);
+                slept_ns = 0;
+                hos_vi_native_acquire(1);
+                const int64_t want = mhz ? 1000000000000LL / mhz : movie_raised ? 1000000000LL / 60 : tick * cap_period_rows;
+                expect(slept_ns == (no_pacing ? 0 : want), name, "presents in a menu");
+            }
+        }
+        if (!movie_raised) {
+            loading_now = 1;
+            clock_ns += 1000000000LL;
+            realtime_step(clock_ns);
+            schedule_show(clock_ns);
+            slept_ns = 0;
+            hos_vi_native_acquire(1);
+            const int64_t most = 1000000000LL / 60, loads = tick * cap_period_rows < most ? most : tick * cap_period_rows;
+            expect(slept_ns == (no_pacing ? 0 : loads) && fps_max() == host_cap, name, "a load comes before a menu");
+            loading_now = 0;
+        }
+        menu_up_now = insert_menu_now = refresh_mhz_now = 0;
+        clock_ns += 1000000000LL;
+        if (movie_raised) movie_seen_ns = clock_ns;
+        realtime_step(clock_ns);
+        expect(fps_max() == host_cap, name, "the menu closed: the rate before it");
+    }
+
+    if (movie_raised) {
+        // (a movie's late frame is made up by the next ones; the cap's own schedule never bursts)
+        {
+            const int64_t period = 1000000000LL / 60;
+            movie_seen_ns = clock_ns;
+            realtime_step(clock_ns);
+            for (int i = 0; i < 4; ++i) { clock_ns += period; movie_seen_ns = clock_ns; schedule_show(clock_ns); }
+            clock_ns += 3 * period;   // one frame three periods long
+            movie_seen_ns = clock_ns;
+            schedule_show(clock_ns);
+            slept_ns = 0;
+            hos_vi_native_acquire(1);
+            expect(slept_ns == 0, name, "a movie's late frame is not waited after");
+        }
         clock_ns = movie_seen_ns + 249999999LL;
         realtime_step(clock_ns);
         expect(fps_max() == 240 && presented_cap == 240, name, "last ns of movie override");
         ++clock_ns;
         realtime_step(clock_ns);
-        expect(fps_max() == 60 && presented_cap == 60, name, "movie expiry gives the game its cap back");
+        expect(fps_max() == overlay_cap && presented_cap == (uint32_t)overlay_cap, name, "movie expiry gives the game its cap back");
+        // (an interval the game asked for during the movie does not divide a cap under 60 after it)
+        clock_ns += 1000000000LL;
+        schedule_show(clock_ns);
+        slept_ns = 0;
+        hos_vi_native_acquire(1);
+        expect(slept_ns == 1000000000LL / overlay_cap * (overlay_cap < 60 ? 1 : interval), name, "the cap's own presents after the movie");
     }
 }
 
@@ -274,8 +354,8 @@ def source_cuts():
         block(host, "int hos_vi_native_interval("),
         between(host, "static int64_t shown_at", "/* (mkw-recomp) MKW's frame pacer"),
         "void schedule_show(int64_t now) {",
-        between(host, "    const int64_t period = 1000000000LL / fps_max() * present_interval;",
-                "    const int64_t n = InterlockedIncrement64(&presents);"),
+        between(host, "    fps_refresh();   /* (the menu's cap, in play: this present",
+                "    const int64_t n = InterlockedIncrement64(&presents);").split("\n", 1)[1],
         "}",
         block(host, "static void realtime_step("),
         block(host, "HLE(_ZN2nn2vi24QueryDisplayVrrSupported"),
@@ -301,13 +381,14 @@ Selection select_swapchain(const std::vector<VkPresentModeKHR>& modes, Caps caps
 # name, cap row, Per frame, movie age in ns, host cap, overlay cap, VI interval, and optional read-once switches.
 HOST_ROWS = [
     ("30 real time",         -1, 0,        -1,   30,  30, 1, {}),
-    ("30 Per frame, movie",  -1, 1,         0,   30,  30, 1, {}),
+    ("30 Per frame, movie",  -1, 1,         0,  240,  30, 2, {}),
+    ("45 movie",             -2, 0,         0,  240,  45, 1, {}),
     ("60 real time",          0, 0,        -1,   60,  60, 1, {}),
     ("60 Per frame",          0, 1,        -1,   60,  60, 2, {}),
     ("60 Per frame, movie",   0, 1,         0,  240,  60, 2, {}),
     ("60 stale boundary",     0, 0, 250000000,   60,  60, 1, {}),
     ("60 movie disabled",     0, 0,         0,   60,  60, 1, {"HOS_MOVIE_PACE": "0"}),
-    ("120 Per frame, movie",  2, 1,         0,  120, 120, 2, {}),
+    ("120 Per frame, movie",  2, 1,         0,  240, 120, 2, {}),
     ("uncapped",              6, 0,        -1, 1000,   0, 1, {}),
     ("120, no acquire pace",  2, 0,        -1,  120, 120, 1, {"HOS_NO_PACING": "1"}),
     ("env overrides 120",     2, 0,         0,  240,  60, 1, {"HOS_FPS_MAX": "60"}),

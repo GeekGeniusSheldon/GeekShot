@@ -150,16 +150,38 @@ static volatile int present_interval = 1;
    The row applies in play: fps_refresh reads it (frame_rate_cap) at each present, and realtime_step gives the game back its
    own limiter and step when the cap returns to 60. HOS_FPS_MAX=30, 45 or <61-1000> goes over the row for a run.
    No row selection or override: 60, as on the console. */
-enum { FPS_UNCAPPED = 1000, FPS_MOVIE = 240 };   /* (FPS_MOVIE: the pacing while a movie plays, issue #73, below) */
+enum { FPS_UNCAPPED = 1000, FPS_MOVIE = 240 };   /* (FPS_MOVIE: the game's limiter and vsync while a movie plays, issue #73, below) */
 /* (longshot, issue #73: the wall time of the movie player's last update, ns, 0 before the first: the game side stamps it
    at each update of a movie player (the site movie.frameCount, f_83b7c710; game/game.h game_movie_seen_ns) and
    fps_refresh watches it at each present. Fresh means a movie is playing: the player takes at most one picture per update, and at the console's 60 the
    updates follow a 60 fps loop that lands short of the movie's 59.95 pictures a second, so pictures get skipped: on a
    Deck OLED 48.3 acquisitions/s at cap 60 skipped 1,055-1,156 of the intro's 5,947, and 54/s at cap 240 skips 526-585
    (later movies 4-86 of 1,800), game clock 0.998-1.005, picture and sound within 34 ms. A movie that stops updates for
-   over MOVIE_STALE_NS is over: fps_refresh comes back to the game's cap, so play keeps the 60 the game asked for) */
+   over MOVIE_STALE_NS is over: fps_refresh comes back to the player's cap, so play keeps it.
+   Only the game's own limiter and its vsync event are raised: the movie's presents are 60 a second (present_period), under
+   any cap (a movie's pictures come at 60: under that it loses some, over it there is nothing more to show), so movies, the title screen and loads
+   with a movie are not presented at up to 240 or the cap) */
 static const int64_t MOVIE_STALE_NS = 250000000LL;   /* (a quarter second: three 60 fps frames of grace) */
 static int fps_now;   /* (the cap this present runs at, 0 before the first: fps_refresh; atomic relaxed) */
+static int movie_raised;   /* (a movie plays: its presents are 60 a second unless a menu is up: atomic relaxed) */
+static int menu_mhz;   /* (a menu is up, at this refresh in mHz, 0 none or not known: atomic relaxed) */
+/* (the time between two presents' display times: the cap's, times the game's interval. A movie's raise is 60 a second whatever
+   the interval: in Per frame the game asks for 3 or 4 for a moment after a long frame, in movies too, which over the raised
+   240 still left 80 or 60 presents; over 60 it would be 20 or 15, and the movie's pictures skipped.
+   By what is on screen: a menu (menu: its refresh in mHz, 0 none) is presented at the display's refresh, over or under
+   the cap; a movie alone at 60; a loading screen at the cap, 60 at most; play at the cap) */
+static int64_t present_period(int cap, int interval, int movie, int menu, int loading) {
+    const int64_t sixtieth = 1000000000LL / 60;
+    if (menu > 0) return 1000000000000LL / menu;
+    if (movie) return sixtieth;
+    const int64_t period = 1000000000LL / cap * (cap < 60 ? 1 : interval);   /* (an interval kept from a movie) */
+    return loading && period < sixtieth ? sixtieth : period;
+}
+/* (how far behind the schedule may run and still be made up by the frames after: a movie takes one picture an update, so
+   a movie's late frames are followed by quick ones until the 60 a second are made up, four periods at most; a loop that
+   waited a whole period after each late frame would lose those updates, and pictures with them (issue #73). 0 otherwise:
+   no burst) */
+static int64_t present_slack(int64_t period, int movie) { return movie ? 4 * period : 0; }
 static int fps_of(int want) { return want < 30 ? 60 : want > FPS_UNCAPPED ? FPS_UNCAPPED : want; }
 static void fps_refresh(void) {
     /* (stable frame_rate_cap= values, starting at -2 for 45 and -1 for 30, 7 Custom (frame_rate_cap_custom=30..240),
@@ -167,7 +189,7 @@ static void fps_refresh(void) {
        The options file's until the renderer answers, HOS_FPS_MAX over both) */
     static const int caps[] = {45, 30, 60, 90, 120, 144, 165, 240, FPS_UNCAPPED, 0, 40, 48, 50, 72, 80, 100, 180};
     enum { FIRST_CAP = -2, LAST_CAP = FIRST_CAP + (int)(sizeof caps / sizeof caps[0]) - 1, CUSTOM_CAP = 7 };
-    static int env, start, start_custom, movie_pace;
+    static int env, start, start_custom, movie_pace, recorded;
     static int read_state = 0;   /* (0: uninitialized, 1: initializing, 2: ready) */
     if (__atomic_load_n(&read_state, __ATOMIC_ACQUIRE) != 2) {
         int expected = 0;
@@ -184,6 +206,7 @@ static void fps_refresh(void) {
                 movie_pace = 0;
                 hos_log("vi: no movie pacing in a run that records or plays an input recording (HOS_INPUT_RECORD, HOS_INPUT_PLAY)");
             }
+            recorded = (rec && *rec) || (play && *play);
             __atomic_store_n(&read_state, 2, __ATOMIC_RELEASE);
         } else {
             while (__atomic_load_n(&read_state, __ATOMIC_ACQUIRE) != 2) {
@@ -199,24 +222,37 @@ static void fps_refresh(void) {
     const int custom_raw = i == CUSTOM_CAP ? HOS_SETTING(frame_rate_cap_custom, start_custom) : 0;
     const int custom = custom_raw < 30 ? 30 : custom_raw > 240 ? 240 : custom_raw;
     const int row = env ? env : i == CUSTOM_CAP ? custom : i >= FIRST_CAP && i <= LAST_CAP ? caps[i - FIRST_CAP] : 60;
-    int v = row;
+    int v = row, movie = 0;
     /* (issue #73: while a movie's player is updating, pace at FPS_MOVIE even at the console's cap: its pictures come one
        per update and the updates follow the frame loop, so a 60 fps loop undersupplies a 59.95-picture-second movie.
        Raised at each present and lowered a quarter second after the movie's last update: a game not playing a movie
        keeps exactly the cap it asked for, and one decision per present keeps the cap steady through the present (the
-       limiter's raise and restore below read fps_max() more than once). A cap the row or HOS_FPS_MAX set above 60 is
-       left alone - the player asked for its own pacing. Measured on a Deck OLED at cap 240: intro skips 1,055 -> 567
-       of 5,947, the title's looped movies 4-86 of 1,800, game clock 0.998-1.005; middle caps measured worse than both
+       limiter's raise and restore below read fps_max() more than once). A cap above 60 is set to FPS_MOVIE the same
+       way, and a movie's presents are 60 a second under any. Measured on a Deck OLED at cap 240: intro skips 1,055 ->
+       567 of 5,947, the title's looped movies 4-86 of 1,800, game clock 0.998-1.005; middle caps measured worse than both
        ends (cap 73 skipped 1,216, later movies 465/275), so jump straight to 240 rather than nudge past 60) */
-    if (movie_pace && row == 60) {
+    if (movie_pace) {
         const int64_t seen = game_movie_seen_ns();
-        if (seen && hos_now_ns() - seen < MOVIE_STALE_NS) v = FPS_MOVIE;
+        if (seen && hos_now_ns() - seen < MOVIE_STALE_NS) v = FPS_MOVIE, movie = 1;
     }
+    /* (a menu, the title and file select, the pause menu, game over or the Insert menu: the game goes at the display's
+       refresh, so what is moved in it is smooth whatever the cap; a movie behind it keeps its raise, at least. Not while
+       a map loads, with a refresh not known, or in a run that records or plays an input recording) */
+    int menu = 0;
+    if (!recorded && !game_loading() && (game_menu_up() || rx_menu_open())) menu = rx_display_refresh_mhz();
+    if (menu > 0) {
+        const int hz = (menu + 500) / 1000;
+        v = movie && hz < FPS_MOVIE ? FPS_MOVIE : fps_of(hz);
+    }
+    const int was_movie = __atomic_exchange_n(&movie_raised, movie, __ATOMIC_RELAXED);
+    const int was_menu = __atomic_exchange_n(&menu_mhz, menu, __ATOMIC_RELAXED);
     const int was = __atomic_load_n(&fps_now, __ATOMIC_RELAXED);
     if (v == was) return;
     __atomic_store_n(&fps_now, v, __ATOMIC_RELAXED);
-    if (v == FPS_MOVIE && row == 60) hos_log("vi: a movie is playing: the frame rate goes to %d for it (HOS_MOVIE_PACE=0 leaves it)", FPS_MOVIE);
-    else if (was == FPS_MOVIE && row == 60) hos_log("vi: the movie is over: back to the game's frame rate cap 60");
+    if (menu) hos_log("vi: a menu is up: the game goes at %d, presents at the display's refresh", v);
+    else if (movie) hos_log("vi: a movie is playing: the game's limiter goes to %d for it, presents are 60 a second (HOS_MOVIE_PACE=0 leaves the cap)", FPS_MOVIE);
+    else if (was_movie) hos_log("vi: the movie is over: back to the game's frame rate cap %d", row);
+    else if (was_menu) hos_log("vi: the menu is gone: back to the game's frame rate cap %d", row);
     else if (v == FPS_UNCAPPED) hos_log("vi: frame rate uncapped: pacing, the game's limiter and its time step follow the frames");
     else if (v != 60) hos_log("vi: frame rate cap %d: pacing, the game's limiter and its time step follow it", v);
     else if (was) hos_log("vi: frame rate cap 60: the game's own limiter and step");
@@ -455,13 +491,16 @@ void hos_vi_native_presented(const int64_t phases[4]) {
     }
     const int64_t now = hos_now_ns();
     fps_refresh();   /* (the menu's cap, in play: this present and the pacing after it run at it) */
-    const int64_t period = 1000000000LL / fps_max() * present_interval;
-    /* (behind by more than a frame: the next one is paced from now, with no burst to catch up) */
-    next_frame_at = next_frame_at && now - next_frame_at < period ? next_frame_at + period : now + period;
+    const int movie = __atomic_load_n(&movie_raised, __ATOMIC_RELAXED);
+    const int menu = __atomic_load_n(&menu_mhz, __ATOMIC_RELAXED);
+    const int64_t period = present_period(fps_max(), present_interval, movie, menu, game_loading()),
+                  slack = present_slack(period, movie);
+    /* (behind by more than a frame and the slack: the next one is paced from now, with no burst to catch up) */
+    next_frame_at = next_frame_at && now - next_frame_at < period + slack ? next_frame_at + period : now + period;
     int64_t shown;
     {   /* (the display queue: this frame is shown one interval after the last, or now when the display waits) */
         const int64_t n = shown_count, last = n ? shown_at[(n - 1) & 15] : 0;
-        shown = shown_at[n & 15] = last + period > now ? last + period : now;
+        shown = shown_at[n & 15] = last + period > now - slack ? last + period : now - slack;
         shown_count = n + 1;
     }
     /* (longshot) The game's step follows this frame's place in the display queue, not the present call's time: the call

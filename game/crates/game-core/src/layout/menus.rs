@@ -22,6 +22,9 @@ pub const THREADS_VTABLE: u64 = 0x84c0_4a18;
 /// The game's HUD screen (the songs' icons, its 30 Pa_MelodyIcon_00; it runs through the play): it holds the map
 /// page's floors.
 pub const HUD_SCREEN_VTABLE: u64 = 0x84c0_8300;
+/// The title's screen: it updates on the title screen and the file select, and not in the opening movie, a load, play or
+/// the pause menu.
+pub const TITLE_SCREEN_VTABLE: u64 = 0x84c1_06e8;
 
 // ---- a screen ----
 

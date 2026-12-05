@@ -922,6 +922,9 @@ int rx_startup_view(LsStartupView *out) {
 int rx_frame_stats(LsFrameStats *out, int detail) {
     return vk && vk->version >= 79 && vk->frame_stats ? vk->frame_stats(out, detail) : 0;
 }
+int rx_display_refresh_mhz(void) {
+    return vk && vk->version >= 98 && vk->display_refresh_mhz ? vk->display_refresh_mhz() : 0;
+}
 int rx_frame_samples(LsStatsColumn *out, int cap, int64_t since_ns) {
     return vk && vk->version >= 87 && vk->frame_samples ? vk->frame_samples(out, cap, since_ns) : 0;
 }
@@ -937,6 +940,10 @@ const LsRendererStatus *rx_status(void) {
     at = now;
     have = rx_renderer_status(&kept) == 1 && kept.layout == LS_CAPS_LAYOUT;
     return have ? &kept : NULL;
+}
+
+int rx_menu_open(void) {
+    return game_insert_menu_open();
 }
 
 /* what is up (the game's menu and UI), a JSON object for the control bridge's status; 0 with no renderer */

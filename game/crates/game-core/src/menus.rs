@@ -73,6 +73,28 @@ pub fn sprint_active() -> bool {
     SPRINT_MENU_SEEN.swap(false, Ordering::Relaxed)
 }
 
+// ---- the title's screen ----
+
+/// When the title's screen last updated (0: never).
+static TITLE_NS: AtomicI64 = AtomicI64::new(0);
+
+/// How long after its last update the title's screen still counts as up: longer than a hitch between the title's movies,
+/// so the rate does not flip with them.
+const TITLE_UP_NS: i64 = 500_000_000;
+
+/// Whether the title screen or the file select is up now: its screen updated within [`TITLE_UP_NS`]. Any thread.
+#[must_use]
+pub fn title_up() -> bool {
+    let at = TITLE_NS.load(Ordering::Relaxed);
+    at != 0 && host_sys::time::now_ns() - at < TITLE_UP_NS
+}
+
+fn title_tick(screen: u64) {
+    if mem::read::<u64>(screen, 0) == Some(layout::TITLE_SCREEN_VTABLE) {
+        TITLE_NS.store(host_sys::time::now_ns(), Ordering::Relaxed);
+    }
+}
+
 fn sprint_menu_tick(screen: u64) {
     if screen == 0 {
         return;
@@ -1461,6 +1483,7 @@ pub fn tick(c: &mut impl Caller, screen: u64) {
         return;
     }
     sprint_menu_tick(screen);
+    title_tick(screen);
     if !MOUSE_MENUS {
         return;
     }

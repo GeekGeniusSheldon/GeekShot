@@ -1094,6 +1094,14 @@ uint64_t game_clock_read_lr(void);
 // (`host/nn_vi.c`'s `fps_refresh`) counts a movie as playing for a quarter second after it. Any thread.
 int64_t game_movie_seen_ns(void);
 
+// Whether a menu of the game's is up, 1 or 0: the title screen or the file select, the pause menu or the game over
+// screen. The host runs and presents them at the display's refresh (`host/nn_vi.c`'s `fps_refresh`). Any thread.
+int game_menu_up(void);
+
+// Whether a loading screen is up, 1 or 0: a map loads (`Sequence_IsLoadingBanc`) and the title screen, on which the flag
+// stays set, is not up. The host presents it at 60 a second at most (`host/nn_vi.c`'s `present_period`). Any thread.
+int game_loading(void);
+
 // The fast-forward multiplier the host wants this frame, in percent: 100 when the Fast-forward trigger is off or not
 // held, else the Fast-forward speed setting (150 to 400). The host calls it once per present, just before
 // `game_presented`, so the real-time step that frame reads the new speed (`game_core::video::set_fast_forward_percent`).
@@ -1177,6 +1185,9 @@ void game_settings_changed(char *out, size_t cap);
 //
 // `reserved` null or writable for eight words. The renderer's presents, one at a time.
 uint32_t game_ui_begin(uint32_t flags, uint32_t *reserved);
+
+// Whether the Insert menu is open, 1 or 0. Any thread.
+int game_insert_menu_open(void);
 
 // What is up, for the control bridge's status: a JSON object into `out` (`cap` bytes; `{}` when it does not fit), its
 // length. Any thread.

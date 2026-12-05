@@ -359,6 +359,9 @@ helper asks you to.
 - **Game frame rate cap** limits the frames the game renders: with a cap of 60 and Frame generation at 2x, the output
   reaches 120 FPS. A cap above 60 is experimental: the game keeps real time, but some cutscenes and bosses count frames
   and can misbehave. **Uncapped** renders as fast as the PC can; with V-Sync on, the display's refresh still holds it.
+  Not every screen follows the cap. Menus (the title screen and file select, the pause menu, the game over screen and the
+  Insert menu) run at the display's refresh rate, whether that is above or below the cap. Movies play at 60. A loading
+  screen runs at the cap, 60 at most.
   The 30 and 45 FPS caps use host pacing and real-time stepping, even when Game speed is Per frame. They are saved as
   `frame_rate_cap=-1` and `frame_rate_cap=-2`, respectively. `HOS_FPS_MAX=30`, `HOS_FPS_MAX=45` or
   `HOS_FPS_MAX=<61-1000>` sets a cap for one run.
