@@ -66,6 +66,11 @@ pub(crate) enum Fact {
     Gyro,
     /// The controls' bindings moved (the game's own count, and the menu's binds).
     Bindings,
+    /// The renderer's locks and its upscalers' reasons not to run (a hash of the capabilities' `locked` and
+    /// `upscaler_why`): row state, not declarations, so a lock that comes or goes with the Upscaler pushes the rows again
+    /// rather than moving the generation on (which had the menu read and lay out every tab again, past its 5 ms). Any
+    /// row may be locked by its key, so every watched row is built again when it moves (and pushed only if it changed).
+    CapsState,
     /// Something read live (the Play recording rows: the host's playback and its folder), moving on each step while the
     /// Insert menu is open and never while it is closed: its rows are built again each step they are watched with the
     /// menu open, and pushed only when they changed.
@@ -256,6 +261,7 @@ impl Push {
                 let d = deps.get(k.as_str());
                 fresh
                     || live
+                    || moved.contains(&Fact::CapsState)
                     || changed.contains(k.as_str())
                     || restart.contains(k.as_str())
                     || d.is_some_and(|d| d.facts.iter().any(|f| moved.contains(f)))
@@ -333,6 +339,7 @@ const ALL: [Fact; FACTS] = {
         PromptFace,
         Gyro,
         Bindings,
+        CapsState,
         Live,
     ]
 };
@@ -507,6 +514,24 @@ mod tests {
         g.set("vsync", 1);
         assert_eq!(g.step(&mut p, 1, std::slice::from_ref(&menu)), pushed(&[(&menu, &["vsync"])]));
         assert_eq!(g.built, ["vsync"], "only the row written was built again");
+    }
+
+    #[test]
+    fn a_lock_or_an_upscalers_reason_builds_every_watched_row_again_in_the_same_generation() {
+        let menu = ModId::new("system/menu");
+        let mut g = Game::new(&[("resolution", 0), ("fsr4_model", 0), ("vsync", 0)]);
+        let mut p = Push::default();
+        g.read(&mut p, &menu, 1, &["resolution", "fsr4_model", "vsync"]);
+        g.step(&mut p, 1, std::slice::from_ref(&menu));
+        g.built.clear();
+        // (the renderer's locks moved with the Upscaler: any row may be locked by its key, so each watched one is built
+        // again and compared, the generation kept, the menu's declarations and layout with it)
+        g.facts[Fact::CapsState as usize] = 7;
+        g.step(&mut p, 1, std::slice::from_ref(&menu));
+        g.built.sort();
+        assert_eq!(g.built, ["fsr4_model", "resolution", "vsync"]);
+        g.built.clear();
+        assert!(g.step(&mut p, 1, std::slice::from_ref(&menu)).is_empty() && g.built.is_empty(), "steady: nothing");
     }
 
     #[test]
