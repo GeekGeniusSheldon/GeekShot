@@ -7222,6 +7222,9 @@ void sparse_want_live() {
 /// replay's time in them. pools_mu held
 constexpr uint64_t kSparseIdleEpochs = 600;
 void sparse_release() {
+    // (device_policy.h sparse_keep: blocks once given memory stay bound until their mirror goes, on the driver that crashed
+    // in the page-table updates a give-back and a regrow make. The cost: the blocks the game left keep their VRAM)
+    if (dev.policy.sparse_keep) return;
     for (auto& [lo, p] : imported) {
         if (!p.sparse || p.mstate != Pool::MIRROR_ON || !p.mirror) continue;
         const uint64_t b = sparse_block(p);

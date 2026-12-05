@@ -5,7 +5,7 @@
 //! hands to the renderer and the host.
 
 /// The fields' hash (`LS_SETTINGS_LAYOUT`): a snapshot of another layout is refused.
-pub const LAYOUT: u64 = 0x2d996a8c96bbceac;
+pub const LAYOUT: u64 = 0x62c8bcb0a1bfae70;
 /// The bytes of a device's id field, its NUL included.
 pub const ID_BYTES: usize = 512;
 
@@ -199,6 +199,7 @@ pub struct LsSettings {
     pub mirror_hot_mb: i32,
     pub mirror_small_pct: i32,
     pub buffer_mirrors: i32,
+    pub sparse_keep: i32,
     pub texture_capture_max_mb: i32,
     pub staging_idle_seconds: i32,
     pub staging_keep_mb: i32,
@@ -322,7 +323,7 @@ pub struct LsSettings {
 }
 
 /// Each setting the snapshot holds: (its key, its codec, its readers, restart).
-pub static SETTINGS: [(&str, &str, &[&str], bool); 296] = [
+pub static SETTINGS: [(&str, &str, &[&str], bool); 297] = [
     ("output_device", "device", &["host"], false),
     ("audio_output", "int", &["host"], true),
     ("microphone", "mic", &["host"], false),
@@ -499,6 +500,7 @@ pub static SETTINGS: [(&str, &str, &[&str], bool); 296] = [
     ("mirror_hot_mb", "int", &["renderer"], true),
     ("mirror_small_pct", "int", &["renderer"], true),
     ("buffer_mirrors", "int", &["renderer"], true),
+    ("sparse_keep", "int", &["renderer"], true),
     ("texture_capture_max_mb", "int", &["renderer"], true),
     ("staging_idle_seconds", "int", &["renderer"], true),
     ("staging_keep_mb", "int", &["renderer"], true),
@@ -811,6 +813,7 @@ impl LsSettings {
             mirror_hot_mb: 0,
             mirror_small_pct: 0,
             buffer_mirrors: 0,
+            sparse_keep: 0,
             texture_capture_max_mb: 0,
             staging_idle_seconds: 0,
             staging_keep_mb: 0,
@@ -1113,6 +1116,7 @@ impl LsSettings {
             "mirror_hot_mb" => self.mirror_hot_mb = v,
             "mirror_small_pct" => self.mirror_small_pct = v,
             "buffer_mirrors" => self.buffer_mirrors = v,
+            "sparse_keep" => self.sparse_keep = v,
             "texture_capture_max_mb" => self.texture_capture_max_mb = v,
             "staging_idle_seconds" => self.staging_idle_seconds = v,
             "staging_keep_mb" => self.staging_keep_mb = v,
@@ -1417,6 +1421,7 @@ impl LsSettings {
             "mirror_hot_mb" => self.mirror_hot_mb,
             "mirror_small_pct" => self.mirror_small_pct,
             "buffer_mirrors" => self.buffer_mirrors,
+            "sparse_keep" => self.sparse_keep,
             "texture_capture_max_mb" => self.texture_capture_max_mb,
             "staging_idle_seconds" => self.staging_idle_seconds,
             "staging_keep_mb" => self.staging_keep_mb,

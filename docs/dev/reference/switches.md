@@ -351,6 +351,7 @@ Each, and the setting it sets:
 | `RX_VK_RETIRE_MIN_SECS` | `system/memory-settings:retire_min_seconds` |
 | `RX_VK_RETIRE_SECS` | `system/memory-settings:retire_seconds` |
 | `RX_VK_ROBUST` | `system/developer:robust_buffers` |
+| `RX_VK_SPARSE_KEEP` | `system/memory-settings:sparse_keep` |
 | `RX_VK_SPARSE_SPARE_MB` | `system/memory-settings:sparse_spare_mb` |
 | `RX_VK_SPLIT_BEFORE_DRAW` | `system/renderer-settings:split_before_draw` |
 | `RX_VK_SPLIT_UBFLUSH` | `system/renderer-settings:split_ub_flush` |

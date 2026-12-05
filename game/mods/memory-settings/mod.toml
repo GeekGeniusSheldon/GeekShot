@@ -74,6 +74,19 @@ hidden = true
 abi = ["renderer"]
 
 [[settings]]
+id = "sparse_keep"
+switch = "RX_VK_SPARSE_KEEP"
+type = "choice"
+options = ["Auto", "Off", "On"]
+label = "Keep sparse mirror blocks"
+help = "A sparse mirror's blocks stay bound once they have memory, until the mirror goes, instead of being given back when every game pool has left them: far fewer page-table updates, for VRAM the blocks the game left keep. Auto: on with AMD's Windows driver on GCN 1-4 (RX 400/500 and older), which crashed in one (device_policy.h sparse_keep), off elsewhere. Applies after a restart."
+store = "options"
+restart = true
+presetExempt = true
+hidden = true
+abi = ["renderer"]
+
+[[settings]]
 id = "texture_capture_max_mb"
 switch = "RX_VK_TEX_CAPTURE_MAX_MB"
 type = "slider"
