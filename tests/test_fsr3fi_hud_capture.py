@@ -134,9 +134,12 @@ int main() {
     in_tex.format = out_tex.format = PSYCHO;
     expect("Sharpness could not find the RGBA16F picture of the game's own upscaler, or not for itself alone", full, &out_tex, true);
     fsr3fi::enabled = fx_on = world_on = true;
-    expect("A picture only Sharpness takes was given to others beside it", full, &out_tex, true);
-    sharpen_now = false;
-    expect("A picture only Sharpness takes was found without it", full, nullptr);
+    expect("A picture only Sharpness and the world layer take was given to others beside them", full, &out_tex, true);
+    sharpen_now = world_on = false;
+    expect("A picture only Sharpness and the world layer take was found for the effects or frame generation", full, nullptr);
+    world_on = true;
+    expect("The world layer could not find the RGBA16F picture of the game's own upscaler without Sharpness, or not as "
+           "that picture", full, &out_tex, true);
     fsr3fi::enabled = fx_on = world_on = false;
     in_tex.format = out_tex.format = SCENE;
     world_on = true;

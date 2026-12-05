@@ -11115,6 +11115,13 @@ static bool fallback_list_held(uint64_t list) {
     return false;
 }
 
+/// (longshot) The scene's takers besides the upscalers, frame generation and ReShade's depth: the mods' world layer and World
+/// roots' depth, their screen effects that sample the depth, the Sharpness row's depth. Each needs this frame's scene
+/// (temporal_note_scene_draw) at a size the upscale's picture comes from (temporal_note_picture), with the game's own
+/// upscaler too: draw() asks for the scene for them, upscale_stub and dispatch note the picture. Four relaxed loads
+static bool scene_takers_no_engine() {
+    return world_layer_any() || world_depth_wanted() || fx_depth_wanted() || sharpen_depth_wanted();
+}
 void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
 #ifdef TRACY_ENABLE
     HT_SCOPE_DRAW("draw");
@@ -11175,11 +11182,15 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
         dlssg_loaded();
     // (the Upscaler row as it runs, vk_temporal.h: with Streamline's loader the row can wait for a restart)
     const int upscaler_row = temporal_row();
-    const bool temporal_scene_on = draw_overhead_lean::temporal_note_scene_needed(
-        kEnvTemporalOrFg, upscaler_row, opts.framegen, reshade::depth_requested.load(std::memory_order_relaxed));
-    const bool fsr3_scene_on = draw_overhead_lean::fsr3_note_scene_needed(
-        kEnvFsr3Inputs, upscaler_row, opts.framegen, upscaler_rows::FSR3);
     if (at.n && at.color[0] && at.depth) {
+        // (asked only for a draw with a depth target, the only kind that can be the scene; with no upscaler or frame
+        //  generation the scene's other takers too: scene_takers_no_engine, temporal_note_scene_draw's own list)
+        const bool temporal_scene_on =
+            draw_overhead_lean::temporal_note_scene_needed(kEnvTemporalOrFg, upscaler_row, opts.framegen,
+                                                           reshade::depth_requested.load(std::memory_order_relaxed)) ||
+            scene_takers_no_engine();
+        const bool fsr3_scene_on = draw_overhead_lean::fsr3_note_scene_needed(
+            kEnvFsr3Inputs, upscaler_row, opts.framegen, upscaler_rows::FSR3);
         if (lean_mode == 1) {
             if (draw_overhead_lean::scene_draw_ubo_ready(s.ubo[0][0].addr, s.ubo[0][0].size)) {
                 if (temporal_scene_on) [[unlikely]]
@@ -11192,11 +11203,11 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
         } else if (lean_mode == 2) {
             const bool ubo_ok = draw_overhead_lean::scene_draw_ubo_ready(s.ubo[0][0].addr, s.ubo[0][0].size);
             if (!ubo_ok || !temporal_scene_on) {
+                // (temporal_note_scene_draw's own list of takers, against the fast one)
                 const bool leg = ubo_ok && (temporal_wanted() || temporal_spatial() || temporal_fg_inputs() ||
-                                            reshade::depth_requested.load(std::memory_order_relaxed));
-                const bool after = draw_overhead_lean::temporal_note_scene_needed(
-                    kEnvTemporalOrFg, upscaler_row, opts.framegen, reshade::depth_requested.load(std::memory_order_relaxed));
-                draw_lean_note_check("temporal_note_scene", !leg || (ubo_ok && after), true, 0, leg);
+                                            world_depth_wanted() || world_layer_any() || fx_depth_wanted() ||
+                                            sharpen_depth_wanted() || reshade::depth_requested.load(std::memory_order_relaxed));
+                draw_lean_note_check("temporal_note_scene", !leg || (ubo_ok && temporal_scene_on), true, 0, leg);
             }
             if (!ubo_ok || !fsr3_scene_on) {
                 const bool leg = ubo_ok && fsr3_inputs::wanted();
@@ -12410,7 +12421,8 @@ bool upscale_stub(VkCommandBuffer cmd, const NvnState& s, uint64_t key) {
     // larger. framegen_hud_before takes only the picture's formats; the movies' RGBA8 is not one)
     if (src->format == dst->format) stub_picture = dst, stub_input = src;
     // (the Sharpness row's depth: the scene sizes kept follow from the picture's, as at the networks that translated)
-    if (stub_picture && sharpen_depth_wanted() && temporal_sharpen_pair(src->format, dst->format)) temporal_note_picture(dst, 0);
+    // (and every other taker's that keeps a scene with no engine: scene_takers_no_engine)
+    if (stub_picture && scene_takers_no_engine() && temporal_sharpen_pair(src->format, dst->format)) temporal_note_picture(dst, 0);
     // (longshot) an upscale network that did not translate here (the Render resolution's fixed shares have one each, and on a
     // GPU without cooperative matrices they are left out): the temporal upscaler is offered it first, as temporal_stand_in
     // offers the networks that did translate, and so is FSR 3.1, as fsr3_stand_in. It takes only the scene into the picture;
@@ -12915,7 +12927,8 @@ bool framegen_hud_wanted();
 /// unless frame generation wants the HUD copies (framegen_hud_wanted: AMD FSR 3.1's interpolation, NVIDIA DLSS Frame
 /// Generation's HUD-less picture), ReShade is on, an effect is on or a world layer has something to draw, or for any other
 /// dispatch. scene (when not null): the upscale's input, and *scene_format the format it reads it in, for the effects before
-/// the upscale. *sharpen_only: a picture only the Sharpness row takes (the RGBA16F scene with the game's own upscaler)
+/// the upscale. *sharpen_only: a picture only the Sharpness row and the world layer take, not the effects, ReShade or frame
+/// generation (the RGBA16F scene with the game's own upscaler)
 static Texture* upscale_picture(const NvnState& s, const Program& p, uint32_t* level, Texture** scene, VkFormat* scene_format,
                                 bool* sharpen_only) {
     if (p.stages.empty() || (!framegen_hud_wanted() && !fx_any() && !world_layer_any() && !sharpen_on() &&
@@ -12936,7 +12949,8 @@ static Texture* upscale_picture(const NvnState& s, const Program& p, uint32_t* l
     if (out_handle) texture_view_of(out_handle, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Storage, image_format(od.format), &out, level);
     if (!in || !out) return nullptr;
     *sharpen_only = !temporal_colour_pair(in->format, out->format);
-    if (*sharpen_only && (!sharpen_on() || !temporal_sharpen_pair(in->format, out->format))) return nullptr;
+    if (*sharpen_only && ((!sharpen_on() && !world_layer_any()) || !temporal_sharpen_pair(in->format, out->format)))
+        return nullptr;
     // At 100% render resolution the known gameplay pass writes the picture at the scene's own size.
     const uint32_t width = out->width >> *level;
     if (width <= in->width && !(known && width == in->width && (out->height >> *level) == in->height)) return nullptr;
@@ -12976,13 +12990,14 @@ static void route_network_drawn(const NvnState& s, const Program& p) {
 /// (longshot) A gameplay upscale's picture written, whoever wrote it: the mods' world layer drawn in it (vk_world_layer.h, part
 /// of the scene: under the effects), the Sharpness row over it (vk_sharpen.h: a mod's grain goes on after it; in: the
 /// upscale's input; not over MAKO Scaler's picture, which it sharpened itself), the mods' screen effects after it (vk_effects.h; mods false: a picture in a format they do not take,
-/// Sharpness alone where it takes it), then ReShade's, then frame generation's HUD-less copy of it, so made frames carry
-/// them all (others false: not these two)
+/// the world layer and Sharpness alone where they take it), then ReShade's, then frame generation's HUD-less copy of it, so
+/// made frames carry them all (others false: not these two)
 static void finish_upscale_picture(VkCommandBuffer cmd, Texture* picture, uint32_t level, const Texture* in, bool mods = true,
                                    bool others = true) {
-    if (picture && mods && !level && world_layer_any() && world_layer_run(cmd, picture)) bound().reset();
-    const bool sharp = mods || (picture && in && temporal_sharpen_pair(in->format, picture->format));
-    if (picture && sharp && !level && sharpen_on() && !temporal_mako_drew(picture) && sharpen_run(cmd, picture, in)) bound().reset();
+    // (the RGBA16F scene's picture with the game's own upscaler too: the world layer draws in it as with an engine's)
+    const bool takes = mods || (picture && in && temporal_sharpen_pair(in->format, picture->format));
+    if (picture && takes && !level && world_layer_any() && world_layer_run(cmd, picture)) bound().reset();
+    if (picture && takes && !level && sharpen_on() && !temporal_mako_drew(picture) && sharpen_run(cmd, picture, in)) bound().reset();
     if (picture && mods && !level && fx_any() && fx_run(cmd, MKWVK_FX_AFTER_UPSCALE, picture, VK_FORMAT_UNDEFINED))
         bound().reset();
     if (!others) return;
@@ -15401,7 +15416,8 @@ void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t
     // (HOS_FRAME_SKIP_TAIL: the upscale's program, for the replay's part before its next dispatch)
     if (s.has_prog && skip_tail_on() && upscale_program(p)) skip_tail_note_upscale(s.prog.serial, s.prog.sd[0].data);
     // (the scene sizes whose camera and depth are kept follow from it, with no engine too)
-    if (picture && sharpen_depth_wanted()) temporal_note_picture(picture, picture_level);
+    // (for every taker that keeps a scene with no engine: scene_takers_no_engine)
+    if (picture && scene_takers_no_engine()) temporal_note_picture(picture, picture_level);
     world_depth_at(cmd, s, p);   // (longshot: the mods' World roots' depth test, before an upscaler takes the dispatch)
     if (picture && !sharpen_only && fx_any() && fx_run(cmd, MKWVK_FX_BEFORE_UPSCALE, scene_in, scene_format))
         bound().reset();   // (the effects bound pipelines of their own; the dispatch's descriptors are pushed again: fx_run)

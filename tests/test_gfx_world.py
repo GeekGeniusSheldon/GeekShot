@@ -81,6 +81,155 @@ def check_headers(glslang, tmp, c):
         c.true("shaders: %s is %s compiled now" % (header, src), out.read_text(encoding="utf-8") == want)
 
 
+# (the scene's takers with the game's own upscaler, check_takers: each condition on their path is the source's own, read and
+# evaluated here with every function it calls given a value; a name it does not know fails the check, so a condition that
+# reads something new is looked at again)
+_CHAIN = re.compile(r"\*?[A-Za-z_]\w*(?:(?:::|\.|->)[A-Za-z_]\w*)*")
+
+
+def _balanced(text, i):
+    """The end of the parenthesis that opens at text[i]."""
+    depth = 0
+    for j in range(i, len(text)):
+        depth += {"(": 1, ")": -1}.get(text[j], 0)
+        if not depth:
+            return j
+    raise ValueError("unbalanced: " + text[i:i + 120])
+
+
+def cond_at(body, prefix):
+    """The condition of the `if (` that starts with prefix, or None."""
+    at = body.find(prefix)
+    if at < 0:
+        return None
+    i = at + prefix.index("(")
+    return body[i + 1:_balanced(body, i)]
+
+
+def cond_before(body, call):
+    """The condition of the `if (` whose statement is call, or None."""
+    at = body.find(call)
+    return cond_at(body[body.rfind("if (", 0, at):], "if (") if at >= 0 else None
+
+
+def truth(expr, env, helpers=None):
+    """A C condition of names, calls, !, && and || evaluated: a call or a name takes env's value (the call's arguments not
+    read), or a helper's (a `static bool f() { return ...; }` of the source, evaluated in turn)."""
+    out, vals, i = [], [], 0
+    while i < len(expr):
+        ch = expr[i]
+        if expr.startswith("&&", i) or expr.startswith("||", i):
+            out.append(" and " if ch == "&" else " or ")
+            i += 2
+        elif ch == "!" and not expr.startswith("!=", i):
+            out.append(" not ")
+            i += 1
+        elif ch in "() \n\t":
+            out.append(ch)
+            i += 1
+        else:
+            m = _CHAIN.match(expr, i)
+            if not m:
+                raise KeyError("cannot read %r in %r" % (expr[i:i + 30], expr))
+            name = m.group(0).lstrip("*")
+            i = m.end()
+            k = i
+            while k < len(expr) and expr[k] in " \n":
+                k += 1
+            if k < len(expr) and expr[k] == "(":
+                i = _balanced(expr, k) + 1
+            if name in env:
+                v = env[name]
+            elif helpers and name in helpers:
+                v = truth(helpers[name], env, helpers)
+            else:
+                raise KeyError("the condition reads %s, which this check gives no value: %s" % (name, " ".join(expr.split())))
+            vals.append(bool(v))
+            out.append("_v[%d]" % (len(vals) - 1))
+    return eval(" ".join("".join(out).split()), {"__builtins__": {}}, {"_v": vals})
+
+
+# (the game's own upscaler, no engine, no frame generation, ReShade off; a picture and its input there, at level 0)
+_OFF = dict.fromkeys((
+    "draw_overhead_lean::temporal_note_scene_needed", "reshade::depth_requested.load", "reshade::enabled.load",
+    "temporal_wanted", "temporal_spatial", "temporal_fg_inputs", "framegen_hud_wanted", "fx_any", "sharpen_on",
+    "world_layer_any", "world_depth_wanted", "fx_depth_wanted", "sharpen_depth_wanted"), False)
+_PICTURE = {"stub_picture": True, "picture": True, "in": True, "level": False, "p.stages.empty": False,
+            "temporal_sharpen_pair": True, "world_layer_run": True}
+# (each taker, as the functions it turns on: an effect's depth with an effect on, the Sharpness row's depth with it on)
+_TAKERS = {"the world layer": ("world_layer_any",), "World roots' depth": ("world_depth_wanted",),
+           "an effect's depth": ("fx_depth_wanted", "fx_any"), "the Sharpness row's depth": ("sharpen_depth_wanted", "sharpen_on")}
+
+
+def check_takers(c, draw, temporal):
+    """With the game's own upscaler each of the scene's takers on alone gets its scene: draw() hands the scene draws on
+    (RX_VK_DRAW_OVERHEAD_LEAN's temporal_scene_on), temporal_note_scene_draw keeps the camera, and the picture's size, which
+    temporal_scene_size keeps scenes by, is noted (upscale_stub; dispatch, where upscale_picture finds the picture; World
+    roots' depth notes it in temporal_world_depth). With none on, none of it runs. And the RGBA16F scene (a mod's, with
+    the game's own upscaler: a picture only the Sharpness row and the world layer take) gives the world layer its camera
+    and picture without the Sharpness row."""
+    helpers = dict(re.findall(r"static bool (\w+)\(\) \{\s*return ([^;]*);\s*\}", draw))
+    draw_fn = block(draw, "void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {")
+    on = re.search(r"const bool temporal_scene_on =(.*?);", draw_fn, re.S)
+    note = block(temporal, "void temporal_note_scene_draw(")
+    keep = cond_at(note, "if (!sharpen_only && ")
+    keep16 = cond_at(note, "if (sharpen_only && ")
+    stub = cond_before(block(draw, "bool upscale_stub("), "temporal_note_picture(dst, 0)")
+    disp = cond_before(block(draw, "void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x"),
+                       "temporal_note_picture(picture, picture_level)")
+    pic = block(draw, "static Texture* upscale_picture(")
+    found, found16 = cond_at(pic, "if (p.stages.empty() || "), cond_at(pic, "if (*sharpen_only && ")
+    fin = block(draw, "static void finish_upscale_picture(")
+    takes = re.search(r"const bool takes = (.*?);", fin, re.S)
+    drawn = cond_before(fin, "world_layer_run(cmd, picture)")
+    served = cond_at(block(temporal, "bool temporal_world_scene(TemporalScene& out) {"), "if (")
+    depth_notes = "note_output(out, out_level)" in block(temporal, "void temporal_world_depth(")
+    parts = {"draw()'s temporal_scene_on": on, "temporal_note_scene_draw's gates": keep and keep16,
+             "upscale_stub's temporal_note_picture": stub, "dispatch's temporal_note_picture": disp,
+             "upscale_picture's gates": found and found16, "finish_upscale_picture's world layer": drawn,
+             "temporal_world_scene's gate": served}
+    for what, got in parts.items():
+        c.true("renderer: the scene's takers: %s found" % what, bool(got))
+    if not all(parts.values()):
+        return
+    on = on.group(1)
+    try:
+        none = dict(_OFF, **_PICTURE, sharpen_only=False)
+        c.true("renderer: with no taker and no engine, draw() hands no scene draw on (one load each)",
+               not truth(on, none, helpers), on)
+        c.true("renderer: with no taker and no engine, no picture's size is noted",
+               not truth(stub, none, helpers) and not truth(disp, none, helpers), (stub, disp))
+        for name, fns in _TAKERS.items():
+            env = dict(none, **dict.fromkeys(fns, True))
+            c.true("renderer: %s alone, the game's own upscaler: draw() hands the scene draws on" % name,
+                   truth(on, env, helpers), on)
+            c.true("renderer: %s alone: temporal_note_scene_draw keeps the scene's camera" % name, not truth(keep, env, helpers),
+                   keep)
+            c.true("renderer: %s alone: upscale_stub notes the picture's size" % name, truth(stub, env, helpers), stub)
+            if name == "World roots' depth":
+                c.true("renderer: World roots' depth alone: temporal_world_depth notes the picture's size", depth_notes)
+                continue
+            c.true("renderer: %s alone: upscale_picture finds the picture" % name, not truth(found, env, helpers), found)
+            c.true("renderer: %s alone: dispatch notes the picture's size" % name, truth(disp, env, helpers), disp)
+        rgba = dict(none, world_layer_any=True, sharpen_only=True, mods=False)
+        c.true("renderer: the world layer alone, the RGBA16F scene: temporal_note_scene_draw keeps its camera",
+               not truth(keep16, rgba, helpers), keep16)
+        c.true("renderer: the world layer alone, the RGBA16F scene: upscale_picture finds the picture",
+               not truth(found, rgba, helpers) and not truth(found16, rgba, helpers), (found, found16))
+        c.true("renderer: the world layer alone, the RGBA16F scene: dispatch and upscale_stub note the picture's size",
+               truth(disp, rgba, helpers) and truth(stub, rgba, helpers), (disp, stub))
+        if takes:   # (the picture's formats the world layer and Sharpness take, mods or not)
+            rgba["takes"] = truth(takes.group(1), rgba, helpers)
+        c.true("renderer: the world layer alone, the RGBA16F scene: finish_upscale_picture draws it (mods false)",
+               truth(drawn, rgba, helpers), (takes.group(1) if takes else None, drawn))
+        c.true("renderer: the world layer alone: temporal_world_scene serves it", not truth(served, rgba, helpers), served)
+        bare = dict(rgba, world_layer_any=False)
+        c.true("renderer: the RGBA16F scene with no taker: upscale_picture finds no picture", truth(found16, bare, helpers),
+               found16)
+    except KeyError as e:
+        c.true("renderer: the scene's takers: " + str(e.args[0]), False)
+
+
 def check_wiring(c):
     vk = ROOT / "gpu/vk"
     ui = (vk / "vk_ui.cpp").read_text(encoding="utf-8")
@@ -133,6 +282,7 @@ def check_wiring(c):
            % (read.group(1) if read else "?", ", ".join(sorted(taken))), read is not None and read.group(1) not in taken, scene)
     c.true("renderer: that camera is the frame's scene camera, kept as temporal_note_scene_draw takes it",
            read is not None and re.search(r"\bs\.%s = k;" % read.group(1), note) is not None, note)
+    check_takers(c, draw, temporal)
     vert = (vk / "shaders/world.vert").read_text(encoding="utf-8")
     frag = (vk / "shaders/world.frag").read_text(encoding="utf-8")
     c.true("shaders: the near plane, the bias and the fade's third as world_layer.h's",

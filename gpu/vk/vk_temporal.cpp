@@ -1048,9 +1048,12 @@ void temporal_note_scene_draw(const Texture* color0, uint32_t width, uint32_t he
     // (and with no engine, for frame generation's inputs: temporal_fg_inputs)
     // (and for the mods' World roots' depth test: temporal_world_depth; and their world layer: temporal_world_scene)
     // (and for the mods' screen effects that sample the depth: temporal_scene_depth)
-    // (and for the Sharpness row alone: a scene only it takes, whose camera nothing else is given)
+    // (and for the Sharpness row and the world layer alone: a scene only they take (the RGBA16F scene with the game's own
+    //  upscaler), whose camera nothing else is given)
     const bool sharpen_only = !temporal_scene_format(color0->format);
-    if (sharpen_only && (!sharpen_depth_wanted() || !temporal_sharpen_pair(color0->format, color0->format))) return;
+    if (sharpen_only && ((!sharpen_depth_wanted() && !world_layer_any()) ||
+                         !temporal_sharpen_pair(color0->format, color0->format)))
+        return;
     if (!sharpen_only && !temporal_wanted() && !temporal_spatial() && !temporal_fg_inputs() && !world_depth_wanted() &&
         !world_layer_any() && !fx_depth_wanted() && !sharpen_depth_wanted() &&
         !reshade::depth_requested.load(std::memory_order_relaxed))

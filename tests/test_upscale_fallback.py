@@ -161,6 +161,7 @@ void skip_tail_note_upscale(uint64_t serial, uint64_t code) { notes++, noted_ser
 thread_local Texture *stub_picture = nullptr;   // (vk_draw.cpp: the output upscale_stub notes for frame generation's HUD mark)
 thread_local Texture *stub_input = nullptr;     // (and its input, for the Sharpness row's depth)
 static bool sharpen_depth_wanted() { return false; }   // (vk_sharpen.h)
+static bool scene_takers_no_engine() { return false; }   // (vk_draw.cpp: the picture noted for them, test_gfx_world.py)
 static bool temporal_sharpen_pair(VkFormat, VkFormat) { return false; }
 static void temporal_note_picture(const Texture *, uint32_t) {}
 void full_barrier(VkCommandBuffer) {}
