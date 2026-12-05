@@ -610,6 +610,82 @@ mount(jsx(Show, {}), { surface: "hud", region: "top-left" });"#,
     assert_eq!(status_of(&r, "useHost").status, Status::Passed, "{r:#?}");
 }
 
+/// The kit's Section (`longshot/ui/kit`) cuts its rows to their height as the mod last heard it (#3229): it follows
+/// a row taken away and put back; its rows shorter, then as tall again, at two presents before the mod's next frame
+/// (a row's `hover` style; the mod hears both sizes in one batch of events), it is as tall as its rows again, its last
+/// row shown whole; and one made shut opens to its rows' height. (In the menu, rows mounted and unmounted above
+/// Sharpness, the last row of its section, as the Upscaler changed.)
+#[test]
+fn a_section_whose_rows_shrink_and_grow_back_between_two_frames_of_the_mod_shows_its_last_row_whole() {
+    let s = a_mod(
+        "section-two-sizes",
+        r#"import { Pressable, Text, mount, styles, useState } from "longshot/ui";
+import { Column, Section } from "longshot/ui/kit";
+import { jsx } from "longshot/ui/jsx-runtime";
+const st = styles({ row: { size: { height: 40 }, hover: { size: { height: 30 } } } });
+const row = (label, onPress) =>
+  jsx(Pressable, { style: st.row, label, onPress, children: jsx(Text, { children: label }) }, label);
+// (First pressed takes Middle away, pressed again puts it back: rows unmounted and mounted, as the Upscaler's are)
+function Rows() {
+  const [gone, setGone] = useState(false);
+  const rows = [row("First", () => setGone(!gone)), gone ? null : row("Middle"), row("Last")];
+  return jsx(Section, { title: "Rows", children: rows });
+}
+mount(jsx(Column, { children: [
+  jsx(Rows, {}, "rows"),
+  jsx(Section, { title: "Later", id: "later", shut: true, children: [row("Hidden")] }, "later"),
+] }), { surface: "settings" });"#,
+        r#"export default {
+  "its last row whole": async (game, assert) => {
+    game.ui.host("local/t");
+    await game.frames(10);
+    // (the section: its title, then the box that cuts its rows to their height, the rows' box in it)
+    const node = (id) => game.ui.nodes().find((n) => n.id === id);
+    // (a section's title, then the box that cuts its rows to their height, the rows' box in it)
+    const cutOf = (label) => {
+      const title = game.ui.find({ kind: "Pressable", label });
+      const kids = node(title.parent).children;
+      return kids.slice(kids.findIndex((k) => k.id === title.id) + 1).find((k) => k.kind === "Box");
+    };
+    const height = (id) => game.ui.layout(node(id)).height;
+    const cut = cutOf("Rows"), rows = cut.children[0].id, tall = height(rows);
+    const first = game.ui.find({ kind: "Pressable", label: "First" });
+    assert.equal(height(cut.id), tall, "opened: as tall as its rows");
+    // (a row taken away, then put back: followed)
+    game.ui.press(first);
+    await game.frames(30);
+    const short = height(rows);
+    assert.ok(short < tall, `a row fewer: ${short} of ${tall}`);
+    assert.equal(height(cut.id), short, `as short as its rows: ${height(cut.id)} of ${short}`);
+    game.ui.press(first);
+    await game.frames(30);
+    assert.equal(height(cut.id), tall, `as tall as its rows after: ${height(cut.id)} of ${tall}`);
+    game.ui.hover(null);
+    await game.frames(5);
+    // (two presents, no frame of the mod's between: the first row hovered, then not)
+    game.ui.hover(first);
+    const between = height(rows);
+    game.ui.hover(null);
+    assert.ok(between < tall && height(rows) === tall, `the rows shorter, then as tall again: ${tall} ${between} ${height(rows)}`);
+    await game.frames(30);
+    assert.equal(height(cut.id), tall, `as tall as its rows again: ${height(cut.id)} of ${tall}`);
+    const last = game.ui.layout(game.ui.find({ kind: "Pressable", label: "Last" })), box = game.ui.layout(node(cut.id));
+    assert.ok(last.y + last.height <= box.y + box.height + 0.5, `the last row inside: ${JSON.stringify([last, box])}`);
+    // (made shut: no rows; opened: as tall as its rows)
+    game.ui.press(game.ui.find({ kind: "Pressable", label: "Later" }));
+    await game.frames(30);
+    const later = cutOf("Later");
+    assert.ok(later.children.length === 1 && height(later.children[0].id) > 0, "opened: its rows there");
+    assert.equal(height(later.id), height(later.children[0].id), "opened: as tall as its rows");
+  },
+};"#,
+    );
+    // (a settings page needs ui.settings)
+    s.write("mod.toml", crate::testing::toml_of(&MANIFEST.replace(r#""ui.hud"]"#, r#""ui.hud", "ui.settings"]"#)));
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "its last row whole").status, Status::Passed, "{r:#?}");
+}
+
 #[test]
 fn the_debug_key_opens_and_closes_the_debug_page() {
     let s = a_mod(

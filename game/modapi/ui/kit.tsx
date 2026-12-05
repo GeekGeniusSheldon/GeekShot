@@ -430,7 +430,8 @@ function ShutSection(p: FlexProps & { title: string; rule?: boolean; id?: string
       {p.rule ? <Divider /> : null}
       <Box style={ease} inert={shut || !whole} onLayout={eased}>
         {rows ? (
-          <Box style={s.sectionRows} onLayout={(z) => { if (z.height !== tall) setTall(z.height); }}>
+          // (every size heard: two in one batch of events may end where they started; setTall ignores the same)
+          <Box style={s.sectionRows} onLayout={(z) => setTall(z.height)}>
             {p.children}
             {whole ? null : <Whole on={() => setWhole(true)} />}
           </Box>

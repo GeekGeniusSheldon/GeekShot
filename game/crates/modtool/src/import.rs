@@ -392,11 +392,13 @@ mod tests {
         }
         let nso = bare_main();
         let mut said = Vec::new();
-        let files =
-            game_files::patches::collect(&nso, &[("local/fps".into(), out.path().to_path_buf(), true)], &mut |l| {
-                said.push(l)
-            })
-            .unwrap();
+        let files = game_files::patches::collect(
+            &nso,
+            &[("local/fps".into(), out.path().to_path_buf(), true)],
+            |_| Ok(()),
+            &mut |l| said.push(l),
+        )
+        .unwrap();
         assert_eq!(files.len(), 2);
         assert_eq!(files[0].file, "e0.ips");
         assert_eq!(files[0].kind, game_files::patches::Kind::Code);
