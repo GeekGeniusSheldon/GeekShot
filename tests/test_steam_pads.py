@@ -8,7 +8,9 @@ opens only Steam Input's stand-in pad, which has no gyroscope. The header is com
 - a list with no Valve entry, an empty one and none at all come back with nothing taken out;
 - a list SDL reads from a file (@path), and one too long for the buffer, are left as they are (-1, nothing written);
 - a real Valve pad gives its motion only while a Steam stand-in pad is open; a stand-in pad, another maker's pad, or
-  a Valve pad with no stand-in open plays as before.
+  a Valve pad with no stand-in open plays as before;
+- a stand-in pad is one with a Steam Input handle, or Valve's virtual pad id (28de:11ff) without one (a stand-in that
+  connected mid-game).
 
 python -I -B tests/test_steam_pads.py [--cc clang]
 """
@@ -53,10 +55,17 @@ int main(void) {
     CHECK(steam_pads_without_valve("0x28de/0x1304,0x2dc8/0x6000,0x054c/0x0ce6", small, sizeof small) == -1 && !small[0]);
     CHECK(steam_pads_without_valve("0x28de/0x1304", small, 0) == -1);
     /* motion only: a real Valve pad while a stand-in is open */
-    CHECK(steam_pads_motion_only(0x28de, 0, 1) == 1);
-    CHECK(steam_pads_motion_only(0x28de, 0, 0) == 0);                     /* no stand-in: plays as before */
-    CHECK(steam_pads_motion_only(0x28de, 0xfa9962907718ULL, 1) == 0);    /* the stand-in itself */
-    CHECK(steam_pads_motion_only(0x054c, 0, 1) == 0);                     /* another maker's pad */
+    CHECK(steam_pads_motion_only(0x28de, 0x1304, 0, 1) == 1);
+    CHECK(steam_pads_motion_only(0x28de, 0x1304, 0, 0) == 0);                     /* no stand-in: plays as before */
+    CHECK(steam_pads_motion_only(0x28de, 0x1304, 0xfa9962907718ULL, 1) == 0);    /* the stand-in itself */
+    CHECK(steam_pads_motion_only(0x054c, 0x0ce6, 0, 1) == 0);                     /* another maker's pad */
+    /* a stand-in that came without its handle (connected mid-game; "Steam Virtual Gamepad", 28de:11ff): still a
+       stand-in, so its buttons play and it is never taken for a real pad */
+    CHECK(steam_pads_motion_only(0x28de, 0x11ff, 0, 1) == 0);
+    CHECK(steam_pads_stand_in(0x28de, 0x11ff, 0) == 1);
+    CHECK(steam_pads_stand_in(0x28de, 0x1205, 0xfa9962907718ULL) == 1);
+    CHECK(steam_pads_stand_in(0x28de, 0x1304, 0) == 0);     /* a real Steam Controller */
+    CHECK(steam_pads_stand_in(0x054c, 0x11ff, 0) == 0);     /* another maker's id that happens to match */
     /* the Deck's built-in controls: Valve's, the Deck's product id, no Steam handle */
     CHECK(steam_pads_deck_builtin(0x28de, 0x1205, 0) == 1);
     CHECK(steam_pads_deck_builtin(0x28de, 0x1205, 0xfa9962907718ULL) == 0);   /* Steam's stand-in for them */

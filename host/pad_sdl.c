@@ -14,10 +14,11 @@
    GetSixAxisSensorStates gives the game; Motion sensitivity X/Y and Invert motion X/Y apply there. Off, or with no such pad, the game sees the pad
    lying still, as before.
 
-   (longshot) The Steam Deck's own sensors: started from Steam, SDL opens only Steam Input's stand-in pad, which has
-   none, so with no pad of that kind open the Deck's controller is read instead, by the builder (build_core::deck_imu,
-   on the pads' connection: game_builder_deck_imu; the game opens no hidraw node): the same filter, and the pad path is
-   never displaced while a pad has a gyroscope. */
+   (longshot) A controller's own sensors under Steam Input: started from Steam, SDL opens only Steam Input's stand-in
+   pad, which has none, so the controller behind it is read from its HID device instead, by the builder
+   (build_core::hid_imu, on the pads' connection: game_builder_hid_imu; the game opens no hidraw node): the Steam Deck's
+   built-in controls, the Steam Controller, the DualSense. The same filter; beside a pad with a gyroscope, whichever
+   had its own buttons or sticks moved last is read (host/hid_imu.h). */
 #include "hos.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -31,6 +32,7 @@
 #include "../third_party/renhdrum/include/renhdrum.h"   /* (RENHDRUM_ITEM_*) */
 #include "pad_speaker.h"
 #include "hos_motion.h"
+#include "hid_imu.h"
 #include "steam_pads.h"
 #include "sandbox.h"
 #include "../game/game.h"   /* (game_builder_pads_remote: the pads are the builder's when it serves them, builder_link/pads.rs) */
@@ -53,7 +55,8 @@ static SRWLOCK pad_poll_lock = SRWLOCK_INIT;
 static volatile LONG pads_stopped;
 
 #define MAX_PADS 8
-#define MOTION_SRC_DECK (-2)   /* (motion_pad's value while the Deck's own sensors are the source: no pad, no serial) */
+#define MOTION_SRC_HID (-2)   /* (motion_pad's value while a controller read from its HID device is the source: no pad;
+                                  its serial is the builder's reader's, game_builder_hid_imu) */
 /* (motion: whether it has the sensors, whether they are on, when to try again after they would not turn on; used_ns:
    its last button or stick change; serial: which opening this is, so a pad reconnecting into the slot is a new one;
    bias: its gyroscope's learned resting rate, kept while another pad has motion) */
@@ -126,13 +129,35 @@ static int64_t rumble_test_until;
 static int vibration_status_now;
 int hos_vibration_status(void) { return __atomic_load_n(&vibration_status_now, __ATOMIC_RELAXED); }
 void hos_sdl_rumble_test(void) { __atomic_store_n(&rumble_test_until, hos_now_ns() + 400000000LL, __ATOMIC_RELAXED); }
-/* (longshot) The Deck's own sensors, the builder's (game_builder_deck_imu): wanted while want (Motion controls on and no
-   pad with sensors of its own; HOS_DECK_IMU=0 never), else let go, their setting put back. 1 with a reading */
-static int deck_poll(int want, float accel[3], float gyro[3]) {
-    static int on = -1;
-    if (on < 0) on = env_on_or("HOS_DECK_IMU", 1);
+/* (longshot) A controller's own sensors, read by the builder from its HID device (game_builder_hid_imu): wanted while
+   want (Motion controls on), of the families whose switch is on (HOS_DECK_IMU, HOS_STEAM_CONTROLLER_IMU,
+   HOS_DUALSENSE_IMU; HOS_STEAM_CONTROLLER_IMU_ON=0 leaves a Steam Controller's sensors as Steam set them), prefer the
+   Steam Input pad used last (vendor << 16 | product, 0 none); not wanted, let go (a Deck's setting put back, a Steam
+   Controller's sensors left as they are: Steam's). 1 with a reading: its family, the builder's serial, when its own
+   buttons or sticks last moved on now's clock (0: not since it was found), the device's id (the same while it stays
+   plugged in, never 0) and the id of the pad SDL opened on the same node (hos_sdl_pad_id's: the same controller; 0
+   none) */
+static int hid_poll(int want, uint32_t prefer, int64_t now, float accel[3], float gyro[3], int *family,
+                    uint32_t *serial, int64_t *input_ns, uint32_t *device, uint32_t *pad) {
+    static const char *const sw[HID_IMU_FAMILIES] = {"HOS_DECK_IMU", "HOS_STEAM_CONTROLLER_IMU", "HOS_DUALSENSE_IMU"};
+    static int known;
+    static uint32_t families, options;   /* (each switch read once) */
+    if (!known) {
+        known = 1;
+        for (int f = 0; f < HID_IMU_FAMILIES; f++)
+            if (env_on_or(sw[f], 1)) families |= 1u << f;
+        options = env_on_or("HOS_STEAM_CONTROLLER_IMU_ON", 1) ? 1u : 0u;
+    }
     if (!game_builder_pads_remote()) return 0;
-    return game_builder_deck_imu(want && on, accel, gyro);
+    uint32_t fam = 0, ser = 0, age = UINT32_MAX, dev = 0, pd = 0;
+    if (!game_builder_hid_imu(want ? families : 0, options, prefer, accel, gyro, &fam, &ser, &age, &dev, &pd)) return 0;
+    if (family) *family = (int)fam;
+    if (serial) *serial = ser;
+    if (device) *device = dev;
+    if (pad) *pad = pd;
+    /* (the age is at the builder's reply: on this poll's clock, a moment late at most) */
+    if (input_ns) *input_ns = age == UINT32_MAX ? 0 : now - (int64_t)age * 1000000LL;
+    return 1;
 }
 
 /* (a mod's rumble, host/game_host.h hos_rumble_mod: the game side's input.rumble) a level (0..65535, before the player's
@@ -156,6 +181,30 @@ static int motion_warned;
 static int motion_pad = -1;
 static uint32_t motion_serial;
 static HosMotionSample motion_hist[HOS_MOTION_HISTORY];
+/* (longshot) a controller read from its HID device keeps what the filter learned of its gyroscope's bias by device (the
+   builder's device id: the same while the device stays plugged in, another for the next device on its node), as a pad
+   keeps it in its slot: switching to another controller and back needs no new setting down, and a second controller
+   of the same kind, or another one given a node a controller left, starts unlearned. The last 8 kept, the one kept
+   longest ago replaced */
+#define MOTION_HID_BIASES 8
+static uint32_t motion_hid_device;   /* (the device read now, 0 none) */
+static struct { uint32_t device; float bias[3], t; uint64_t kept; } motion_hid_bias[MOTION_HID_BIASES];
+static uint64_t motion_hid_kept;
+/* a device's entry (0 none, nothing then), or with add the one to keep it in: its own, else an empty or the oldest */
+static int motion_hid_bias_slot(uint32_t device, int add) {
+    int old = 0;
+    for (int i = 0; i < MOTION_HID_BIASES; i++) {
+        if (device && motion_hid_bias[i].device == device) return i;
+        if (motion_hid_bias[i].kept < motion_hid_bias[old].kept) old = i;
+    }
+    return device && add ? old : -1;
+}
+static void motion_keep_hid_bias(void) {
+    const int i = motion.learned_t > 0 ? motion_hid_bias_slot(motion_hid_device, 1) : -1;
+    if (i < 0) return;
+    motion_hid_bias[i].device = motion_hid_device, motion_hid_bias[i].kept = ++motion_hid_kept;
+    memcpy(motion_hid_bias[i].bias, motion.bias, sizeof motion.bias), motion_hid_bias[i].t = motion.learned_t;
+}
 static int motion_head, motion_count, motion_live;
 static volatile LONG gyro_status;   /* 0 no controller, 1 controllers but none with a gyro, 2 one with a gyro */
 
@@ -312,16 +361,48 @@ static void motion_poll(int64_t now, int count) {
         }
         if (want && pads[i].motion_on && (pick < 0 || pads[i].used_ns > pads[pick].used_ns)) pick = i;
     }
-    /* (longshot) the Deck's reader is released whenever its fallback is not the source: Motion controls off, or an open
-       pad with sensors of its own. Its setting goes back then, and it opens again if the fallback is needed later */
-    if (!want || any) deck_poll(0, NULL, NULL);
+    /* (longshot) the builder's HID reader runs while Motion controls is on, beside a pad SDL reads the sensors of
+       (Windows' SDL opens a Steam Controller itself, its gyro its own, beside Steam's stand-in pads), and whichever had
+       its own buttons or sticks moved last is read: a DualSense picked up while SDL has the Steam Controller's gyro is
+       the one aimed with. Motion controls off lets it go (a Deck's setting goes back) */
+    uint32_t prefer = 0;
+    {   /* (longshot) the controller Steam's stand-in pad used last stands for (Steam gives SDL its ids): the reader's
+           hint until a controller's own buttons or sticks move (then that one is read); a stand-in that doesn't say
+           (28de:11ff) is another controller than the Deck's own (build_core::hid_imu) */
+        int stand = -1;
+        for (int i = 0; i < MAX_PADS; i++)
+            if (pads[i].gc && steam_pads_stand_in(pads[i].vendor, pads[i].product, pads[i].steam) &&
+                (stand < 0 || pads[i].used_ns > pads[stand].used_ns))
+                stand = i;
+        static int said_stand = -1;   /* (the log: which stand-in is the one used last, when that changes) */
+        static uint32_t said_serial;
+        if (stand >= 0 && (stand != said_stand || pads[stand].serial != said_serial)) {
+            said_stand = stand, said_serial = pads[stand].serial;
+            hos_log("hid: motion: \"%s\" (%04x:%04x) is the Steam Input pad used last", hos_sdl_pad_name(pads[stand].gc),
+                    pads[stand].vendor, pads[stand].product);
+        }
+        if (stand >= 0) prefer = (uint32_t)pads[stand].vendor << 16 | pads[stand].product;
+    }
+    float hid_a[3], hid_g[3];   /* (read from the controller's HID device: SDL's frame and units too) */
+    int hid_family = -1;
+    uint32_t hid_serial = 0;
+    int64_t hid_input_ns = 0;
+    uint32_t hid_device = 0, hid_pad = 0;
+    const int hid_ok =
+        hid_poll(want, prefer, now, hid_a, hid_g, &hid_family, &hid_serial, &hid_input_ns, &hid_device, &hid_pad);
+    /* (the reader's controller over SDL's pad only when its own input is the newer, and never when it is a pad SDL reads
+       the sensors of: the builder names the pad on its node, host/hid_imu.h) */
+    int hid_sdl = 0;
+    for (int i = 0; hid_pad && i < MAX_PADS; i++)
+        if (pads[i].gc && pads[i].motion_on && (uint32_t)pads[i].id == hid_pad) hid_sdl = 1;
+    const int hid_same = pick >= 0 && hid_sdl;
+    const int hid_newer = hid_imu_over_pad(hid_ok, pick >= 0, hid_same, hid_input_ns, pick >= 0 ? pads[pick].used_ns : 0);
     float a[3], g[3];
-    const int read = pick >= 0 && hos_sdl_pad_sensor(pads[pick].gc, HOS_SDL_SENSOR_ACCEL, a, 3) &&
+    const int read = pick >= 0 && !hid_newer && hos_sdl_pad_sensor(pads[pick].gc, HOS_SDL_SENSOR_ACCEL, a, 3) &&
                      hos_sdl_pad_sensor(pads[pick].gc, HOS_SDL_SENSOR_GYRO, g, 3);
-    float deck_a[3], deck_g[3];   /* (the Deck's, read from the controller itself: SDL's frame and units too) */
-    const int deck_read = !read && want && !any && deck_poll(1, deck_a, deck_g);
+    const int hid_read = hid_ok && !read;
     /* (the row's status follows a reading: no pad with sensors and no report read is still "the pad has no gyro") */
-    InterlockedExchange(&gyro_status, (any || deck_read) ? 2 : count ? 1 : 0);
+    InterlockedExchange(&gyro_status, (any || hid_read) ? 2 : count ? 1 : 0);
     /* (a gyroscope reading the very same values for over a second has stopped when its accelerometer does too: a real
        accelerometer always moves a little, while a gyroscope may read exactly 0 at rest, as a Steam Deck's in its dock
        does. Seen with a Steam Controller under Steam after Alt+Tab, when Steam's layout switch left its sensors off while
@@ -350,30 +431,36 @@ static void motion_poll(int64_t now, int count) {
         memcpy(pads[motion_pad].bias, motion.bias, sizeof motion.bias);
         pads[motion_pad].bias_t = motion.learned_t, pads[motion_pad].has_bias = 1;
     }
-    if (!read && !deck_read) {
+    if (!read && !hid_read) {
+        if (motion_pad == MOTION_SRC_HID) motion_keep_hid_bias();
         motion_pad = -1;
-        if (!want || any) deck_poll(0, NULL, NULL);   /* (Motion off, or a pad's own sensors took over: its setting goes back) */
         AcquireSRWLockExclusive(&state_lock);
         motion_live = 0, motion_count = 0;
         ReleaseSRWLockExclusive(&state_lock);
         return;
     }
     int fresh = 0;
-    /* (motion_pad: the pad's index, or MOTION_SRC_DECK while the Deck's own sensors are read: no pad, no serial) */
-    const int src = deck_read ? MOTION_SRC_DECK : pick;
-    const uint32_t src_serial = src >= 0 ? pads[src].serial : 0;
-    const char *src_name = src >= 0 ? hos_sdl_pad_name(pads[src].gc) : "the Steam Deck's built-in controls";
+    /* (motion_pad: the pad's index, or MOTION_SRC_HID while a controller's HID device is read: no pad, so the serial is
+       the builder's reader's, which changes with each device it reads) */
+    const int src = hid_read ? MOTION_SRC_HID : pick;
+    const uint32_t src_serial = src >= 0 ? pads[src].serial : hid_serial;
+    const char *src_name = src >= 0 ? hos_sdl_pad_name(pads[src].gc) : hid_imu_family_name(hid_family);
     if (src != motion_pad || src_serial != motion_serial) {   /* (another pad, or one reconnected: a fresh filter) */
+        if (motion_pad == MOTION_SRC_HID) motion_keep_hid_bias();
         hos_motion_reset(&motion);
         if (src >= 0 && pads[src].has_bias)
             memcpy(motion.bias, pads[src].bias, sizeof motion.bias), motion.learned_t = pads[src].bias_t;
+        motion_hid_device = src == MOTION_SRC_HID ? hid_device : 0;
+        const int kept = motion_hid_bias_slot(motion_hid_device, 0);
+        if (kept >= 0)
+            memcpy(motion.bias, motion_hid_bias[kept].bias, sizeof motion.bias), motion.learned_t = motion_hid_bias[kept].t;
         motion_pad = src, motion_serial = src_serial, motion_ns = now;
         fresh = 1;
         motion_start_ns = now, motion_warned = 0;
         if (src >= 0)
             hos_log("hid: motion controls from \"%s\"", src_name);
         else
-            hos_log("hid: motion controls from the Steam Deck's built-in controls, read from the controller");
+            hos_log("hid: motion controls from %s, read from the controller", src_name);
     }
     /* the filter runs outside the lock (the game's input calls take it); a repeat of the last reading is no reading */
     const int64_t dt_ns = now - motion_ns;
@@ -383,7 +470,7 @@ static void motion_poll(int64_t now, int count) {
         const int z = HOS_SETTING(motion_deadzone, 1);
         motion.threshold = zone[z < 0 ? 0 : z > 2 ? 2 : z];
     }
-    const float *ma = deck_read ? deck_a : a, *mg = deck_read ? deck_g : g;
+    const float *ma = hid_read ? hid_a : a, *mg = hid_read ? hid_g : g;
     if (!hos_motion_update(&motion, ma, mg, (float)(dt_ns / 1e9), HOS_SETTING(motion_sensitivity_x, 100) / 100.0f,
                            HOS_SETTING(motion_sensitivity_y, 100) / 100.0f, HOS_SETTING(invert_motion_x, 0),
                            HOS_SETTING(invert_motion_y, 0)) && !fresh)
@@ -846,14 +933,15 @@ static void pads_poll(void) {
         int64_t status_used = -1;   /* (longshot) the Controls page's vibration line: the pad used last */
         int status_pad = -1;
         int deck_builtin = 0;   /* (longshot) the Deck's built-in controls give gameplay input: its mouse must not */
-        for (int i = 0; i < MAX_PADS; i++) stand_in |= pads[i].gc && pads[i].steam;
+        for (int i = 0; i < MAX_PADS; i++)
+            stand_in |= pads[i].gc && steam_pads_stand_in(pads[i].vendor, pads[i].product, pads[i].steam);
         for (int i = 0; i < MAX_PADS; i++) {
             void *gc = pads[i].gc;
             if (!gc) continue;
             /* (longshot) a real Valve pad beside its Steam stand-in: its motion is read (motion_poll), its buttons and
                sticks come through the stand-in as the player's Steam layout maps them, so they are not merged twice,
                and its rumble goes through Steam too. Its own presses still mark it the pad used last, for motion */
-            const int motion_only = steam_pads_motion_only(pads[i].vendor, pads[i].steam, stand_in);
+            const int motion_only = steam_pads_motion_only(pads[i].vendor, pads[i].product, pads[i].steam, stand_in);
             if (motion_only != pads[i].motion_only) {
                 pads[i].motion_only = motion_only;
                 /* (its rumble goes through Steam's stand-in now: what played it here lets go, or it would play twice) */
@@ -1150,6 +1238,7 @@ void hos_sdl_vibration_shutdown(void) {
         hos_sdl_pad_close(pads[i].gc);
         pads[i].gc = NULL;
     }
-    deck_poll(0, NULL, NULL);   /* (the Deck's own sensors, if they were being read: the builder puts the setting back) */
+    /* (a controller's HID device, if it was being read: the builder puts a Deck's setting back) */
+    hid_poll(0, 0, 0, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
     ReleaseSRWLockExclusive(&pad_poll_lock);
 }

@@ -1598,8 +1598,8 @@ pub fn gather(
         for e in rd.flatten() {
             let n = e.file_name();
             let b = n.as_bytes();
-            // (no hidraw: every pad is the builder's, crate::pads, and the Steam Deck's motion sensors too,
-            // crate::deck_imu)
+            // (no hidraw: every pad is the builder's, crate::pads, and a controller's own motion sensors too,
+            // crate::hid_imu)
             if (b.starts_with(b"nvidia") && b != b"nvidia-caps") || b == b"udmabuf" {
                 i.dev_nodes.push(Path::new("/dev").join(n));
             }

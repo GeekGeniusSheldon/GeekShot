@@ -522,7 +522,11 @@ helper asks you to.
 - **Lift weak rumble** makes faint vibration easier to feel, and **Xbox direct rumble** (off) mixes the game's vibration
   straight onto an Xbox pad's four motors.
 - **Motion** (a page on the Controls tab): the gyroscope aims where the game uses motion, with Switch Pro controllers,
-  pads in Switch mode, DualSense and DualShock 4. Set the pad down for a second if the aim creeps.
+  pads in Switch mode, DualSense and DualShock 4. With Steam Input on, also the Steam Controller (2026), the DualSense
+  (and Edge) and the Steam Deck's own controls (Windows, Linux and SteamOS), whose motion Longshot reads beside Steam:
+  Steam keeps your layout for the buttons and sticks, and Longshot turns the controller's gyro on even when that layout
+  doesn't use it. With several of them on, the one whose buttons or sticks you used last aims. Set the pad down for a
+  second if the aim creeps.
 - **Walk mode** and **Walk speed:** while the Walk key is held (<kbd>Caps Lock</kbd> unless you change it), the movement
   keys tilt the stick only Walk speed of the way. With Toggle, one press walks and the next runs.
 - **Sprint** (Controls tab, off by default): Link runs the game's own run, the one after a roll, without the roll.

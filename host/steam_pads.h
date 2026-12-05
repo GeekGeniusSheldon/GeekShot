@@ -18,6 +18,7 @@
 
 #define STEAM_PADS_VALVE 0x28de
 #define STEAM_PADS_DECK 0x1205   /* (the Steam Deck's built-in controls: kept in the list) */
+#define STEAM_PADS_VIRTUAL 0x11ff   /* (Steam Input's stand-in pad's own product id, when SDL can't say whose it is) */
 
 /* SDL's ignore list (0xVVVV/0xPPPP entries split by commas) without Valve's entries but the Steam Deck's, into out (cap
    bytes, always ended). Returns how many entries came out, or -1 when out is left empty and the list should stay as it
@@ -62,8 +63,17 @@ static inline int steam_pads_deck_builtin(unsigned vendor, unsigned product, uns
     return vendor == STEAM_PADS_VALVE && product == STEAM_PADS_DECK && !steam_handle;
 }
 
-/* Whether a pad gives its motion only: a real Valve pad (vendor 0x28de and no Steam Input handle) while a Steam
-   stand-in pad (one with a handle) is open */
-static inline int steam_pads_motion_only(unsigned vendor, unsigned long long steam_handle, int stand_in_open) {
-    return vendor == STEAM_PADS_VALVE && !steam_handle && stand_in_open;
+/* Whether a pad is Steam Input's stand-in pad: one with a Steam Input handle, or Valve's virtual pad id without one. (A
+   stand-in that connects after the game started can come without its handle, its name "Steam Virtual Gamepad" and
+   28de:11ff its ids: SDL had no word from Steam about it. Seen on a Steam Deck when a Steam Controller connected
+   mid-game.) */
+static inline int steam_pads_stand_in(unsigned vendor, unsigned product, unsigned long long steam_handle) {
+    return steam_handle || (vendor == STEAM_PADS_VALVE && product == STEAM_PADS_VIRTUAL);
+}
+
+/* Whether a pad gives its motion only: a real Valve pad (vendor 0x28de, not a stand-in) while a Steam stand-in pad is
+   open */
+static inline int steam_pads_motion_only(unsigned vendor, unsigned product, unsigned long long steam_handle,
+                                         int stand_in_open) {
+    return vendor == STEAM_PADS_VALVE && !steam_pads_stand_in(vendor, product, steam_handle) && stand_in_open;
 }

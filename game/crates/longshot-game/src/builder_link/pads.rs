@@ -5,14 +5,21 @@
 //! [`game_builder_pads_remote`] says so.
 //!
 //! The wire (fixed width, little-endian, no padding; build_core::pads `Request`, `State`): a request is `u32 version`
-//! (3), eight commands of `u32 id, flags, low, high, ms, enabled` (flags: 1 the ordinary motors, 4 the
-//! accelerometer's enable, 8 the gyroscope's; `enabled` bit 0 accelerometer, bit 1 gyroscope), then `u32` 1 when the
-//! Steam Deck's own sensors are wanted, 200 bytes. A reply's data is `u32 count`, that many states of 232 bytes
-//! ([`STATE_BYTES`]): `u32 id, buttons`, six `i32` axes, `u32 type, vendor, product`, `i32 wireless`, the Steam
-//! handle's two `u32`, `u32 sensors, valid, enabled, virtual`, six `f32` (accelerometer, gyroscope), a 128-byte
-//! NUL-ended name, `u32` battery (its percent plus 1 while on it, else 0), `u32` touch (the first finger across the
-//! touchpad, 0 to 1000, plus 1, else 0); then the Deck's ([`DECK_BYTES`]): `u32` 1 when they were read, their six `f32` (build_core::deck_imu
-//! reads the Deck's controller in the builder, so the game opens no hidraw node).
+//! (4), eight commands of `u32 id, flags, low, high, ms, enabled` (flags: 1 the ordinary motors, 4 the
+//! accelerometer's enable, 8 the gyroscope's; `enabled` bit 0 accelerometer, bit 1 gyroscope), then the motion read
+//! from a controller's HID device ([`MotionWant`]): `u32 motion` the families wanted (bit 0 the Steam Deck, 1 the Steam
+//! Controller, 2 the DualSense; 0 none, the builder's reader stopped), `u32 options` (bit 0: a Steam Controller's
+//! sensors may be turned on), `u32 prefer` (the Steam Input stand-in pad used last, `vendor << 16 | product`, or 0),
+//! 208 bytes. A reply's data is `u32 count`, that many states of 232 bytes ([`STATE_BYTES`]): `u32 id, buttons`, six
+//! `i32` axes, `u32 type, vendor, product`, `i32 wireless`, the Steam handle's two `u32`, `u32 sensors, valid,
+//! enabled, virtual`, six `f32` (accelerometer, gyroscope), a 128-byte NUL-ended name, `u32` battery (its percent
+//! plus 1 while on it, else 0), `u32` touch (the first finger across the touchpad, 0 to 1000, plus 1, else 0); then the
+//! motion
+//! ([`MOTION_BYTES`]): `u32 read` (0 or 1), `u32 family` (0 the Deck, 1 the Steam Controller, 2 the DualSense), `u32
+//! serial`, `u32 input_age_ms` (`u32::MAX` never), `u32 device` (the device's id, the same while it stays plugged in,
+//! never 0 when read), `u32 pad` (the id of the pad SDL opened on the same node, the same controller; 0 none), six
+//! `f32`, 48 bytes, all 0 when none was read (build_core::hid_imu reads the controller in the
+//! builder, so the game opens no hidraw node).
 //!
 //! A pad's other outputs are messages of their own ([`PAD_OUT`], build_core::pads `Out`), sent at once and answered
 //! at once: `u32 version` (1), the pad's id, the op, three `u32` arguments, then at most [`OUT_DATA_MAX`] bytes. SDL's
@@ -41,11 +48,15 @@ pub const PADS_MAX: usize = 8;
 /// One pad's state on the wire.
 pub const STATE_BYTES: usize = 232;
 /// A request on the wire.
-pub const REQUEST_BYTES: usize = 200;
+pub const REQUEST_BYTES: usize = 208;
 /// The request's version.
-pub const VERSION: u32 = 3;
-/// The snapshot's trailer: the Steam Deck's own sensors.
-pub const DECK_BYTES: usize = 28;
+pub const VERSION: u32 = 4;
+/// The snapshot's trailer: a controller's own sensors, read from its HID device.
+pub const MOTION_BYTES: usize = 48;
+/// The families the builder reads ([`MotionWant::families`]).
+pub const FAMILIES_ALL: u32 = 7;
+/// The options it takes ([`MotionWant::options`]).
+pub const OPTIONS_ALL: u32 = 1;
 /// The name's bytes, its NUL included.
 pub const NAME_BYTES: usize = 128;
 /// A pad output's header (build_core::pads `OUT_HEADER`).
@@ -163,6 +174,36 @@ impl Pad {
     }
 }
 
+/// A controller's own sensors this poll, read by the builder from its HID device (the snapshot's trailer).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Motion {
+    /// Its family: 0 the Steam Deck's built-in controls, 1 the Steam Controller, 2 the DualSense.
+    pub family: u32,
+    /// Which opening of a device is read: another value each time the one read changes.
+    pub serial: u32,
+    /// Since when its own buttons or sticks last changed, at the reply, ms; `u32::MAX` never.
+    pub input_age_ms: u32,
+    /// Which device is read: the same across its openings while it stays plugged in, another for the next device on its
+    /// node (what its learned gyroscope bias is kept by), never 0.
+    pub device: u32,
+    /// The id of the pad SDL opened on the same node: the same controller, SDL reading it too; 0 none (another
+    /// controller than every pad).
+    pub pad: u32,
+    /// The accelerometer then the gyroscope, SDL's frame and units (m/s², rad/s).
+    pub m: [f32; 6],
+}
+
+/// What the game asks of the builder's HID reader (the request's motion words).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MotionWant {
+    /// The families wanted, a bit each; 0 none, and the reader stops.
+    pub families: u32,
+    /// Bit 0: a Steam Controller's sensors may be turned on.
+    pub options: u32,
+    /// The Steam Input stand-in pad used last, `vendor << 16 | product`, or 0.
+    pub prefer: u32,
+}
+
 /// A snapshot: the pads the builder holds now.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Snapshot {
@@ -170,31 +211,43 @@ pub struct Snapshot {
     pub count: u32,
     /// The pads.
     pub pads: [Pad; PADS_MAX],
-    /// The Steam Deck's own sensors this poll (accelerometer, gyroscope), when read.
-    pub deck: Option<[f32; 6]>,
+    /// A controller's own sensors this poll, when read.
+    pub motion: Option<Motion>,
 }
 
 impl Snapshot {
     /// None.
-    pub const EMPTY: Snapshot = Snapshot { count: 0, pads: [Pad::NONE; PADS_MAX], deck: None };
+    pub const EMPTY: Snapshot = Snapshot { count: 0, pads: [Pad::NONE; PADS_MAX], motion: None };
 
     /// A reply's data read into `self`: `false` (and `self` left as it may be) when it is not a whole snapshot by the
-    /// rules (a count past eight, bytes that are not exactly its states and the Deck's, a state that breaks them, an id
-    /// twice, the Deck's word past 1 or its values not finite, or present when not read).
+    /// rules (a count past eight, bytes that are not exactly its states and the motion's, a state that breaks them, an
+    /// id twice, the motion's word past 1, a family past the DualSense, a device 0 or values not finite, or any of it
+    /// present when not read).
     pub fn read(&mut self, b: &[u8]) -> bool {
         if b.len() < 4 {
             return false;
         }
         let count = u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize;
-        if count > PADS_MAX || b.len() != 4 + count * STATE_BYTES + DECK_BYTES {
+        if count > PADS_MAX || b.len() != 4 + count * STATE_BYTES + MOTION_BYTES {
             return false;
         }
         let d = &b[4 + count * STATE_BYTES..];
-        let f = |i: usize| f32::from_le_bytes([d[4 + 4 * i], d[5 + 4 * i], d[6 + 4 * i], d[7 + 4 * i]]);
-        let deck: [f32; 6] = std::array::from_fn(f);
-        let deck = match u32::from_le_bytes([d[0], d[1], d[2], d[3]]) {
-            0 if deck.iter().all(|v| *v == 0.0) => None,
-            1 if deck.iter().all(|v| v.is_finite()) => Some(deck),
+        let u = |i: usize| u32::from_le_bytes([d[4 * i], d[1 + 4 * i], d[2 + 4 * i], d[3 + 4 * i]]);
+        let m: [f32; 6] = std::array::from_fn(|i| f32::from_bits(u(6 + i)));
+        let (family, serial, input_age_ms, device, pad) = (u(1), u(2), u(3), u(4), u(5));
+        let motion = match u(0) {
+            0 if family == 0
+                && serial == 0
+                && input_age_ms == 0
+                && device == 0
+                && pad == 0
+                && m.iter().all(|v| *v == 0.0) =>
+            {
+                None
+            }
+            1 if family <= 2 && device != 0 && m.iter().all(|v| v.is_finite()) => {
+                Some(Motion { family, serial, input_age_ms, device, pad, m })
+            }
             _ => return false,
         };
         for i in 0..count {
@@ -204,8 +257,12 @@ impl Snapshot {
             }
             self.pads[i] = p;
         }
+        // (the pad named is one of these)
+        if motion.is_some_and(|m| m.pad != 0 && !self.pads[..count].iter().any(|p| p.id == m.pad)) {
+            return false;
+        }
         self.count = count as u32;
-        self.deck = deck;
+        self.motion = motion;
         true
     }
 
@@ -238,15 +295,15 @@ pub struct Request {
     pub version: u32,
     /// The commands, one a pad at most.
     pub pads: [Command; PADS_MAX],
-    /// The Steam Deck's own sensors wanted.
-    pub deck: bool,
+    /// The motion read from a controller's HID device: what is wanted of it.
+    pub motion: MotionWant,
 }
 
 impl Request {
     const NONE: Request = Request {
         version: 0,
         pads: [Command { id: 0, flags: 0, low: 0, high: 0, ms: 0, enabled: 0 }; PADS_MAX],
-        deck: false,
+        motion: MotionWant { families: 0, options: 0, prefer: 0 },
     };
 
     /// The request's bytes into `out` (at least [`REQUEST_BYTES`]).
@@ -258,7 +315,9 @@ impl Request {
                 out[at..at + 4].copy_from_slice(&v.to_le_bytes());
             }
         }
-        out[196..200].copy_from_slice(&u32::from(self.deck).to_le_bytes());
+        for (k, v) in [self.motion.families, self.motion.options, self.motion.prefer].into_iter().enumerate() {
+            out[196 + 4 * k..200 + 4 * k].copy_from_slice(&v.to_le_bytes());
+        }
     }
 }
 
@@ -279,21 +338,29 @@ pub struct Client<X> {
     /// The pads the game opened, by slot (a handle is its slot + 1); a pad gone keeps its slot with neutral input.
     handles: [Pad; PADS_MAX],
     pending: Request,
-    /// The Steam Deck's own sensors wanted, asked again each poll until [`Client::deck`] says otherwise.
-    deck_wanted: bool,
+    /// The motion wanted of the builder's HID reader, asked again each poll until [`Client::hid_imu`] says otherwise.
+    motion_wanted: MotionWant,
 }
 
 impl<X: Exchange> Client<X> {
     /// A client over `x`, with no pads yet.
     pub const fn new(x: X) -> Self {
-        Self { x, latest: Snapshot::EMPTY, handles: [Pad::NONE; PADS_MAX], pending: Request::NONE, deck_wanted: false }
+        Self {
+            x,
+            latest: Snapshot::EMPTY,
+            handles: [Pad::NONE; PADS_MAX],
+            pending: Request::NONE,
+            motion_wanted: MotionWant { families: 0, options: 0, prefer: 0 },
+        }
     }
 
-    /// The Steam Deck's own sensors wanted from the next poll on (`want`; not wanted, the builder stops reading them
-    /// and puts their setting back), and the last poll's reading: the accelerometer then the gyroscope.
-    pub fn deck(&mut self, want: bool) -> Option<[f32; 6]> {
-        self.deck_wanted = want;
-        if want { self.latest.deck } else { None }
+    /// A controller's own sensors wanted of the builder from the next poll on (`want`, its bits past those the builder
+    /// knows dropped: it would refuse the request whole; no family, the builder stops reading them, a Deck's setting
+    /// put back), and the last poll's reading.
+    pub fn hid_imu(&mut self, want: MotionWant) -> Option<Motion> {
+        self.motion_wanted =
+            MotionWant { families: want.families & FAMILIES_ALL, options: want.options & OPTIONS_ALL, ..want };
+        if self.motion_wanted.families != 0 { self.latest.motion } else { None }
     }
 
     /// The poll: the commands since the last sent, the builder's snapshot taken. None (a lost connection): no pads,
@@ -301,7 +368,7 @@ impl<X: Exchange> Client<X> {
     pub fn update(&mut self) {
         let mut got = Snapshot::EMPTY;
         self.pending.version = VERSION;
-        self.pending.deck = self.deck_wanted;
+        self.pending.motion = self.motion_wanted;
         if !self.x.exchange(&self.pending, &mut got) {
             got = Snapshot::EMPTY;
             self.handles = [Pad::NONE; PADS_MAX];
@@ -983,24 +1050,49 @@ pub extern "C" fn game_builder_pad_touch(pad: *mut c_void) -> c_int {
     field(pad, |p| p.touch as c_int - 1)
 }
 
-/// game/game.h `game_builder_deck_imu`: the Steam Deck's own sensors wanted from the next poll on (`want`: no pad
-/// with sensors of its own and Motion controls on; 0 stops the builder's reader, its setting put back), and the last
-/// poll's reading into `accel` and `gyro` (SDL's frame and units: m/s², rad/s): 1, or 0 with none. The poll thread.
+/// game/game.h `game_builder_hid_imu`: a controller's own sensors wanted of the builder from the next poll on, read
+/// from its HID device (`families`: bit 0 the Steam Deck's built-in controls, 1 the Steam Controller, 2 the
+/// DualSense, 0 none, which stops the builder's reader: a Deck's setting put back, a Steam Controller's sensors left
+/// as they are; `options` bit 0: a Steam Controller's sensors may be turned on; `prefer`: the Steam
+/// Input stand-in pad used last, `vendor << 16 | product`, or 0), and the last poll's reading into `accel` and `gyro`
+/// (SDL's frame and units: m/s², rad/s), its `family`, `serial` (another each time the device read changes),
+/// `input_age_ms` (since its own buttons or sticks last changed, `UINT32_MAX` never), `device` (the device's id, the
+/// same while it stays plugged in, never 0) and `pad` (the id of the pad SDL opened on the same node, as
+/// `game_builder_pad_id` gives it: the same controller; 0 none): 1, or 0 with none. The poll thread.
 ///
 /// # Safety
 ///
-/// `accel` and `gyro` are each null or point at three writable floats.
+/// `accel` and `gyro` are each null or point at three writable floats; `family`, `serial`, `input_age_ms`, `device` and
+/// `pad` each null or point at one writable `uint32_t`.
 #[unsafe(no_mangle)]
-#[allow(unsafe_code)]
-pub unsafe extern "C" fn game_builder_deck_imu(want: c_int, accel: *mut f32, gyro: *mut f32) -> c_int {
-    let Some(m) = client().deck(want != 0) else { return 0 };
-    // SAFETY: the caller's contract: three writable floats each, or null.
+#[allow(unsafe_code, clippy::too_many_arguments)]
+pub unsafe extern "C" fn game_builder_hid_imu(
+    families: u32,
+    options: u32,
+    prefer: u32,
+    accel: *mut f32,
+    gyro: *mut f32,
+    family: *mut u32,
+    serial: *mut u32,
+    input_age_ms: *mut u32,
+    device: *mut u32,
+    pad: *mut u32,
+) -> c_int {
+    let Some(m) = client().hid_imu(MotionWant { families, options, prefer }) else { return 0 };
+    // SAFETY: the caller's contract: three writable floats each, one writable uint32_t each, or null.
     unsafe {
         if !accel.is_null() {
-            core::ptr::copy_nonoverlapping(m.as_ptr(), accel, 3);
+            core::ptr::copy_nonoverlapping(m.m.as_ptr(), accel, 3);
         }
         if !gyro.is_null() {
-            core::ptr::copy_nonoverlapping(m[3..].as_ptr(), gyro, 3);
+            core::ptr::copy_nonoverlapping(m.m[3..].as_ptr(), gyro, 3);
+        }
+        for (out, v) in
+            [(family, m.family), (serial, m.serial), (input_age_ms, m.input_age_ms), (device, m.device), (pad, m.pad)]
+        {
+            if !out.is_null() {
+                out.write(v);
+            }
         }
     }
     1
@@ -1106,8 +1198,11 @@ mod tests {
                 b.extend_from_slice(&v.to_le_bytes());
             }
         }
-        b.extend_from_slice(&u32::from(s.deck.is_some()).to_le_bytes());
-        for v in s.deck.unwrap_or_default() {
+        let head = s.motion.map_or([0; 6], |m| [1, m.family, m.serial, m.input_age_ms, m.device, m.pad]);
+        for v in head {
+            b.extend_from_slice(&v.to_le_bytes());
+        }
+        for v in s.motion.map_or([0.0; 6], |m| m.m) {
             b.extend_from_slice(&v.to_le_bytes());
         }
         b
@@ -1121,20 +1216,45 @@ mod tests {
         (s.pads[0].battery, s.pads[0].touch) = (21, 1001);
         let mut got = Snapshot::EMPTY;
         assert!(got.read(&wire(&s)) && got == s, "both pads, every field");
-        assert_eq!(wire(&pads_of(1)).len(), 4 + STATE_BYTES + DECK_BYTES);
-        let mut deck = pads_of(0);
-        deck.deck = Some([1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
+        assert_eq!(wire(&pads_of(1)).len(), 4 + STATE_BYTES + MOTION_BYTES);
+        let mut hid = pads_of(0);
+        hid.motion = Some(MOTION);
         let mut fresh = Snapshot::EMPTY;
-        assert!(fresh.read(&wire(&deck)) && fresh == deck, "the Deck's sensors");
-        let mut w = wire(&deck);
+        assert!(fresh.read(&wire(&hid)) && fresh == hid, "a controller's own sensors");
+        let mut w = wire(&hid);
         w[4] = 2;
-        assert!(!got.read(&w), "the Deck's word past 1");
-        let mut w = wire(&deck);
-        w[8..12].copy_from_slice(&f32::NAN.to_le_bytes());
-        assert!(!got.read(&w), "the Deck's values not finite");
-        let mut w = wire(&deck);
+        assert!(!got.read(&w), "the motion's word past 1");
+        let mut w = wire(&hid);
+        w[8] = 3;
+        assert!(!got.read(&w), "a family past the DualSense");
+        let mut w = wire(&hid);
+        w[28..32].copy_from_slice(&f32::NAN.to_le_bytes());
+        assert!(!got.read(&w), "values not finite");
+        let mut w = wire(&hid);
+        w[24] = 1;
+        assert!(!got.read(&w), "a pad that is not among the pads");
+        let mut on_pad = pads_of(2);
+        on_pad.motion = Some(Motion { pad: on_pad.pads[1].id, ..MOTION });
+        let mut two = Snapshot::EMPTY;
+        assert!(two.read(&wire(&on_pad)) && two == on_pad, "the pad SDL opened on its node");
+        let mut none = wire(&pads_of(0));
+        none[24] = 1;
+        assert!(!got.read(&none), "a pad with no reading");
+        let mut w = wire(&hid);
+        w[20..24].fill(0);
+        assert!(!got.read(&w), "a reading of device 0");
+        let mut none = wire(&pads_of(0));
+        none[20] = 1;
+        assert!(!got.read(&none), "a device with no reading");
+        let mut w = wire(&hid);
         w[4] = 0;
         assert!(!got.read(&w), "values with no reading");
+        let mut none = wire(&pads_of(0));
+        none[16] = 1;
+        assert!(!got.read(&none), "an input age with no reading");
+        let mut never = hid;
+        never.motion = Some(Motion { input_age_ms: u32::MAX, ..MOTION });
+        assert!(fresh.read(&wire(&never)) && fresh == never, "input never moved");
         let one = wire(&pads_of(1));
         let mut longer = one.clone();
         longer.push(0);
@@ -1168,35 +1288,47 @@ mod tests {
         assert!(!got.read(&virt), "virtual not 0 or 1");
     }
 
+    const MOTION: Motion = Motion {
+        family: 1,
+        serial: 9,
+        input_age_ms: 250,
+        device: 0xdead_beef,
+        pad: 0,
+        m: [1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
+    };
+
     #[test]
-    fn a_request_is_200_bytes_in_order() {
-        let mut r = Request { version: VERSION, deck: true, ..Request::default() };
+    fn a_request_is_208_bytes_in_order() {
+        let motion = MotionWant { families: 7, options: 1, prefer: 0x28de_1302 };
+        let mut r = Request { version: VERSION, motion, ..Request::default() };
         r.pads[7] = Command { id: 9, flags: 1, low: 2, high: 3, ms: 4, enabled: 5 };
         let mut b = [0u8; REQUEST_BYTES];
         r.put(&mut b);
-        assert_eq!(&b[..4], &[3, 0, 0, 0]);
+        assert_eq!(&b[..4], &[4, 0, 0, 0]);
         assert_eq!(&b[4 + 7 * 24..196], &[9, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 4, 0, 0, 0, 5, 0, 0, 0]);
-        assert_eq!(&b[196..], &[1, 0, 0, 0], "the Deck's sensors wanted");
+        assert_eq!(&b[196..], &[7, 0, 0, 0, 1, 0, 0, 0, 0x02, 0x13, 0xde, 0x28], "the families, options, stand-in");
     }
 
-    /// The Steam Deck's own sensors: asked for each poll while wanted, their reading the last snapshot's; not wanted,
-    /// the next request says so and nothing is handed out.
+    /// A controller's own sensors: asked for each poll while wanted, the bits the builder doesn't know dropped (it would
+    /// refuse the request whole), the reading the last snapshot's; none wanted, the next request says so and nothing
+    /// is handed out.
     #[test]
-    fn the_deck_s_sensors_are_asked_for_and_read() {
+    fn the_hid_motion_is_asked_for_and_read() {
         let mut shown = pads_of(0);
-        shown.deck = Some([1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
+        shown.motion = Some(MOTION);
         let mut c = Client::new(Script { shown: Some(shown), ..Script::default() });
         c.update();
-        assert!(!c.x.asked.deck, "not asked before it is wanted");
-        assert_eq!(c.deck(true), Some([1.0, 2.0, 3.0, 4.0, 5.0, 6.0]));
+        assert_eq!(c.x.asked.motion, MotionWant::default(), "not asked before it is wanted");
+        let want = MotionWant { families: 0xff, options: 0xff, prefer: 0x054c_0ce6 };
+        assert_eq!(c.hid_imu(want), Some(MOTION));
         c.update();
-        assert!(c.x.asked.deck, "asked while wanted");
-        assert_eq!(c.deck(false), None);
+        assert_eq!(c.x.asked.motion, MotionWant { families: 7, options: 1, prefer: 0x054c_0ce6 }, "asked while wanted");
+        assert_eq!(c.hid_imu(MotionWant { prefer: 0x054c_0ce6, ..MotionWant::default() }), None);
         c.update();
-        assert!(!c.x.asked.deck, "and the reader let go");
+        assert_eq!(c.x.asked.motion.families, 0, "and the reader let go");
         c.x.down = true;
         c.update();
-        assert_eq!(c.deck(true), None, "a lost connection: no reading");
+        assert_eq!(c.hid_imu(want), None, "a lost connection: no reading");
     }
 
     #[test]

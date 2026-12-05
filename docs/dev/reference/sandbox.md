@@ -476,13 +476,21 @@ the builder then trusts: each op holds what it is given to its own rule.
   a thread of the connection's; an empty type 15 asks for its answer (`BUSY` until it comes, then the controller's
   bytes, or `FAILED` with 1 when there is no controller, 2 when it did not answer). One command at a time; nothing is
   ever written to a tag.
-- **The Steam Deck's own sensors** (Linux): started from Steam, SDL opens only Steam Input's stand-in pad, which has
-  none, and keeps the Deck's controls on Steam's ignore list. While the game asks (its Motion controls on and no pad
-  with sensors of its own; `HOS_DECK_IMU=0` never), the builder reads the Deck's state report on the controller's own
-  hidraw node (`build_core::deck_imu`: Valve's protocol as SDL's Steam Deck driver has it; the sensors turned on with
-  one feature report where their setting could be read first, and put back as found when the game stops asking or
-  the session ends, where the builder still owns it) and hands the reading to the game in each snapshot's trailer
-  (`game_builder_deck_imu`), in SDL's frame and units. The game opens no hidraw node.
+- **A controller's own sensors behind Steam Input** (Linux and Windows): started from Steam, SDL opens only Steam
+  Input's stand-in pad, which has none, and keeps the Deck's controls on Steam's ignore list. While the game asks (its
+  Motion controls on; the families whose switch is on: `HOS_DECK_IMU`, `HOS_STEAM_CONTROLLER_IMU`,
+  `HOS_DUALSENSE_IMU`), the builder reads the state report of the Steam Deck's built-in controls, a Steam Controller
+  (2026) or a DualSense on the controller's own HID node (`build_core::hid_imu`: hidraw on Linux, the HID class
+  driver's interfaces and ioctls on Windows; Valve's protocol as SDL's drivers have it). Up to four are watched, and the
+  one whose own buttons or sticks moved last is read, the stand-in pad the game used last a hint before any has moved.
+  The Deck's sensors are turned on with one feature report where their setting could be read first, and put back as
+  found when the game stops asking or the session ends, where the builder still owns it; a Steam Controller's, when
+  Steam's layout leaves them off, with its IMU mode setting alone (`HOS_STEAM_CONTROLLER_IMU_ON=0` never), and never
+  turned off again (Steam sets that setting with each layout it applies, and an "off" would stop its stream where a
+  layout has taken the gyro up since); nothing is sent to a DualSense. The reader runs on a thread of its own, so a
+  device slow to answer never holds a pads snapshot back. The reading goes to the game in each snapshot's trailer
+  (`game_builder_hid_imu`: its family, the reader's serial, its input's age, the device's stable id, which the game
+  keeps the gyroscope's learned bias by), in SDL's frame and units. The game opens no HID node.
 - **The player's files** ([Files](#files)): Linux on [the files slot](#the-files-slot), Windows on its files pipe
   ([below](#windows)).
 
@@ -904,6 +912,6 @@ and leaves something broken (a pad, a driver's cache) is found by comparing with
   ACL. A device: its class in `DEV_DIRS` (`build_core::sandbox_linux`), never a whole `/dev`. A socket: only a server
   the game needs, never a bus.
 - Something new that needs the network, the desktop or a device: a new op of the builder's, with its own limits, never
-  a hole in the sandbox; a device's reader is the builder's (`build_core::pads`, `build_core::deck_imu`), its readings
+  a hole in the sandbox; a device's reader is the builder's (`build_core::pads`, `build_core::hid_imu`), its readings
   on a slot. A local integration (another program's IPC, as Discord's) is a system mod over `longshot/ipc`, the
   builder's net engine's. A call on the session bus: the builder's (`build_core::session_bus`), never the game's.

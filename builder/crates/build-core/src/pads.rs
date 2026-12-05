@@ -33,13 +33,19 @@ pub fn greeted(available: bool) {
 pub const PADS_MAX: usize = 8;
 /// A pad's state on the wire (the game's `builder_link::pads` state, 232 bytes).
 pub const STATE_BYTES: usize = 232;
-/// A request on the wire: the version (3), eight commands, then whether the Steam Deck's own sensors are wanted.
-pub const REQUEST_BYTES: usize = 200;
+/// A request on the wire: the version (4), eight commands, then the motion read from a controller's HID device
+/// ([`crate::hid_imu`]): `u32` the families wanted (bit 0 the Deck, 1 the Steam Controller, 2 the DualSense; 0 none,
+/// the reader stopped), `u32` options (bit 0: a Steam Controller's sensors may be turned on), `u32` the Steam Input
+/// stand-in pad used last (`vendor << 16 | product`, 0 none).
+pub const REQUEST_BYTES: usize = 208;
 /// The request's version.
-pub const VERSION: u32 = 3;
-/// The snapshot's trailer: `u32` 1 when the Steam Deck's own sensors were read this poll, then their six `f32`
-/// ([`crate::deck_imu`]).
-pub const DECK_BYTES: usize = 28;
+pub const VERSION: u32 = 4;
+/// The snapshot's trailer: `u32` 1 when a controller's own sensors were read this poll ([`crate::hid_imu`]), its
+/// family, the reader's serial, the ms since its own buttons or sticks last changed (`u32::MAX` never), the device's id
+/// (the same while it stays plugged in, never 0: [`crate::hid_imu::device_id`]), the wire id of the pad SDL opened on
+/// the same node (the same controller, SDL reading it too; 0 none), then six `f32` (accelerometer, gyroscope); all 0
+/// when none was read.
+pub const MOTION_BYTES: usize = 48;
 /// A pad's buttons (SDL's gamepad buttons, 26) and axes (6).
 const BUTTONS: u32 = 26;
 const AXES: usize = 6;
@@ -67,8 +73,8 @@ pub struct Command {
 pub struct Request {
     /// The commands, one a pad.
     pub pads: [Command; PADS_MAX],
-    /// The Steam Deck's own sensors wanted (the game has no pad with sensors, and its Motion controls are on).
-    pub deck: bool,
+    /// The motion read from a controller's HID device: the families wanted, the options, the stand-in pad's ids.
+    pub motion: crate::hid_imu::Want,
 }
 
 impl Request {
@@ -80,7 +86,10 @@ impl Request {
             return None;
         }
         let u = |i: usize| u32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]);
-        if u(0) != VERSION || u(196) > 1 {
+        if u(0) != VERSION
+            || u(196) & !crate::hid_imu::FAMILIES_ALL != 0
+            || u(200) & !crate::hid_imu::OPTION_TRITON_ON != 0
+        {
             return None;
         }
         let mut r = Request::default();
@@ -104,7 +113,7 @@ impl Request {
                 return None;
             }
         }
-        r.deck = u(196) == 1;
+        r.motion = crate::hid_imu::Want { families: u(196), options: u(200), prefer: u(204) };
         Some(r)
     }
 
@@ -117,7 +126,9 @@ impl Request {
                 out.extend_from_slice(&v.to_le_bytes());
             }
         }
-        out.extend_from_slice(&u32::from(self.deck).to_le_bytes());
+        for v in [self.motion.families, self.motion.options, self.motion.prefer] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
         out
     }
 }
@@ -209,17 +220,20 @@ fn cut(s: &str, max: usize) -> &str {
     &s[..n]
 }
 
-/// A snapshot's bytes, the reply's data: the count, then the pads (its populated slots alone), then the Steam Deck's
-/// own sensors ([`DECK_BYTES`]).
+/// A snapshot's bytes, the reply's data: the count, then the pads (its populated slots alone), then the motion read
+/// from a controller's HID device ([`MOTION_BYTES`]).
 #[must_use]
-pub fn snapshot(pads: &[State], deck: Option<[f32; 6]>) -> Vec<u8> {
+pub fn snapshot(pads: &[State], motion: Option<crate::hid_imu::Motion>) -> Vec<u8> {
     let n = pads.len().min(PADS_MAX);
     let mut out = (n as u32).to_le_bytes().to_vec();
     for p in pads.iter().take(PADS_MAX) {
         p.put(&mut out);
     }
-    out.extend_from_slice(&u32::from(deck.is_some()).to_le_bytes());
-    for v in deck.unwrap_or_default() {
+    let head = motion.map_or([0; 6], |m| [1, m.family as u32, m.serial, m.input_age_ms, m.device, m.pad]);
+    for v in head {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    for v in motion.map_or([0.0; 6], |m| m.m) {
         out.extend_from_slice(&v.to_le_bytes());
     }
     out
@@ -442,11 +456,23 @@ pub trait Devices {
     fn sensor(&self, pad: usize, t: i32) -> Option<[f32; 3]>;
     /// What it says of itself.
     fn info(&self, pad: usize) -> Info;
-    /// The Steam Deck's own sensors (Linux, [`crate::deck_imu`]): their reading at `now_ms` while `want`, `None`
-    /// without one; not wanted, the reader stops (its setting put back). None by default.
-    fn deck(&self, want: bool, now_ms: u64) -> Option<[f32; 6]> {
+    /// A controller's own sensors read from its HID device (Linux and Windows, [`crate::hid_imu`]): the reading of
+    /// the one in use at `now_ms`, of the families `want` asks for, `None` without one; no family wanted, the reader
+    /// stops (a Deck's setting put back, a Steam Controller's sensors left as they are). None by default.
+    fn motion(&self, want: crate::hid_imu::Want, now_ms: u64) -> Option<crate::hid_imu::Motion> {
         let _ = (want, now_ms);
         None
+    }
+    /// Its HID node's id ([`crate::hid_imu::node_id`] of its path), to tell the controller the reader reads among the
+    /// pads: `None` where SDL gives no path. None by default.
+    fn node(&self, pad: usize) -> Option<u32> {
+        let _ = pad;
+        None
+    }
+    /// The session's end: [`Devices::motion`] with nothing wanted, the reader stopped before it returns where it can
+    /// be (a moment at most).
+    fn motion_end(&self) {
+        self.motion(crate::hid_imu::Want::default(), 0);
     }
     /// SDL's effect call: whether its driver took it. None by default.
     fn effect(&self, pad: usize, data: &[u8]) -> bool {
@@ -498,6 +524,8 @@ pub struct Session<'a, D: Devices> {
     holds: bool,
     /// Whether this session said if the gamepads started (once: each run's log, [`greeted`]).
     said: bool,
+    /// (the log: the reader's node and the pad found on it, when that changes)
+    said_node: Option<(u32, u32)>,
 }
 
 /// The replies' results this serves (builder_link's slots.rs `result`).
@@ -515,6 +543,7 @@ impl<'a, D: Devices> Session<'a, D> {
             scan: None,
             holds: false,
             said: false,
+            said_node: None,
         }
     }
 
@@ -630,8 +659,26 @@ impl<'a, D: Devices> Session<'a, D> {
             }
             out.push(s);
         }
-        let deck = dev.deck(req.deck, now_ms).filter(|m| m.iter().all(|x| x.is_finite()));
-        (OK, snapshot(&out, deck))
+        let mut motion = dev.motion(req.motion, now_ms).filter(|m| m.m.iter().all(|x| x.is_finite()));
+        // (the controller the reader reads, when SDL opened it too: the pad on its node. Two controllers of one kind are
+        // told apart by their nodes, never by their kind: host/hid_imu.h hid_imu_over_pad)
+        if let Some(m) = motion.as_mut() {
+            m.pad = self
+                .pads
+                .iter()
+                .flatten()
+                .find(|&&p| dev.node(p) == Some(m.node))
+                .map_or(0, |&p| dev.id(p).wrapping_add(1));
+            if self.said_node != Some((m.node, m.pad)) {
+                self.said_node = Some((m.node, m.pad));
+                if m.pad != 0 {
+                    tracing::info!("pads: motion: {} is a pad SDL reads too (wire id {})", m.family.name(), m.pad);
+                } else {
+                    tracing::info!("pads: motion: {} is no pad SDL opened", m.family.name());
+                }
+            }
+        }
+        (OK, snapshot(&out, motion))
     }
 
     /// A pad closed, its HID handle and jack reader first (SDL may give its address to the next pad).
@@ -682,7 +729,7 @@ impl<D: Devices> Drop for Session<'_, D> {
             Self::let_go(self.dev, *p);
         }
         if self.holds {
-            self.dev.deck(false, 0);
+            self.dev.motion_end();
             OCCUPIED.store(false, std::sync::atomic::Ordering::SeqCst);
         }
     }
@@ -1225,9 +1272,11 @@ mod sdl {
         virt: Option<Virtual>,
         started: std::sync::OnceLock<bool>,
         switches: Vec<(String, String)>,
-        /// The Steam Deck's own sensors, read beside SDL (it keeps the Deck's controls ignored under Steam).
-        #[cfg(target_os = "linux")]
-        deck: std::sync::Mutex<crate::deck_imu::Reader<crate::deck_imu::Sys>>,
+        /// A controller's own sensors, read beside SDL from its HID device (SDL opens only Steam Input's stand-in pad
+        /// under Steam, and keeps the Deck's controls ignored), on a thread of the reader's own: a request never waits
+        /// on a device.
+        #[cfg(any(target_os = "linux", windows))]
+        hid_imu: crate::hid_imu::Background<crate::hid_imu::Reader<crate::hid_imu::Sys>>,
         /// The HID writers, made at the first report.
         writer: std::sync::Mutex<Option<Writer>>,
         /// The jacks' readers, by pad.
@@ -1253,8 +1302,8 @@ mod sdl {
                 virt,
                 started: std::sync::OnceLock::new(),
                 switches,
-                #[cfg(target_os = "linux")]
-                deck: std::sync::Mutex::new(crate::deck_imu::Reader::new(crate::deck_imu::Sys)),
+                #[cfg(any(target_os = "linux", windows))]
+                hid_imu: crate::hid_imu::Background::new(crate::hid_imu::Reader::new(crate::hid_imu::Sys)),
                 writer: std::sync::Mutex::new(None),
                 jacks: std::sync::Mutex::new(std::collections::HashMap::new()),
             }
@@ -1590,19 +1639,18 @@ mod sdl {
         fn container(&self, pad: usize) -> Option<[u8; 16]> {
             container_of(&self.path_of(pad)?)
         }
-        #[cfg(target_os = "linux")]
-        fn deck(&self, want: bool, _now_ms: u64) -> Option<[f32; 6]> {
+        fn node(&self, pad: usize) -> Option<u32> {
+            Some(crate::hid_imu::node_id(self.path_of(pad)?.to_str().ok()?))
+        }
+        #[cfg(any(target_os = "linux", windows))]
+        fn motion(&self, want: crate::hid_imu::Want, _now_ms: u64) -> Option<crate::hid_imu::Motion> {
             // (the reader's clock the builder's life's, as the reader is: a run's own clock starts at its start)
-            static BEGAN: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-            let now_ms =
-                u64::try_from(BEGAN.get_or_init(std::time::Instant::now).elapsed().as_millis()).unwrap_or(u64::MAX);
-            let mut r = self.deck.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            if want {
-                r.poll(now_ms)
-            } else {
-                r.stop();
-                None
-            }
+            self.hid_imu.motion(want)
+        }
+        #[cfg(any(target_os = "linux", windows))]
+        fn motion_end(&self) {
+            // (a Deck's setting put back before the session's end returns: the builder may exit soon after)
+            self.hid_imu.end(std::time::Duration::from_millis(500));
         }
     }
 }
@@ -1626,7 +1674,7 @@ mod tests {
         rumbles: RefCell<Vec<(u16, u16, u32)>>,
         sensors_on: RefCell<u32>,
         enable_ok: RefCell<bool>,
-        deck_asks: RefCell<Vec<bool>>,
+        motion_asks: RefCell<Vec<crate::hid_imu::Want>>,
         no_sdl: bool,
         /// Each pad's kind, by SDL's id.
         kinds: RefCell<std::collections::HashMap<u32, Kind>>,
@@ -1641,6 +1689,14 @@ mod tests {
         fn effect(&self, pad: usize, data: &[u8]) -> bool {
             self.outs.borrow_mut().push((pad, "effect", data.to_vec()));
             !self.refuse
+        }
+        fn node(&self, pad: usize) -> Option<u32> {
+            // (SDL's pad 3 is on the reader's node, 0x0e; pad 4 on another)
+            match pad {
+                103 => Some(0x0e),
+                104 => Some(0x0f),
+                _ => None,
+            }
         }
         fn rumble_triggers(&self, pad: usize, l: u16, r: u16, ms: u32) -> bool {
             let mut b = l.to_le_bytes().to_vec();
@@ -1673,9 +1729,17 @@ mod tests {
         fn available(&self) -> bool {
             !self.no_sdl
         }
-        fn deck(&self, want: bool, _: u64) -> Option<[f32; 6]> {
-            self.deck_asks.borrow_mut().push(want);
-            want.then_some([1.0, 2.0, 3.0, 4.0, 5.0, 6.0])
+        fn motion(&self, want: crate::hid_imu::Want, _: u64) -> Option<crate::hid_imu::Motion> {
+            self.motion_asks.borrow_mut().push(want);
+            (want.families != 0).then_some(crate::hid_imu::Motion {
+                family: crate::hid_imu::Family::DualSense,
+                serial: 7,
+                device: 0xd5,
+                node: 0x0e,
+                pad: 0,
+                input_age_ms: u32::MAX,
+                m: [1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
+            })
         }
         fn start(&self) -> bool {
             !self.no_start
@@ -1749,8 +1813,8 @@ mod tests {
     #[test]
     fn the_wire_sizes_are_the_c_structures() {
         assert_eq!(Request::default().put().len(), REQUEST_BYTES);
-        assert_eq!(snapshot(&[State::default()], None).len(), 4 + STATE_BYTES + DECK_BYTES);
-        assert_eq!(snapshot(&[], None).len(), 4 + DECK_BYTES);
+        assert_eq!(snapshot(&[State::default()], None).len(), 4 + STATE_BYTES + MOTION_BYTES);
+        assert_eq!(snapshot(&[], None).len(), 4 + MOTION_BYTES);
     }
 
     #[test]
@@ -1761,9 +1825,19 @@ mod tests {
         let mut v2 = ok.clone();
         v2[0] = 1;
         assert!(Request::parse(&v2).is_none(), "version 1");
-        let mut deck = ok.clone();
-        deck[196] = 2;
-        assert!(Request::parse(&deck).is_none(), "the Deck's word past 1");
+        v2[0] = 3;
+        assert!(Request::parse(&v2).is_none(), "version 3: its snapshot's trailer has no device");
+        for (at, v, what) in [(196, 8, "a family past the DualSense"), (200, 2, "an option past the first")] {
+            let mut bad = ok.clone();
+            bad[at] = v;
+            assert!(Request::parse(&bad).is_none(), "{what}");
+        }
+        let r = Request {
+            motion: crate::hid_imu::Want { families: 7, options: 1, prefer: 0xffff_ffff },
+            ..Request::default()
+        };
+        assert_eq!(Request::parse(&r.put()), Some(r), "every family, the option, any stand-in");
+        assert_eq!(&r.put()[196..], &[7, 0, 0, 0, 1, 0, 0, 0, 0xff, 0xff, 0xff, 0xff]);
         for bad in [
             Command { id: 1, flags: 2, ..Command::default() },
             Command { id: 0, flags: 1, ..Command::default() },
@@ -1829,24 +1903,49 @@ mod tests {
         assert_eq!(Session::new(&fake).serve(&req, 5000).0, OK, "and lets another hold them");
     }
 
-    /// The Steam Deck's own sensors: read while the game asks, in the snapshot's trailer; not asked, stopped; the
-    /// session's end stops them too.
+    /// A controller's own sensors: read while the game asks, in the snapshot's trailer with its family, serial and
+    /// input age; not asked, stopped; the session's end stops them too.
     #[test]
-    fn the_deck_s_sensors_ride_the_snapshot_s_trailer() {
+    fn the_hid_motion_rides_the_snapshot_s_trailer() {
         let _one = serial();
         let fake = Fake::default();
+        let want = crate::hid_imu::Want { families: 5, options: 1, prefer: 0x054c_0ce6 };
         {
             let mut s = Session::new(&fake);
-            let r = Request { deck: true, ..Request::default() };
+            let r = Request { motion: want, ..Request::default() };
             let (code, b) = s.serve(&r.put(), 1);
-            assert_eq!((code, count(&b), b.len()), (OK, 0, 4 + DECK_BYTES));
-            assert_eq!(u(&b, 4), 1, "a reading");
-            assert_eq!(f32::from_le_bytes(b[8..12].try_into().unwrap()), 1.0);
-            assert_eq!(f32::from_le_bytes(b[28..32].try_into().unwrap()), 6.0);
+            assert_eq!((code, count(&b), b.len()), (OK, 0, 4 + MOTION_BYTES));
+            assert_eq!(
+                (u(&b, 4), u(&b, 8), u(&b, 12), u(&b, 16), u(&b, 20), u(&b, 24)),
+                (1, 2, 7, u32::MAX, 0xd5, 0),
+                "read, the DualSense, its serial, its input's age, its device, no pad SDL opened on its node"
+            );
+            assert_eq!(f32::from_le_bytes(b[28..32].try_into().unwrap()), 1.0);
+            assert_eq!(f32::from_le_bytes(b[48..52].try_into().unwrap()), 6.0);
             let (_, b) = s.serve(&Request::default().put(), 2);
-            assert_eq!((u(&b, 4), &b[8..]), (0, &[0u8; 24][..]), "not asked: none");
+            assert_eq!(&b[4..], &[0u8; MOTION_BYTES][..], "not asked: none, all 0");
         }
-        assert_eq!(*fake.deck_asks.borrow(), [true, false, false], "and stopped at the session's end");
+        let none = crate::hid_imu::Want::default();
+        assert_eq!(*fake.motion_asks.borrow(), [want, none, none], "and stopped at the session's end");
+    }
+
+    /// The controller the reader reads, when SDL opened it too: the wire id of the pad on its node, never another pad of
+    /// its kind (one on another node is another controller), 0 when none is.
+    #[test]
+    fn the_hid_motion_names_the_pad_sdl_opened_on_its_node() {
+        let _one = serial();
+        let fake = Fake::default();
+        let want = crate::hid_imu::Want { families: 7, options: 1, prefer: 0 };
+        let mut s = Session::new(&fake);
+        let r = Request { motion: want, ..Request::default() };
+        *fake.present.borrow_mut() = vec![4];
+        let (_, b) = s.serve(&r.put(), 1);
+        let at = 4 + count(&b) as usize * STATE_BYTES;
+        assert_eq!((count(&b), u(&b, at), u(&b, at + 20)), (1, 1, 0), "a pad on another node: none");
+        *fake.present.borrow_mut() = vec![4, 3];
+        let (_, b) = s.serve(&r.put(), 2000);
+        let at = 4 + count(&b) as usize * STATE_BYTES;
+        assert_eq!((count(&b), u(&b, at + 20)), (2, 4), "the pad on its node: SDL's 3, wire id 4");
     }
 
     fn out(id: u32, op: u32, data: &[u8]) -> Out {

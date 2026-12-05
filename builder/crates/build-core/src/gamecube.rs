@@ -310,7 +310,9 @@ mod os {
         unsafe { WinUsb_ControlTransfer(usb, setup, std::ptr::null_mut(), 0, &mut done, std::ptr::null()) };
         if !dev.write(&[super::START]) {
             // SAFETY: plain call.
-            tracing::warn!("gamecube: the adapter did not take its start command (error {})", unsafe { GetLastError() });
+            tracing::warn!("gamecube: the adapter did not take its start command (error {})", unsafe {
+                GetLastError()
+            });
             return None;
         }
         tracing::info!(
@@ -347,7 +349,9 @@ mod os {
         if STARTED.swap(true, Ordering::SeqCst) {
             return;
         }
-        tracing::info!("gamecube: looking for a GameCube controller adapter on WinUSB (HOS_GAMECUBE=0 leaves it alone)");
+        tracing::info!(
+            "gamecube: looking for a GameCube controller adapter on WinUSB (HOS_GAMECUBE=0 leaves it alone)"
+        );
         let _ = std::thread::Builder::new().name("gamecube".into()).spawn(move || main(sdl));
     }
 
