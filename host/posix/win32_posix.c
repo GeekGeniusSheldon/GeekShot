@@ -1400,13 +1400,15 @@ LPTOP_LEVEL_EXCEPTION_FILTER SetUnhandledExceptionFilter(LPTOP_LEVEL_EXCEPTION_F
 static volatile uint8_t no_keys[256];
 static volatile uint8_t *keys_table(void) {
     static volatile uint8_t *keys;
-    if (!keys) {
+    volatile uint8_t *table = __atomic_load_n(&keys, __ATOMIC_ACQUIRE);
+    if (!table) {
         volatile uint8_t *k = (volatile uint8_t *)dlsym(RTLD_DEFAULT, "hos_posix_keys");
-        keys = k ? k : no_keys;
+        table = k ? k : no_keys;
+        __atomic_store_n(&keys, table, __ATOMIC_RELEASE);
     }
-    return keys;
+    return table;
 }
-SHORT GetAsyncKeyState(int vk) { return keys_table()[vk & 255] ? (SHORT)0x8000 : 0; }
+SHORT GetAsyncKeyState(int vk) { return __atomic_load_n(&keys_table()[vk & 255], __ATOMIC_RELAXED) ? (SHORT)0x8000 : 0; }
 SHORT GetKeyState(int vk) { return GetAsyncKeyState(vk); }
 static volatile int *window_state(void) {   /* [0] focused, [1] screen width, [2] screen height, [3] fullscreen, [4] a pop-out focused */
     static volatile int none[5];

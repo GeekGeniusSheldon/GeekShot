@@ -284,6 +284,7 @@ static void keys_update(void) {
         v[VK_MENU] = v[VK_LMENU] || v[VK_RMENU];
         const uint32_t b = hos_sdl_mouse_buttons();
         v[VK_LBUTTON] = (b & 1) != 0, v[VK_MBUTTON] = (b & 2) != 0, v[VK_RBUTTON] = (b & 4) != 0;
+        v[VK_XBUTTON1] = (b & 8) != 0, v[VK_XBUTTON2] = (b & 16) != 0;   /* (SDL's X1 and X2: Mouse 4 and 5) */
     }
     const DWORD now = GetTickCount();
     int bridge = 0;
@@ -295,7 +296,7 @@ static void keys_update(void) {
     }
     v[VK_CONTROL] |= v[VK_LCONTROL] || v[VK_RCONTROL];
     v[VK_SHIFT] |= v[VK_LSHIFT] || v[VK_RSHIFT];
-    for (int i = 0; i < 256; i++) hos_posix_keys[i] = v[i];
+    for (int i = 0; i < 256; i++) __atomic_store_n(&hos_posix_keys[i], v[i], __ATOMIC_RELAXED);
     __atomic_store_n(&hos_posix_bridge_held, bridge, __ATOMIC_RELEASE);
 }
 /* a key pressed, for the renderer's single presses (host/rx_backend.c hos_vk_note_key_press, MkwVkHost.take_key_press),
