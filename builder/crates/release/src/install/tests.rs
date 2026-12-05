@@ -349,6 +349,24 @@ fn a_stable_into_a_nightly() {
 }
 
 #[test]
+fn a_full_file_whose_bytes_are_not_the_signed_ones_is_refused() {
+    // (the forge, or the way to it, serves other bytes under the signed name: the SHA-256 the signed manifest names
+    // refuses them, and nothing is put in place)
+    let d = scratch("tampered");
+    let mut f = FakeForge::default();
+    f.release(&nightly(1), &full(1), &[]);
+    let name = link(&nightly(1), &format!("longshot-builder-{}-{P}", nightly(1)));
+    let mut bytes = f.files[&name].clone();
+    bytes[0] ^= 1;
+    f.files.insert(name, bytes); // (the same size: only the SHA-256 tells)
+    let out = d.join("v");
+    let e = run(&f, &nightly(1), &out, &[], &fake_patch).result.unwrap_err();
+    assert_eq!(e.code, "download_failed", "{e:?}");
+    assert!(!out.join("Longshot.x86_64").exists() && !out.join(RECORD).exists());
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+#[test]
 fn a_make_game_release_is_refused_clearly() {
     let d = scratch("makegame");
     let mut f = FakeForge::default();
