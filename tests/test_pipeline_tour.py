@@ -1162,7 +1162,15 @@ def game_copy(tour):
                 with open(os.path.join(game, rel), "wb") as f:
                     f.write(data)
             copy = game + "-tour"
-            seal = tour.copy_game(game, copy)
+            import contextlib
+            import io
+            said = io.StringIO()
+            with contextlib.redirect_stdout(said):
+                seal = tour.copy_game(game, copy)
+            said = said.getvalue()
+            # (the reflink copy's stderr is hidden, so the line can't say why it failed: a full drive is as likely as ext4)
+            if "the reflink copy failed" not in said or "no room" not in said:
+                fail("the fallback's line does not allow for a full drive: %r" % said)
             if not seal or sorted(seal) != ["Pack/a.pack", "b.bin"]:
                 fail("the copy's romfs/ stamp is %s" % seal)
             for rel in ("romfs/Pack/a.pack", "romfs/b.bin"):

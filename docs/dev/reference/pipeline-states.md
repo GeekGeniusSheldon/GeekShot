@@ -45,7 +45,8 @@ python -I scripts/pipeline_tour.py compare <new>/play.bin <old>/play.bin  # what
 ```
 
 - `tour` runs the parts (`--parts`: opening, child overworld, dungeons, adult overworld) one game at a time in a copy of
-  the game folder (`<game folder>-tour`), at nice 19, a fresh game every `--chunk` stops (8). `--publish` writes
+  the game folder (`<game folder>-tour`; without reflinks, `romfs/` is hard-linked and the rest copied, about 12 GB),
+  at nice 19, a fresh game every `--chunk` stops (8). `--publish` writes
   `assets/pipeline_states/tour.bin.xz` and `tour.md`.
 - Each game starts with no save, its own data folder and none of your switches. It runs headless at settings that change
   no pipeline's key, uses the Debug tab's inventory and teleports, looks around at each stop, and moves on once no new

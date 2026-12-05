@@ -545,7 +545,8 @@ def copy_game(game, copy):
     if need + COPY_SPARE > free:
         raise SystemExit("pipeline_tour: copying %s besides its romfs/ needs %.1f GB and %.1f GB more for the runs; %.1f GB "
                          "free" % (game, need / 2 ** 30, COPY_SPARE / 2 ** 30, free / 2 ** 30))
-    print("tour: no reflinks on this drive: %s gets romfs/ hard-linked and %.1f GB copied" % (copy, need / 2 ** 30), flush=True)
+    print("tour: the reflink copy failed (no reflinks on this drive, or no room): %s gets romfs/ hard-linked and %.1f GB copied"
+          % (copy, need / 2 ** 30), flush=True)
     os.mkdir(copy)
     rc = subprocess.run(["cp", "-al", romfs, copy]).returncode
     for name in sorted(os.listdir(game)):
@@ -760,7 +761,9 @@ def parser():
     t.add_argument("--no-mem-guard", action="store_true")
     t.add_argument("--env", action="append", default=[])
     t.add_argument("--ini", action="append", default=[])
-    t.add_argument("--keep", action="store_true", help="keep the parts' game folder copy")
+    t.add_argument("--keep", action="store_true",
+                   help="keep the parts' game folder copy (where it was not reflinked, as on ext4, its romfs/ is the game "
+                        "folder's own files, hard-linked: a later write into either romfs/ in place changes both)")
     t.add_argument("--stops", type=int, help="only each part's first N stops (a short test)")
     t.add_argument("--chunk", type=int, default=8, help="stops a game, then a fresh one (one game grows ~1 GB an area); 0: no limit")
     t.add_argument("--publish-partial", action="store_true", help="--publish even when a run failed")
