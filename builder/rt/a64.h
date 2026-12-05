@@ -139,8 +139,9 @@ void a64_site_callee_set(uint64_t callee);
 uint32_t a64_far_count(void);   /* how many far host functions have a module-local thunk (a64_rt.c) */
 
 /* ---- the game module: what the lift made for one game build, with the lift runtime, loaded by the runtime ------ */
-/* The image's boot constants (gen/image.c, the lift's): its span, each module's DT_INIT in load order, the entry
-   points, the main thread's stack, priority and core, main's build id and extent, the SDK thread entry's hooks */
+/* The image's boot constants (gen/image.c, the lift's): its span, each module's segments as svcQueryMemory reports
+   them, each module's DT_INIT in load order, the entry points, the main thread's stack, priority and core, main's
+   build id and extent, the SDK thread entry's hooks */
 typedef struct A64Image {
     uint64_t image_base, image_end;
     uint64_t main_stack_size;
@@ -155,12 +156,18 @@ typedef struct A64Image {
     const char *main_build_id;
     uint64_t main_base, main_size, main_code_end;
     uint64_t thread_start_hook, thread_exit_hook;
+    /* each module's segments, in address order (host/hos_svc.c query_memory). region_count 0: none, and the host
+       answers the whole image as one region */
+    int32_t region_count;
+    const uint64_t *region_addr, *region_size;
+    const unsigned char *region_perm;
 } A64Image;
 
 /* The module's one export, ls_game_module(A64_MODULE_ABI): this table, or NULL for an ABI it does not speak. The
    runtime reads it once at load (host/game_module.c); nothing in it is hot. A64_MODULE_ABI changes with the table's
-   layout and with anything else the runtime and the module must agree on that a64_config.h does not hold. */
-#define A64_MODULE_ABI 1
+   layout and with anything else the runtime and the module must agree on that a64_config.h does not hold (A64Image's
+   layout among it: the region table above). */
+#define A64_MODULE_ABI 2
 typedef struct A64Module {
     uint32_t abi, size;                  /* A64_MODULE_ABI, sizeof(A64Module) */
     A64Fn (*lookup)(uint64_t addr);

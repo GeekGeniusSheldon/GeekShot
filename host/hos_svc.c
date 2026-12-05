@@ -6,6 +6,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifndef LONGSHOT_ENV_H   /* (env_on: the switches' one rule) */
+#include "../gpu/vk/compat/longshot_env.h"
+#endif
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #ifdef TRACY_ENABLE
@@ -333,15 +336,41 @@ void hos_kernel_dump(void) {
     hos_thread_log_handles();
 }
 
-/* svcQueryMemory: MemoryInfo { u64 addr, size; u32 state, attr, perm, ipc_refs, device_refs, pad } */
+/* svcQueryMemory: MemoryInfo { u64 addr, size; u32 state, attr, perm, ipc_refs, device_refs, pad }.
+   The image is one region per module segment (gen/image.c's table, copied at load). A module finds the game's main
+   by walking down from its own address, as it does on a console. HOS_QUERY_MEMORY_OLD=1 answers the whole image as
+   one executable region, as before. An address the table does not hold, inside the image, gets that same answer. */
+static int image_region(uint64_t addr, uint64_t *base, uint64_t *size, uint32_t *state, uint32_t *perm) {
+    for (int i = 0; i < hos_region_count; i++) {
+        if (addr < hos_region_addr[i] || addr - hos_region_addr[i] >= hos_region_size[i]) continue;
+        *base = hos_region_addr[i];
+        *size = hos_region_size[i];
+        *perm = hos_region_perm[i];
+        *state = hos_region_perm[i] == 3 ? 0x04 : 0x03;  /* CodeMutable : CodeStatic */
+        return 1;
+    }
+    return 0;
+}
+
 static void query_memory(uint64_t out, uint64_t addr) {
+    static int whole_cache = -1;
+    int whole = __atomic_load_n(&whole_cache, __ATOMIC_RELAXED);
+    if (whole < 0) {
+        const int value = env_on("HOS_QUERY_MEMORY_OLD");
+        if (__atomic_compare_exchange_n(&whole_cache, &whole, value, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED))
+            whole = value;
+    }
     uint64_t base = 0, size = 0;
     uint32_t state = 0, perm = 0;   /* Free */
     uint64_t stack, stack_size, output, output_size;
     hos_thread_stack(hos_self(), &stack, &stack_size);
     hos_output_boot_region(&output, &output_size);
     if (addr >= stack && addr < stack + stack_size) { base = stack; size = stack_size; state = 0x0B; perm = 3; }   /* Stack */
-    else if (addr >= hos_image_base && addr < hos_image_end) { base = hos_image_base; size = hos_image_end - base; state = 0x03; perm = 5; }   /* Code */
+    else if (addr >= hos_image_base && addr < hos_image_end) {
+        if (whole || !image_region(addr, &base, &size, &state, &perm)) {
+            base = hos_image_base; size = hos_image_end - base; state = 0x03; perm = 5;
+        }
+    }
     else if (addr >= HOS_HEAP_BASE && addr < HOS_HEAP_BASE + hos_heap_size) { base = HOS_HEAP_BASE; size = hos_heap_size; state = 0x05; perm = 3; }   /* Normal */
     else if (addr >= HOS_SYSTEM_BASE && addr < HOS_SYSTEM_END) { base = HOS_SYSTEM_BASE; size = HOS_SYSTEM_END - HOS_SYSTEM_BASE; state = 0x05; perm = 3; }
     else if (addr >= output && addr < output + output_size) { base = output; size = output_size; state = 0x05; perm = 3; }

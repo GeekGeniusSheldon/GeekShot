@@ -8,8 +8,8 @@
      with no game linked in, from game.so / game.dll beside the executable, the module is loaded and its
      ls_game_module looked up.
    A module of another table ABI or another lift ABI (a64_config.h's base and page count) is refused with a sentence.
-   The host's names for the image's constants (hos_image_base ...) are this file's copies of the module's, set at the
-   load, before anything reads them. */
+   The host's names for the image's constants (hos_image_base, the region table ...) are this file's copies of the
+   module's, set at the load, before anything reads them. */
 #include "hos.h"
 #include "game_host.h"
 #ifndef LONGSHOT_ENV_H   /* (env_on: the switches' one rule) */
@@ -23,6 +23,9 @@
 
 uint8_t *a64_dirty_at, *a64_gpu_pages_at;
 uint64_t hos_image_base, hos_image_end, hos_program_id;
+int hos_region_count;
+const uint64_t *hos_region_addr, *hos_region_size;
+const unsigned char *hos_region_perm;
 uint64_t hos_main_base, hos_main_size, hos_main_code_end;
 char hos_main_build_id[HOS_BUILD_ID_MAX];
 static A64Module game;
@@ -63,6 +66,9 @@ static void take(const A64Module *m, int how) {
     a64_gpu_pages_at = m->gpu_pages;
     const A64Image *im = m->image;
     hos_image_base = im->image_base, hos_image_end = im->image_end, hos_program_id = im->program_id;
+    /* (the pointers first: a reader never sees a count whose table is still null) */
+    hos_region_addr = im->region_addr, hos_region_size = im->region_size, hos_region_perm = im->region_perm;
+    hos_region_count = im->region_count;
     hos_main_base = im->main_base, hos_main_size = im->main_size, hos_main_code_end = im->main_code_end;
     snprintf(hos_main_build_id, sizeof hos_main_build_id, "%s", im->main_build_id ? im->main_build_id : "");
     /* HOS_MARK_BITMAP_ALL=1 sets every bit of the GPU page bitmap at the start: every store marks, as without the

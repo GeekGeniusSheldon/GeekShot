@@ -180,6 +180,9 @@ system mods the program embeds, at which version ([system mods](../../modding/sy
 ## Not part of the contract
 
 No version field, dependencies, catalog or per-mod save folders. Code modules (`exefs/subsdk0` .. `subsdk9`) are
-built in after the game's modules when their mod is on (`builder/crates/game-files/src/modules.rs`, listed in
-`exefs_modules.txt`); one that makes code memory at its start-up is left out. Removing a mod does
-not undo what was saved with it, and an ExeFS patch stays in the game until it is built again.
+built in after the game's modules, `sdk` included, when their mod is on (`builder/crates/game-files/src/modules.rs`,
+listed in `exefs_modules.txt`); one that makes code memory at its start-up is left out. `svcQueryMemory` reports each
+module's code, read-only data and data, so a module finds the game's `main` by walking down from its own address. A
+walk up does not meet `sdk`: a mod's modules sit after it. `HOS_QUERY_MEMORY_OLD=1` answers the whole image as one
+executable region, and that walk gives up. Removing a mod does not undo what was saved with it, and an ExeFS patch
+stays in the game until it is built again.

@@ -264,9 +264,9 @@ impl Npdm {
 }
 
 /// `image.c`: the boot constants the runtime reads (host/hos_main.c, through the game module's table: rt/a64.h's
-/// `A64Image`): the image's span, each module's DT_INIT in load order (rtld left out: the image is relocated already),
-/// the entry points, the main thread's stack, priority and core, the main module's build id and extent, and the
-/// thread hooks.
+/// `A64Image`): the image's span, each module's segments as `svcQueryMemory` reports them, each module's DT_INIT in
+/// load order (rtld left out: the image is relocated already), the entry points, the main thread's stack, priority
+/// and core, the main module's build id and extent, and the thread hooks.
 pub fn image_c(image: &Image, npdm: &Npdm) -> String {
     let ex = |name: &str| image.exports().get(name).copied().unwrap_or(0);
     let mods: Vec<(&image::Module, u64)> = image
@@ -280,10 +280,17 @@ pub fn image_c(image: &Image, npdm: &Npdm) -> String {
     let mut s = String::from("/* Written by longshot-builder: the image's boot constants. */\n#include \"a64.h\"\n");
     let inits: Vec<String> = mods.iter().map(|(_, i)| format!("{i:#x}ULL")).collect();
     let names: Vec<String> = mods.iter().map(|(m, _)| format!("\"{}\"", m.name)).collect();
+    let regions = image.memory_regions();
+    let region_addr: Vec<String> = regions.iter().map(|r| format!("{:#x}ULL", r.addr)).collect();
+    let region_size: Vec<String> = regions.iter().map(|r| format!("{:#x}ULL", r.size)).collect();
+    let region_perm: Vec<String> = regions.iter().map(|r| r.perm.to_string()).collect();
     // (an empty array is no C: a module-less image has one 0 never read, its count 0)
     let or_zero = |v: Vec<String>, zero: &str| if v.is_empty() { zero.to_string() } else { v.join(", ") };
     let _ = writeln!(s, "static const uint64_t module_init[] = {{{}}};", or_zero(inits, "0"));
     let _ = writeln!(s, "static const char *const module_name[] = {{{}}};", or_zero(names, "0"));
+    let _ = writeln!(s, "static const uint64_t region_addr[] = {{{}}};", or_zero(region_addr, "0"));
+    let _ = writeln!(s, "static const uint64_t region_size[] = {{{}}};", or_zero(region_size, "0"));
+    let _ = writeln!(s, "static const unsigned char region_perm[] = {{{}}};", or_zero(region_perm, "0"));
     let (main_base, main_size, code_end) = match main {
         Some(m) => {
             let ro = m.segments.iter().find(|s| s.name == ".rodata").map(|s| s.addr).unwrap_or(m.base + m.size);
@@ -323,6 +330,10 @@ pub fn image_c(image: &Image, npdm: &Npdm) -> String {
     field(&mut s, "main_code_end", format!("{code_end:#x}ULL"));
     field(&mut s, "thread_start_hook", format!("{start:#x}ULL"));
     field(&mut s, "thread_exit_hook", format!("{exit:#x}ULL"));
+    field(&mut s, "region_count", regions.len().to_string());
+    field(&mut s, "region_addr", "region_addr".into());
+    field(&mut s, "region_size", "region_size".into());
+    field(&mut s, "region_perm", "region_perm".into());
     s.push_str("};\n");
     s
 }
@@ -335,4 +346,57 @@ pub fn functions_txt(plan: &Plan, unit_of: &dyn Fn(u64) -> Option<String>) -> St
         let _ = writeln!(s, "{e:08x} {} {unit}", f.len());
     }
     s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::{Module, Segment};
+
+    fn seg(name: &str, addr: u64) -> Segment {
+        Segment { name: name.into(), addr, size: 0x10 }
+    }
+
+    /// A module whose three segments sit in order inside `[base, base + size)`.
+    fn module(name: &str, base: u64, size: u64, text: u64, ro: u64, data: u64) -> Module {
+        Module {
+            name: name.into(),
+            base,
+            size,
+            build_id: String::new(),
+            segments: vec![seg(".text", text), seg(".rodata", ro), seg(".data", data)],
+        }
+    }
+
+    #[test]
+    fn image_c_writes_each_modules_regions() {
+        // loader, main, a mod's module after them, back to back, as the image builder places a mod's subsdk
+        const BASE: u64 = 0x8000_0000;
+        let modules = vec![
+            module("rtld", BASE, 0x3000, BASE, BASE + 0x1000, BASE + 0x2000),
+            module("main", BASE + 0x3000, 0x2_0000, BASE + 0x3000, BASE + 0x1_3000, BASE + 0x1_b000),
+            module("mod0.subsdk7", BASE + 0x2_3000, 0x3000, BASE + 0x2_3000, BASE + 0x2_4000, BASE + 0x2_5000),
+        ];
+        let img = Image::new(BASE, vec![0; 0x2_6000], modules).unwrap();
+        let c = image_c(&img, &Npdm::default());
+        assert!(
+            c.contains(
+                "static const uint64_t region_addr[] = {0x80000000ULL, 0x80001000ULL, 0x80002000ULL, \
+                 0x80003000ULL, 0x80013000ULL, 0x8001b000ULL, 0x80023000ULL, 0x80024000ULL, 0x80025000ULL};"
+            ),
+            "{c}"
+        );
+        assert!(
+            c.contains(
+                "static const uint64_t region_size[] = {0x1000ULL, 0x1000ULL, 0x1000ULL, 0x10000ULL, \
+                 0x8000ULL, 0x8000ULL, 0x1000ULL, 0x1000ULL, 0x1000ULL};"
+            ),
+            "{c}"
+        );
+        assert!(c.contains("static const unsigned char region_perm[] = {5, 1, 3, 5, 1, 3, 5, 1, 3};"), "{c}");
+        assert!(c.contains(".region_count = 9,"), "{c}");
+        assert!(c.contains(".region_addr = region_addr,"), "{c}");
+        assert!(c.contains(".region_size = region_size,"), "{c}");
+        assert!(c.contains(".region_perm = region_perm,"), "{c}");
+    }
 }

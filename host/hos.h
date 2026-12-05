@@ -7,7 +7,7 @@
 
    Guest address map (mkw-recomp: the 64-bit window of a 39-bit process, reserved whole and committed as used):
      0x01000000 - 0x07000000      system region: our own guest objects (main stack, TLS blocks, thread regions)
-     0x80000000 - image end       rtld, main, subsdk0, subsdk1, sdk in Eden's layout (hos_image_base, the lift's)
+     0x80000000 - image end       rtld, main, subsdk*, sdk, then a mod's modules (hos_image_base). svcQueryMemory reports each module's segments
      0x1000000000 - ...           heap (SetMemoryHeapSize), up from 64 GB
      ... - 0x8000000000           address regions (AllocateAddressRegion), down from 512 GB */
 #ifndef HOS_H
@@ -81,6 +81,10 @@ const A64Image *hos_game_image(void);                /* the image's boot constan
 A64Fn hos_game_lookup(uint64_t addr);                /* the module's a64_lookup: the function at a guest address */
 #endif
 extern uint64_t hos_image_base, hos_image_end;       /* (the image's span) */
+/* (each module's segments, gen/image.c's, copied at load: svcQueryMemory. count 0: the whole image is one region) */
+extern int hos_region_count;
+extern const uint64_t *hos_region_addr, *hos_region_size;
+extern const unsigned char *hos_region_perm;
 extern uint64_t hos_program_id;                      /* (main.npdm's) */
 extern char hos_main_build_id[HOS_BUILD_ID_MAX];     /* (main's NSO build id, hex) */
 /* (oot-recomp) MKW's own hooks at fixed guest addresses (its frame pacer in nvn_native.c / nn_vi.c, its idle loop in

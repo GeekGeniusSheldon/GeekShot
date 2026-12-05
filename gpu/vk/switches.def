@@ -175,6 +175,7 @@ SW(HOS_PROFILE, diag, bool, "off", "Turns the whole profiling mode on: sampler, 
 SW(HOS_PROFILE_DIR, diag, string, "unset: the frame trace goes to logs/longshot_frames.csv", "The run's profile folder: RX_VK_FRAME_TRACE writes frames.csv there.")
 SW(HOS_PROFILE_EVERY, diag, int, "off (HOS_PROFILE=1 sets it to 5)", "Logs the process's busiest threads every <seconds>; also what lets HOS_SAMPLE sample a thread.")
 SW(HOS_PROFILE_GATE, diag, string, "off", "<thread>:<lr hex>: the profiler samples only while that thread waits on a light event from that caller.")
+SW(HOS_QUERY_MEMORY_OLD, kill, bool, "svcQueryMemory answers module by module, as the kernel does: each module's code, read-only data and data", "=1 answers for the whole image as one executable region, as before; a mod's code module then does not find the game's main.")
 SW(HOS_QUEUE_TRACE, diag, bool, "off", "Logs the first 400 message queue puts (thread, queue, value).")
 SW(HOS_RESERVE_CORE, hw, bool, "one core kept for the replay with 8+ logical processors; none on cache-split CPUs (Windows)", "0 reserves no core for the replay; 1 keeps one even on cache-split CPUs.")
 SW(HOS_RESERVE_CORE_MASK, tune, string, "unset: HOS_RESERVE_CORE's rule picks the core", "Gives the reserved cores for the replay as a hex mask, over the automatic choice.")

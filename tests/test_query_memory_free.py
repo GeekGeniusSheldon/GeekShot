@@ -44,6 +44,11 @@ static uint8_t outbuf[0x28];
 static uint64_t hos_image_base, hos_image_end, hos_heap_size, t_stack, t_stack_size;
 static uint64_t t_output, t_output_size;
 static void hos_output_boot_region(uint64_t *addr, uint64_t *size) { *addr = t_output; *size = t_output_size; }
+/* (the image as one region here: its regions module by module are tests/test_query_memory.py's) */
+static int env_on(const char *name) { (void)name; return 0; }
+static int image_region(uint64_t addr, uint64_t *base, uint64_t *size, uint32_t *state, uint32_t *perm) {
+    (void)addr; (void)base; (void)size; (void)state; (void)perm; return 0;
+}
 static HosThread *hos_self(void) { return 0; }
 static void hos_thread_stack(HosThread *t, uint64_t *addr, uint64_t *size) { (void)t; *addr = t_stack; *size = t_stack_size; }
 @QUERY@

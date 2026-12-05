@@ -78,6 +78,17 @@ impl Module {
     }
 }
 
+/// One span `svcQueryMemory` reports inside the image.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MemoryRegion {
+    /// Its first address.
+    pub addr: u64,
+    /// Its size in bytes.
+    pub size: u64,
+    /// Its permission: 5 read-execute, 1 read-only, 3 read-write.
+    pub perm: u8,
+}
+
 /// An address the host implements (an HLE function or a stub): the lift calls the host there.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 pub struct Hook {
@@ -219,6 +230,36 @@ impl Image {
         self.modules.iter().find(|m| m.name == name)
     }
 
+    /// The image as the kernel reports a process's modules (`svcQueryMemory`).
+    ///
+    /// Each module, in address order, is read-execute from its base up to `.rodata`, read-only from `.rodata` up to
+    /// `.data`, and read-write from `.data` through the bss to the module's end. A built image's modules sit back to
+    /// back, so the regions together span it, and a mod's module finds the game's `main` by walking them down from its
+    /// own address. A module whose segments are missing or out of order is one read-execute span of its own size: the
+    /// build has already left out a mod module it cannot place, and a hole inside the image is what the host answers
+    /// as the whole image.
+    pub fn memory_regions(&self) -> Vec<MemoryRegion> {
+        let mut out = Vec::new();
+        let mut push = |from: u64, to: u64, perm: u8| {
+            if let Some(size) = to.checked_sub(from).filter(|n| *n > 0) {
+                out.push(MemoryRegion { addr: from, size, perm });
+            }
+        };
+        for m in &self.modules {
+            let Some(end) = m.base.checked_add(m.size) else { continue };
+            let at = |name: &str| m.segments.iter().find(|s| s.name == name).map(|s| s.addr);
+            match (at(".text"), at(".rodata"), at(".data")) {
+                (Some(text), Some(ro), Some(data)) if m.base <= text && text <= ro && ro <= data && data <= end => {
+                    push(m.base, ro, 5);
+                    push(ro, data, 1);
+                    push(data, end, 3);
+                }
+                _ => push(m.base, end, 5),
+            }
+        }
+        out
+    }
+
     /// Whether `addr` is an instruction's address: 4-aligned, in a module's code.
     pub fn in_code(&self, addr: u64) -> bool {
         if addr & 3 != 0 {
@@ -327,5 +368,75 @@ mod tests {
         assert!(matches!(Image::new(u64::MAX - 4, vec![0; 0x10], Vec::new()), Err(Error::Layout(_))));
         let wraps = module("m", 0, (u64::MAX - 4, 0x10));
         assert!(matches!(Image::new(0, vec![0; 0x10], vec![wraps]), Err(Error::Layout(_))));
+    }
+
+    fn placed(name: &str, base: u64, size: u64, text: u64, ro: u64, data: u64) -> Module {
+        Module {
+            name: name.into(),
+            base,
+            size,
+            build_id: String::new(),
+            segments: vec![
+                Segment { name: ".text".into(), addr: text, size: 4 },
+                Segment { name: ".rodata".into(), addr: ro, size: 4 },
+                Segment { name: ".data".into(), addr: data, size: 4 },
+            ],
+        }
+    }
+
+    #[test]
+    fn memory_regions_are_each_modules_segments_and_span_the_image() {
+        // a loader, main, and a mod's module after them, back to back (a mod's subsdk is placed after sdk)
+        const BASE: u64 = 0x8000_0000;
+        let modules = vec![
+            placed("rtld", BASE, 0x3000, BASE, BASE + 0x1000, BASE + 0x2000),
+            placed("main", BASE + 0x3000, 0x2_0000, BASE + 0x3010, BASE + 0x1_3000, BASE + 0x1_b000),
+            placed("mod0.subsdk7", BASE + 0x2_3000, 0x3000, BASE + 0x2_3000, BASE + 0x2_4000, BASE + 0x2_5000),
+        ];
+        let img = Image::new(BASE, vec![0; 0x2_6000], modules).unwrap();
+        let regions = img.memory_regions();
+        let got: Vec<(u64, u64, u8)> = regions.iter().map(|r| (r.addr, r.size, r.perm)).collect();
+        assert_eq!(
+            got,
+            vec![
+                (BASE, 0x1000, 5),
+                (BASE + 0x1000, 0x1000, 1),
+                (BASE + 0x2000, 0x1000, 3),
+                (BASE + 0x3000, 0x1_0000, 5), // (main's header, before its .text, is in the read-execute span)
+                (BASE + 0x1_3000, 0x8000, 1),
+                (BASE + 0x1_b000, 0x8000, 3),
+                (BASE + 0x2_3000, 0x1000, 5),
+                (BASE + 0x2_4000, 0x1000, 1),
+                (BASE + 0x2_5000, 0x1000, 3),
+            ]
+        );
+        let mut at = img.base();
+        for r in &regions {
+            assert_eq!(r.addr, at);
+            at += r.size;
+        }
+        assert_eq!(at, img.end());
+    }
+
+    #[test]
+    fn a_module_whose_segments_are_missing_or_out_of_order_is_one_span() {
+        const BASE: u64 = 0x8000_0000;
+        let incomplete = Module {
+            name: "main".into(),
+            base: BASE,
+            size: 0x1000,
+            build_id: String::new(),
+            segments: vec![
+                Segment { name: ".text".into(), addr: BASE + 0x10, size: 0x100 },
+                Segment { name: ".rodata".into(), addr: BASE + 0x200, size: 0x100 },
+            ],
+        };
+        let img = Image::new(BASE, vec![0; 0x1000], vec![incomplete]).unwrap();
+        assert_eq!(img.memory_regions(), vec![MemoryRegion { addr: BASE, size: 0x1000, perm: 5 }]);
+
+        // (.data before .rodata: still the module's own span, not a region that runs backwards)
+        let reversed = placed("m", BASE, 0x1000, BASE, BASE + 0x800, BASE + 0x400);
+        let img = Image::new(BASE, vec![0; 0x1000], vec![reversed]).unwrap();
+        assert_eq!(img.memory_regions(), vec![MemoryRegion { addr: BASE, size: 0x1000, perm: 5 }]);
     }
 }
