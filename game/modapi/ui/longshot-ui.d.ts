@@ -679,8 +679,8 @@ declare module "longshot/ui/kit" {
     onSubmit?: (value: string) => void; label: string; placeholder?: string; help?: string; keyboardLabel: string;
     spaceLabel: string; deleteLabel: string; layouts?: readonly (readonly string[])[]; focusKey?: string;
     style?: StyleRef }): UiNode;
-  /** The items `query` finds, the best first: by the label, then with `keywords`, then with `help`; case and accents
-   *  aside, every word of the query. An empty query finds nothing. */
+  /** The items `query` finds, the best first: by the label, then with `keywords`, then with `help`; case, accents and
+   *  hyphens aside, every word of the query. An empty query finds nothing. */
   export function searchItems<T extends { readonly label: string; readonly keywords?: string; readonly help?: string }>(
     query: string, items: readonly T[]): T[];
   /** One value of a few, each a button of its own across the page, under headings (each before the option whose value is

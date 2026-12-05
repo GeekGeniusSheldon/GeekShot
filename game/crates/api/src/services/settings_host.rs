@@ -521,10 +521,15 @@ pub fn service_decl_json(r: &MenuRow, caps: Option<&LsCapabilities>) -> J {
     let text_of = |t: &Option<String>| text_json(t.as_deref().unwrap_or(""));
     let confirm = r.native.confirm.as_deref().unwrap_or("");
     let hints = matches!(&r.kind, SettingKind::Choice { hints, .. } if !hints.is_empty()) || r.restart;
+    let choice_hints: Vec<J> = match &r.kind {
+        SettingKind::Choice { hints, .. } => hints.iter().map(|h| text_json(h)).collect(),
+        _ => Vec::new(),
+    };
     json!({
         "key": r.key, "page": r.section.tab, "section": r.section.heading, "kind": kind_name_of(&r.kind),
         "label": text_json(&r.label), "help": text_json(&r.help), "lo": lo, "hi": hi, "step": step, "default": default,
-        "choices": choices, "opens": "", "verb": text_of(&r.native.verb), "confirm": text_json(confirm), "unit": unit,
+        "choices": choices, "choiceHints": choice_hints, "opens": "", "verb": text_of(&r.native.verb),
+        "confirm": text_json(confirm), "unit": unit,
         "picks": r.native.picks.as_deref().unwrap_or(""),
         "headings": r.native.headings.iter()
             .map(|(label, first)| json!({ "label": text_json(label), "first": first.saturating_add(r.native.first) }))
@@ -607,10 +612,14 @@ fn service_decl_said(
     let verb = r.native.verb.as_deref().map_or_else(String::new, say_lit);
     let confirm = r.native.confirm.as_deref().map_or_else(String::new, say_lit);
     let hints = matches!(&r.kind, SettingKind::Choice { hints, .. } if !hints.is_empty()) || r.restart;
+    let choice_hints: Vec<J> = match &r.kind {
+        SettingKind::Choice { hints, .. } => hints.iter().map(|h| J::String(say_lit(h))).collect(),
+        _ => Vec::new(),
+    };
     json!({
         "key": r.key, "page": r.section.tab, "section": r.section.heading, "kind": kind_name_of(&r.kind),
         "label": label, "help": help, "lo": lo, "hi": hi, "step": step, "default": default,
-        "choices": choices, "opens": "", "verb": verb, "confirm": confirm, "unit": unit,
+        "choices": choices, "choiceHints": choice_hints, "opens": "", "verb": verb, "confirm": confirm, "unit": unit,
         "picks": r.native.picks.as_deref().unwrap_or(""),
         "headings": r.native.headings.iter()
             .map(|(label, first)| json!({ "label": say_lit(label), "first": first.saturating_add(r.native.first) }))
@@ -1572,7 +1581,7 @@ impl SettingsHostApi for Services {
             &pages,
             |s| self.text_for(cx.mod_id, s, None),
             |j| self.say(cx.mod_id, j),
-            |d| self.said(cx.mod_id, d, &["label", "help", "verb", "confirm", "choices"]),
+            |d| self.said(cx.mod_id, d, &["label", "help", "verb", "confirm", "choices", "choiceHints"]),
         );
         let out = Json::tree(json!({ "generation": generation, "decls": decls }))?;
         let mut sv = self.settings_host.borrow_mut();

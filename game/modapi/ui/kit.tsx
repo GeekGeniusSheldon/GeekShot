@@ -983,7 +983,8 @@ const PLAIN: Readonly<Record<string, string>> = { "ł": "l", "ø": "o", "đ": "d
 
 /** A text as a search compares it: in lower case, its accents off */
 function folded(text: string): string {
-  const low = text.toLowerCase();
+  // (hyphens dropped: "antialiasing" finds "Anti-aliasing", as "anti aliasing" does)
+  const low = text.toLowerCase().replace(/-/g, "");
   // (plain ASCII, most of what is searched: nothing to take off)
   return /[^\x00-\x7f]/.test(low)
     ? low.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[łøđßæœ]/g, (c) => PLAIN[c] ?? c) : low;
@@ -1010,7 +1011,7 @@ function foldedItem(item: { readonly label: string; readonly keywords?: string; 
 }
 
 /** The items `query` finds, the best first: those whose label starts with it, then whose label has every word of it,
- *  then label and `keywords` together, then with `help` too; case and accents aside. An empty query finds nothing;
+ *  then label and `keywords` together, then with `help` too; case, accents and hyphens aside. An empty query finds nothing;
  *  items as good keep their order */
 export function searchItems<T extends { readonly label: string; readonly keywords?: string; readonly help?: string }>(
   query: string, items: readonly T[]): T[] {

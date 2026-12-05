@@ -1,5 +1,5 @@
 // The menu's search, the first thing in each page (its scroll: it scrolls away with the rows): the settings whose name
-// (or key, or help) the query finds, on any tab or page, in the menu's language, and what the Mods tab holds (mods.ts:
+// (or key, options, help or hints) the query finds, on any tab or page, in the menu's language, and what the Mods tab holds (mods.ts:
 // mods, their settings, cheats, keybinds, commands), each a link to where it is. The tabs' and pages' declarations are
 // the store's (those already read as they are), the Mods tab's data longshot/mods-host's, the matching the kit's
 // searchItems, the index view.ts's searchPart, modsPart and searchIndex. So that no frame costs the script much, the
@@ -70,7 +70,7 @@ export function keyboardLayouts(sample: string): readonly (readonly string[])[] 
 const Result = memo(function Result({ r, path, first, placeOf, go }: { r: Found; path: string; first: boolean;
   placeOf: (f: Found) => Place; go: Go }) {
   return (
-    <Link label={r.label} value={path} help={fitHelp(r.help, []) || undefined} focusKey={`@result:${r.id}`}
+    <Link label={r.label} value={path} help={fitHelp(r.tip, []) || undefined} focusKey={`@result:${r.id}`}
       autoFocus={first || undefined}
       onPress={() => {
         const at = placeOf(r);

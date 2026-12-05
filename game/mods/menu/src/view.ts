@@ -62,7 +62,7 @@ const NONE: readonly never[] = Object.freeze([]);
 function own(kind: "tab" | "page" | "heading" | "link" | "line", key: string, page: string, section: string,
   label: string, opens = "", help = "", at?: { after?: string; before?: string; order?: number }): SettingsHostDecl {
   return { key, page, section, kind, label, help, lo: 0, hi: 0, step: 1, default: 0, choices: NONE, opens,
-    verb: "", confirm: "", picks: "", headings: NONE, unit: null, displayScale: null, mod: MENU_OWN, after: at?.after ?? null,
+    choiceHints: NONE, verb: "", confirm: "", picks: "", headings: NONE, unit: null, displayScale: null, mod: MENU_OWN, after: at?.after ?? null,
     before: at?.before ?? null, order: at?.order ?? 0, notPickable: NONE, shownOrder: NONE, flags: OWN_FLAGS };
 }
 
@@ -365,8 +365,11 @@ export interface Found {
   /** Its key (a result's, once). */
   readonly id: string;
   readonly label: string;
+  /** What the search reads after the label and `keywords`: its help, its hint now, its options' hints. */
   readonly help: string;
-  /** Its key's words and, for a link, its page's: English, found in any menu language. */
+  /** What a result shows as its help. */
+  readonly tip: string;
+  /** Its key's words and, for a link, its page's (English, found in any menu language), then its options' names. */
   readonly keywords: string;
   /** The tab or page of the layout it is on, and its heading there ("" none). */
   readonly panel: string;
@@ -398,10 +401,27 @@ export interface SearchPart {
 /** Some of the Mods tab's entries as a part of the index. */
 export function modsPart(entries: readonly ModsEntry[]): SearchPart {
   return {
-    entries: entries.map((e) => ({ id: e.id, label: e.label, help: e.help, keywords: e.keywords, panel: "", heading: "",
-      focus: "", mods: e })),
+    entries: entries.map((e) => ({ id: e.id, label: e.label, help: e.help, tip: e.help, keywords: e.keywords,
+      panel: "", heading: "", focus: "", mods: e })),
     links: [],
   };
+}
+
+/** What a search reads of a row's values beside its help: its options' names, and their hints with the row's hint now.
+ *  The options offered here, and the one it has: not one this PC cannot pick. */
+function optionTexts(d: SettingsHostDecl, now: SettingsHostRow | null): { names: string; hints: string } {
+  const names: string[] = [];
+  const hints: string[] = [];
+  if (d.kind === "choice")
+    d.choices.forEach((name, i) => {
+      const v = d.lo + i;
+      if (v !== now?.value && (d.notPickable.includes(v) || v > d.hi))
+        return;
+      names.push(name);
+      hints.push(d.choiceHints[i] ?? "");
+    });
+  hints.push(now?.hint ?? "");
+  return { names: names.join(" "), hints: hints.join(" ") };
 }
 
 /** The rows and links of the page `source` (SEARCHED), from its declarations laid out: those shown (as the pages show
@@ -427,8 +447,10 @@ export function searchPart(source: string, decls: readonly SettingsHostDecl[],
         continue;
       // (a binding is on the Keyboard page, listed from the Controls page's)
       const binds = row.kind === "binding" || row.key === "bindings_reset";
-      entries.push({ id: row.key, label: row.label, help: row.help,
-        keywords: `${row.key} ${row.opens}`.replace(/[_:-]+/g, " "), panel: binds ? "controls_keys" : panel.key,
+      const options = optionTexts(row, stateOf(row.key));
+      entries.push({ id: row.key, label: row.label, help: `${row.help} ${options.hints}`, tip: row.help,
+        keywords: `${`${row.key} ${row.opens}`.replace(/[_:-]+/g, " ")} ${options.names}`,
+        panel: binds ? "controls_keys" : panel.key,
         heading: binds ? "" : heading, focus: row.kind === "binding" ? `${row.key}:key${BIND.keys[0]}` : row.key });
     }
   }

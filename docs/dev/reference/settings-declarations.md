@@ -70,6 +70,7 @@ recording page's buttons (`api::services::recordings`).
 | `kind` | `toggle`, `choice`, `slider` (a number too), `button`, `text` (a colour and a keybind too) or `binding` (the TypeScript type has more kinds, which the service never sends) |
 | `label`, `help` | texts (below) |
 | `lo`, `hi`, `step`, `default`, `choices` | its range and values; `hi` stops at what this PC can run |
+| `choiceHints` | a choice's hint for each of its values from `lo`, whatever the value is now (empty: none declared): what the menu's search reads |
 | `unit`, `displayScale` | a slider's unit and the factor its value is shown at; no unit when its values' texts are words (Native, Auto) |
 | `notPickable` | values shown but never picked (Layout preset's Custom), and each choice whose `choiceNeeds` capability this PC or build has not (an Upscaler or a frame generation maker that cannot run here): the list shows one only while it is the value, and a `set` of one is refused |
 | `shownOrder` | a choice's values in the order its list shows them (Render resolution's Auto, then lowest to highest); empty, as declared. Display only: the values, the saved settings, `hintWhen`'s `value`s and the renderer's steps keep their numbers, and Left and Right step through the order shown |
@@ -191,7 +192,8 @@ question, the bindings and the menu's CPU cost (`menu cost:` in the log).
 **Search.** Above the tabs' pages is the kit's `SearchField` (focus key `@search`: a page's focus does not start on
 it). While it holds text, the chosen tab shows the results in its page's stead (`src/search.tsx`): every row and link
 shown now on a page a shown link leads to (`view.ts` `searchIndex`, over the declarations of `SEARCHED`, read through
-the store a page a frame), ranked by the kit's `searchItems` over its label, its key's words and its help. A result
+the store a page a frame), ranked by the kit's `searchItems` over its label, then its key's words and its options'
+names, then its help, its hint now and its options' hints (the options this PC offers, and the one chosen). A result
 goes to its tab and page and gives its row the focus (`autoFocus`; a shut section opens). Teleport's places and the
 other values of a picker are not listed.
 

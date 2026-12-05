@@ -253,8 +253,8 @@ the page is set to where one value says it. **Gameplay**'s menu size, compact me
 To find a setting, use **Search settings** at the top of any page, which scrolls away with its rows (<kbd>Up</kbd>
 from the page's first row, or a click). Press
 <kbd>Enter</kbd> to type, or with a controller press the **ABC** button beside it for keys on the screen. Settings on
-every tab are listed by name as you type, in the menu's language, also by their help text and their English key; pick
-one to go to it. <kbd>Esc</kbd> or B ends the search. A setting that is hidden just now is not listed.
+every tab are listed by name as you type, in the menu's language, also by their options, help text, hints and English
+key (so **DLAA**, **AA** or **antialiasing** finds **Upscaler**); pick one to go to it. <kbd>Esc</kbd> or B ends the search. A setting that is hidden just now is not listed.
 
 The same search covers the **Mods** tab: your mods and the built-in ones (by name or ID), each mod's settings and
 permissions, cheats, mods' keys, commands and HUD parts. Such a result says where it is (`Mods › Plain Test`), and

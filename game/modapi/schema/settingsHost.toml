@@ -52,6 +52,9 @@ export interface SettingsHostDecl {
   readonly shownOrder: readonly number[];
   /** The texts of `lo` onwards when they never change (a toggle's Off and On); else empty, and `texts` gives each. */
   readonly choices: readonly string[];
+  /** A choice's hint for each of its values from `lo` (`""` none), whatever the value is now: what a search reads.
+   *  Empty when it declares none. */
+  readonly choiceHints: readonly string[];
   /** The page a link opens. */
   readonly opens: string;
   /** What a button's press does; on a choice, the press beside it acting on the value chosen (`""` none). */

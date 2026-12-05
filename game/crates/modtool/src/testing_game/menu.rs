@@ -71,6 +71,11 @@ fn setting_of(d: &J) -> Result<J, String> {
             let options =
                 if given.is_empty() { (0..=int(d, "hi", 3).max(0)).map(|v| v.to_string()).collect() } else { given };
             x["type"] = json!("choice");
+            // (their hints, when the test gives one for each)
+            let hints = d.get("choiceHints").and_then(J::as_array).filter(|h| h.len() == options.len());
+            if let Some(h) = hints {
+                x["hints"] = json!(h.iter().map(|v| said(&json!({ "t": v }), "t")).collect::<Vec<_>>());
+            }
             x["options"] = json!(options);
             x["default"] = json!(int(d, "default", 0));
         }
@@ -233,6 +238,7 @@ pub fn system_settings(root: &std::path::Path, unplaced: bool) -> Result<J, Stri
             for (from, to) in [
                 ("help", "help"),
                 ("options", "choices"),
+                ("hints", "choiceHints"),
                 ("needs", "needs"),
                 ("shownIf", "shownIf"),
                 ("choiceNeeds", "choiceNeeds"),
