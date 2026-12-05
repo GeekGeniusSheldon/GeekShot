@@ -139,9 +139,11 @@ weaker ones grow. Writes that keep failing, or none taken for 2 s, put the pad b
 coils play, then puts the player's volume back (after an unplug, at the next close of a pinned pad in the same run).
 
 **A Switch 2 Pro Controller on USB** gets its rumble from the builder's own driver (`build_core::switch2`), from the two
-motor strengths. `HOS_SWITCH2_HD=1` (experimental) plays RenHDrum's HD Rumble 2 reports instead, at the game's own
-pitches: `host/pad_sdl.c` sends each 64-byte report `0x02` through SDL's effect call, which the builder's virtual pad
-takes and its driver writes. The Vibration strength is the encoder's ceiling, so above 100 % it plays as at 100 %.
+motor strengths. Each motor's strength is its share of the controller's whole range (1023 for the two bands together),
+as SDL plays a Switch Pro Controller's or a Joy-Con's motors, so a light rumble feels as light as on them.
+`HOS_SWITCH2_HD=1` (experimental) plays RenHDrum's HD Rumble 2 reports instead, at the game's own pitches:
+`host/pad_sdl.c` sends each 64-byte report `0x02` through SDL's effect call, which the builder's virtual pad takes and
+its driver writes. The Vibration strength is the encoder's ceiling, so above 100 % it plays as at 100 %.
 
 Vibration strength (`rumble_strength=`, 25 to 200 %) applies to every backend. On a DualSense over Bluetooth and a
 Steam Controller (2026) it is RenHDrum's own volume up to 100 %; above that, where the volume stops, it goes into the

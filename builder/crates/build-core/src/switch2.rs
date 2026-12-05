@@ -334,8 +334,10 @@ pub fn rumble_frame(lf_amp: u32, hf_amp: u32) -> [u8; 5] {
 /// How long the game's own report ([`game_report`]) stands: past it, the motors' strengths make the reports again.
 pub const GAME_REPORT_NS: u64 = 100_000_000;
 
-/// The most a motor's two amplitudes may be together, wired (as [`rumble_report`] keeps them).
-pub const AMP_SUM_MAX: u64 = 511;
+/// The most a motor's two amplitudes may be together (as [`rumble_report`] keeps them). On a Pro Controller 2 over
+/// USB, 1023 together shook clearly harder than 511 and still started and stopped cleanly, while both fields at their
+/// full 1023 felt no stronger than 1023 together (measured by hand).
+pub const AMP_SUM_MAX: u64 = 1023;
 
 /// A frame's two amplitudes (bits 10 to 19 and 30 to 39 of its 40) scaled down together when they pass
 /// [`AMP_SUM_MAX`].
@@ -373,21 +375,25 @@ pub fn game_report(data: &[u8], len: usize) -> Option<Vec<u8>> {
 }
 
 /// The rumble's output report 0x02 on the HID interface (`len` bytes, at most 64): for each of the two motors, a byte
-/// 0x50 + a count, then three frames. Wired, the two amplitudes of a motor are kept to 511 together, as the
-/// Switch2Connect bridge keeps them, for what a USB port can power. (Laid out so by that bridge's source, and measured
-/// with the controller lying still, by its own accelerometer: 5 at rest, 300 to 500 while it plays; SDL's driver packs
-/// the fields otherwise, and that did not vibrate.)
+/// 0x50 + a count, then three frames. Each motor's strength is its band's share of the whole [`AMP_SUM_MAX`], as SDL
+/// plays the motors on a Switch Pro Controller or a Joy-Con, so a light rumble is as strong a part of the controller's
+/// range as it is there; both bands come down together when they pass it. (Laid out so by the Switch2Connect bridge's
+/// source, and measured with the controller lying still, by its own accelerometer: 5 at rest, 300 to 500 while it
+/// plays at 511 together; SDL's driver packs the fields otherwise, and that did not vibrate. The bridge kept 511
+/// together, the low band to 380 and the high to 130, for what it took a USB port to power; that was never measured,
+/// and the game's fall, 0.08 on the low motor, was then barely felt where a Joy-Con beside it shook clearly.)
 #[must_use]
 pub fn rumble_report(low: u16, high: u16, count: u8, len: usize) -> Vec<u8> {
     let mut out = [0u8; 64];
-    let lf = u32::from(low) * 380 / 0xffff;
-    let hf = u32::from(high) * 130 / 0xffff;
+    let full = AMP_SUM_MAX as u32;
+    let mut frame = rumble_frame(u32::from(low) * full / 0xffff, u32::from(high) * full / 0xffff);
+    limit_frame(&mut frame);
     out[0] = 0x02;
     for motor in 0..2 {
         let m = 1 + motor * 16;
         out[m] = 0x50 | (count & 0x0f);
         for f in 0..3 {
-            out[m + 1 + f * 5..m + 6 + f * 5].copy_from_slice(&rumble_frame(lf, hf));
+            out[m + 1 + f * 5..m + 6 + f * 5].copy_from_slice(&frame);
         }
     }
     out[..len.min(64)].to_vec()
@@ -1272,7 +1278,9 @@ mod tests {
         let mut r = Rumble::new();
         let Play::Report(first) = r.tick(0, 0xffff, 0xffff, true, 64) else { panic!("a report") };
         assert_eq!((first.len(), first[0], first[1], first[17]), (64, 0x02, 0x50, 0x50));
-        assert_eq!(&first[2..7], &rumble_frame(380, 130), "the frame: 511 together at the most");
+        assert_eq!(&first[2..7], &rumble_frame(511, 511), "the frame: 1023 together at the most");
+        let light = rumble_report(0x147a, 0, 0, 64);
+        assert_eq!(&light[2..7], &rumble_frame(81, 0), "0.08 on the low motor: 8% of the controller's range");
         let Play::Report(second) = r.tick(12, 0xffff, 0xffff, false, 64) else { panic!() };
         assert_eq!(second[1], 0x51, "the count");
         // (a stop said three times, then nothing)
@@ -1386,7 +1394,7 @@ mod tests {
         let mut loud = quiet;
         loud[2..7].copy_from_slice(&super::rumble_frame(900, 900));
         let kept = super::game_report(&loud, 64).unwrap();
-        assert_eq!(&kept[2..7], &super::rumble_frame(255, 255));
+        assert_eq!(&kept[2..7], &super::rumble_frame(511, 511));
         own[0] = 0x80;
         assert_eq!(super::game_report(&own, 64), None);
     }
