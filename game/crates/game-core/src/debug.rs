@@ -1048,6 +1048,25 @@ pub fn inventory_edit(g: &mut GuestCtx<'_>, item: usize, op: u32) {
     let Some(&name) = travel::INVENTORY_ITEMS.get(item) else { return };
     let have = travel::item_count(g, name);
     let n = |v: Option<i32>| v.unwrap_or(-1);
+    if name == travel::RUPEE_ITEM {
+        let Some(have) = have.filter(|_| op < 128) else { return };
+        let Some(cap) = travel::rupee_cap(g) else { return };
+        let delta = op as i32 - 64;
+        if delta == 0 {
+            return;
+        }
+        let target = (have + delta).clamp(0, cap);
+        if target == have {
+            return;
+        }
+        // Queue through the game's Int adder so both live rupees and the save copy update (#2717).
+        if GameData::current().is_none_or(|m| m.add_int_queued(g, crate::layout::player::FLAG_RUPEES, target - have).is_err()) {
+            log::info("cheats: rupees: Int adder unavailable");
+            return;
+        }
+        log::info(&format!("cheats: inventory {name} {delta:+} (had {have}, target {target})"));
+        return;
+    }
     if let Some(song) = travel::song_flag(name) {
         let Some(have) = have.filter(|_| op == INVENTORY_TOGGLE) else { return };
         let mgr = GameData::current();
@@ -1396,6 +1415,110 @@ mod tests {
             game.update();
             assert_eq!(game.learned(), (learned, learned));
             assert!(fake::log_lines().iter().any(|(_, l)| l.ends_with("learned flag unavailable")));
+        }
+    }
+
+    struct RupeeGame {
+        item: usize,
+        queued_delta: std::rc::Rc<Cell<Option<i32>>>,
+    }
+
+    impl RupeeGame {
+        fn new(rupees: i32, medium_wallet: Option<i32>, large_wallet: Option<i32>, has_adder: bool) -> Self {
+            const MEM: u64 = 0x8000_0000;
+            const TABLE: u64 = 0x8001_0000;
+            const ENTRIES: u64 = 0x8002_0000;
+            const HOLDERS: u64 = 0x8003_0000;
+            const ADDER: u64 = 0x8004_0000;
+            const POUCH_FN: u64 = 0x8005_0000;
+            const POUCH_MGR: u64 = 0x8006_0000;
+            fake::reset();
+            crate::locations::fake::reset();
+            for at in [MEM, TABLE, ENTRIES, HOLDERS, POUCH_MGR] {
+                fake::map(at, 0x2000);
+            }
+            fake::map(0x8400_0000, 0x1_0000);
+            fake::write_u64(HOLDERS, HOLDERS + 0x100);
+            fake::write_u64(HOLDERS + 0x100, MEM);
+            crate::locations::fake::set(Location::flags_manager, HOLDERS);
+
+            let hash = crate::layout::player::FLAG_RUPEES;
+            let c = FlagKind::Int.container();
+            fake::write_u32(MEM + c.at + 8, 1);
+            fake::write_u64(MEM + c.at + 16, ENTRIES);
+            fake::write_u64(MEM + c.at + 24, TABLE);
+            fake::write_u32(MEM + c.at + 36, 4);
+            fake::write_u32(TABLE + u64::from(hash % 4) * 8, hash);
+            fake::write_u32(ENTRIES + c.value, rupees.cast_unsigned());
+
+            if medium_wallet.is_some() && large_wallet.is_some() {
+                fake::write_u64(HOLDERS + 0x200, POUCH_MGR);
+                crate::locations::fake::set(Location::items_pouchManager, HOLDERS + 0x200);
+                let med = medium_wallet.unwrap_or(0);
+                let lrg = large_wallet.unwrap_or(0);
+                fake::add_function(POUCH_FN, move |a| {
+                    // call::items::pouch_count passes (manager, frame) where [frame..frame+8] holds the name pointer.
+                    let ptr_bytes: [u8; 8] = fake::read(a[1], 8).try_into().unwrap();
+                    let name_ptr = u64::from_le_bytes(ptr_bytes);
+                    let bytes = fake::read(name_ptr, 32);
+                    let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
+                    let s = std::str::from_utf8(&bytes[..end]).unwrap_or("");
+                    let count = match s {
+                        "Item_Wallet_Large" => lrg,
+                        "Item_Wallet_Medium" => med,
+                        _ => 0,
+                    };
+                    host_sys::call::CallResult { x0: count as u64, ..Default::default() }
+                });
+                crate::locations::fake::set(Location::items_pouchCount, POUCH_FN);
+            }
+
+            let queued_delta = std::rc::Rc::new(Cell::new(None));
+            if has_adder {
+                let q = std::rc::Rc::clone(&queued_delta);
+                fake::add_function(ADDER, move |a| {
+                    if a[0] == MEM && a[2] == u64::from(hash) {
+                        q.set(Some(a[1] as u32 as i32));
+                    }
+                    host_sys::call::CallResult::default()
+                });
+                crate::locations::fake::set(Location::flags_addInt, ADDER);
+            }
+            let item = travel::INVENTORY_ITEMS
+                .iter()
+                .position(|n| *n == travel::RUPEE_ITEM)
+                .expect("Rupees on the Inventory page");
+            RupeeGame { item, queued_delta }
+        }
+
+        fn edit(&self, delta: i32) {
+            let mut raw = guest::Ctx::zeroed();
+            raw.x[31] = 0x8400_8000;
+            inventory_edit(&mut GuestCtx::new(&mut raw), self.item, (64 + delta) as u32);
+        }
+    }
+
+    #[test]
+    fn rupee_edits_respect_wallet_caps_and_refuse_failed_lookups() {
+        // Failed wallet lookup must return None and refuse the edit without calling flags.addInt.
+        let missing = RupeeGame::new(350, None, None, true);
+        let mut raw = guest::Ctx::zeroed();
+        raw.x[31] = 0x8400_8000;
+        assert_eq!(travel::rupee_cap(&mut GuestCtx::new(&mut raw)), None);
+        assert_eq!(travel::item_count(&mut GuestCtx::new(&mut raw), travel::RUPEE_ITEM), None);
+        missing.edit(10);
+        assert_eq!(missing.queued_delta.get(), None);
+
+        // Wallet caps: 99 (none), 200 (medium), 500 (large), clamped to [0, cap].
+        for (med, lrg, start, delta, expected) in [
+            (0, 0, 80, 50, Some(19)),    // 80 + 50 -> clamped to 99 (+19)
+            (1, 0, 180, 50, Some(20)),   // 180 + 50 -> clamped to 200 (+20)
+            (1, 1, 480, 50, Some(20)),   // 480 + 50 -> clamped to 500 (+20)
+            (1, 1, 10, -50, Some(-10)),  // 10 - 50 -> clamped to 0 (-10)
+        ] {
+            let g = RupeeGame::new(start, Some(med), Some(lrg), true);
+            g.edit(delta);
+            assert_eq!(g.queued_delta.get(), expected);
         }
     }
 }

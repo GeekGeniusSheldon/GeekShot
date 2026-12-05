@@ -476,7 +476,7 @@ const PLACED: Record<string, readonly string[]> = {
     "inv_mask_gerudo", "inv_mask_truth",
   ],
   inv_upgrades: [
-    "inv_gauntlets", "inv_scale", "inv_wallet", "inv_quiver", "inv_bullet_bag", "inv_bomb_bag", "inv_stick_bag",
+    "inv_gauntlets", "inv_scale", "inv_wallet", "inv_rupees", "inv_quiver", "inv_bullet_bag", "inv_bomb_bag", "inv_stick_bag",
     "inv_nut_bag", "inv_magic_meter", "inv_double_defense",
   ],
   inv_quest: [

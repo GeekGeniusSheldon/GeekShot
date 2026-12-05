@@ -702,6 +702,20 @@ presetExempt = true
 shownIf = "debug_tools"
 
 [[settings]]
+id = "inv_rupees"
+type = "slider"
+label = "Rupees"
+min = 0
+max = 500
+step = 1
+default = 0
+commitOnRelease = true
+place = { tab = "inv_upgrades", order = 25 }
+store = "run"
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
 id = "inv_quiver"
 type = "choice"
 label = "Quiver"

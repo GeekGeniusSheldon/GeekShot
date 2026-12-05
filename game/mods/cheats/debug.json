@@ -45,6 +45,7 @@
     "inv_gauntlets": ["Item_Gauntlet_Goron", "Armor_Adult_Gauntlet_Silver", "Armor_Adult_Gauntlet_Gold"],
     "inv_scale": ["Item_Scale_Silver", "Item_Scale_Gold"],
     "inv_wallet": ["Item_Wallet_Medium", "Item_Wallet_Large"],
+    "inv_rupees": ["PlayerStatus.CurrentRupee"],
     "inv_quiver": ["Item_Quiver_Small", "Item_Quiver_Medium", "Item_Quiver_Large"],
     "inv_bullet_bag": ["Item_BulletBag_Small", "Item_BulletBag_Medium", "Item_BulletBag_Large"],
     "inv_bomb_bag": ["Item_BombBag_Small", "Item_BombBag_Medium", "Item_BombBag_Large"],
@@ -180,7 +181,8 @@
       ["Biggest Deku Stick Bag", "Item_StickBag_Large", "have"],
       ["Deku Nut Bag", "Item_NutBag_Small", "have"],
       ["Big Deku Nut Bag", "Item_NutBag_Medium", "have"],
-      ["Biggest Deku Nut Bag", "Item_NutBag_Large", "have"]
+      ["Biggest Deku Nut Bag", "Item_NutBag_Large", "have"],
+      ["Rupees", "PlayerStatus.CurrentRupee", "amount"]
     ]}
   ]
 }
