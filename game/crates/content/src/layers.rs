@@ -401,11 +401,13 @@ impl Builder<'_> {
         let ms = (host_sys::time::now_ns() - t0) / 1_000_000;
         host_sys::log::info(&format!(
             "mods: resource size table: {} tables of mods merged ({} entries), {} entries raised for mod files \
-             ({} added files estimated){}, {ms} ms",
+             ({} added files estimated), {} for the members of {} packs{}, {ms} ms",
             fit.tables,
             fit.merged,
             fit.raised,
             fit.estimated,
+            fit.members,
+            fit.packs,
             if served { ", served from modcache" } else { ": the game's fits" },
         ));
         Some(fit)

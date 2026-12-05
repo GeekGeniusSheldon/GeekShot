@@ -118,6 +118,14 @@ file the game doesn't have gets an estimate unless a mod's table gives it. Two m
 The table is written to `modcache/rsizetable.zs` in the game folder. A mod file whose path is in another case than the
 game's takes the game's entry. A mod's table for another game version only raises the entries of its own mod's files.
 
+A pack a mod serves (a path ending in `.pack.zs`, including one made in `modcache/` from member files or from several
+mods' copies) is compared with the game's copy, member by member. The game loads each member as a resource of its own,
+and the stock entries fit to the byte. A member that grew has its entry raised the way a grown file's is; one the
+game's copy lacks gets an estimate; the others are left alone. The pack's own entry is raised as any file's is. A pack
+that cannot be read is named in the log, which says whether the mod's copy or the game's failed, and its members keep
+their entries. That includes a zstd frame that records no content size (some compressors write those): it cannot be
+decoded. The log names at most 16 raised members and 4 unreadable packs. The summary line counts the members and packs.
+
 If the table can't be made, the last enabled mod's own table is served, with `host/prompts.c` merging the button
 prompts' entries into it (the larger size of each), keyed by the game's own table name; a table it cannot merge is
 served as it is, and the game's own button icons are used.

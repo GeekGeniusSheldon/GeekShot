@@ -328,9 +328,16 @@ The game sizes the memory it loads a file into from its entry in the resource si
 the game does not have needs one of its own, or the game can wait at a loading screen for ever.
 
 **Do not count on shipping a table.** Longshot computes the table from the final files at each start that needs it: the
-game's entries, each served file's entry raised to fit its size, and each file inside a pack (`Pack/.../*.pack.zs`) the
-same. A table a mod ships is still read: its entries are a floor (the larger entry wins), so an emulator mod made with
-its own table keeps working. A table for another game version gives only the entries of its own mod's files.
+game's entries, each served file's entry raised to fit its size, and each file inside a pack a mod serves
+(`Pack/.../*.pack.zs`) the same way, against the game's copy of that pack. A member that grew is raised, one the game's
+copy does not have gets an estimate, and the rest are left as they are. A table a mod ships is still read: its entries
+are a floor (the larger entry wins), so an emulator mod made with its own table keeps working. A table for another
+game version gives only the entries of its own mod's files.
 
-The table is kept in `modcache/` with a record of the files it was made of, by their content: a start with the same mods
-serves the table made before and does no work. Changing a file, the order or a switch makes it again.
+A pack that cannot be read has its members left out of that comparison, and is named in the log: not an archive, or a
+zstd frame that records no content size (some compressors write those) or names a dictionary the game has not. Its
+members keep the entries they have. The pack file itself is still sized as any other file is. The same holds when the
+game's copy of the pack is the one that cannot be read: the members are not estimated as if the game had no such pack.
+
+The table is written to `modcache/rsizetable.zs` at each start that fits one, and served from there. It is never
+shipped. Deleting `modcache/` is safe: the next start makes it again.
