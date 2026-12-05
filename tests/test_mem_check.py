@@ -17,7 +17,8 @@ raises none:
   memory that only the GPU's own stamp made dirty;
 - replaced_words itself: the part of the page the sync copied, and whole words only;
 - why a candidate got no verdict, by reason; a sparse mirror's block with no memory (harmless); how a candidate came to
-  be one, by path; a GPU write too large to note page by page, kept as a range;
+  be one, by path, and the words replaced on the path of RX_VK_LATE_BY_PART (a page not late because the part that wrote
+  it back was done at the capture) counted apart; a GPU write too large to note page by page, kept as a range;
 - the live reads, counted by cause; the pages found late at the replay;
 - the generation counter (64 bits) going backwards.
 
@@ -206,6 +207,38 @@ int main() {
         CHECK(c.candidates(kSyncOverGpu) == 4);
         only(c, kSyncOverGpu, 1);
     }
+    {   // RX_VK_LATE_BY_PART: a page not late because its write-back's part was done at the capture is still a candidate,
+        // judged by its bytes; the capture's view of the recordings' timeline comes back with it, and a word replaced on
+        // one the renderer said came by that path is counted apart (the rule's), on no other path
+        Check c;
+        c.gpu_wrote(7, 7, 10);                           // (submission 10 writes page 7 back)
+        const uint32_t page = 7, zero = 0;
+        c.take_pages(&page, 1, &page, 1, &zero, 0, 8, 41);   // (made with the GPU at 8 and the recordings' timeline at 41)
+        Cand k = c.sync_page(7, true, 0x7000);
+        CHECK(k.mask == kCandGpu && k.cap_done == 8 && k.cap_reached == 41 && k.path == -1);
+        take_page(c, 7, true, false, 8);                 // (and one with the rule off: no timeline handed in)
+        CHECK(c.sync_page(7, true, 0x7000).cap_reached == 0);
+        const Page first_copy(0x11111111);
+        Page got, cur(0x11111111), mirror(0x11111111);
+        mirror.word(5, 0x99999999);                      // (the GPU's word, which the copy did not hold)
+        c.exchange(7, first_copy.b, got.b);
+        k.path = kPathMirror;
+        c.candidate_path(7, k, 0x7000, kPathMirror, "");
+        CHECK(c.exchange(7, cur.b, got.b));
+        c.judged(7, k, 0x7000, true, got.b, cur.b, mirror.b, 0, kPage, "");
+        CHECK(c.count(kSyncOverGpu) == 1 && c.by_part_replaced() == 0);
+        k.path = kPathByPart;
+        c.candidate_path(7, k, 0x7000, kPathByPart, "");
+        CHECK(c.exchange(7, cur.b, got.b));
+        c.judged(7, k, 0x7000, true, got.b, cur.b, mirror.b, 0, kPage, "");
+        CHECK(c.count(kSyncOverGpu) == 2 && c.by_part_replaced() == 1);
+        mirror.word(5, 0x11111111);                      // (the copy held the GPU's words: nothing replaced)
+        CHECK(c.exchange(7, cur.b, got.b));
+        c.judged(7, k, 0x7000, true, got.b, cur.b, mirror.b, 0, kPage, "");
+        CHECK(c.by_part_replaced() == 1 && c.same(kSyncOverGpu) == 1);
+        CHECK(c.path_count(kPathByPart) == 1 && c.path_count(kPathMirror) == 1);
+        CHECK(c.summary(1, 1).find("1 mirror write-back not late, 1 by a part done at the capture (1 replaced))") != std::string::npos);
+    }
     {   // a sync over a page the GPU wrote through a pointer
         Check c;
         c.gpu_only(3, 4);
@@ -322,7 +355,7 @@ int main() {
         CHECK(lines[0].find("collect_open 20,") != std::string::npos);
         CHECK(lines[0].find("sync_over_gpu: 0 replaced (a loss or the CPU's reset; 0 on a page no CPU write made dirty), 0 same (0 unbound), 0 not judged (of 0 candidates; not judged: 0 first sync seen, "
                              "0 read-backs pending, 0 past the pages followed, 0 other; candidates by path: 0 no write-back, 0 in place, "
-                             "1 mirror write-back not late)") != std::string::npos);
+                             "1 mirror write-back not late, 0 by a part done at the capture (0 replaced))") != std::string::npos);
         CHECK(lines[0].find("sync_over_gpu_only: 1 replaced (a loss or the CPU's reset; 0 on a page no CPU write made dirty), 0 same (0 unbound), "
                              "0 not judged (of 1 candidates;") != std::string::npos);
         CHECK(lines.size() == 1);
@@ -352,7 +385,7 @@ def check_source():
     if not take.index("mem_check_take(") < take.index("take_capture(std::move(c)"):
         raise SystemExit("FAIL: vk_memory.cpp: memory_take_capture() tells the check of the take only after it")
     need("vk_memory.cpp: mem_check_take()", block(memory, "void mem_check_take(const Capture* c, uint64_t value) {"),
-         ["mem_check_recording_open()", "mem_checker().take_pages("])
+         ["mem_check_recording_open()", "mem_checker().take_pages(", "c->late_done, c->late_reached);"])
     need("vk_memory.cpp: memory_capture_now()", block(memory, "bool memory_capture_now(uint64_t value, uint64_t completed) {"),
          ["if (c && mem_check_on()) {", "mem_check_take(c.get(), value);"])
     need("vk_memory.cpp: memory_check_submit()", block(memory, "void memory_check_submit(uint64_t value) {"),
@@ -373,7 +406,10 @@ def check_source():
          ["mem_checker().sync_page(page, from_capture, p.lo, page_gen);", "mem_checker().exchange(page, pr.cur.data(), pr.prev.data());",
           "vkCmdCopyBuffer(upload_command_buffer(), p.mirror, probe_buf, 1, &c);", "pr.value = mem_rec_value;",
           "if (p.mirror && p.sparse && !sparse_has(p, ga0 - p.lo, gb0 - ga0)) {", "mem_checker().unbound(cand);",
-          "mem_checker().candidate_path(page, cand, p.lo, path, what.c_str());"])
+          "mem_checker().candidate_path(page, cand, p.lo, path, what.c_str());",
+          "by_part = late_landed_by_part(page, cand.cap_done, cand.cap_reached);", "cand.path = path;"])
+    if not sync.index("cand.path = path;") < sync.index("pr.cand = cand"):
+        raise SystemExit("FAIL: vk_memory.cpp: mem_check_sync() keeps the candidate for its verdict before it says its path")
     need("vk_memory.cpp: mem_check_probes_resolve()", block(memory, "void mem_check_probes_resolve() {"),
          ["probes.front().value <= mem_completed", "mem_checker().judged("])
     take_fn = block(memory, "bool memory_take_capture(uint64_t value, uint64_t completed) {")

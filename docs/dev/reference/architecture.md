@@ -440,6 +440,7 @@ you which rule broke and on which page.
 | `gen_back` | The 64-bit page generation counter only goes up |
 | `sync_over_gpu`, `sync_over_gpu_only` | Candidates only: a mirror sync copied over a page the GPU wrote. The check reads the page back. `replaced` means a word went back to its previous value, which is either a loss or the CPU resetting a counter, and the bytes cannot tell those apart. `on a page no CPU write made dirty` is the certain part: a real loss |
 | `pages late at the replay` | Not a break. These are pages the replay found late (`RX_VK_LATE_AT_REPLAY`, on). Use `=0` to A/B against the behaviour without it |
+| `by a part done at the capture` | The `sync_over_gpu` candidates that `RX_VK_LATE_BY_PART` (on) did not call late: the part that wrote the page back was done when the capture was made, so its copy holds the GPU's words. `replaced` beside it counts those whose words went back anyway, the rule's to answer for (or a counter reset, as above). Use `=0` to A/B |
 
 The rules and counters are in [`gpu/vk/mem_check.h`](../../../gpu/vk/mem_check.h), which has no Vulkan in it and is
 driven by `tests/test_mem_check.py`. The hooks are in `vk_memory.cpp` (`memory_capture_submit`, `memory_take_capture`,

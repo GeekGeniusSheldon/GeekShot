@@ -12208,8 +12208,20 @@ bool upscale_stub(VkCommandBuffer cmd, const NvnState& s, uint64_t key) {
         end_pass(cmd);
         temporal_world_depth(cmd, false, src, dst, 0);
     }
-    if ((temporal_wanted() || temporal_off() || fsr3_inputs::wanted()) && temporal_rejected_network(cmd, key, src, &in, dst, &out))
+    if ((temporal_wanted() || temporal_off() || fsr3_inputs::wanted()) && temporal_rejected_network(cmd, key, src, &in, dst, &out)) {
+        // (HOS_FRAME_SKIP_TAIL: this is the gameplay upscale, drawn here because its network did not translate (a GPU without
+        // cooperative matrices: AMD's RX 6000 and older). The frame limiter's part ends before it as before the networks that
+        // translated (dispatch: upscale_program), which this path returned ahead of: Skip Upscaler Wait never applied there,
+        // every frame waited whole: an RX 6800 XT with FSR 4, 0 of 10,796 frames by the part)
+        if (s.has_prog && skip_tail_on()) {
+            skip_tail_note_upscale(s.prog.serial, s.prog.sd[0].data);
+            static std::atomic<bool> said{false};
+            if (!said.exchange(true))
+                logf("vk: Skip Upscaler Wait: the gameplay upscale is network %016llx's stand-in (it does not translate here)",
+                     (unsigned long long)key);
+        }
         return true;
+    }
     VkFormatProperties fs{}, fd{};
     vkGetPhysicalDeviceFormatProperties(dev.physical, src->format, &fs);
     vkGetPhysicalDeviceFormatProperties(dev.physical, dst->format, &fd);

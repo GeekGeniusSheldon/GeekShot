@@ -10012,6 +10012,17 @@ void skip_tail_note_upscale(uint64_t serial, uint64_t code) {
     skip_tail_serial.store(serial, std::memory_order_relaxed);
     skip_tail_code.store(code, std::memory_order_relaxed);
 }
+uint64_t vk_parts_reached() {
+    if (!rec_timeline || per_queue_fences_off()) return 0;
+    uint64_t reached = 0;
+    return vkGetSemaphoreCounterValue(dev.device, rec_timeline, &reached) == VK_SUCCESS ? reached : 0;
+}
+uint64_t vk_part_seq(uint64_t part) {
+    if (!part || !rec_timeline || per_queue_fences_off()) return 0;
+    std::lock_guard mk(rec_map_mu);
+    const auto it = part_rec.find(part);
+    return it == part_rec.end() ? 0 : it->second;
+}
 int vk_part_or_next_wait(uint64_t part, uint64_t timeout_ns) {
     int ok = 0;
     if (wait_recorded_part(part, timeout_ns, &ok)) return ok ? 1 : 0;

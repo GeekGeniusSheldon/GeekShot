@@ -15,7 +15,7 @@
 // page takes from the GPU is the late pages' own business; this only completes the list.
 //
 // Not a page whose newest write is one the GPU made in place (no mirror: nothing is synced over it). Pure: no Vulkan.
-// Tests: tests/test_late_replay.py.
+// Tests: tests/test_late_replay.py, tests/test_late_by_part.py (landed_by_part).
 #pragma once
 #include <cstddef>
 #include <cstdint>
@@ -56,6 +56,24 @@ uint64_t complete(const std::vector<uint32_t>& pages, uint64_t done, std::vector
     }
     late.swap(all), late_pv.swap(all_pv);
     return newest;
+}
+
+/// RX_VK_LATE_BY_PART: whether a page that a mirror's write-back wrote after the GPU's progress `done` (pv > done, by the
+/// submissions' values: late by the rule above) has that write-back in guest memory all the same, because the PART of its
+/// submission that recorded it is done. A submission is recorded in parts, each submitted when it ends with the write-backs
+/// of what the GPU wrote in it at its end (memory_end_submission); with Skip Upscaler Wait the game runs on while the frame
+/// before's upscale and HUD, its last parts, are still on the GPU, and a page whose writer was an early part is done long
+/// before its submission's value is.
+///   pv: the page's newest write-back (wb_pages); direct: its newest write in place (wb_direct); done: the GPU's progress
+///   the page is judged by; part_seq: the place on the recordings' timeline of the part that noted pv (part_rec of wb_parts;
+///   0: not known: not submitted yet, older than the map keeps, no part noted, no timeline); reached: the recordings'
+///   timeline's counter, read before the page was copied (0: not known).
+/// One part is enough: every earlier write-back of the page was noted before this one, and each note is made just before
+/// its part's submit under replay_mu, where the part takes its place on the timeline (submit_recording), so their parts'
+/// places are no later, and the timeline counts up. A write in place has no part and no record of its words: one not done
+/// keeps the page late, as before.
+inline bool landed_by_part(uint64_t pv, uint64_t direct, uint64_t done, uint64_t part_seq, uint64_t reached) {
+    return pv > done && direct <= done && part_seq != 0 && reached != 0 && part_seq <= reached;
 }
 
 } // namespace late_replay

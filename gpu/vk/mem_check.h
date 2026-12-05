@@ -94,6 +94,8 @@ struct Cand {
     int mask = 0;              // (kCandGpu, kCandGpuOnly: which rule; kCandWatched: its bytes are followed)
     uint64_t gpu_value = 0;    // (the newest submission whose GPU work wrote the page)
     uint64_t cap_done = 0;     // (the GPU's progress when the capture was made)
+    uint64_t cap_reached = 0;  // (RX_VK_LATE_BY_PART: the recordings' timeline then; 0: off, or not known)
+    int path = -1;             // (Path: how it came to be one, as the renderer found it; -1: not said)
     uint8_t writer = 0;        // (Writer, and its key: a program's)
     uint64_t writer_key = 0;
     bool gpu_stamp = false;    // (synced from live memory, dirty by the GPU's own stamp alone: no CPU write made it so)
@@ -114,11 +116,14 @@ enum Path : int {
                         //  the mirror alone)
     kPathInPlace,       // (the newest write-back is one the GPU made in guest memory in place)
     kPathMirror,        // (a mirror's write-back since the capture's view: a page the replay should have found late)
+    kPathByPart,        // (RX_VK_LATE_BY_PART: that write-back's part was done when the capture was made, so the page was not
+                        //  late: its copy holds the write-back's words. A word replaced on one of these is the rule's to answer for)
     kPaths
 };
 inline const char* path_name(Path p) {
     static const char* const names[kPaths] = {"no write-back since the capture", "written in place since the capture",
-                                              "written back from a mirror since the capture, and not late"};
+                                              "written back from a mirror since the capture, and not late",
+                                              "written back by a part done when the capture was made"};
     return names[p];
 }
 constexpr size_t kPage = 4096;
@@ -169,14 +174,15 @@ public:
         });
     }
     /// The pages of the capture being taken: all it stamps (pages), those it holds a copy of (copied, page numbers), the
-    /// late ones (late: indices into pages), and the GPU's progress when the capture was made (done)
+    /// late ones (late: indices into pages), the GPU's progress when the capture was made (done), and the recordings'
+    /// timeline then (reached, RX_VK_LATE_BY_PART: handed back with a candidate, for the renderer to tell its path; 0: off)
     void take_pages(const uint32_t* pages, size_t n, const uint32_t* copied, size_t ncopied, const uint32_t* late, size_t nlate,
-                    uint64_t done) {
+                    uint64_t done, uint64_t reached = 0) {
         locked([&] {
             for (size_t i = 0; i < n; i++) {
                 PageRec& r = rec(pages[i]);
                 r.flags = (r.flags & ~(kCapLate | kCapNotCopied)) | kCaptured | kCapNotCopied;
-                r.cap_done = done;
+                r.cap_done = done, r.cap_reached = reached;
             }
             for (size_t i = 0; i < ncopied; i++) rec(copied[i]).flags &= ~kCapNotCopied;
             for (size_t i = 0; i < nlate; i++)
@@ -250,7 +256,7 @@ public:
             if (b.gpu_value > r.gpu_value) r.gpu_value = b.gpu_value, r.writer = b.writer, r.writer_key = b.writer_key;
             if (b.gpu_gen > r.gpu_gen) r.gpu_gen = b.gpu_gen;
         }
-        c.gpu_value = r.gpu_value, c.cap_done = r.cap_done, c.writer = r.writer, c.writer_key = r.writer_key;
+        c.gpu_value = r.gpu_value, c.cap_done = r.cap_done, c.cap_reached = r.cap_reached, c.writer = r.writer, c.writer_key = r.writer_key;
         // (page_gen: the page's generation, the stamp that made it dirty. From live memory with the GPU's own stamp as its
         // newest: no capture took the page and nothing of the CPU's stamped it since, so the CPU did not write it)
         c.gpu_stamp = !from_capture && page_gen && page_gen == r.gpu_gen;
@@ -314,6 +320,7 @@ public:
                 uint32_t had = 0, got = 0;
                 std::memcpy(&had, mirror + first, 4), std::memcpy(&got, cur + first, 4);
                 if (c.gpu_stamp) certain_[k]++;
+                if (!k && c.path == kPathByPart) by_part_replaced_++;
                 const char* const which = c.gpu_stamp
                     ? "the page was dirty by the GPU's own stamp alone, no CPU write made it so: a loss"
                     : "a loss if the CPU did not write those words, its own write of the same value as before if it did (a counter "
@@ -409,6 +416,10 @@ public:
         std::lock_guard lk(mu_);
         return unbound_[k == kSyncOverGpuOnly];
     }
+    uint64_t by_part_replaced() {   // (sync_over_gpu's replaced on candidates of kPathByPart)
+        std::lock_guard lk(mu_);
+        return by_part_replaced_;
+    }
     uint64_t path_count(Path p) {
         std::lock_guard lk(mu_);
         return paths_[p];
@@ -436,6 +447,7 @@ private:
     struct PageRec {
         uint64_t gpu_value = 0;   // (the newest submission whose GPU work wrote the page; 0: none noted)
         uint64_t cap_done = 0;    // (the GPU's progress when the capture that last took the page was made)
+        uint64_t cap_reached = 0; // (and the recordings' timeline then: RX_VK_LATE_BY_PART)
         uint64_t writer_key = 0;  // (what made that write: a program's key)
         uint32_t flags = 0;
         uint8_t writer = 0;       // (Writer)
@@ -466,7 +478,8 @@ private:
             "vk: mem check: %llu submits: take_open %llu, collect_open %llu, seq_mismatch %llu (%llu of %llu takes not paired); "
             "sync_over_gpu: %llu replaced (a loss or the CPU's reset; %llu on a page no CPU write made dirty), %llu same (%llu "
             "unbound), %llu not judged (of %llu candidates; not judged: %s; candidates "
-            "by path: %llu no write-back, %llu in place, %llu mirror write-back not late); sync_over_gpu_only: %llu replaced (a loss "
+            "by path: %llu no write-back, %llu in place, %llu mirror write-back not late, %llu by a part done at the capture (%llu "
+            "replaced)); sync_over_gpu_only: %llu replaced (a loss "
             "or the CPU's reset; %llu on a page no CPU write made dirty), %llu "
             "same (%llu unbound), %llu not judged (of %llu candidates; not judged: %s); %llu pages synced, %llu pages late at the "
             "replay; gen_back %llu; live reads: %llu never captured, %llu written since their capture, %llu capture retired, %llu "
@@ -478,6 +491,7 @@ private:
             (unsigned long long)unbound_[0],
             (unsigned long long)unjudged_all(0), (unsigned long long)cands_[0], whys(0).c_str(),
             (unsigned long long)paths_[kPathNoWriteBack], (unsigned long long)paths_[kPathInPlace], (unsigned long long)paths_[kPathMirror],
+            (unsigned long long)paths_[kPathByPart], (unsigned long long)by_part_replaced_,
             (unsigned long long)counts_[kSyncOverGpuOnly], (unsigned long long)certain_[1], (unsigned long long)same_[1],
             (unsigned long long)unbound_[1],
             (unsigned long long)unjudged_all(1), (unsigned long long)cands_[1], whys(1).c_str(), (unsigned long long)syncs_,
@@ -546,7 +560,7 @@ private:
     uint64_t lives_[kLives] = {};
     uint64_t made_ = 0, takes_ = 0, unpaired_ = 0, syncs_ = 0, submits_ = 0, table_resets_ = 0, ranges_skipped_ = 0;
     uint64_t cands_[2] = {}, same_[2] = {}, unbound_[2] = {}, late_at_replay_ = 0;   // ([0]: sync_over_gpu, [1]: sync_over_gpu_only)
-    uint64_t unjudged_[2][kWhys] = {}, paths_[kPaths] = {};
+    uint64_t unjudged_[2][kWhys] = {}, paths_[kPaths] = {}, by_part_replaced_ = 0;
     uint64_t certain_[2] = {};   // (replaced on a page no CPU write made dirty: gpu_stamp)
     std::vector<Big> big_;
     uint64_t last_gen_ = 0, sum_gen_ = 0;

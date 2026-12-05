@@ -26,6 +26,16 @@ the test's own, with stand-ins for the buffers and the GPU's progress:
     current part (not submitted: the GPU has not read its table), has its fix dropped (its table's counts 0) before the page is
     copied again, and the summary line's two counters (st_lf_part_waits, st_lf_part_fell) tell which way a read went.
 
+  - RX_VK_LATE_BY_PART (run on and at 0): a late page whose newest write-back's part is done by the recordings' timeline
+    now gets no fix and is copied again from guest memory; a part not done, not on the timeline, no timeline, or a write in
+    place not done keep it as before; a page found late at the replay and merged from the capture's view keeps its fix.
+  - RX_VK_LATE_READ_SAME (run on, at 0, and with RX_VK_TEST_LATE_READ_CHECK=1): a CPU read of a late page whose fix has not
+    run does not wait when its write-backs are done (by the submissions' timeline or the part's), the page's generation is
+    the take's, the host's write mark is clear and guest memory holds the copy's bytes there: the capture is read as it is,
+    the page stays under its fix, and the fix then leaves those bytes as they were. Bytes the write-back changed, a write-back
+    not done, a newer generation, a mark set or not known: the wait, as before. The game writing a word the GPU changed
+    back to its old value (a counter set back to 0) is seen by the mark; without it the check counts the read as changed.
+
 late_fix_emit is read as text: a full_barrier(up) comes right before the fix's dispatch is bound (no command of the
 upload command buffer between them), as it can run several times in one recording, with shadow_sync_copy writing the
 shadows it reads in between.
@@ -144,16 +154,22 @@ mkwvk::PageMarks<kPages, kChunkPages> wb_ever;   // (invalidate_quick's marks: w
 @CAPTURE@;
 uint64_t completed_now = 0;
 uint64_t vk_timeline_completed() { return completed_now; }
-struct Host { uint8_t* guest_base() { return nullptr; } } the_host;
+int mark_now = 0;                          // (the host's page_written: 1 marked, 0 clear, -1 not known)
+std::map<uint64_t, uint64_t> gens;         // (vk_memory.cpp's page generations: page -> generation)
+uint64_t page_gen(uint64_t p) { const auto it = gens.find(p); return it == gens.end() ? 0 : it->second; }
+struct Host {
+    uint8_t* guest_base() { return nullptr; }
+    int page_written(uint64_t) { return mark_now; }
+} the_host;
 Host* host = &the_host;
 std::vector<uint64_t> copied_pages;   // (the pages late_fix_build copied again from guest memory)
 int flushes = 0, invalidates = 0;
 std::map<uint64_t, uint8_t*> guest_data;   // (a test's guest memory: page -> its 4096 bytes; a page not here is only noted)
-bool guarded_copy(void* dst, const void* src, size_t n) {
-    CHECK(n == 4096);
-    const uint64_t page = (uint64_t)(uintptr_t)src >> kPageShift;
-    copied_pages.push_back(page);
-    if (const auto it = guest_data.find(page); it != guest_data.end()) std::memcpy(dst, it->second, n);
+bool guarded_copy(void* dst, const void* src, size_t n) {   // (a page, or a read's bytes of one: RX_VK_LATE_READ_SAME)
+    const uint64_t page = (uint64_t)(uintptr_t)src >> kPageShift, off = (uint64_t)(uintptr_t)src & 4095;
+    CHECK(off + n <= 4096);
+    if (n == 4096) copied_pages.push_back(page);
+    if (const auto it = guest_data.find(page); it != guest_data.end()) std::memcpy(dst, it->second + off, n);
     return true;
 }
 void flush_mapped(VmaAllocation, uint64_t) { flushes++; }
@@ -176,6 +192,15 @@ int vk_part_wait(uint64_t part, uint64_t) {
     return part_wait_result;
 }
 bool late_fix_pipe_ready() { return late_fix_pipe.tried = true; }   // (its pipeline made)
+// (RX_VK_LATE_BY_PART: the recordings' timeline (0: not known, the rule says nothing) and each part's place on it)
+uint64_t parts_reached_now = 0;
+std::map<uint64_t, uint64_t> part_places;
+uint64_t vk_parts_reached() { return parts_reached_now; }
+uint64_t vk_part_seq(uint64_t part) {
+    const auto it = part_places.find(part);
+    return it == part_places.end() ? 0 : it->second;
+}
+@BYPART@
 // (the write-back's forget: vk_memory.cpp's lists of the pages the CPU wrote, and the shadows' bytes)
 std::mutex shadow_written_mu;
 std::vector<uint32_t> shadow_written_pages, shadow_written_collected_list, shadow_written_by_replay;
@@ -211,6 +236,8 @@ void reset() {
     st_lf_cpu_reads = 0, st_lfx = LateStats{}, shadow_forgotten_last.clear(), shadow_synced.clear();
     shadow_written_pages.clear(), shadow_written_collected_list.clear(), shadow_written_by_replay.clear(), shadow_written_all = false;
     mem_rec_value = mem_completed = 0;
+    parts_reached_now = 0, part_places.clear();
+    mark_now = 0, gens.clear();
 }
 Capture cap(std::vector<uint32_t> pages, uint64_t late_done = 0) {   // (every page copied and late)
     Capture c;
@@ -514,7 +541,7 @@ int main() {
         guest_words[kX] = kB;                               // (the write-back landed and the game's thread wrote over it)
         while_part_waiting = [&] { gpu_fix(table.data(), table.size()); };   // (the part's fix runs)
         copied_pages.clear();
-        late_fix_cpu_read((uint32_t)pg, kCapBuf, cap_mem);
+        late_fix_cpu_read((uint32_t)pg, kCapBuf, cap_mem, 0, 4096);
         const uint32_t* slot = (const uint32_t*)cap_mem;
         CHECK(slot[kX] == kA && slot[kY] == kCpu);          // (the capture as the GPU read it: not copied again, the CPU reads it)
         CHECK(part_waits.size() == 1 && part_waits[0] == 1 && copied_pages.empty() && timeline_waits.empty());
@@ -530,7 +557,7 @@ int main() {
         set_up_recorded_fix(table, 2);
         mem_rec_part = 2;
         while_waiting = [] { guest_words[kX] = kA; guest_words[kX] = kB; };   // (the write-back lands, the CPU writes over it)
-        late_fix_cpu_read((uint32_t)pg, kCapBuf, cap_mem);
+        late_fix_cpu_read((uint32_t)pg, kCapBuf, cap_mem, 0, 4096);
         const uint32_t* slot = (const uint32_t*)cap_mem;
         CHECK(part_waits.empty() && timeline_waits.size() == 1 && timeline_waits[0] == 1000 && st_lf_cpu_reads == 1);
         CHECK(slot[kX] == kB && slot[kY] == kCpu && table[0].count == 0 && late_pages.empty());
@@ -546,7 +573,7 @@ int main() {
         gpu_fix(table.data(), table.size());
         guest_words[kX] = kB;
         copied_pages.clear();
-        late_fix_cpu_read((uint32_t)pg, kCapBuf, cap_mem);
+        late_fix_cpu_read((uint32_t)pg, kCapBuf, cap_mem, 0, 4096);
         const uint32_t* slot = (const uint32_t*)cap_mem;
         CHECK(timeline_waits.empty() && part_waits.empty() && copied_pages.empty() && invalidates == 1 && late_pages.empty());
         CHECK(slot[kX] == kA && slot[kY] == kCpu);          // (the capture as the GPU read it)
@@ -559,7 +586,7 @@ int main() {
         late_pages[(uint32_t)pg].fix_value = 15;
         while_waiting = [&] { gpu_fix(table.data(), table.size()); };
         copied_pages.clear();
-        late_fix_cpu_read((uint32_t)pg, kCapBuf, cap_mem);
+        late_fix_cpu_read((uint32_t)pg, kCapBuf, cap_mem, 0, 4096);
         const uint32_t* slot = (const uint32_t*)cap_mem;
         CHECK(timeline_waits.size() == 1 && timeline_waits[0] == 15 && part_waits.empty() && copied_pages.empty() && invalidates == 1);
         CHECK(slot[kX] == kA && slot[kY] == kCpu);
@@ -574,7 +601,7 @@ int main() {
         mem_rec_part = 2;
         part_wait_result = -1;
         while_waiting = [] { guest_words[kX] = kA; guest_words[kX] = kB; };   // (the write-back lands, the CPU writes over it)
-        late_fix_cpu_read((uint32_t)pg, kCapBuf, cap_mem);
+        late_fix_cpu_read((uint32_t)pg, kCapBuf, cap_mem, 0, 4096);
         const uint32_t* slot = (const uint32_t*)cap_mem;
         CHECK(part_waits.size() == 1 && timeline_waits.size() == 1 && timeline_waits[0] == 1000 && st_lf_cpu_reads == 1);
         CHECK(slot[kX] == kB && slot[kY] == kCpu && table[0].count == 0 && late_pages.empty());
@@ -594,14 +621,113 @@ int main() {
         late_pages[(uint32_t)pg + 1] = second;
         guest_data[pg + 1] = (uint8_t*)guest_words;
         while_waiting = [] { guest_words[kX] = kA; guest_words[kX] = kB; };
-        late_fix_cpu_read((uint32_t)pg, kCapBuf, cap_mem);
+        late_fix_cpu_read((uint32_t)pg, kCapBuf, cap_mem, 0, 4096);
         const uint32_t* slot = (const uint32_t*)cap_mem;
         CHECK(part_waits.size() == 1 && timeline_waits.size() == 1 && st_lf_cpu_reads == 1 && late_pages.size() == 1);
         CHECK(slot[kX] == kB && slot[kY] == kCpu && table[0].count == 0 && st_lf_part_fell == 1);
         gpu_fix(table.data(), table.size());
         CHECK(slot[kX] == kB && slot[kY] == kCpu);
-        late_fix_cpu_read((uint32_t)pg + 1, kCapBuf, cap_mem + 4096);
+        late_fix_cpu_read((uint32_t)pg + 1, kCapBuf, cap_mem + 4096, 0, 4096);
         CHECK(part_waits.size() == 1 && timeline_waits.size() == 2 && st_lf_cpu_reads == 2 && late_pages.empty() && st_lf_part_fell == 2);
+    }
+    // (u) to (z): RX_VK_LATE_READ_SAME. The fix of (n), recorded by recording 15, not run; its write-back (value 11, part 4) done
+    // by the submissions' timeline or the part's; the page's generation the take's (7), guest memory as the write-back left it
+    {
+        const bool on = late_read_same_on(), check = late_read_check_on();
+        const auto same_set_up = [](std::vector<LateFix>& table) {
+            set_up_recorded_fix(table, 1);
+            LatePage& lp = late_pages[(uint32_t)pg];
+            lp.fix_value = 15, lp.wb_value = 11, lp.wb_part = 4, lp.gen = 7;
+            gens[pg] = 7;
+            completed_now = 11;                             // (the write-back done)
+            guest_words[kX] = kA;                           // (it landed)
+        };
+        const auto read = [](uint32_t word) { late_fix_cpu_read((uint32_t)pg, kCapBuf, cap_mem, word * 4, 4); };
+        const uint32_t* slot = (const uint32_t*)cap_mem;
+        // (u) a word the write-back did not write (kY): guest memory holds the copy's word: no wait, the page stays under its
+        // fix, and the fix leaves that word as the read took it
+        {
+            std::vector<LateFix> table;
+            same_set_up(table);
+            while_waiting = [&] { gpu_fix(table.data(), table.size()); };
+            read(kY);
+            if (on && !check) {
+                CHECK(timeline_waits.empty() && part_waits.empty() && late_pages.count((uint32_t)pg) && st_lf_cpu_reads == 0);
+                CHECK(st_lfx.rd_same == 1 && slot[kY] == kCpu && slot[kX] == kOld);
+                gpu_fix(table.data(), table.size());        // (the fix runs later: the word the read took stays)
+                CHECK(slot[kY] == kCpu && slot[kX] == kA);
+            } else {
+                CHECK(timeline_waits.size() == 1 && timeline_waits[0] == 15 && late_pages.empty() && st_lf_cpu_reads == 1);
+                CHECK(slot[kY] == kCpu && slot[kX] == kA);
+                CHECK(st_lfx.rd_same == (on ? 1 : 0) && st_lfx.rd_same_checked == (on ? 1 : 0) && st_lfx.rd_same_changed == 0);
+            }
+        }
+        // (u2) the same by the part: the submission not done (completed 10), the write-back's part reached on the recordings' timeline
+        {
+            std::vector<LateFix> table;
+            same_set_up(table);
+            completed_now = 10, mem_completed = 10;
+            part_places[4] = 40, parts_reached_now = 41;
+            while_waiting = [&] { gpu_fix(table.data(), table.size()); };
+            read(kY);
+            CHECK(st_lfx.rd_same == (on ? 1 : 0) && (on && !check ? timeline_waits.empty() : timeline_waits.size() == 1));
+        }
+        // (v) the word the write-back wrote (kX): guest memory has its word, the copy the old one: the wait, the fixed word read
+        {
+            std::vector<LateFix> table;
+            same_set_up(table);
+            while_waiting = [&] { gpu_fix(table.data(), table.size()); };
+            read(kX);
+            CHECK(timeline_waits.size() == 1 && timeline_waits[0] == 15 && slot[kX] == kA && st_lfx.rd_same == 0);
+        }
+        // (w) the write-back not done (neither by its submission nor by its part): the wait
+        {
+            std::vector<LateFix> table;
+            same_set_up(table);
+            completed_now = 10, mem_completed = 10, guest_words[kX] = kOld;
+            part_places[4] = 40, parts_reached_now = 39;
+            while_waiting = [&] { guest_words[kX] = kA; gpu_fix(table.data(), table.size()); };
+            read(kY);
+            CHECK(timeline_waits.size() == 1 && st_lfx.rd_same == 0);
+        }
+        // (x) the page with a newer generation (a later capture, a GPU write), or no generation from the take: the wait
+        for (const uint64_t g : {8ull, 0ull}) {
+            std::vector<LateFix> table;
+            same_set_up(table);
+            if (g) gens[pg] = g; else late_pages[(uint32_t)pg].gen = 0;
+            while_waiting = [&] { gpu_fix(table.data(), table.size()); };
+            read(kY);
+            CHECK(timeline_waits.size() == 1 && st_lfx.rd_same == 0);
+        }
+        // (y) the host's mark set (the game's thread wrote the page after its newest submission) or not known: the wait
+        for (const int m : {1, -1}) {
+            std::vector<LateFix> table;
+            same_set_up(table);
+            mark_now = m;
+            while_waiting = [&] { gpu_fix(table.data(), table.size()); };
+            read(kY);
+            CHECK(timeline_waits.size() == 1 && st_lfx.rd_same == 0);
+        }
+        // (z) the game's thread put the word the write-back changed back to its old value after it landed (a counter set back to 0),
+        // after its newest submission: guest memory holds the copy's word, the fix will write the write-back's. The mark says so:
+        // the wait. Were the mark not read, the read would take the old word: the check counts it changed (z2)
+        {
+            std::vector<LateFix> table;
+            same_set_up(table);
+            guest_words[kX] = kOld, mark_now = 1;
+            while_waiting = [&] { gpu_fix(table.data(), table.size()); };
+            read(kX);
+            CHECK(timeline_waits.size() == 1 && slot[kX] == kA && st_lfx.rd_same == 0);
+        }
+        if (on && check) {   // (z2) the same with the mark missed: let go by the rule, waited for by the check, counted changed
+            std::vector<LateFix> table;
+            same_set_up(table);
+            guest_words[kX] = kOld, mark_now = 0;
+            while_waiting = [&] { gpu_fix(table.data(), table.size()); };
+            read(kX);
+            CHECK(timeline_waits.size() == 1 && slot[kX] == kA);
+            CHECK(st_lfx.rd_same == 1 && st_lfx.rd_same_checked == 1 && st_lfx.rd_same_changed == 1);
+        }
     }
     // (p) the shadow's counts (the summary line's): a mirror sync's copy into a shadow counts its pages, the forget's pages the
     // capture did not take (the replay's and the collection's writes) are told apart from the ones it did, and the pages made
@@ -682,6 +808,44 @@ int main() {
         CHECK(is_known(pg) && is_known(pg + 2) && !is_known(pg + 1) && !is_known(pg + 3));
         CHECK(st_lfx.sync_known == 2 && st_lfx.sync_left_unknown == 3 && shadow_synced.empty());
     }
+    // (t) RX_VK_LATE_BY_PART (run on and =0): a late page whose newest write-back's part is done by the recordings' timeline
+    // now gets no fix, though its submission (11) is not done by D (9): the copy again from guest memory holds the
+    // write-back's words. With the switch at 0, a fix as before. Part 1 (note's) has place 40 on the timeline
+    reset();
+    note(WB_DIFF, pg, 11);
+    {
+        const bool on = late_by_part_on();
+        const size_t done_fixes = on ? 0 : 1;            // (the fixes a page whose part is done gets)
+        Capture c = cap({(uint32_t)pg});
+        build(c, 9);
+        filled(pg, 5);
+        part_places[1] = 40;
+        parts_reached_now = 39;                           // (part 1 not done: a fix, as before)
+        CHECK(build(c, 9) && late_fixes.size() == 1);
+        late_fixes.clear(), late_pages.clear();
+        parts_reached_now = 40;                           // (part 1 done)
+        CHECK(build(c, 9) && late_fixes.size() == done_fixes && late_pages.size() == done_fixes);
+        CHECK(copied_pages.size() == 1 && copied_pages[0] == pg);   // (copied again from guest memory either way)
+        late_fixes.clear(), late_pages.clear();
+        part_places.erase(1);                             // (part 1 not on the timeline: not submitted yet, or older than kept)
+        CHECK(build(c, 9) && late_fixes.size() == 1);
+        late_fixes.clear(), late_pages.clear();
+        part_places[1] = 40, parts_reached_now = 0;       // (no timeline: RX_VK_PER_QUEUE_FENCES=0)
+        CHECK(build(c, 9) && late_fixes.size() == 1);
+        late_fixes.clear(), late_pages.clear();
+        parts_reached_now = 40;
+        in_place(pg, 10), note(WB_DIFF, pg, 11);          // (written in place by a submission not done by D: it waits, as (c))
+        CHECK(!build(c, 9) && fell(6) == 1);
+        in_place(pg, 8), note(WB_DIFF, pg, 11);           // (in place before D: the part decides again)
+        CHECK(build(c, 9) && late_fixes.size() == done_fixes);
+        late_fixes.clear(), late_pages.clear();
+        // (a page found late only at the replay and merged from the capture's own view (late_new) is not judged by now: its
+        // copy is not made again, so it keeps its fix)
+        Capture merged = cap({(uint32_t)pg}, 9);
+        merged.late_new = {0};
+        completed_now = 9, copied_pages.clear(), flushes = 0;
+        CHECK(late_fix_build(merged) && late_fixes.size() == 1 && copied_pages.empty());
+    }
     CHECK(st_cw_fast.mismatches == 0);
     std::puts("PASS: late_fix_build's fixes and waits, its stamp blocks, snapshots, their ranges and slots, and a CPU read of a fixed late page");
 }
@@ -709,14 +873,17 @@ def main():
                .replace('@SECTION@', section(text, "// ---- the late pages' fix (longshot, 2026-11-13) ----", 'bool late_fix_pipe_ready() {'))
                .replace('@CAPTURE@', block(text, 'struct Capture {'))
                .replace('@BUILD@', block(text, 'bool late_fix_build(Capture& c) {'))
+               # (RX_VK_LATE_BY_PART: the switch and the page's question, over the pure rule in late_replay.h)
+               .replace('@BYPART@', '#include "gpu/vk/late_replay.h"\n' + block(text, 'bool late_by_part_on() {')
+                        + block(text, 'bool late_landed_by_part(uint64_t page, uint64_t done, uint64_t reached) {'))
                .replace('@SHADOWS_FREED@', block(text, 'void late_fix_shadows_freed() {'))
                .replace('@CPUREAD@', section(text, 'constexpr uint64_t kPartWaitGuard', 'void late_fix_cpu_read(')
-                        + block(text, 'void late_fix_cpu_read(uint32_t page, VkBuffer buffer, uint8_t* slot) {'))
+                        + block(text, 'void late_fix_cpu_read(uint32_t page, VkBuffer buffer, uint8_t* slot, uint32_t off, uint32_t len) {'))
                .replace('@FORGET@', block(text, 'void shadows_forget_written() {'))
                # (the part a read is noted in: the recording's)
                .replace('@RECPART@', section(text, 'uint64_t rec_part() {', 'void note_in_place_read(')))
     env = {k: v for k, v in os.environ.items()
-           if k != 'RX_VK_LATE_FIX'}
+           if k not in ('RX_VK_LATE_FIX', 'RX_VK_LATE_BY_PART', 'RX_VK_LATE_READ_SAME', 'RX_VK_TEST_LATE_READ_CHECK')}
     # (these cases count a late page's own stamp block; the rest of its pool's, made ahead by default, are
     # tests/test_late_stamps_ahead.py's)
     env['RX_VK_LATE_STAMPS_AHEAD'] = '0'
@@ -728,6 +895,9 @@ def main():
                        check=True)
         for mode in '012':
             subprocess.run([str(exe)], check=True, env={**env, 'CW_MODE': mode}, timeout=60)
+        subprocess.run([str(exe)], check=True, env={**env, 'RX_VK_LATE_BY_PART': '0'}, timeout=60)   # (case (t) off)
+        subprocess.run([str(exe)], check=True, env={**env, 'RX_VK_LATE_READ_SAME': '0'}, timeout=60)   # (cases (u) to (z) off)
+        subprocess.run([str(exe)], check=True, env={**env, 'RX_VK_TEST_LATE_READ_CHECK': '1'}, timeout=60)   # (and checked)
 
 
 if __name__ == '__main__':

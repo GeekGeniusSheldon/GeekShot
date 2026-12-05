@@ -113,7 +113,8 @@ def check_source():
     need("vk_memory.cpp: capture_late_at_replay()", done,
          ["if (!late_at_replay_on() || !mirror_on() || c.pages.empty() || !c.map) return;", "std::lock_guard lk(wb_pages_mu);",
           "late_replay::complete(c.pages, c.late_done, c.late, c.late_pv, c.late_new, c.sidx,",
-          "[](uint32_t pg) { return wb_pages.get(pg); },", "return in_place ? 0 : wb_direct.get(pg); });",
+          "return late_landed_by_part(pg, c.late_done, c.late_reached) ? c.late_done : wb_pages.get(pg);",
+          "return in_place ? 0 : wb_direct.get(pg); });",
           "if (newest > c.late_value) c.late_value = newest;"])
     take = block(memory, "bool memory_take_capture(uint64_t value, uint64_t completed) {")
     need("vk_memory.cpp: memory_take_capture()", take, ["if (c) capture_late_at_replay(*c);"])

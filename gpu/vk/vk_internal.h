@@ -505,6 +505,12 @@ int vk_part_wait(uint64_t part, uint64_t timeout_ns);
 /// (longshot) As vk_part_wait, but a part with no entry of its own (it wrote nothing back at its end) is waited for through the
 /// first part submitted after it: the recordings run in order on the GPU, so that one's end is past it
 int vk_part_or_next_wait(uint64_t part, uint64_t timeout_ns);
+/// (longshot, RX_VK_LATE_BY_PART) The recordings' timeline's counter now, and a part's place on it (part_rec): the part is done
+/// on the GPU once the counter is at or past its place. 0 from either: not known (no timeline of their own,
+/// RX_VK_PER_QUEUE_FENCES=0, no part number, a part not submitted yet or older than the map keeps). vk_part_seq takes
+/// rec_map_mu, which nothing that holds it waits on another lock but skip_tail_mu: it may be called with wb_pages_mu held
+uint64_t vk_parts_reached();
+uint64_t vk_part_seq(uint64_t part);
 /// (longshot) HOS_FRAME_SKIP_TAIL=1 on a card with VRAM mirrors: the game's frame limiter waits for the frame before only up to its
 /// gameplay upscale (vk_replay.cpp skip_tail_wait), and a capture's late pages for their writer's part (vk_memory.cpp)
 bool skip_tail_on();

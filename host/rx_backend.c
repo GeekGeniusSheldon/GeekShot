@@ -297,6 +297,11 @@ static int64_t host_collect(uint32_t **pages) {
 /* (only within the given guest ranges: the submit-time capture of the mirrored pools, a small part of the 20 ms the
    whole collection takes) */
 static int64_t host_collect_in(const uint64_t (*ranges)[2], int n, uint32_t **pages) { return collect_in(ranges, n, pages); }
+/* (version 97) one page's mark, read and left as it is (the collection reads and clears them: collect_in) */
+static int host_page_written(uint64_t page) {
+    if (page >= A64_DIRTY_PAGES || page >= (hos_guest_size() + 4095) >> 12) return -1;
+    return __atomic_load_n(&A64_DIRTY[page], __ATOMIC_ACQUIRE) ? 1 : 0;
+}
 #else
 static int64_t host_collect(uint32_t **pages) {
     int64_t n = -1;
@@ -304,6 +309,7 @@ static int64_t host_collect(uint32_t **pages) {
     return n;
 }
 static int64_t host_collect_in(const uint64_t (*ranges)[2], int n, uint32_t **pages) { (void)ranges, (void)n; *pages = 0; return 0; }
+static int host_page_written(uint64_t page) { (void)page; return -1; }   /* (no watch of its own: not known) */
 #endif
 static void host_free_pages(uint32_t *pages) { free(pages); }
 static void host_mark_written(const void *p, uint64_t n) {
@@ -666,6 +672,7 @@ static const MkwVkHost vk_host = {
     .popout_show = hos_display_popout_show,   /* (version 94, longshot: the pop-out windows, the same files) */
     .game_fog_palette_next = game_fog_palette_next,   /* (version 95: fog palette load notifications, game/game.h) */
     .output_picture = host_output_picture,   /* (version 96, longshot) */
+    .page_written = host_page_written,   /* (version 97, longshot: one page's write mark, for a read of a page under repair) */
 };
 
 static const MkwVkRenderer *vk;   /* the Vulkan back end, when it was chosen and started */
