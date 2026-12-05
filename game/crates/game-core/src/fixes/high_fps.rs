@@ -51,11 +51,15 @@
 //!   game then asks it for no vertical speed, that update gets the rest of a 60 fps step's rise.
 //! - **The cloth's time below 60 fps** (f_81b3aa48): the cloth steps a 60th a frame whatever the frame, so at 18 fps
 //!   Link's cap swings far out. While the frame step is over 1 the step context's time is multiplied by it.
-//! - **The cloth's solves above 60 fps** (f_81b47080, `HOS_FPS_CLOTH_60=1`, off by default, #3160): each solve steps a 60th,
-//!   so above 60 fps running it every frame advances cloth physics faster than real time (exaggerating hair and clothing
-//!   sway in cutscenes at ~130 fps, #2987; at 240 fps four solves ran where the console makes one, holding King Zora's
-//!   robe at about 55 fps). On a frame whose step is under 1 the job solves only when the game clock has crossed a whole
-//!   60th; every job of one frame makes the same choice.
+//! - **The cloth above 60 fps** (f_81b3aa48's time, f_81b47080's solve job; `HOS_FPS_CLOTH_60`): each solve steps
+//!   the time the setup gives it, a 60th in the game, so above 60 fps solving every frame advanced the cloth faster than
+//!   real time (hair and clothing swaying too much in cutscenes at ~130 fps, #2987). By default (delta time) every
+//!   frame solves, and while the step is under 1 the setup's time is multiplied by it too: the cloth moves every frame,
+//!   at the console's speed. `HOS_FPS_CLOTH_60=1` (cfw34683's PR 3122, after enum's PR 1628) keeps each solve a 60th
+//!   and solves only on a frame whose game clock has crossed a whole 60th, every job of one frame making the same
+//!   choice: cheaper (at 240 fps one solve where delta time makes four), but a held frame skips only the simulate
+//!   operator while skinning and bone deform still run, so hair and garb jitter while Link moves (#3160; PR 3206 turned
+//!   it off).
 //! - **A song's notes** (f_832b2af0, f_832b2dc0): the playback goes on a note when the sound engine's note flag is set,
 //!   which it writes once a sound job's run. Above 60 fps the playback read it set two or three times a run and the
 //!   notes came two or three at a time; a set flag read again before the job has run again is the same note.
@@ -532,16 +536,27 @@ pub fn drive_carry(st: &mut DriveCarry, body: u64, update: u32, driven: bool, at
     st.held = true;
 }
 
-/// The cloth's time (`game_cloth_seconds`): the step context's time, times the game's frame step below 60 fps (floats'
-/// bits). A step of 1 or less, or not a number, 0, below 0 or over 8 (the host's longest step is 4), and `on` false
-/// (the tests'; the game always passes true since the C's A/B switch went), keep the game's.
+/// The cloth's time (`game_cloth_seconds`): the step context's time, times the game's frame step (floats' bits). Below
+/// 60 fps (a step over 1, at most 8: the host's longest step is 4) always; with `fine` (delta time, a cap above 60) a
+/// step under 1 too, so a frame of half a 60th steps the cloth a 120th. Havok's cloth takes a time that changes from
+/// one frame to the next: when its substep's length changes it rescales each particle's previous position, keeping its
+/// velocity, and works its damping out again for the new length. A step of 1, or not a number, 0 or below, or over 8,
+/// keeps the game's.
 #[must_use]
-pub fn cloth_seconds_rule(seconds_bits: u32, step_bits: u32, on: bool) -> u32 {
+pub fn cloth_seconds_rule(seconds_bits: u32, step_bits: u32, fine: bool) -> u32 {
     let step = float(step_bits);
-    if !on || !(step > 1.0 && step <= 8.0) {
+    let scaled = (step > 1.0 && step <= 8.0) || (fine && step > 0.0 && step < 1.0);
+    if !scaled {
         return seconds_bits;
     }
     bits(float(seconds_bits) * step)
+}
+
+/// `HOS_FPS_CLOTH_60=1` (by the switches' rule), read once: the cloth solved at most 60 times a second above a cap of
+/// 60, each solve a 60th. Off (the default): delta time, every frame solved by the frame's own time.
+fn cloth_60() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| switch_on("HOS_FPS_CLOTH_60"))
 }
 
 /// The cloth's solve gate: the game clock of the last frame seen, that frame's choice, and whether a frame was seen
@@ -1015,13 +1030,14 @@ pub fn drive_target(controller: u64, body: u64) {
 
 // ---- the cloth ----
 
-/// The time f_81b3aa48 loads from the cloth's step context, times the game's frame step below 60 fps
-/// (`hos_game_cloth_seconds`).
+/// The time f_81b3aa48 loads from the cloth's step context, times the game's frame step below 60 fps, and above a cap
+/// of 60 too unless `HOS_FPS_CLOTH_60=1` (`hos_game_cloth_seconds`).
 #[must_use]
 pub fn cloth_seconds(seconds_bits: u32, step_bits: u32) -> u32 {
     static CALLS: AtomicI64 = AtomicI64::new(0);
-    // (HOS_FPS_CLOTH, the C's A/B of this settled fix, is gone: always on)
-    let seconds = cloth_seconds_rule(seconds_bits, step_bits, true);
+    // (HOS_FPS_CLOTH, the C's A/B of the below-60 fix, is gone: always on)
+    let fine = !cloth_60() && timed();
+    let seconds = cloth_seconds_rule(seconds_bits, step_bits, fine);
     if fps_log() {
         let n = CALLS.fetch_add(1, Ordering::Relaxed) + 1;
         if n % 600 == 1 {
@@ -1040,13 +1056,12 @@ pub fn cloth_seconds(seconds_bits: u32, step_bits: u32) -> u32 {
 static CLOTH: SpinCell<4> = SpinCell::new();
 
 /// f_81b47080's head, the cloth's solve job (`hos_game_cloth_solve`): `step_bits` the game's frame step. `false`: the
-/// job returns at once, the cloth held this frame. `HOS_FPS_CLOTH_60=1` (by the switches' rule): at most 60 solves a
-/// second above a cap of 60.
+/// job returns at once, the cloth held this frame. Only `HOS_FPS_CLOTH_60=1` holds frames: at most 60 solves a
+/// second above a cap of 60, each a 60th, so the cloth keeps the console's speed (#2987) but steps between solves. By
+/// default (delta time) every frame solves and [`cloth_seconds`] makes each solve the frame's own time instead.
 #[must_use]
 pub fn cloth_solve(step_bits: u32) -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    // Off by default: held frames make Link's hair and clothes jitter (#3160).
-    let on = *ON.get_or_init(|| switch_on("HOS_FPS_CLOTH_60"));
+    let on = cloth_60();
     let t = timed();
     if !on || !t {
         // (off, or a cap of 60: every job solves, and nothing shared is touched)
@@ -1486,9 +1501,29 @@ mod tests {
     #[test]
     fn the_cloth_keeps_the_clock_below_60_fps() {
         assert_eq!(cloth_seconds_rule(bits(1.0 / 60.0), bits(3.3), true), bits((1.0f32 / 60.0) * 3.3));
-        assert_eq!(cloth_seconds_rule(bits(1.0 / 60.0), bits(0.5), true), bits(1.0 / 60.0));
         assert_eq!(cloth_seconds_rule(bits(1.0 / 60.0), bits(9.0), true), bits(1.0 / 60.0));
-        assert_eq!(cloth_seconds_rule(bits(1.0 / 60.0), bits(3.3), false), bits(1.0 / 60.0));
+        // (below 60 fps whatever the mode above it)
+        assert_eq!(cloth_seconds_rule(bits(1.0 / 60.0), bits(3.3), false), bits((1.0f32 / 60.0) * 3.3));
+        for bad in [0.0, -1.0, f32::NAN, f32::INFINITY, 1.0] {
+            assert_eq!(cloth_seconds_rule(bits(1.0 / 60.0), bits(bad), true), bits(1.0 / 60.0), "step {bad}");
+        }
+    }
+
+    #[test]
+    fn the_cloth_keeps_each_solve_a_60th_with_the_60_a_second_gate() {
+        // HOS_FPS_CLOTH_60=1 (fine off): above 60 fps each solve stays a 60th, the gate solving at most 60 a second
+        assert_eq!(cloth_seconds_rule(bits(1.0 / 60.0), bits(0.5), false), bits(1.0 / 60.0));
+    }
+
+    #[test]
+    fn the_cloth_steps_by_the_frames_own_time_above_60_fps() {
+        // A frame shorter than a 60th steps the cloth by that frame's time, not a whole 60th...
+        let half = float(cloth_seconds_rule(bits(1.0 / 60.0), bits(0.5), true));
+        assert_eq!(half, (1.0f32 / 60.0) * 0.5, "a frame of half a 60th stepped the cloth {} ms", half * 1000.0);
+        // ...so a second of frames at 130 fps, each solved, steps the cloth one second, not 130/60 of one (#2987).
+        let step = 60.0f32 / 130.0;
+        let total: f32 = (0..130).map(|_| float(cloth_seconds_rule(bits(1.0 / 60.0), bits(step), true))).sum();
+        assert!((total - 1.0).abs() < 1e-3, "130 frames at 130 fps stepped the cloth {total} s, not 1 s");
     }
 
     #[test]
