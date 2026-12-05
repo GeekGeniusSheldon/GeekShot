@@ -170,6 +170,13 @@ impl Ui {
         if !self.shape.on {
             return; // (off: the transforms are the game's)
         }
+        let squeeze = self.shape.whole_squeeze;
+        if squeeze < 1.0 && self.squeezed.iter().any(|&(p, l)| p == pane && mem.alive(p, l)) {
+            // (the system overlay's header or prompt bar, its layout drawn over the whole picture: at its own shape in
+            // the middle 16:9, across axis and place across times the middle's share; its panes are made from it)
+            mem.scale_transform(pane, 3, squeeze);
+            mem.set_x(pane, mem.x(pane) * squeeze);
+        }
         let pn = self.find(parent).map(|p| self.nodes[p]);
         if parent != 0 && !pn.is_some_and(|p| p.layout != 0 && !p.dead && p.tree) {
             // (a menu's pane, or a HUD part in one: not noted. A pane noted before at its address no longer counts)
@@ -345,6 +352,22 @@ impl Ui {
         let wide = (n.wide != 1.0 && n.wide > 0.0 && !own_width).then_some(n.wide);
         let tall = (n.tall != 1.0 && n.tall > 0.0).then_some(n.tall);
         (wide, tall)
+    }
+
+    /// A layout's panes just built (the site `ui.layoutBuilt`): its [`Rule::Squeeze`] panes noted (the system
+    /// overlay's header and prompt bar), the ones of layouts let go forgotten.
+    pub fn note_squeezed(&mut self, mem: &impl PaneMem, layout: u64) {
+        self.squeezed.retain(|&(p, l)| l != layout && mem.alive(p, l));
+        let panes = mem.layout_panes(layout);
+        let Some(&root) = panes.first() else { return };
+        if !mem.classify(root, layout).0.overlay {
+            return;
+        }
+        for pane in panes {
+            if mem.classify(pane, layout).0.rule == Rule::Squeeze {
+                self.squeezed.push((pane, layout));
+            }
+        }
     }
 
     /// A layout's panes just built (`hos_wide_ui_built`, the site `ui.layoutBuilt`): a list kept at the screen's
@@ -668,6 +691,45 @@ mod tests {
         // (a menu's pane: its parent is not noted)
         ui.placed(&mut mem, 0x7_0000, 0x6_0000, Scope::default());
         assert!(ui.node(0x7_0000).is_none());
+    }
+
+    #[test]
+    fn a_system_overlay_kept_whole_has_its_header_and_prompts_at_their_own_shape_in_the_middle() {
+        const OVERLAY: u64 = 0x4000;
+        const FOOTER: u64 = 0x6_0000;
+        const BACKGROUND: u64 = 0x6_00b0;
+        let mut mem = FakeMem::default();
+        mem.add(0x5_ff00, OVERLAY, ("SystemOverlay_00", "RootPane"), [0.0, 0.0, 3840.0, 2160.0]);
+        mem.add(FOOTER, OVERLAY, ("SystemOverlay_00", "N_Footer_00"), [0.0, 0.0, 3840.0, 200.0]);
+        mem.add(BACKGROUND, OVERLAY, ("SystemOverlay_00", "P_UpSh_00"), [0.0, 0.0, 3840.0, 200.0]);
+        let mut ui = Ui::new();
+        ui.note_squeezed(&mem, OVERLAY);
+        let mut at = |ratio: f32, keep_mask: u32, menus_extended: bool| {
+            let inp = TickIn {
+                ratio,
+                hud_layout: 0,
+                menus_extended,
+                keep_mask,
+                keep_forced: false,
+                placements: [DEFAULT_PLACEMENT; 3],
+            };
+            ui.tick(&inp, &mem);
+            for pane in [FOOTER, BACKGROUND] {
+                let p = mem.panes.get_mut(&pane).unwrap();
+                (p.x, p.xx, p.yy) = (960.0, 1.0, 1.0);
+                ui.placed(&mut mem, pane, 0x5_ff00, Scope::default());
+            }
+            let (f, b) = (mem.get(FOOTER), mem.get(BACKGROUND));
+            assert_eq!((b.x, b.xx), (960.0, 1.0), "the overlay's background stays over the whole picture");
+            assert_eq!(f.yy, 1.0);
+            (f.x, f.xx)
+        };
+        // 21:9, the menus centred: the overlay kept whole (the item wheel's background), its prompts in the middle 16:9
+        let k = (16.0 / 9.0) / (21.0 / 9.0);
+        assert_eq!(at(21.0 / 9.0, 0x15, false), (960.0 * k, k));
+        // Full width asks for the stretch, and 16:9 has none
+        assert_eq!(at(21.0 / 9.0, 0x1f, false), (960.0, 1.0));
+        assert_eq!(at(0.0, 0x15, false), (960.0, 1.0));
     }
 
     #[test]

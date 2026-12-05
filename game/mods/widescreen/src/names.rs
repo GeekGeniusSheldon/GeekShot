@@ -50,6 +50,10 @@ pub enum Rule {
     Grow,
     /// Kept beside the map on the map page.
     KeepTab,
+    /// In a layout drawn over the whole picture while the menus are in the middle 16:9 (the system overlay, kept whole
+    /// for the item wheel's background): drawn at its own shape in the middle 16:9, its across axis and its place
+    /// across times the middle's share of the width (the overlay's header and its prompt bar).
+    Squeeze,
     /// A strip of pause menu pages.
     Strip,
     /// A pane in a strip whose children are its pages' too.
@@ -168,6 +172,9 @@ pub const FULL_LAYOUTS: [&str; 1] = ["LoadingFade_00"];
 
 /// The panes treated by name: layout, pane, rule.
 pub const RULES: &[(&str, &str, Rule)] = &[
+    // (the system overlay, kept whole: its header and its prompts as the menus are, not stretched)
+    ("SystemOverlay_00", "N_Header_00", Rule::Squeeze),
+    ("SystemOverlay_00", "N_Footer_00", Rule::Squeeze),
     // (the HUD: the left gauges are moved by name, their group stays where the pause menu places part of it)
     ("PlayerStatus_00", "N_ScaleL_00", Rule::KeepLook),
     ("PlayerStatus_00", "N_ScaleL_01", Rule::KeepLook),
