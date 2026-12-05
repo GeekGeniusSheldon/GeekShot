@@ -404,6 +404,9 @@ pub struct NodeProps {
     /// A Box's `focusRow`: it is the row of the control inside it, the focus's highlight drawn on it in the keys' and
     /// the pad's mode (a settings row: its label and its control), the pointer's hover still on the control alone.
     pub focus_row: bool,
+    /// A Box's `reorderSplit` (with `onReorder`): its children before this index and those from it on are ordered
+    /// apart, no item crossing between the two.
+    pub reorder_split: Option<u32>,
     /// A Slot's `epoch`: when it moves on, each root filling it hears `onOpen` (its host chose it again: back to its top).
     pub epoch: u32,
     /// A Choice's `banner`: drawn as its icon (`name`) in the host's banner, at its action's place, a menu of its
@@ -859,6 +862,10 @@ impl NodeProps {
                 }
                 "name" if kind == K::Slot => {
                     self.slot = if off { None } else { Some(text(v, k, 64)?) };
+                }
+                "reorderSplit" => {
+                    only(&[K::Box])?;
+                    self.reorder_split = if off { None } else { Some(int(v, k, 0, u32::MAX)?) };
                 }
                 "epoch" => {
                     only(&[K::Slot])?;

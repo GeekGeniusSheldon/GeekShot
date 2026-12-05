@@ -3,7 +3,8 @@
 //! item, Ctrl+Space or the controller's Y grabs it, Up and Down move it, Enter, Space or Y drop it and Back (Esc, B)
 //! puts it back. The others make way as it moves (painted so: the layout is untouched). A drop at another place tells
 //! the mod (`onReorder`, `{from, to}`), and the items stay shown in their new places until it gives its children in
-//! that order, or for [`WAIT`] seconds when it does not (the move refused: they go back).
+//! that order, or for [`WAIT`] seconds when it does not (the move refused: they go back). A list with `reorderSplit`
+//! is two, one above the other: an item takes places on its own side only.
 
 use super::{Core, inside};
 use crate::events::{Kind as Ev, Payload};
@@ -32,6 +33,17 @@ impl Reorder {
     fn place(&self, i: usize) -> usize {
         self.items.get(i).and_then(|item| self.children.iter().position(|c| c == item)).unwrap_or(i)
     }
+}
+
+/// The first and the last of `items` (children of `children`, in its order) that item `from` may take: all of them, or
+/// those on its side of `split`, the index among the children of the second side's first.
+fn bounds(split: Option<u32>, children: &[u32], items: &[u32], from: usize) -> [usize; 2] {
+    let all = [0, items.len().saturating_sub(1)];
+    let Some(split) = split else { return all };
+    let first = children.iter().take(split as usize);
+    // (the items of the first side that show: a hidden child counts towards the split and is no item)
+    let cut = first.filter(|c| items.contains(c)).count();
+    if from < cut { [0, cut - 1] } else { [cut, all[1]] }
 }
 
 /// Where each item shows while item `from` takes place `to`, as an offset down from its own place: `spans` each item's
@@ -85,12 +97,17 @@ impl Core {
     /// `game.ui.reorder`, drawn or not): whether it is an item of a list with `onReorder` and `to` one of its places.
     pub fn reorder_now(&mut self, k: Key, to: usize) -> bool {
         let Some((list, child)) = self.reorder_item(k) else { return false };
-        let Some(children) = self.mods.get(&list.0).and_then(|d| d.nodes.get(&list.1)).map(|n| &n.children) else {
+        let Some(node) = self.mods.get(&list.0).and_then(|d| d.nodes.get(&list.1)) else {
             return false;
         };
+        let children = &node.children;
         let Some(from) = children.iter().position(|c| *c == child).filter(|_| to < children.len()) else {
             return false;
         };
+        // (no item crosses the split)
+        if node.props.reorder_split.is_some_and(|s| (from < s as usize) != (to < s as usize)) {
+            return false;
+        }
         if from != to {
             #[allow(clippy::cast_possible_truncation)]
             self.post_if(list, want::REORDER, Ev::Reorder, Payload::Places(from as u32, to as u32));
@@ -126,9 +143,23 @@ impl Core {
         if items.len() < 2 {
             return None;
         }
-        let children = self.mods.get(&list.0)?.nodes.get(&list.1)?.children.clone();
+        let node = self.mods.get(&list.0)?.nodes.get(&list.1)?;
+        let (children, split) = (node.children.clone(), node.props.reorder_split);
+        let bounds = bounds(split, &children, &items, from);
         let shift = vec![0.0; items.len()];
-        Some(Reorder { list, children, items, from, to: from, pointer: None, shift, released: None, easing: false })
+        Some(Reorder {
+            list,
+            children,
+            items,
+            from,
+            to: from,
+            split,
+            bounds,
+            pointer: None,
+            shift,
+            released: None,
+            easing: false,
+        })
     }
 
     /// An item is held (by the pointer or the keys).
@@ -186,7 +217,8 @@ impl Core {
     /// A held item moved a place by the keys, kept in view.
     fn reorder_step_by(&mut self, up: bool) {
         let Some(r) = self.widgets.reorder.as_mut() else { return };
-        r.to = if up { r.to.saturating_sub(1) } else { (r.to + 1).min(r.items.len().saturating_sub(1)) };
+        let [lo, hi] = r.bounds;
+        r.to = if up { r.to.saturating_sub(1).max(lo) } else { (r.to + 1).min(hi) };
         r.easing = true;
         let (list, from, to, now) = (r.list, r.from, r.to, r.shift.get(r.from).copied().unwrap_or(0.0));
         self.dirty_root_of(list);
@@ -249,12 +281,12 @@ impl Core {
     fn reorder_aim(&mut self) {
         let Some(r) = self.reorder_held() else { return };
         let Some(pointer) = r.pointer.filter(|p| p.moved) else { return };
-        let (list, from) = (r.list, r.from);
+        let (list, from, [lo, hi]) = (r.list, r.from, r.bounds);
         let Some((_, spans)) = self.reorder_spans(list) else { return };
-        let (Some(first), Some(own), Some(last)) = (spans.first(), spans.get(from), spans.last()) else { return };
+        let (Some(first), Some(own), Some(last)) = (spans.get(lo), spans.get(from), spans.get(hi)) else { return };
         let scrolled = pointer.scroll.map_or(0.0, |(sk, then)| self.scroll_now(sk) - then);
         let by = (self.pointer_at[1] - pointer.y) / self.scale_of(list) + scrolled;
-        // (it stays within its list)
+        // (it stays within its list, on its side of the split)
         let by = by.max(first[0] - own[0]).min(last[0] + last[1] - own[0] - own[1]);
         let to = aimed(&spans, from, by);
         let Some(r) = self.widgets.reorder.as_mut() else { return };
@@ -326,11 +358,12 @@ impl Core {
     /// followed at its edges; the items slid towards their places.
     pub(super) fn reorder_step(&mut self, input: &Input, order: &[Key]) {
         let Some(r) = &self.widgets.reorder else { return };
-        let (list, held) = (r.list, r.released.is_none());
+        let (list, held, split) = (r.list, r.released.is_none(), r.split);
         let doc = self.mods.get(&list.0);
         let node = doc.and_then(|d| d.nodes.get(&list.1));
         let shown = doc.is_some_and(|d| order.contains(&(list.0, d.root_of(list.1))));
-        if !shown || node.is_none_or(|n| n.children != r.children || held && n.props.want & want::REORDER == 0) {
+        let changed = |n: &crate::ops::NodeProps| held && (n.want & want::REORDER == 0 || n.reorder_split != split);
+        if !shown || node.is_none_or(|n| n.children != r.children || changed(&n.props)) {
             self.reorder_end();
             return;
         }
@@ -416,7 +449,7 @@ impl Core {
 
 #[cfg(test)]
 mod tests {
-    use super::{aimed, offsets};
+    use super::{aimed, bounds, offsets};
 
     /// Rows 40 tall with 4 between.
     const SPANS: [[f32; 2]; 4] = [[0.0, 40.0], [44.0, 40.0], [88.0, 40.0], [132.0, 40.0]];
@@ -439,5 +472,19 @@ mod tests {
         assert_eq!(aimed(&SPANS, 1, -25.0), 0);
         assert_eq!(aimed(&SPANS, 0, 500.0), 3, "past the end: the last");
         assert_eq!(aimed(&SPANS, 3, -500.0), 0);
+    }
+
+    #[test]
+    fn an_item_takes_places_on_its_side_of_the_split_only() {
+        let (children, items) = ([1, 2, 3, 4], [1, 2, 3, 4]);
+        assert_eq!(bounds(None, &children, &items, 3), [0, 3]);
+        assert_eq!(bounds(Some(3), &children, &items, 0), [0, 2]);
+        assert_eq!(bounds(Some(3), &children, &items, 3), [3, 3]);
+        // (a split at either end is one list)
+        assert_eq!(bounds(Some(0), &children, &items, 2), [0, 3]);
+        assert_eq!(bounds(Some(9), &children, &items, 2), [0, 3]);
+        // (child 2 hidden: it counts towards the split, and is no item)
+        assert_eq!(bounds(Some(2), &children, &[1, 3, 4], 0), [0, 0]);
+        assert_eq!(bounds(Some(2), &children, &[1, 3, 4], 2), [1, 2]);
     }
 }

@@ -58,6 +58,10 @@ pub struct Reorder {
     pub from: usize,
     /// The index it would take now.
     pub to: usize,
+    /// The list's `reorderSplit` as the item was taken: a change of it ends the hold.
+    pub split: Option<u32>,
+    /// The first and the last index it may take (its side of the split).
+    pub bounds: [usize; 2],
     /// The pointer holding it.
     pub pointer: Option<ReorderPointer>,
     /// Each item's offset now, virtual px down.

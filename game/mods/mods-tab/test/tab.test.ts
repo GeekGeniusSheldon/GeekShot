@@ -115,6 +115,8 @@ export default {
     const said = "Your mods load top to bottom, after the built-in ones. A lower mod wins a file two mods have. "
       + "Mods marked Loads last stay at the bottom.";
     assert.equal(all(game, said).length, 1);
+    assert.throws(() => game.ui.reorder(key(game, "local/a"), 1), /no such place/, "never below one that loads last");
+    assert.throws(() => game.ui.reorder(key(game, "local/rando"), 0), /no such place/, "nor it above the others");
   },
 
   "one mod that loads last: its tag is explained, with no order between mods to say": async (game: Game, assert: Assert) => {

@@ -567,7 +567,7 @@ hears of it.
 **Events** (`[nodeId, name, payload]` at the mod's next frame, as today): `press`, `change`, `submit`, `focus`,
 `blur`, `reset`, `close`, `move`, `resize`, `pointer`, `layout` (`{width, height}`: the node's laid-out size, when it
 changes), `range` (`{first, last}`), `reorder` (`{from, to}`) and `grab` (the held item's index, -1 none) of a list the
-player puts in order (a Box with `onReorder`, its children the items, their handles Boxes with `part: "handle"`;
+player puts in order (a Box with `onReorder`, its children the items, their handles Boxes with `part: "handle"`, none moved across its `reorderSplit`;
 `game_ui::core`'s `reorder`: the hold is the UI thread's alone, painted as an offset an item, the layout untouched),
 `expire` (a root's lifetime ran out: always posted, the reconciler unmounts it). The UI thread keeps them for the main thread (`UiSink::take_events`), each with
 its mod's serial.

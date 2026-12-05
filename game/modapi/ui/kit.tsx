@@ -1048,12 +1048,13 @@ const Grip = memo(function Grip(p: { held: boolean }): UiNode {
  *  the focus in a row, Ctrl+Space or the controller's Y grabs it, Up and Down move it, Enter, Space or Y drop it and
  *  Esc or B put it back (the UI's own: a Box's onReorder). onReorder(from, to) once a row is dropped at another place:
  *  give `items` in that order then (the rows stay where they were dropped for a moment, and go back if you do not).
+ *  `split`: the items before this index and those from it on are ordered apart, none dragged or moved across.
  *  `words`: what the controller bar says, in the mod's language. `disabled` (or one item alone): no handles */
 export function ReorderList<T>(p: {
   items: readonly T[]; keyOf: (item: T) => string; render: (item: T, index: number) => UiNode;
   onReorder: (from: number, to: number) => void;
   words: { readonly grab: string; readonly move: string; readonly drop: string; readonly cancel: string };
-  disabled?: boolean; style?: StyleRef;
+  split?: number; disabled?: boolean; style?: StyleRef;
 }): UiNode {
   const [grabbed, setGrabbed] = useState(-1);
   const on = !p.disabled && p.items.length > 1;
@@ -1065,7 +1066,7 @@ export function ReorderList<T>(p: {
     { action: "back", label: p.words.cancel }, { action: "grab", label: p.words.drop },
   ];
   return (
-    <Box style={withStyle(s.reorder, p.style)} onGrab={on ? setGrabbed : undefined}
+    <Box style={withStyle(s.reorder, p.style)} reorderSplit={p.split} onGrab={on ? setGrabbed : undefined}
       onReorder={on ? (m: { from: number; to: number }) => p.onReorder(m.from, m.to) : undefined}>
       {p.items.map((item, i) => {
         const held = on && grabbed === i;

@@ -255,6 +255,7 @@ function List({ cx }: { cx: Cx }) {
       {/* (the player's own mods, then Longshot's own in a section shut until the player opens it) */}
       {mine.length ? (
         <ReorderList items={mine} keyOf={(r) => r.id} render={line} onReorder={move} disabled={!movable}
+          split={mine.filter((r) => !r.loadsLast).length}
           words={{ grab: t("Move"), move: t("Move"), drop: t("Drop"), cancel: t("Cancel") }} />
       ) : <Note tone="muted">{t("No mods of your own yet.")}</Note>}
       {builtIn.length ? (

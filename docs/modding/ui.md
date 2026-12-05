@@ -318,7 +318,8 @@ focus in a row, grabs it with Ctrl+Space or the controller's Y, moves it with Up
 Y, and puts it back with Esc or B. `onReorder(from, to)` says where a row was dropped: give `items` in that order then.
 The rows stay where they were dropped for up to 1.5 s while you do, and go back if you do not (a move you refuse).
 `words` are what the controller bar says, in your mod's language; `disabled`, or one item alone, shows no handles. Give
-`keyOf` a key that stays with its item.
+`keyOf` a key that stays with its item. `split` makes two groups of the one list: the items before that index and
+those from it on are each ordered among themselves, and a drag stops at the line between them.
 
 ```tsx
 import { useState } from "longshot/ui";
@@ -341,7 +342,8 @@ function Playlist({ songs }: { songs: readonly string[] }) {
 
 For a look of your own, build it from the engine's part: a `Box` with `onReorder` is such a list, its children the items
 (down, with one gap between them), and a `Box` with `part="handle"` inside an item is its handle. `onReorder` is called
-with `{ from, to }`, and `onGrab` with the index of the item held (-1: none), to draw it raised. The engine draws the
+with `{ from, to }`, and `onGrab` with the index of the item held (-1: none), to draw it raised. `reorderSplit` is the kit's `split`: the index among the children that no item moves
+across. The engine draws the
 held item over the others, which make way, follows the pointer, scrolls the list's `Scroll` at its edges and keeps a row
 moved by the keys in view. A `"grab"` hint (`hints`) names the key by the player's input: Ctrl+Space, or Y with a
 controller. A controller's Y reaches only a page the Insert menu hosts; a `Window` of your own has the keys and the

@@ -312,14 +312,15 @@ declare module "longshot/ui" {
    *  handle (part "handle"); with the focus in an item, Ctrl+Space or the controller's Y grabs it, Up and Down move it,
    *  Enter, Space or Y drop it, Esc or B put it back. Told once an item is dropped at another place; give the children
    *  in the new order then (they are shown there meanwhile, for 1.5 s at most). onGrab: the index of the item held, -1
-   *  when none: for its look. The kit's ReorderList does all of it. */
+   *  when none: for its look. reorderSplit: the children before this index and those from it on are ordered apart, no
+   *  item moved across. The kit's ReorderList does all of it. */
   /** builtinTheme: it and everything in it is drawn in the built-in theme (Modern dark as Longshot ships it), whatever
    *  Menu theme the player chose: for a warning or a question no mod's theme may hide. Give it a background of its own
    *  (the kit's BuiltinTheme does). */
   export function Box(props: NodeProps & ChildrenProps & {
     focusRow?: boolean; onOpen?: () => void; density?: number; inert?: boolean; page?: string;
     part?: "track" | "fill" | "handle"; builtinTheme?: boolean;
-    onReorder?: (move: { from: number; to: number }) => void; onGrab?: (item: number) => void;
+    onReorder?: (move: { from: number; to: number }) => void; onGrab?: (item: number) => void; reorderSplit?: number;
     /** The label and help of the control the player is at in this root (the focused one, or with the pointer the one
      *  under it), as they change; both "" for none. The kit's HelpLine shows them. */
     onHelp?: (help: { label: string; help: string }) => void;
@@ -683,11 +684,12 @@ declare module "longshot/ui/kit" {
   /** A list the player puts in order, a drag handle before each row: dragged by its handle, or, with the focus in a
    *  row, grabbed by Ctrl+Space or the controller's Y, moved by Up and Down, dropped by Enter, Space or Y, put back by
    *  Esc or B. onReorder(from, to): give `items` in that order then. words: the controller bar's, in the mod's language.
-   *  disabled (or one item alone): no handles. */
+   *  disabled (or one item alone): no handles. split: the items before this index and those from it on are ordered
+   *  apart, none moved across. */
   export function ReorderList<T>(props: { items: readonly T[]; keyOf: (item: T) => string;
     render: (item: T, index: number) => UiNode; onReorder: (from: number, to: number) => void;
     words: { readonly grab: string; readonly move: string; readonly drop: string; readonly cancel: string };
-    disabled?: boolean; style?: StyleRef }): UiNode;
+    split?: number; disabled?: boolean; style?: StyleRef }): UiNode;
   /** The help of the control the player is at in its window (the focused one, or the one under the pointer): its
    *  label and its help, muted, as the Insert menu's help card shows them for a hosted page; `placeholder` while none
    *  has help. */

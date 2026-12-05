@@ -3139,6 +3139,54 @@ fn settle_held(u: &mut Ui, p: [f32; 2]) {
 }
 
 #[test]
+fn no_item_crosses_a_lists_split() {
+    let mut u = reorderable();
+    u.commit(json!([["set", 10, {"reorderSplit": 3}]]));
+    u.tick(&Input::default());
+    let ctrl_space = Input { keys: vec![0x20], flags: flag::CTRL, ..Input::default() };
+    let nav = |n: u32| Input { nav: n, ..Input::default() };
+    // (the keys: the first item goes no further than the last of its side)
+    u.tick(&ctrl_space);
+    for _ in 0..4 {
+        u.tick(&nav(navb::DOWN));
+    }
+    u.tick(&nav(navb::CONFIRM));
+    assert_eq!(moves(&mut u), [held(0), placed(0, 2), held(-1)]);
+    assert!(!u.core.reorder_now((1, 31), 3), "nor at once");
+    assert!(!u.core.reorder_now((1, 34), 0));
+    assert!(moves(&mut u).is_empty());
+    // (the pointer: the item held stops at the line, those past it stay)
+    for _ in 0..20 {
+        u.tick(&Input { dt: 0.1, ..Input::default() });
+    }
+    let at = |p: [f32; 2], pressed, released, buttons| Input {
+        flags: flag::POINTER_IN,
+        pointer: p,
+        pressed,
+        released,
+        buttons,
+        dt: 0.1,
+        ..Input::default()
+    };
+    let from = u.core.middle_of((1, 22)).unwrap();
+    u.tick(&at(from, button::LEFT, 0, button::LEFT));
+    let far = [from[0], from[1] + 900.0];
+    u.tick(&at(far, 0, 0, button::LEFT));
+    settle_held(&mut u, far);
+    assert_eq!(tops(&u), [0.0, 88.0, 44.0, 132.0]);
+    u.tick(&at(far, 0, button::LEFT, 0));
+    assert_eq!(moves(&mut u), [held(1), placed(1, 2), held(-1)]);
+    // (a split moved while an item is held ends the hold)
+    for _ in 0..20 {
+        u.tick(&Input { dt: 0.1, ..Input::default() });
+    }
+    u.tick(&ctrl_space);
+    u.commit(json!([["set", 10, {"reorderSplit": 1}]]));
+    u.tick(&Input::default());
+    assert_eq!(moves(&mut u).last(), Some(&held(-1)));
+}
+
+#[test]
 fn a_hold_ends_when_the_list_changes_and_a_list_without_on_reorder_has_none() {
     let mut u = reorderable();
     let ctrl_space = Input { keys: vec![0x20], flags: flag::CTRL, ..Input::default() };
