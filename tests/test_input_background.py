@@ -145,6 +145,9 @@ void hos_gameplay_hud_toggle(void) { CHECK(!"unexpected HUD toggle with the shor
 static void host_stick_read(int32_t stick[4]) { (void)stick; }
 int hos_pad_touch_presses(void) { return 0; }   /* (pad_sdl.c's touchpad as Map and Pause, and R2 for the Hookshot) */
 int hos_pad_r2_pull(void) { return 0; }
+static int32_t pad_aim[2];   /* (Invert aiming's record of the pads' right stick, #1084: test_aim_invert.py) */
+static void pads_stick_in(int32_t stick[4], const int32_t ps[4]);
+static void aim_invert(uint64_t buttons, int32_t stick[4]) { (void)buttons, (void)stick; }   /* (npad_states' Invert aiming, #1084: test_aim_invert.py) */
 uint64_t game_hookshot_input(uint64_t buttons, int pull, int deep_fire, int cancel, int blocked) {
     (void)pull, (void)deep_fire, (void)cancel, (void)blocked;
     return buttons;
@@ -162,7 +165,7 @@ static void game_menu_input(uint64_t buttons) { (void)buttons; }   /* (the panel
     actual = "\n".join(("static HoldToggle toggles;", cheat_state, cheat_spies, host_spies, block(hid, "static int keyboard_counts("), block(hid, "static int key("), block(hid, "static int kmap_down("),
         block(hid, "static int game_in_front("), hid[start:end],
         re.search(r"^static SRWLOCK tap_lock = SRWLOCK_INIT;\nstatic char tap_text\[256\];", hid, re.M).group(0),
-        block(hid, "void hos_hid_tap("), block(hid, "static void host_taps(void) {"), block(hid, "static void stick_max("),
+        block(hid, "void hos_hid_tap("), block(hid, "static void host_taps(void) {"), block(hid, "static void stick_max("), block(hid, "static void pads_stick_in("),
         block(hid, "static int pads_in_background("),
         # (the bound keys' helpers read_input calls: a mouse button counts only while the mouse is captured)
         block(hid, "static int mouse_vk_slot("), re.search(r"^static int mouse_armed\[5\];", hid, re.M).group(0),

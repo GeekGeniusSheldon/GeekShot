@@ -126,6 +126,8 @@ int game_note_wait(void) { return 0; }
 int game_note_wait_poll(void) { return 0; }
 int hos_pad_touch_presses(void) { return 0; }   /* (pad_sdl.c's touchpad as Map and Pause) */
 int game_note_kind(void) { return 0; }
+static int32_t pad_aim[2];   /* (Invert aiming's record of the pads' right stick, #1084: test_aim_invert.py) */
+static void pads_stick_in(int32_t stick[4], const int32_t ps[4]);
 static short GetAsyncKeyState(int vk) { return held[vk & 255] ? (short)0x8000 : 0; }
 static int64_t hos_now_ns(void) { return 0; }
 /* read_input's other sources: no script, no Skip title presses, no control bridge, the window as front says */
@@ -356,7 +358,7 @@ class WalkKeyTests(unittest.TestCase):
         code = [block(hid, "enum { B_A"), block(hid, "static int key("), block(hid, "static int kmap_down("),
                 between(hid, "static volatile LONG toggle_reset, hud_bind_generation;", "static int sampled_pad(int i, int k) {"),
                 hid[hid.index("volatile uint64_t hos_oc_note_bits;"):hid.index("/* The shortcut owns its physical inputs")],
-                between(hid, "static int mouse_vk_slot(", "static int bound_down("), block(hid, "static void stick_max("),
+                between(hid, "static int mouse_vk_slot(", "static int bound_down("), block(hid, "static void stick_max("), block(hid, "static void pads_stick_in("),
                 block(hid, "static uint64_t hud_pad_mask("), block(hid, "static uint64_t bound_pad_buttons("),
                 block(hid, "static void hud_shortcut("), block(hid, "static void oc_notes("),
                 block(hid, "static int pads_in_background(")]

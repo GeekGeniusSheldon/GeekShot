@@ -143,6 +143,40 @@ abi = ["host"]
 place = { tab = "controls", section = "controller", order = 50 }
 
 [[settings]]
+id = "invert_aim_x"
+type = "choice"
+options = ["Same as camera", "Off", "On"]
+hints = [
+  "Aiming turns left and right on the right analog stick as Invert camera X says.",
+  "Aiming is not inverted left and right, whatever Invert camera X says.",
+  "Aiming is inverted left and right, whatever Invert camera X says.",
+]
+default = 0
+label = "Invert aiming X"
+help = "The right analog stick's left and right while you aim with ZR held: the slingshot, bow, hookshot and longshot. The boomerang and looking around in first person follow Invert camera X."
+store = "options"
+presetExempt = true
+abi = ["host"]
+place = { tab = "controls", section = "controller", order = 51 }
+
+[[settings]]
+id = "invert_aim_y"
+type = "choice"
+options = ["Same as camera", "Off", "On"]
+hints = [
+  "Aiming moves up and down on the right analog stick as Invert camera Y says.",
+  "Aiming is not inverted up and down, whatever Invert camera Y says.",
+  "Aiming is inverted up and down, whatever Invert camera Y says.",
+]
+default = 0
+label = "Invert aiming Y"
+help = "The right analog stick's up and down while you aim with ZR held: the slingshot, bow, hookshot and longshot. The boomerang and looking around in first person follow Invert camera Y."
+store = "options"
+presetExempt = true
+abi = ["host"]
+place = { tab = "controls", section = "controller", order = 52 }
+
+[[settings]]
 id = "ocarina_controls"
 type = "choice"
 options = ["Switch 2", "N64 / GameCube"]

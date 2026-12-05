@@ -5,7 +5,7 @@
 //! hands to the renderer and the host.
 
 /// The fields' hash (`LS_SETTINGS_LAYOUT`): a snapshot of another layout is refused.
-pub const LAYOUT: u64 = 0x6e26e702d9d8856a;
+pub const LAYOUT: u64 = 0x1d332fab14bd8237;
 /// The bytes of a device's id field, its NUL included.
 pub const ID_BYTES: usize = 512;
 
@@ -39,6 +39,8 @@ pub struct LsSettings {
     pub invert_mouse_horizontal: i32,
     pub invert_camera_x: i32,
     pub invert_camera_y: i32,
+    pub invert_aim_x: i32,
+    pub invert_aim_y: i32,
     pub ocarina_controls: i32,
     pub camera_speed: i32,
     pub controller_in_background: i32,
@@ -326,7 +328,7 @@ pub struct LsSettings {
 }
 
 /// Each setting the snapshot holds: (its key, its codec, its readers, restart).
-pub static SETTINGS: [(&str, &str, &[&str], bool); 300] = [
+pub static SETTINGS: [(&str, &str, &[&str], bool); 302] = [
     ("output_device", "device", &["host"], false),
     ("audio_output", "int", &["host"], true),
     ("microphone", "mic", &["host"], false),
@@ -346,6 +348,8 @@ pub static SETTINGS: [(&str, &str, &[&str], bool); 300] = [
     ("invert_mouse_horizontal", "int", &["host"], false),
     ("invert_camera_x", "int", &["host"], false),
     ("invert_camera_y", "int", &["host"], false),
+    ("invert_aim_x", "int", &["host"], false),
+    ("invert_aim_y", "int", &["host"], false),
     ("ocarina_controls", "int", &["host"], false),
     ("camera_speed", "int", &["host"], false),
     ("controller_in_background", "int", &["host"], false),
@@ -659,6 +663,8 @@ impl LsSettings {
             invert_mouse_horizontal: 0,
             invert_camera_x: 0,
             invert_camera_y: 0,
+            invert_aim_x: 0,
+            invert_aim_y: 0,
             ocarina_controls: 0,
             camera_speed: 0,
             controller_in_background: 0,
@@ -969,6 +975,8 @@ impl LsSettings {
             "invert_mouse_horizontal" => self.invert_mouse_horizontal = v,
             "invert_camera_x" => self.invert_camera_x = v,
             "invert_camera_y" => self.invert_camera_y = v,
+            "invert_aim_x" => self.invert_aim_x = v,
+            "invert_aim_y" => self.invert_aim_y = v,
             "ocarina_controls" => self.ocarina_controls = v,
             "camera_speed" => self.camera_speed = v,
             "controller_in_background" => self.controller_in_background = v,
@@ -1277,6 +1285,8 @@ impl LsSettings {
             "invert_mouse_horizontal" => self.invert_mouse_horizontal,
             "invert_camera_x" => self.invert_camera_x,
             "invert_camera_y" => self.invert_camera_y,
+            "invert_aim_x" => self.invert_aim_x,
+            "invert_aim_y" => self.invert_aim_y,
             "ocarina_controls" => self.ocarina_controls,
             "camera_speed" => self.camera_speed,
             "controller_in_background" => self.controller_in_background,

@@ -183,6 +183,8 @@ elements retain their usual placement, including the width limit on very wide sc
 | | Stick range | 70% to 100%, in steps of 5 | 100% |
 | | Invert camera X | Off, On | Off |
 | | Invert camera Y | Off, On | Off |
+| | Invert aiming X | Same as camera, Off, On (the right stick's left and right while you aim with ZR held: the slingshot, bow, hookshot and longshot) | Same as camera |
+| | Invert aiming Y | Same as camera, Off, On (its up and down while you aim) | Same as camera |
 | | Ocarina controls | Switch 2 (the notes on L, R, A, Y and X), N64 / GameCube (A plays the low D and the right stick the other four, as the C buttons did: down F, right A, left B, up the high D; while the ocarina is out the stick plays notes instead of turning the camera, and L, R, Y and X play none). The Ocarina note bindings still play with either | Switch 2 |
 | | Vibration | Auto, Basic, Off | Auto |
 | | Vibration strength | 25% to 200%, in steps of 25 | 100% |

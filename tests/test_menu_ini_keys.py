@@ -157,6 +157,8 @@ FROZEN = {   # (a key: the value its row saves, as players' files hold them)
     "hud_layout": "&opts.hud_layout",
     "intel_quick_compute_builds": "&opts.intel_quick",
     "intel_shader_compiles": "&opts.intel_compiles",
+    "invert_aim_x": "&opts.invert_aim_x",   # (#1084: new, the Invert aiming rows)
+    "invert_aim_y": "&opts.invert_aim_y",
     "invert_camera_x": "&opts.invert_cam_x",
     "invert_camera_y": "&opts.invert_cam_y",
     "invert_motion_x": "&opts.gyro_inv_x",
