@@ -1569,6 +1569,15 @@ void hos_wide_ui_tick(struct GameWideSides *out);
 // widescreen mod is off.
 void hos_gameplay_hud_toggle(void);
 
+// A movie file the game opened (`host/nn_fs.c`'s OpenFile, a `.webm` read open, once it is open): which movie the
+// widescreen mod's movie site draws, the title screen's or a story movie (`sysmod_widescreen::movie_opened`). Any
+// thread.
+//
+// # Safety
+//
+// `guest` null or NUL-terminated.
+void hos_movie_opened(const char *guest);
+
 // 0 while no pack has replaced a texture in this run, else a number that changes when the replacements do. Any thread.
 uint64_t game_texture_replacements_generation(void);
 

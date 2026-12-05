@@ -32,6 +32,11 @@ pub(crate) static RUNNING: AtomicBool = AtomicBool::new(false);
 pub(crate) static HUD_LAYOUT: AtomicI64 = AtomicI64::new(0);
 /// The Ultrawide menus row.
 pub(crate) static WIDE_MENUS: AtomicI64 = AtomicI64::new(1);
+/// The Fill title screen row.
+pub(crate) static TITLE_FILL: AtomicBool = AtomicBool::new(true);
+/// The movie the game opened last is one of the title screen's ([`movie_opened`]): written by the thread that opens
+/// the file, read by the movie draw's (relaxed: it guards no other data).
+static TITLE_MOVIE: AtomicBool = AtomicBool::new(false);
 /// The custom placements, packed: the hearts and magic, the buttons, the minimap.
 pub(crate) static PLACEMENTS: [AtomicI32; 3] =
     [AtomicI32::new(DEFAULT_PLACEMENT), AtomicI32::new(DEFAULT_PLACEMENT), AtomicI32::new(DEFAULT_PLACEMENT)];
@@ -90,6 +95,27 @@ pub fn present(forced: Option<u32>, world: Option<bool>) -> Sides {
     s
 }
 
+/// The title screen's movies: `Event/Movie/Dm_Title_*.webm` (Link riding across Hyrule Field, 0005, and the
+/// scenes the title loops through after it). They are scenery under the title's own layout, placed as the menus are.
+const TITLE_MOVIES: &str = "Event/Movie/Dm_Title_";
+
+/// A movie file the game opened (`host/nn_fs.c`'s OpenFile, once the file is open: one that fails to open changes
+/// nothing): whether the movie site draws one of the title screen's ([`title_fill_now`]). Logged at each change.
+pub fn movie_opened(guest: &str) {
+    let title = guest.contains(TITLE_MOVIES);
+    if TITLE_MOVIE.swap(title, Ordering::Relaxed) != title {
+        let what = if title { "the title screen's movies" } else { "a story movie" };
+        crate::log::say(format!("wide: {what} ({guest})"));
+    }
+}
+
+/// Whether the movie site zooms the movie it draws to the picture's width: one of the title screen's, with Fill
+/// title screen on.
+#[must_use]
+pub(crate) fn title_fill_now() -> bool {
+    TITLE_MOVIE.load(Ordering::Relaxed) && TITLE_FILL.load(Ordering::Relaxed)
+}
+
 /// The mod stopped: the panes put back, nothing noted, the screens kept whole and the projection the game's.
 pub(crate) fn release() {
     with_ui(|ui| ui.release(&mut GameMem));
@@ -97,4 +123,26 @@ pub(crate) fn release() {
     game_core::menus::set_system_overlay_units(1.0);
     QX.store(0, Ordering::Relaxed);
     QY.store(0, Ordering::Relaxed);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_title_screen_s_movies_are_told_by_their_files() {
+        TITLE_FILL.store(true, Ordering::Relaxed);
+        movie_opened("content:/Event/Movie/Dm_Title_0005.webm");
+        assert!(title_fill_now(), "a title movie opened");
+        movie_opened("content:/Event/Movie/Dm_Title_0095.webm");
+        assert!(title_fill_now(), "the title's next movie");
+        TITLE_FILL.store(false, Ordering::Relaxed);
+        assert!(!title_fill_now(), "Fill title screen off");
+        TITLE_FILL.store(true, Ordering::Relaxed);
+        movie_opened("content:/Event/Movie/Dm_Kokiri_0000.webm");
+        assert!(!title_fill_now(), "a story movie opened");
+        movie_opened("content:/Event/Movie/Dm_Title_0005.webm");
+        assert!(title_fill_now(), "the title's again");
+        movie_opened("content:/Event/Movie/Dm_Kokiri_0000.webm");
+    }
 }

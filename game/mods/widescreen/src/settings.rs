@@ -16,6 +16,8 @@ pub const ULTRAWIDE_MENUS: &str = "ultrawide_menus";
 pub const HUD_LAYOUT: &str = "hud_layout";
 /// Reset HUD placement's key (a button).
 pub const RESET_HUD_PLACEMENT: &str = "reset_hud_placement";
+/// Fill title screen's key: the title screen's movies zoomed to a wider picture's width ([`crate::wide::movie`]).
+pub const FILL_TITLE_SCREEN: &str = "fill_title_screen";
 
 /// Hearts and magic: across, up, size.
 pub const HEALTH: [&str; 3] = ["hud_health_x", "hud_health_y", "hud_health_scale"];
@@ -100,6 +102,7 @@ mod tests {
                 "hud_minimap_y",
                 "hud_minimap_scale",
                 "reset_hud_placement",
+                "fill_title_screen",
             ]
         );
     }
@@ -109,7 +112,11 @@ mod tests {
         let s = settings();
         assert_eq!((s[0].legacy_id, &s[0].default), (Some(102), &SettingValue::Int(1)), "Centred, blurred sides");
         assert_eq!((s[1].legacy_id, &s[1].default), (Some(71), &SettingValue::Int(0)), "Screen's edges");
-        assert!(s[2..].iter().all(|r| r.legacy_id.is_none() && r.shown_if.as_deref() == Some(HUD_LAYOUT)));
+        assert!(s[2..12].iter().all(|r| r.legacy_id.is_none() && r.shown_if.as_deref() == Some(HUD_LAYOUT)));
+        assert_eq!(
+            (s[12].legacy_id, &s[12].default, s[12].shown_if.as_deref()),
+            (None, &SettingValue::Bool(true), None)
+        );
         assert!(
             s[2..11].iter().all(|r| r.format == Format::PERCENT),
             "the placement rows read in percent, as the menu showed them"

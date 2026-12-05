@@ -92,9 +92,9 @@ fn bubble(cx: &mut SiteCx<'_, '_>) -> i32 {
     cx.next()
 }
 
-/// `wide.movie`: pre-rendered movies in the middle 16:9.
+/// `wide.movie`: pre-rendered movies in the middle 16:9, the title screen's at the picture's width (Fill title screen).
 fn movie(cx: &mut SiteCx<'_, '_>) -> i32 {
-    wide::movie(cx.guest(), picture::margin(), picture::ratio());
+    wide::movie(cx.guest(), picture::margin(), picture::ratio(), crate::state::title_fill_now());
     cx.next()
 }
 

@@ -214,3 +214,13 @@ place = { tab = "graphics", section = "screen", after = "fullscreen_monitor", or
 store = "options"
 presetExempt = true
 shownIf = "hud_layout"
+
+[[settings]]
+id = "fill_title_screen"
+type = "toggle"
+label = "Fill title screen"
+help = "With the Aspect ratio at a monitor's shape wider than 16:9: the title screen's movies (Link riding across Hyrule Field and the scenes after it) zoomed to the screen's width, a little of their top and bottom left out. Ultrawide menus at Centred still draws its sides over them. Off: in the middle 16:9, as the story movies always are. Changes at once."
+default = true
+place = { tab = "graphics", section = "screen", after = "fullscreen_monitor", order = 55 }
+store = "options"
+presetExempt = true

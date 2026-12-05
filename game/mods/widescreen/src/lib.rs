@@ -15,8 +15,8 @@
 //!   and the HUD toggle ([`toggle_hud`]);
 //! - [`system_mod`]: the mod itself ([`new`]).
 //!
-//! The host reaches the mod through `game.h` at four places: its start ([`set_picture`]), each present ([`present`]),
-//! the HUD screens' wrap and the HUD toggle's key. While the mod is off, each of them leaves the game as it is.
+//! The host reaches the mod through `game.h` at five places: its start ([`set_picture`]), each present ([`present`]),
+//! the HUD screens' wrap, the HUD toggle's key and each movie file the game opens ([`movie_opened`]). While the mod is off, each of them leaves the game as it is.
 
 pub mod bg;
 pub mod hud;
@@ -39,7 +39,7 @@ pub use panes::{GameMem, PaneMem, Scope};
 pub use picture::{Picture, set_picture};
 pub use screen::{HudUpdate, hud_update_begin, hud_update_end, toggle_hud};
 pub use sides::Sides;
-pub use state::present;
+pub use state::{movie_opened, present};
 pub use system_mod::{WideError, Widescreen};
 pub use ui::{MapMode, Node, Shape, TickIn, TickOut, Ui};
 
@@ -58,5 +58,6 @@ api::native_mod!(
         settings::MINIMAP[1],
         settings::MINIMAP[2],
         settings::RESET_HUD_PLACEMENT,
+        settings::FILL_TITLE_SCREEN,
     ],
 );

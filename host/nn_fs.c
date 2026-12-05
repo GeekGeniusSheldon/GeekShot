@@ -1313,6 +1313,9 @@ HLE(_ZN2nn2fs8OpenFileEPNS0_10FileHandleEPKci) {
     if (save) { ReleaseSRWLockExclusive(&save_lock); if (away) hos_vcore_back(); }
     if (save && !want_write) game_save_note(1, relative);   /* (a slot's progress.sav read: the mods' storage loads it) */
     if (hos_trace || fs_trace()) hos_log("fs: OpenFile(%s)", g);
+    { const size_t n = strlen(g);   /* (game.h: the widescreen mod's movie site, told once the movie is open, so a movie
+                                       that fails to open changes nothing) */
+      if (!want_write && n > 5 && !_stricmp(g + n - 5, ".webm")) hos_movie_opened(g); }
     RET(0);
 }
 

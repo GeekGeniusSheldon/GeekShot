@@ -11,7 +11,10 @@ that record whether the thread holds its core in host_path and in CreateFileA, t
 - a thread that holds no core when it calls OpenFile takes none;
 - a RomFS open never touches save_lock; a staged open resolves before locking and checks its path under the lock;
 - a RomFS that is the .nup's index opens its files through host/romfs.h's hos_romfs_open, without the core, and a file it
-  lacks is not found, the core back.
+  lacks is not found, the core back;
+- a movie is told to the widescreen mod (game.h's hos_movie_opened, longshot-game's export over
+  sysmod_widescreen::movie_opened) only once it is open: a .webm read open that succeeds tells it once, and one that fails,
+  is left out, is missing from the .nup's index, or is a write tells it nothing.
 
 python -I -B tests/test_vcore_fs_open.py [--cxx clang++]
 """
@@ -84,6 +87,10 @@ static int host_path(const char *g, char *out, size_t cap, int *writable) {
 }
 int hos_ultrawide_redirect(const char *guest, char *out, size_t cap) { (void)guest, (void)out, (void)cap; return 0; }
 int hos_stand_in_damaged(const char *guest, char *path, size_t cap) { (void)guest, (void)path, (void)cap; return 0; }
+/* the movies told to the widescreen mod (game.h): how many, and the last */
+static int movies_told;
+static char movie_told[256];
+void hos_movie_opened(const char *guest) { movies_told++; snprintf(movie_told, sizeof movie_told, "%s", guest); }
 static void fs_overlay_path(const char *guest, char *path, size_t cap) { (void)guest, (void)path, (void)cap; }
 static int hos_blank_cached_icon(const char *guest, const char *host) { (void)guest, (void)host; return blank; }
 static DWORD GetFileAttributesA(const char *p) { (void)p; return INVALID_FILE_ATTRIBUTES; }
@@ -196,6 +203,33 @@ int main(void) {
     check(lock_touches == 2 && checked_locked == 1 && locked_in_create == 1 && locked == 0,
           "a staged read-only open checks and opens under save_lock, then releases it");
     check(held_at_lock == 0 && held == 1 && takes == 1, "a staged open waits without a core and returns with it");
+
+    /* the movie the widescreen mod's movie site draws: told by a .webm read open that succeeded, and by no other */
+    path_ok = 1, path_writable = 0, create_ok = 1;
+    static const char TITLE[] = "rom:/Event/Movie/Dm_Title_0005.webm", STORY[] = "rom:/Event/Movie/Dm_Kokiri_0000.webm";
+    movies_told = 0;
+    r = open_file(TITLE, 1, 1);
+    check(r == 0 && movies_told == 1 && !strcmp(movie_told, TITLE), "a movie that opens is told once, by its path");
+    r = open_file("rom:/UI/LayoutArchive/Common.bntx.zs", 1, 1);
+    check(r == 0 && movies_told == 1, "a file that is no movie is not told");
+    create_ok = 0;
+    r = open_file(STORY, 1, 1);
+    check(r == R_PATH_NOT_FOUND && movies_told == 1, "a movie that fails to open is not told");
+    create_ok = 1;
+    set_env("HOS_NO_MOVIES", "1");
+    r = open_file(STORY, 1, 1);
+    check(r == R_PATH_NOT_FOUND && movies_told == 1, "a movie left out (HOS_NO_MOVIES) is not told");
+    set_env("HOS_NO_MOVIES", NULL);
+    hos_romfs_index = &index, hos_romfs_dir = "rom:", rom_found = 0;
+    r = open_file(STORY, 1, 1);
+    check(r == R_PATH_NOT_FOUND && movies_told == 1, "a movie the .nup's index lacks is not told");
+    hos_romfs_index = NULL, hos_romfs_dir = NULL;
+    path_writable = 1;
+    r = open_file(STORY, 2, 1);
+    check(r == 0 && movies_told == 1, "a movie opened to write is not told");
+    path_writable = 0;
+    r = open_file(STORY, 1, 1);
+    check(r == 0 && movies_told == 2 && !strcmp(movie_told, STORY), "the next movie that opens is told");
     if (!bad) puts("ok");
     return bad;
 }
@@ -214,6 +248,13 @@ def main():
     # (romfs_rel: a path's part under the RomFS)
     actual = block(src, "static const char *romfs_rel(const char *path) {") + "\n" + actual
     fixture = HARNESS.replace("@OPEN@", actual)
+    # (the other side of the movie's call: game.h declares it, longshot-game exports it over the widescreen mod's)
+    game_h = (ROOT / "game" / "game.h").read_text(encoding="utf-8")
+    exports = (ROOT / "game" / "crates" / "longshot-game" / "src" / "sysmods.rs").read_text(encoding="utf-8")
+    if "void hos_movie_opened(const char *guest);" not in game_h:
+        raise SystemExit("FAIL: game.h does not declare hos_movie_opened")
+    if 'pub unsafe extern "C" fn hos_movie_opened(' not in exports or "sysmod_widescreen::movie_opened(" not in exports:
+        raise SystemExit("FAIL: longshot-game does not export hos_movie_opened over sysmod_widescreen::movie_opened")
     compiler = shutil.which(args.cxx)
     if not compiler:
         raise SystemExit("C++ compiler not found: " + args.cxx)
@@ -226,7 +267,7 @@ def main():
         result = subprocess.run([str(exe)], capture_output=True, text=True, timeout=30)
         print(result.stdout, end="")
         if result.returncode or "ok" not in result.stdout:
-            raise SystemExit("OpenFile holds its virtual core through host_path (issue 1929)")
+            raise SystemExit("OpenFile: the checks above failed (its virtual core, issue 1929, or the movie it tells the widescreen mod)")
 
 
 if __name__ == "__main__":

@@ -11,6 +11,9 @@ title card reaching the picture's sides. While it is off, the game is drawn as i
 Graphics tab:
 - `ultrawide_menus` (choice: Full width, Centred with blurred sides, Centred with black bars, Extended; Centred, blurred
   sides).
+- `fill_title_screen` (toggle, on): the title screen's movies (`Event/Movie/Dm_Title_*.webm`) zoomed to a wider
+  picture's width, their top and bottom cut off; off, in the middle 16:9 as the story movies. Which movie plays is told
+  by the host's OpenFile once a movie file is open (`game.h`'s `hos_movie_opened`).
 - `hud_layout` (choice: Screen's edges, Middle 16:9, Custom; Screen's edges).
 - Custom placement: `hud_health_x`/`_y`/`_scale`, `hud_buttons_x`/`_y`/`_scale`, `hud_minimap_x`/`_y`/`_scale`
   (offsets 0, scales 100), and `reset_hud_placement`.
@@ -24,8 +27,8 @@ more above and below. The mod gives the cameras the picture's ratio at its sites
 ## API and permissions
 
 A Rust system mod. Under **`hooks.unsafe`** it handles its own sites, which change the game's sizes, ratios and UI
-panes. The host reaches it through `game.h` at its start (`set_picture`), each present, the HUD screens' update and the
-HUD toggle.
+panes. The host reaches it through `game.h` at its start (`set_picture`), each present, the HUD screens' update, the
+HUD toggle and each movie file the game opens (`hos_movie_opened`).
 
 Under **`gfx.seen`** it watches the item wheel's background (`gfx.programs.watch`, `seen`; `src/sides.rs`); whether
 the frame drew the world is the scene mod's (`system/scene`). A frame that draws neither is a menu (the pause and

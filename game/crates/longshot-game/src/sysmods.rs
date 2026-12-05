@@ -226,6 +226,21 @@ pub extern "C" fn hos_gameplay_hud_toggle() {
     let _hidden = sysmod_widescreen::toggle_hud();
 }
 
+/// A movie file the game opened (`host/nn_fs.c`'s OpenFile, a `.webm` read open, once it is open): which movie the
+/// widescreen mod's movie site draws, the title screen's or a story movie (`sysmod_widescreen::movie_opened`). Any
+/// thread.
+///
+/// # Safety
+///
+/// `guest` null or NUL-terminated.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hos_movie_opened(guest: *const core::ffi::c_char) {
+    // SAFETY: the caller's contract.
+    if let Some(guest) = unsafe { crate::options::c_str(guest) } {
+        sysmod_widescreen::movie_opened(guest);
+    }
+}
+
 /// The game's code a host wrap calls on: `update(c)`.
 pub type GameGuestUpdate = Option<unsafe extern "C" fn(c: *mut Ctx)>;
 
