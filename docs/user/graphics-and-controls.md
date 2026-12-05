@@ -83,6 +83,7 @@ elements retain their usual placement, including the width limit on very wide sc
 | | DLSS model | Transformer (K) (CNN (E) in its place on cards with less than 7 GB of video memory), Transformer 2 (M), Transformer 2 (L), NVIDIA default, CNN (E), CNN (F) (shown where DLSS runs, with DLSS or DLAA chosen as the Upscaler) | Transformer (K); CNN (E) under 7 GB |
 | | FSR 4 model | Auto (AMD's), Lite (INT8). Shown only on AMD GPUs that run FSR 4, on Windows with FSR SDK 2.4's upscaler DLL (the one the build fetches, checked by its SHA-256). On a GPU AMD lists no FSR 4 model for, Lite stands in and the row is not shown. Linux retains a saved Lite value but uses Auto. | Auto (AMD's) |
 | | DLAA before the bloom | Off, On: where NVIDIA DLAA smooths the picture, after the game's bloom and tone map or before them (shown with DLAA only, that is NVIDIA DLSS at Render resolution 100%; changes at once) | Off |
+| | Anti-aliasing | Game's own, Off: the game's smoothing of jagged edges, after its tone map. Off leaves it out for crisper detail and harder edges; an upscaler's own anti-aliasing is not affected. While NVIDIA DLSS or DLAA draws, it is left out either way, except with DLAA before the bloom, where Game's own keeps it (changes at once) | Game's own |
 | | Skip Upscaler Wait | Off, On: the game starts its next frame while the upscaler finishes the last one (May increase FPS when using upscalers; does nothing on graphics cards without their own memory and on Intel GPUs; changes at once; `HOS_FRAME_SKIP_TAIL=0` turns it off for a run) | On |
 | | Dynamic resolution | Off, On: lets the renderer adjust the 3D resolution dynamically between the configured minimum (50% by default) and 100% (framegen-aware; `RX_VK_DRS=0` restores the game's own dynamic resolution; setting `HOS_RES_SCALE` also disables `RX_VK_DRS`; shown unless the Upscaler fixes the render size; hides the fixed Render resolution slider while On) | On; a quality preset sets it |
 | | Dynamic res. min. | 33%, 42%, 50% (default): lowest 3D render scale Dynamic resolution may step down to in heavy scenes (shown while Dynamic resolution is On; hidden on Game's own, which stays 50% to 100%; 42% is skipped on NVIDIA DLSS) | 50% (default) |
@@ -316,7 +317,7 @@ helper asks you to.
   when the card or the screen changes; `longshot_log.txt`'s `Auto (this PC)` lines say what it chose and why.
 - **The scaling rows**, in the picture's order: **Output resolution** is the size of the whole frame, HUD included. The
   **Upscaler** fills it from the 3D, whose share is the **Render resolution**. **Off** is no upscaler at all, not even
-  the game's own: the fastest choice and the roughest edges (only the game's own anti-aliasing smooths them). For DLAA
+  the game's own: the fastest choice and the roughest edges (only what **Anti-aliasing** gives them). For DLAA
   or an upscaler's native anti-aliasing, turn **Dynamic resolution** off and set **Render resolution** to 100%.
   **Sharpness** sharpens the 3D right after the Upscaler, before the HUD is drawn, so never the HUD, menus or movies.
   The **Window scaling filter** then scales the frame to your window. For the sharpest picture, set the Output
@@ -330,7 +331,7 @@ helper asks you to.
   than a plain stretch.
   **MAKO Scaler** also leaves the game's network out and works from one frame at a time: it enlarges it with a
   sharper filter than Off's and its own sharpening, set by **Sharpness** (50 to 80% is a good start). It adds no
-  anti-aliasing of its own (only the game's own smooths edges), so edges can shimmer, more at low Render resolutions
+  anti-aliasing of its own (only what **Anti-aliasing** gives smooths edges), so edges can shimmer, more at low Render resolutions
   and in generated frames. It works with HDR, Dynamic resolution and frame generation (FSR 3.1 FG or Built-in FG), and
   does not touch the HUD.
 - **Aspect ratio** lists the shapes of your screen's resolutions, your monitor's own marked "(monitor's)", and **Output

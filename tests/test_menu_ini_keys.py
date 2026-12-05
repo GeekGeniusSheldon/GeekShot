@@ -128,6 +128,7 @@ FROZEN = {   # (a key: the value its row saves, as players' files hold them)
     "fullscreen": "&opts.fullscreen",
     "fullscreen_monitor": "&monitor_pick",
     "fullscreen_mode": "&opts.fullscreen_mode",   # (new with the Fullscreen mode row, 2026-12-05)
+    "game_aa": "&opts.game_aa",   # (new with the Anti-aliasing row, 2026-12-05)
     "game_language": "&opts.game_lang",
     "game_queue_priority": "&opts.game_queue_priority",
     "game_speed": "&opts.realtime",

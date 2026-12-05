@@ -54,6 +54,7 @@
 #include "page_table_census.h"
 #include "flat_map.h"
 #include "settings/options.h"          // (opts.anisotropy: the Anisotropic filtering row; resolution_scale)
+#include "settings/settings.h"         // (settings_now().game_aa: the Anti-aliasing row)
 #include "vk_program_hooks.h"   // (longshot: the mods' program hooks, gfx.programs)
 #include "upscaler_rows.h"    // (upscale_lod_bias: which upscalers draw the 3D smaller)
 #include "dlss_actor.h"
@@ -13086,15 +13087,17 @@ bool taau_stand_in(VkCommandBuffer cmd, const NvnState& s, const Program& p) {
 }
 
 /// (longshot) The game anti-aliases its own 3D after the tone map: 26fe0c70ab9fc547 finds the edges, 685adb41edc19de7 makes
-/// the blend weights from them, and 6637ac1d052d22d4 blends and encodes the picture the upscale takes. While NVIDIA DLSS or
-/// DLAA draws that upscale, the weights dispatch is replaced by a clear of its image, so the third passes the picture
-/// through: DLSS does its own anti-aliasing and keeps more detail from an unsmoothed picture. The edge dispatch still runs,
-/// so a weights dispatch that is not replaced always has this frame's edges. Not for the other upscalers: FSR 3.1 is
-/// steadier with the game's pass than without it. RX_VK_DLSS_GAME_AA=1 runs it. true: the dispatch is left out
+/// the blend weights from them, and 6637ac1d052d22d4 blends and encodes the picture the upscale takes. With the
+/// Anti-aliasing row Off, and while NVIDIA DLSS or DLAA draws that upscale (DLSS does its own anti-aliasing and keeps more
+/// detail from an unsmoothed picture), the weights dispatch is replaced by a clear of its image, so the third passes the
+/// picture through. The edge dispatch still runs, so a weights dispatch that is not replaced always has this frame's edges.
+/// The other upscalers keep the pass unless the row says Off: not judged in motion. RX_VK_DLSS_GAME_AA=1 runs it under
+/// DLSS too (the row's Off holds over it). true: the dispatch is left out
 static bool game_aa_left_out(VkCommandBuffer cmd, const NvnState& s, const Program& p) {
     if (p.key != 0x685adb41edc19de7ull) return false;
     static const bool kept = env_on("RX_VK_DLSS_GAME_AA");
-    if (kept || !temporal_dlss_drawing()) return false;
+    const bool off = settings_now().game_aa != 0;   // (the Anti-aliasing row, at once)
+    if (!off && (kept || !temporal_dlss_drawing())) return false;
     if (p.stages.empty() || p.stages[0].info.image_descriptors.size() != 1) return false;
     const Stage& st = p.stages[0];
     const auto& od = st.info.image_descriptors[0];
@@ -13112,9 +13115,10 @@ static bool game_aa_left_out(VkCommandBuffer cmd, const NvnState& s, const Progr
     vkCmdClearColorImage(cmd, out->image, VK_IMAGE_LAYOUT_GENERAL, &none, 1, &range);
     full_barrier(cmd);
     texture_written(out);
-    static std::atomic<bool> told{false};
-    if (!told.exchange(true, std::memory_order_relaxed))
-        logf("vk: the game's own anti-aliasing is left out while NVIDIA DLSS draws (RX_VK_DLSS_GAME_AA=1 keeps it)");
+    static std::atomic<bool> told[2];
+    if (!told[off].exchange(true, std::memory_order_relaxed))
+        logf(off ? "vk: the game's own anti-aliasing is left out (the Anti-aliasing row is Off)"
+                 : "vk: the game's own anti-aliasing is left out while NVIDIA DLSS draws (RX_VK_DLSS_GAME_AA=1 keeps it)");
     return true;
 }
 

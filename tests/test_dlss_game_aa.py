@@ -1,7 +1,8 @@
 """While NVIDIA DLSS draws, the game's own anti-aliasing is left out (vk_draw.cpp game_aa_left_out): its weights dispatch,
 the weights image cleared instead so the blend after it passes the picture through. The edge dispatch always runs. Nothing
 is left out when DLSS did not draw, for any other program, with RX_VK_DLSS_GAME_AA=1, or when the weights' image is not
-the one expected. And what "DLSS draws" means (vk_temporal.cpp dlss_drew_upscale, temporal_dlss_drawing): it drew the
+the one expected. The Anti-aliasing row's Off (game/mods/graphics, game_aa) leaves it out whatever draws the upscale,
+and over RX_VK_DLSS_GAME_AA=1. And what "DLSS draws" means (vk_temporal.cpp dlss_drew_upscale, temporal_dlss_drawing): it drew the
 game's upscale in this frame or the one or two before; DLAA before the bloom does not count.
 
     python -I -B tests/test_dlss_game_aa.py --cxx g++
@@ -44,6 +45,8 @@ enum class ViewUse { Sample, Storage };
 bool drawing = true, have_texture = true;
 std::vector<std::string> events;
 bool temporal_dlss_drawing() { return drawing; }
+struct LsSettings { int32_t game_aa = 0; } snapshot;   // (the Anti-aliasing row: 0 the game's own, 1 Off)
+const LsSettings& settings_now() { return snapshot; }
 uint32_t handle_of(const NvnState&, const Stage&, const ImageDescriptor&, int) { return 3; }
 int image_format(int f) { return f; }
 void texture_view_of(uint32_t, int, ViewUse use, int, Texture** out, uint32_t* level) {
@@ -72,7 +75,16 @@ int main(int argc, char** argv) {
     assert(!left(blend) && !left(other) && events.empty());
     if (mode == "kept") {
         assert(!left(edges) && !left(blend_weights) && events.empty());
+        snapshot.game_aa = 1;   // (the row's Off over the switch)
+        assert(!left(edges) && left(blend_weights) && !events.empty());
     } else if (mode == "on") {
+        drawing = false, snapshot.game_aa = 1;   // (the row's Off: whatever draws the upscale)
+        assert(!left(edges) && events.empty() && left(blend_weights));
+        const std::vector<std::string> off = {"end", "barrier", "clear", "barrier", "written"};
+        assert(events == off);
+        events.clear();
+        assert(!left(blend) && !left(other) && events.empty());
+        snapshot.game_aa = 0;   // (back at once)
         drawing = false;
         assert(!left(edges) && !left(blend_weights) && events.empty());   // (DLSS not drawing: the game's pass runs)
         drawing = true;
@@ -123,7 +135,27 @@ int main() {
 '''
 
 
+def the_row():
+    """The Anti-aliasing row: its values as the renderer reads them, shown whatever the Upscaler, kept by a preset."""
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from devtools import mod_manifest
+    rows = {row["id"]: row for row in mod_manifest.read(ROOT / "game" / "mods" / "graphics")["settings"]}
+    row = rows.get("game_aa")
+    if row is None:
+        raise SystemExit("RED: the menu has no Anti-aliasing row (game_aa)")
+    assert row["label"] == "Anti-aliasing" and row["options"] == ["Game's own", "Off"], row
+    assert row.get("default", 0) == 0 and row["presetExempt"] and "shownIf" not in row and not row.get("restart"), row
+    import json
+    # (a DLSS saved that cannot run here leaves the game's pass running: its line must not say both choices look the same)
+    assert all("status.dlssWhy == 0" in rule["when"] for rule in row["hintWhen"]), row["hintWhen"]
+    for path in sorted((ROOT / "game" / "mods" / "menu" / "strings").glob("*.json")):
+        words = json.loads(path.read_text(encoding="utf-8"))
+        # (the help sends the player to the Upscaler row: by the name the row has in that language)
+        assert words["Upscaler"] in words.get(row["help"], ""), (path.stem, words.get(row["help"]))
+
+
 def main():
+    the_row()
     parser = argparse.ArgumentParser()
     parser.add_argument("--cxx", default="g++")
     args = parser.parse_args()
