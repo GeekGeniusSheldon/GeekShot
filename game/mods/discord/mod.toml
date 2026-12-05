@@ -43,7 +43,7 @@ label = "Picture"
 scope = "global"
 maxLength = 256
 default = "longshot"
-help = "The large picture: an art asset's key of the Discord application (a link is not taken: Discord would fetch it)."
+help = "The large picture: an art asset's key of the Discord application, taken as written: a name, not a template (a link is not taken: Discord would fetch it)."
 place = { tab = "discord_settings", order = 20 }
 
 [[settings]]
@@ -53,7 +53,7 @@ label = "Picture's text"
 scope = "global"
 maxLength = 1024
 default = "Longshot {version} {build}{!version| {commit}}"
-help = "The picture's hover text, a template as the status text's."
+help = "The picture's hover text, a template as the status text's, on one line: what follows {break} is left out."
 place = { tab = "discord_settings", order = 30 }
 
 [[settings]]

@@ -327,15 +327,19 @@ the PC itself, over [`longshot/ipc`](ipc.md):
 
 **Its switch** is its switch in the Mods tab (Built in > Discord status), the one every mod has, kept in the profile's `profile.json`:
 off, the mod does not run at all, and tries no connection. It was the Insert menu's Gameplay > Discord status and its
-line `discord_status=`; that line is not read any more.
+line `discord_status=`. The mod does not read that line, but the game reads it once at the start: while the profile's
+`profile.json` has no switch saved for `system/discord`, a `discord_status=0` left from an older build starts the mod
+off, until the player turns it on in the Mods tab (`game/crates/longshot-game/src/runtime.rs`'s `systems_off`, used by
+the loader's `put_systems`), so a player who opted out is not shown again. Once the Mods tab has saved a switch, that
+switch decides and the line is not looked at.
 
 **Its settings** are its page in the Mods tab, scope global:
 
 | Setting | Default | Was |
 |---|---|---|
 | `text`, Status text | the place and age over the hearts; the version on the title | `discord_text=` |
-| `image`, Picture | `longshot` (the application's art): an art asset's key; a link is not taken (`longshot` is sent instead) | `discord_image=` |
-| `imageText`, Picture's text | `Longshot {version} {build}` | `discord_image_text=` |
+| `image`, Picture | `longshot` (the application's art): an art asset's key, taken as written (not a template: a `{field}` in it makes it no key); a link is not taken (`longshot` is sent instead) | `discord_image=` |
+| `imageText`, Picture's text | `Longshot {version} {build}{!version\| {commit}}`: a template as `text`'s, but one line, the first (`src/status.ts` `activity`): what follows a `{break}` is left out | `discord_image_text=` |
 | `appId`, Discord application id | Longshot's application, `1570559772111933578` | `discord_app_id=` |
 | `modsMaySet`, Let mods set my Discord status | off | (new: [other mods](#other-mods-and-the-discord-status)) |
 
@@ -424,7 +428,8 @@ await clearActivity();   // { shown: false }: Longshot's own status (or the next
 
 A system mod's settings and switch are its own, in its store and in `profile.json`, from their defaults: the engine's
 old `longshot_options.ini` lines for them (`discord_*=`, `discord_status=`) and an older list's `"cheats"` are not
-read. (They were carried over once before the mod API's clean break.)
+read, but for one: while `profile.json` has no switch saved for the Discord status, `discord_status=0` starts it off,
+until the player turns it on in the Mods tab ([its switch](#the-discord-status)). (They were carried over once before the mod API's clean break.)
 
 ## Built-in Rust mods
 

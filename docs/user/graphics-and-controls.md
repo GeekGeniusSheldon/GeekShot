@@ -504,13 +504,13 @@ helper asks you to.
 heart, and the time played, while the Discord app runs on this PC. It is a built-in mod: its switch is its row on
 the Mods tab (on unless you turn it off), and its settings are on the Gameplay tab's Discord status page (and its page on the Mods tab). The `discord_*` lines `longshot_options.ini`
 held before are not read, but for one: `discord_status=0` (the status turned off) keeps the mod off until you turn it on
-on the Mods tab. Its settings, and the old lines they replace:
+on the Mods tab, as long as the Mods tab has never saved a switch for it. Its settings, and the old lines they replace:
 
 | Line | What it sets | Default |
 |---|---|---|
 | `discord_text=` | the status's two lines | `{location\|{location} - {age}{break}{hearts\|❤️ {hearts}/{max_hearts} · }{skulltulas\|🕷️ {skulltulas} · }{heart_pieces\|💗 {heart_pieces}}}{!location\|{version} {build}{!version\| {commit}}}` |
-| `discord_image=` | the large picture: an art asset's name in the Discord application (1 to 32 letters, digits, `_` and `-`). A link (`https://...`), which older builds sent, is no longer sent: Discord would fetch it from outside the PC. The log says so once, and `longshot` shows | `longshot` |
-| `discord_image_text=` | the picture's text, shown on hover | `Longshot {version} {build}{!version\| {commit}}` |
+| `discord_image=` | the large picture: an art asset's name in the Discord application (1 to 32 letters, digits, `_` and `-`). A link (`https://...`), which older builds sent, is no longer sent: Discord would fetch it from outside the PC. The log says so once, and `longshot` shows. It is a name, taken as written, not a template: no `{fields}` | `longshot` |
+| `discord_image_text=` | the picture's text, shown on hover: a template as the status's, but one line: what follows `{break}` is left out | `Longshot {version} {build}{!version\| {commit}}` |
 | `discord_app_id=` | the Discord application: the bold name and its art | Longshot's |
 
 The fields: `{location}`, `{age}`, `{map}` (the game's own name for it), `{hearts}`, `{max_hearts}`, `{rupees}`,
