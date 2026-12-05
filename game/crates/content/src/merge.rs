@@ -31,8 +31,10 @@
 //! read once, when a member file or a member's patch first needs it, and kept in `modcache/members.txt` (by the packs'
 //! paths and sizes). With no part in any mod nothing is read and nothing is written.
 //!
-//! An archive made of several copies has a record beside it (`<file>.txt`: what each copy gave and the conflicts), so a
-//! start whose copies have the same sizes and times of writing reads none of them and still says the conflicts.
+//! An archive made of several copies has a record beside it (`<file>.txt`: the made file's size and hash, what each
+//! copy gave and the conflicts). The copies are still named by their sizes and times of writing, not by their bytes. A
+//! start whose copies have the same sizes and times reads none of them when the made file's size, then its hash, match
+//! the record, and still says the conflicts. A made file that was damaged or replaced is made again.
 //!
 //! A new pack's model and animations are checked against it before it is served (a model of the mod's, or a game
 //! model of `content.modelOf`'s: [`crate::assets::model_check`], [`crate::assets::skeleton_check`],
@@ -64,10 +66,23 @@ const PATCH_MAX: usize = crate::patch::MAX;
 const PACK_DEPTH: usize = 8;
 /// Lines of conflicts and failures logged, at most.
 const LINES: usize = 32;
-/// The first line of the record beside an archive made of several mods' copies.
-const ARCHIVE_RECORD: &str = "longshot archive merge 1";
+/// The first line of the record beside an archive made of several mods' copies. A new line makes the old records
+/// (and the cache files named from them) unused, so a file made before the size and hash were kept is made again.
+const ARCHIVE_RECORD: &str = "longshot archive merge 2";
 /// Members several mods changed that the log names, an archive.
 const CLASH_LINES: usize = 16;
+/// Bytes of a clash's member name the log and the record keep.
+const CLASH_NAME: usize = 160;
+/// Bytes of a made file [`HostRom`] reads at a time to hash it ([`Rom::host_hash`]).
+const HASH_PIECE: usize = 1 << 20;
+
+/// A clash's member name for one log line and one record line: the first [`CLASH_NAME`] bytes, each control character
+/// (below `0x20`, or `0x7f`) turned into `?`.
+fn clash_name(member: &[u8]) -> String {
+    let cut = &member[..member.len().min(CLASH_NAME)];
+    let safe: Vec<u8> = cut.iter().copied().map(|b| if b < 0x20 || b == 0x7f { b'?' } else { b }).collect();
+    String::from_utf8_lossy(&safe).into_owned()
+}
 
 /// What the step reads and writes: the game's RomFS, the mods' files and the cache. [`HostRom`] is the game's; tests
 /// give their own.
@@ -75,12 +90,29 @@ pub trait Rom {
     /// A file of the game's RomFS by its path (its letters in any case), decoded when it is a `.zs`; `None` when the
     /// game has none.
     fn game(&self, rel: &str) -> Option<Vec<u8>>;
+    /// The first `n` bytes of a game file, decoded when it is a `.zs` (fewer when the file is shorter). The default
+    /// reads the whole file and keeps `n`.
+    fn game_head(&self, rel: &str, n: usize) -> Option<Vec<u8>> {
+        self.game(rel).map(|d| d.into_iter().take(n).collect())
+    }
     /// A folder of the game's RomFS: each entry's name and whether it is a folder; `None` when there is none.
     fn game_list(&self, rel: &str) -> Option<Vec<(String, bool)>>;
     /// A game file's size, `None` when the game has none.
     fn game_size(&self, rel: &str) -> Option<u64>;
     /// A host file (a mod's, or one made in the cache) read whole, decoded when `zs`; `None` when it cannot be.
     fn host(&self, path: &Path, zs: bool) -> Option<Vec<u8>>;
+    /// A host file's size, `None` when it is not a file. The default reads the file; a host that can say the size
+    /// without reading the bytes should.
+    fn host_size(&self, path: &Path) -> Option<u64> {
+        self.host(path, false).map(|b| b.len() as u64)
+    }
+    /// A host file's size and the FNV-1a 64 hash of its bytes as they are on disk (a `.zs` not decoded); `None` when it
+    /// cannot be read. The default reads the file whole with [`Rom::host`]. [`HostRom`]'s reads it a piece at a time:
+    /// it holds one piece, not the file, and no limit of a whole read ([`PART_MAX`]) applies, which a made archive's
+    /// zstd frame can pass while the archive is within it.
+    fn host_hash(&self, path: &Path) -> Option<(u64, u64)> {
+        self.host(path, false).map(|b| (b.len() as u64, mix(SEED, &b)))
+    }
     /// Whether a host file is there.
     fn exists(&self, path: &Path) -> bool;
     /// `data` written at `path` whole (its folders made), as a zstd frame when `zs`: whether it was written.
@@ -139,6 +171,23 @@ impl Rom for HostRom {
             host_sys::romfs::read(&spelled, PART_MAX)
         }
     }
+    fn game_head(&self, rel: &str, n: usize) -> Option<Vec<u8>> {
+        // (a text archive the build reworded for the PC: the head is that file's, so the merge sees the same bytes
+        // `game` serves; reading its head means reading it)
+        if self.texts.file(&layers::key(rel), None).is_some() {
+            return self.game(rel).map(|d| d.into_iter().take(n).collect());
+        }
+        let spelled = host_sys::romfs::case(rel)?;
+        if is_zs(&spelled)
+            && let Some(head) = host_sys::romfs::zs_head(&spelled, n)
+        {
+            return Some(head);
+        }
+        if is_zs(&spelled) {
+            return self.game(rel).map(|d| d.into_iter().take(n).collect());
+        }
+        host_sys::romfs::read(&spelled, n)
+    }
     fn game_list(&self, rel: &str) -> Option<Vec<(String, bool)>> {
         Some(host_sys::romfs::list(rel)?.into_iter().map(|e| (e.name, e.is_dir)).collect())
     }
@@ -154,6 +203,27 @@ impl Rom for HostRom {
             return None;
         }
         std::fs::read(path).ok()
+    }
+    fn host_size(&self, path: &Path) -> Option<u64> {
+        let meta = std::fs::metadata(path).ok()?;
+        meta.is_file().then_some(meta.len())
+    }
+    fn host_hash(&self, path: &Path) -> Option<(u64, u64)> {
+        use std::io::Read as _;
+        let mut file = std::fs::File::open(path).ok()?;
+        let mut piece = vec![0; HASH_PIECE];
+        let (mut size, mut hash) = (0u64, SEED);
+        loop {
+            match file.read(&mut piece) {
+                Ok(0) => return Some((size, hash)),
+                Ok(n) => {
+                    hash = mix(hash, &piece[..n]);
+                    size += n as u64;
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(_) => return None,
+            }
+        }
     }
     fn exists(&self, path: &Path) -> bool {
         path.is_file()
@@ -295,6 +365,10 @@ pub struct Merged {
     /// Every file of `modcache/files/` this step serves (made now or found made), and the records beside them: what a
     /// sweep keeps ([`sweep`]).
     pub used: BTreeSet<PathBuf>,
+    /// Each archive served as one of several layers' copies (made now or found made), by its key in the layers: each
+    /// copy's layer, and its changes of members that another copy's change won. What [`Count::archives_merged`] and
+    /// [`Count::archive_lost`] add up, path by path.
+    pub archives: BTreeMap<String, Vec<(usize, usize)>>,
 }
 
 /// Whether a path names a zstd frame (`.zs`, any case).
@@ -355,19 +429,28 @@ enum Archive {
     Unreadable,
 }
 
-/// The record beside an archive made of several copies: its members, each copy's counts and the conflicts.
+/// The record beside an archive made of several copies: the made file's size and hash, its members, each copy's
+/// counts and the conflicts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ArchiveRecord {
     /// The archive's members; 0 when none was made (the lowest copy served whole).
     members: usize,
+    /// The made file's size on disk; 0 when none was made.
+    file_size: u64,
+    /// FNV-1a of the made file's bytes on disk (what [`Rom::host`] reads, before a `.zs` is decoded); 0 when none
+    /// was made.
+    file_hash: u64,
     copies: Vec<sarc::CopyStats>,
-    /// Each conflict: the copy that lost, the one that won, the member.
+    /// Each conflict: the copy that lost, the one that won, the member (as [`clash_name`] keeps it).
     clashes: Vec<(usize, usize, String)>,
 }
 
 impl ArchiveRecord {
     fn text(&self) -> String {
-        let mut t = format!("{ARCHIVE_RECORD}\nmembers {}\n", self.members);
+        let mut t = format!(
+            "{ARCHIVE_RECORD}\nmembers {}\nbytes {}\nhash {:016x}\n",
+            self.members, self.file_size, self.file_hash
+        );
         for c in &self.copies {
             t.push_str(&format!("copy {} {} {}\n", c.used, c.lost, c.dropped));
         }
@@ -385,7 +468,13 @@ impl ArchiveRecord {
             return None;
         }
         let members = lines.next()?.strip_prefix("members ")?.parse().ok()?;
-        let mut r = ArchiveRecord { members, copies: Vec::new(), clashes: Vec::new() };
+        let file_size = lines.next()?.strip_prefix("bytes ")?.parse().ok()?;
+        let hash = lines.next()?.strip_prefix("hash ")?;
+        let file_hash = u64::from_str_radix(hash, 16).ok()?;
+        if format!("{file_hash:016x}") != hash {
+            return None;
+        }
+        let mut r = ArchiveRecord { members, file_size, file_hash, copies: Vec::new(), clashes: Vec::new() };
         for line in lines {
             if let Some(c) = line.strip_prefix("copy ") {
                 let mut w = c.split(' ').map(str::parse::<u32>);
@@ -638,8 +727,18 @@ impl Step<'_, '_, '_> {
         }
     }
 
-    /// One archive several layers ship whole: made one of its copies (or found made, by their sizes and times of
-    /// writing), and served in their place.
+    /// The made file is the one the record names: its size first, then the size and hash of the bytes on disk, read a
+    /// piece at a time ([`Rom::host_hash`]).
+    fn cached_file(&self, path: &Path, r: &ArchiveRecord) -> bool {
+        match self.rom.host_size(path) {
+            Some(n) if n == r.file_size && n > 0 => {}
+            _ => return false,
+        }
+        self.rom.host_hash(path) == Some((r.file_size, r.file_hash))
+    }
+
+    /// One archive several layers ship whole: made one of its copies (or found made, when the record's size and hash
+    /// are the file's), and served in their place. The copies are named by their sizes and times of writing.
     fn archive_one(&mut self, rel: &str, copies: &[layers::LayerCopy]) -> Archive {
         let Some(game_size) = self.rom.game_size(rel) else { return Archive::Plain };
         let Some(top) = copies.last().map(|c| c.layer) else { return Archive::Plain };
@@ -653,7 +752,8 @@ impl Step<'_, '_, '_> {
         }
         let path = self.made_path(rel, key);
         let record = record_path(&path);
-        // (a copy whose last write is not known is read every time)
+        // (a copy whose last write is not known is read every time; a made file is served only when its size, then
+        // its hash, are the record's)
         if copies.iter().all(|c| c.mtime != 0)
             && let Some(r) = self.rom.host(&record, false).and_then(|t| ArchiveRecord::parse(&t, copies.len()))
         {
@@ -661,17 +761,18 @@ impl Step<'_, '_, '_> {
                 self.out.used.insert(record);
                 return Archive::Kept;
             }
-            if self.rom.exists(&path) {
+            if self.cached_file(&path, &r) {
                 self.out.used.insert(record);
                 self.archive_said(rel, copies, &r, true);
                 self.serve_made(rel, &path);
                 return Archive::Merged { cached: true };
             }
         }
-        let Some(game) = self.rom.game(rel) else { return Archive::Plain };
-        if !game.starts_with(b"SARC") {
+        let Some(head) = self.rom.game_head(rel, 4) else { return Archive::Plain };
+        if !head.starts_with(b"SARC") {
             return Archive::Plain;
         }
+        let Some(game) = self.rom.game(rel) else { return Archive::Plain };
         let mut data = Vec::with_capacity(copies.len());
         for c in copies {
             let Some(d) = self.rom.host(&c.host, is_zs(rel)) else {
@@ -718,33 +819,30 @@ impl Step<'_, '_, '_> {
                 return if e == sarc::SarcError::TooLarge { Archive::Kept } else { Archive::Unreadable };
             }
         };
-        let clashes = m
-            .clashes
-            .iter()
-            .filter_map(|c| {
-                let name = String::from_utf8_lossy(&c.member);
-                (!name.bytes().any(|b| b < 0x20 || b == 0x7f)).then(|| (c.loser, c.winner, name.into_owned()))
-            })
-            .collect();
-        let r = ArchiveRecord { members: m.archive.as_ref().map_or(0, |a| a.1), copies: m.copies, clashes };
-        let Some((bytes, _)) = m.archive else {
+        let clashes = m.clashes.iter().map(|c| (c.loser, c.winner, clash_name(&c.member))).collect();
+        let Some((bytes, members)) = m.archive else {
+            let r = ArchiveRecord { members: 0, file_size: 0, file_hash: 0, copies: m.copies, clashes };
             if self.rom.write(&record, r.text().as_bytes(), false) {
                 self.out.used.insert(record);
             }
             return Archive::Kept;
         };
-        if !self.rom.exists(&path) {
-            if !self.rom.write(&path, &bytes, is_zs(rel)) {
-                host_sys::log::warn(&format!(
-                    "mods: cannot write {}: {}'s whole file is served for {rel}",
-                    path.display(),
-                    (self.names)(top)
-                ));
-                return Archive::Kept;
-            }
-            self.out.written += 1;
+        // (a file already there may be damaged or replaced: it is written again. The record is written after, and
+        // only once the bytes on disk can be read back, so it never stands for an archive that is not there whole)
+        let whole =
+            format!("mods: cannot write {}: {}'s whole file is served for {rel}", path.display(), (self.names)(top));
+        if !self.rom.write(&path, &bytes, is_zs(rel)) {
+            host_sys::log::warn(&whole);
+            return Archive::Kept;
         }
-        // (the record after the archive: a record never stands for an archive that is not there whole)
+        self.out.written += 1;
+        // (read back a piece at a time: the frame on disk is larger than the archive, and can be larger than a whole
+        // read takes while the archive is not)
+        let Some((file_size, file_hash)) = self.rom.host_hash(&path) else {
+            host_sys::log::warn(&whole);
+            return Archive::Kept;
+        };
+        let r = ArchiveRecord { members, file_size, file_hash, copies: m.copies, clashes };
         if self.rom.write(&record, r.text().as_bytes(), false) {
             self.out.used.insert(record);
         }
@@ -756,12 +854,15 @@ impl Step<'_, '_, '_> {
     /// An archive made of several copies said in the log and counted for each copy's mod.
     fn archive_said(&mut self, rel: &str, copies: &[layers::LayerCopy], r: &ArchiveRecord, cached: bool) {
         let mut list = Vec::new();
+        let mut shares = Vec::new();
         for (c, s) in copies.iter().zip(&r.copies) {
             let k = self.count(c.layer);
             k.archives_merged += 1;
             k.archive_lost += s.lost as usize;
+            shares.push((c.layer, s.lost as usize));
             list.push(format!("{} of {}", s.used, (self.names)(c.layer)));
         }
+        self.out.archives.insert(layers::key(rel), shares);
         let dropped = r.copies.last().is_some_and(|c| c.dropped > 0);
         let line = format!(
             "{rel}: {} mods' copies served as one archive, each file inside it from the mod that changed it ({}); {} \
@@ -1774,6 +1875,21 @@ mod tests {
         /// Each host file's last write, by a clock of puts and writes.
         times: RefCell<BTreeMap<PathBuf, u64>>,
         clock: Cell<u64>,
+        /// Calls of [`Rom::game`], not of the size or the head.
+        game_reads: Cell<usize>,
+        /// The next [`Rom::write`] fails and leaves the file as it was.
+        fail_write: Cell<bool>,
+        /// [`Rom::host`] and [`Rom::host_hash`] of this path are counted in `reads`.
+        trap: RefCell<Option<PathBuf>>,
+        reads: Cell<usize>,
+        /// `reads` when `trap` was written; `usize::MAX` when that write has not happened.
+        at_write: Cell<usize>,
+        /// A `.zs` is written as the host writes it, a zstd frame of raw blocks ([`raw_frame`]), and [`Rom::host`]
+        /// of it with `zs` reads its content.
+        framed: Cell<bool>,
+        /// The largest file [`Rom::host`] reads whole as it is on disk (not decoded), as [`HostRom`]'s is
+        /// [`PART_MAX`]; `None` no limit.
+        whole_max: Cell<Option<usize>>,
     }
 
     impl MemRom {
@@ -1787,9 +1903,47 @@ mod tests {
         }
     }
 
+    /// `data` as the host writes a `.zs` (`host/zs.c`'s `hos_zs_write`): a zstd frame of raw blocks, its 10-byte head
+    /// (the content's size in 4 bytes, a window of 128 KiB), then each block of at most 128 KiB after 3 bytes of its
+    /// own, the last one marked.
+    fn raw_frame(data: &[u8]) -> Vec<u8> {
+        let n = u32::try_from(data.len()).unwrap().to_le_bytes();
+        let mut out = vec![0x28, 0xB5, 0x2F, 0xFD, 0x80, 7 << 3, n[0], n[1], n[2], n[3]];
+        let mut blocks = data.chunks(128 << 10).peekable();
+        if blocks.peek().is_none() {
+            out.extend_from_slice(&[1, 0, 0]);
+        }
+        while let Some(block) = blocks.next() {
+            let head = u32::try_from(block.len() << 3).unwrap() | u32::from(blocks.peek().is_none());
+            out.extend_from_slice(&head.to_le_bytes()[..3]);
+            out.extend_from_slice(block);
+        }
+        out
+    }
+
+    /// A frame of [`raw_frame`]'s read back: its content.
+    fn raw_content(frame: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut at = 10;
+        while at + 3 <= frame.len() {
+            let head = u32::from_le_bytes([frame[at], frame[at + 1], frame[at + 2], 0]);
+            let k = (head >> 3) as usize;
+            out.extend_from_slice(&frame[at + 3..at + 3 + k]);
+            at += 3 + k;
+            if head & 1 == 1 {
+                break;
+            }
+        }
+        out
+    }
+
     impl Rom for MemRom {
         fn game(&self, rel: &str) -> Option<Vec<u8>> {
+            self.game_reads.set(self.game_reads.get() + 1);
             self.game.iter().find(|(k, _)| k.eq_ignore_ascii_case(rel)).map(|(_, v)| v.clone())
+        }
+        fn game_head(&self, rel: &str, n: usize) -> Option<Vec<u8>> {
+            self.game.iter().find(|(k, _)| k.eq_ignore_ascii_case(rel)).map(|(_, v)| v[..v.len().min(n)].to_vec())
         }
         fn game_list(&self, rel: &str) -> Option<Vec<(String, bool)>> {
             let prefix = format!("{rel}/");
@@ -1804,18 +1958,45 @@ mod tests {
             (!out.is_empty()).then_some(out)
         }
         fn game_size(&self, rel: &str) -> Option<u64> {
-            self.game(rel).map(|d| d.len() as u64)
+            self.game.iter().find(|(k, _)| k.eq_ignore_ascii_case(rel)).map(|(_, v)| v.len() as u64)
         }
-        fn host(&self, path: &Path, _zs: bool) -> Option<Vec<u8>> {
-            self.host.borrow().get(path).cloned()
+        fn host(&self, path: &Path, zs: bool) -> Option<Vec<u8>> {
+            if self.trap.borrow().as_deref() == Some(path) {
+                self.reads.set(self.reads.get() + 1);
+            }
+            let data = self.host.borrow().get(path).cloned()?;
+            if zs && self.framed.get() && data.starts_with(&[0x28, 0xB5, 0x2F, 0xFD]) {
+                return Some(raw_content(&data));
+            }
+            if !zs && self.whole_max.get().is_some_and(|max| data.len() > max) {
+                return None;
+            }
+            Some(data)
+        }
+        fn host_size(&self, path: &Path) -> Option<u64> {
+            self.host.borrow().get(path).map(|d| d.len() as u64)
+        }
+        fn host_hash(&self, path: &Path) -> Option<(u64, u64)> {
+            // (as the host's: no limit of a whole read)
+            if self.trap.borrow().as_deref() == Some(path) {
+                self.reads.set(self.reads.get() + 1);
+            }
+            self.host.borrow().get(path).map(|d| (d.len() as u64, mix(SEED, d)))
         }
         fn exists(&self, path: &Path) -> bool {
             self.host.borrow().contains_key(path)
         }
-        fn write(&self, path: &Path, data: &[u8], _zs: bool) -> bool {
+        fn write(&self, path: &Path, data: &[u8], zs: bool) -> bool {
+            if self.fail_write.get() {
+                return false;
+            }
+            if self.trap.borrow().as_deref() == Some(path) {
+                self.at_write.set(self.reads.get());
+            }
             self.writes.set(self.writes.get() + 1);
             self.stamp(path);
-            self.host.borrow_mut().insert(path.to_owned(), data.to_vec());
+            let data = if zs && self.framed.get() { raw_frame(data) } else { data.to_vec() };
+            self.host.borrow_mut().insert(path.to_owned(), data);
             true
         }
         fn host_files(&self, dir: &Path) -> Vec<HostFile> {
@@ -2244,6 +2425,219 @@ mod tests {
         );
         assert_eq!(served[0], None, "nothing made: the lowest copy is served as it is");
         assert_eq!(rom.writes.get(), 0);
+    }
+
+    /// The archive served for `copies`, and its path in the cache.
+    fn archived(rom: &MemRom, copies: &[(&str, usize, &str)]) -> (PathBuf, Vec<u8>) {
+        let layers = Layers::new();
+        let mut b = layers.builder();
+        for (rel, layer, host) in copies {
+            b.add(&layers::key(rel), Path::new(host), rel, 1, 1, false, *layer);
+        }
+        merge(&mut b, &Parts::default(), rom, Path::new("/g/modcache"), &name);
+        let made = b.find(&layers::key(PACK_A)).unwrap().made().expect("one archive is served").to_owned();
+        let arc = rom.host(&made, false).unwrap();
+        (made, arc)
+    }
+
+    #[test]
+    fn a_damaged_cached_archive_is_made_again() {
+        let rom = two_copies();
+        let (made, good) = archived(&rom, &COPIES);
+        assert_eq!(sarc::find(&good, b"c").unwrap(), [&b"C2"[..]]);
+        // (a different size: refused before the file is read, and made again)
+        *rom.trap.borrow_mut() = Some(made.clone());
+        rom.reads.set(0);
+        rom.at_write.set(usize::MAX);
+        rom.host.borrow_mut().insert(made.clone(), b"nope".to_vec());
+        let (made, again) = archived(&rom, &COPIES);
+        assert_eq!(rom.at_write.get(), 0, "a different size is refused before the file is read");
+        assert_eq!(
+            sarc::find(&again, b"c").unwrap_or_default(),
+            [&b"C2"[..]],
+            "a cache file whose size is not the one recorded is made again"
+        );
+        // (the same size, other bytes: the hash is read, and it is made again)
+        let mut same = again.clone();
+        same[0] ^= 0xff;
+        rom.reads.set(0);
+        rom.at_write.set(usize::MAX);
+        rom.host.borrow_mut().insert(made.clone(), same);
+        let (_, hashed) = archived(&rom, &COPIES);
+        assert_eq!(rom.at_write.get(), 1, "the same size is hashed before the file is replaced");
+        assert_eq!(sarc::find(&hashed, b"a").unwrap_or_default(), [&b"A1"[..]]);
+        assert_eq!(sarc::find(&hashed, b"c").unwrap_or_default(), [&b"C2"[..]]);
+        let rec = String::from_utf8(rom.host(&record_path(&made), false).unwrap()).unwrap();
+        let raw = rom.host(&made, false).unwrap();
+        assert!(rec.starts_with("longshot archive merge 2\n"), "{rec}");
+        assert!(rec.contains(&format!("bytes {}\n", raw.len())), "{rec}");
+        assert!(rec.contains(&format!("hash {:016x}\n", mix(SEED, &raw))), "{rec}");
+    }
+
+    /// The host writes a made archive as a zstd frame of raw blocks, larger on disk than the archive. One that fits the
+    /// limit of a whole read ([`PART_MAX`], here the archive's own size) while its frame does not is still recorded and
+    /// served, and the next start finds it made.
+    #[test]
+    fn an_archive_whose_frame_is_over_the_read_limit_is_served_and_found_made() {
+        let rom = two_copies();
+        rom.framed.set(true);
+        let copy = |p: &str| rom.host.borrow()[Path::new(p)].clone();
+        let (one, two) = (copy(COPIES[0].2), copy(COPIES[1].2));
+        let arc = sarc::merge(&rom.game[PACK_A], &[&one[..], &two[..]], PART_MAX).unwrap().archive.unwrap().0;
+        assert!(raw_frame(&arc).len() > arc.len());
+        rom.whole_max.set(Some(arc.len()));
+        let start = || {
+            let layers = Layers::new();
+            let mut b = layers.builder();
+            for (rel, layer, host) in COPIES {
+                b.add(&layers::key(rel), Path::new(host), rel, 1, 1, false, layer);
+            }
+            let out = merge(&mut b, &Parts::default(), &rom, Path::new("/g/modcache"), &name);
+            (b.find(&layers::key(PACK_A)).unwrap().made().map(Path::to_owned), out.written)
+        };
+        let (made, written) = start();
+        let made = made.expect("the archive of the copies is served, though its frame is over the limit");
+        assert_eq!(written, 1);
+        let disk = rom.host.borrow()[&made].clone();
+        assert_eq!(raw_content(&disk), arc, "written as the host writes it");
+        let rec = String::from_utf8(rom.host(&record_path(&made), false).unwrap()).unwrap();
+        assert!(rec.contains(&format!("bytes {}\n", disk.len())), "{rec}");
+        assert!(rec.contains(&format!("hash {:016x}\n", mix(SEED, &disk))), "{rec}");
+        let writes = rom.writes.get();
+        let (again, written) = start();
+        assert_eq!(again.as_deref(), Some(made.as_path()), "the next start serves it");
+        assert_eq!((written, rom.writes.get()), (0, writes), "found made: nothing written again");
+    }
+
+    /// The host hashes a file on disk a piece at a time: the size and hash of its whole bytes, across the pieces' edges.
+    #[test]
+    fn the_host_hashes_a_file_a_piece_at_a_time() {
+        let dir = std::env::temp_dir().join(format!("longshot-merge-hash-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("made.pack.zs");
+        let bytes: Vec<u8> = (0..2 * HASH_PIECE + 7).map(|i| u8::try_from(i % 251).unwrap()).collect();
+        std::fs::write(&path, &bytes).unwrap();
+        let rom = HostRom::new();
+        assert_eq!(rom.host_hash(&path), Some((bytes.len() as u64, mix(SEED, &bytes))));
+        assert_eq!(rom.host_hash(&dir.join("none")), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_clash_whose_name_has_a_control_character_is_one_log_line() {
+        host_sys::fake::reset();
+        // (z is only the higher mod's change, so an archive is made; the name is the clash)
+        let name = "Evil\nclash 7 1 x\ncopy 5 5 5";
+        let mut rom = MemRom::default();
+        rom.game.insert(PACK_A.into(), sarc::build(&[(name, b"G"), ("z", b"Z")]).unwrap());
+        rom.put("/mods/1/a", &sarc::build(&[(name, b"ONE"), ("z", b"Z1")]).unwrap());
+        rom.put("/mods/2/a", &sarc::build(&[(name, b"WIN"), ("z", b"Z")]).unwrap());
+        let copies = [(PACK_A, 1, "/mods/1/a"), (PACK_A, 2, "/mods/2/a")];
+        let (made, arc) = archived(&rom, &copies);
+        assert_eq!(sarc::find(&arc, name.as_bytes()).unwrap(), [&b"WIN"[..]], "the member is still merged");
+        let lines: Vec<String> = host_sys::fake::log_lines()
+            .into_iter()
+            .filter(|(_, l)| l.contains("is changed by both"))
+            .map(|(_, l)| l)
+            .collect();
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(lines[0].contains("Evil?clash 7 1 x?copy 5 5 5 is changed by both"), "{}", lines[0]);
+        assert!(!lines[0].contains('\n'), "one clash is one log line");
+        let rec = String::from_utf8(rom.host(&record_path(&made), false).unwrap()).unwrap();
+        let clashes: Vec<_> = rec.lines().filter(|l| l.starts_with("clash ")).collect();
+        assert_eq!(clashes, ["clash 0 1 Evil?clash 7 1 x?copy 5 5 5"]);
+        let mut long = vec![b'\n'];
+        long.extend(std::iter::repeat_n(b'A', 200));
+        let cut = clash_name(&long);
+        assert_eq!(cut.len(), CLASH_NAME);
+        assert_eq!(cut.as_bytes()[0], b'?');
+        assert!(cut.as_bytes()[1..].iter().all(|&b| b == b'A'));
+    }
+
+    #[test]
+    fn a_shared_file_that_is_no_archive_is_not_read_whole() {
+        let mut rom = MemRom::default();
+        rom.game.insert("UI/x.bntx.zs".into(), b"BNTX....".to_vec());
+        rom.put("/mods/1/x", b"one");
+        rom.put("/mods/2/x", b"two");
+        rom.game_reads.set(0);
+        let served = run(
+            &rom,
+            &Parts::default(),
+            &[("UI/x.bntx.zs", 1, "/mods/1/x"), ("UI/x.bntx.zs", 2, "/mods/2/x")],
+            &["UI/x.bntx.zs"],
+        );
+        assert_eq!(served[0], None, "nothing made: the lowest copy is served as it is");
+        assert_eq!(rom.game_reads.get(), 0, "the first four bytes say it is not an archive");
+        assert_eq!(rom.writes.get(), 0);
+    }
+
+    #[test]
+    fn an_unreadable_copy_falls_back_to_the_lowest_whole_file() {
+        host_sys::fake::reset();
+        let rom = two_copies();
+        rom.put("/mods/1/romfs/Pack/Actor/A.pack.zs", b"not an archive");
+        let served = run(&rom, &Parts::default(), &COPIES, &[PACK_A]);
+        assert_eq!(served[0], None, "the lowest mod's whole file, no archive made");
+        assert!(
+            host_sys::fake::log_lines().iter().any(|(_, l)| l.contains("cannot be read")),
+            "the log says a copy cannot be read"
+        );
+    }
+
+    #[test]
+    fn the_order_and_a_mod_that_is_off_decide_who_wins() {
+        let rom = two_copies();
+        rom.put("/mods/3/romfs/Pack/Actor/A.pack.zs", &sarc::build(&[("a", b"A"), ("b", b"B"), ("c", b"C3")]).unwrap());
+        let three = [COPIES[0], COPIES[1], (PACK_A, 3, "/mods/3/romfs/Pack/Actor/A.pack.zs")];
+        let (path3, all) = archived(&rom, &three);
+        assert_eq!(sarc::find(&all, b"c").unwrap(), [&b"C3"[..]], "the lowest of the three");
+        let writes = rom.writes.get();
+        let (path2, two) = archived(&rom, &COPIES);
+        assert_eq!(sarc::find(&two, b"c").unwrap(), [&b"C2"[..]], "the lowest switched off: the one above it wins");
+        assert_ne!(path2, path3, "the cache of the three is not served for the two");
+        assert!(rom.writes.get() > writes);
+        let reversed = [COPIES[1], COPIES[0]];
+        let (_, rev) = archived(&rom, &reversed);
+        assert_eq!(sarc::find(&rev, b"c").unwrap(), [&b"C1"[..]], "the list reversed: the other mod wins");
+        // (one mod on: nothing is made, its own file is served)
+        let layers = Layers::new();
+        let mut b = layers.builder();
+        b.add(&layers::key(PACK_A), Path::new(COPIES[0].2), PACK_A, 1, 1, false, 1);
+        merge(&mut b, &Parts::default(), &rom, Path::new("/g/modcache"), &name);
+        assert_eq!(b.find(&layers::key(PACK_A)).unwrap().made(), None);
+    }
+
+    #[test]
+    fn a_failed_write_falls_back_to_the_lowest_copy() {
+        host_sys::fake::reset();
+        let rom = two_copies();
+        rom.fail_write.set(true);
+        let served = run(&rom, &Parts::default(), &COPIES, &[PACK_A]);
+        assert_eq!(served[0], None, "the lowest mod's whole file");
+        assert_eq!(rom.writes.get(), 0, "nothing of the cache was written");
+        assert!(
+            host_sys::fake::log_lines().iter().any(|(_, l)| l.contains("cannot write") && l.contains("whole file"))
+        );
+        rom.fail_write.set(false);
+        let again = run(&rom, &Parts::default(), &COPIES, &[PACK_A]);
+        assert_eq!(sarc::find(again[0].as_ref().unwrap(), b"c").unwrap(), [&b"C2"[..]]);
+    }
+
+    #[test]
+    fn two_starts_change_no_mod_or_game_file() {
+        let rom = two_copies();
+        let game = rom.game.get(PACK_A).unwrap().clone();
+        let one = rom.host(Path::new("/mods/1/romfs/Pack/Actor/A.pack.zs"), false).unwrap();
+        let two = rom.host(Path::new("/mods/2/romfs/Pack/Actor/A.pack.zs"), false).unwrap();
+        let (_, first) = archived(&rom, &COPIES);
+        let writes = rom.writes.get();
+        let (_, second) = archived(&rom, &COPIES);
+        assert_eq!(first, second, "the second start serves the archive the first made");
+        assert_eq!(rom.writes.get(), writes, "the second start writes nothing");
+        assert_eq!(rom.game.get(PACK_A).unwrap(), &game);
+        assert_eq!(rom.host(Path::new("/mods/1/romfs/Pack/Actor/A.pack.zs"), false).unwrap(), one);
+        assert_eq!(rom.host(Path::new("/mods/2/romfs/Pack/Actor/A.pack.zs"), false).unwrap(), two);
     }
 
     /// The game's Obj_A (its model `Game.Body`: textures Tex_A and Tex_B, the bone Root) and the layers' table of

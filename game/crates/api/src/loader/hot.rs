@@ -31,7 +31,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 
-use super::{LayerSource, Loader, NO_ROOM, build_layers, log, same_path};
+use super::{LayerSource, Loader, NO_ROOM, SharedArchives, build_layers, log, same_path};
 use crate::call::ModId;
 use crate::disk::Disk;
 use crate::services::Services;
@@ -110,6 +110,8 @@ struct Serving {
     from: Vec<String>,
     held: Vec<Held>,
     reverted: Vec<String>,
+    /// The archives served as one of several mods' copies: a held path's stay what they were.
+    archives: SharedArchives,
 }
 
 /// What a job is for.
@@ -231,7 +233,8 @@ impl Inputs {
             }
         };
         let disk = self.disk.as_ref();
-        build_layers(disk, &self.cache_dir, &self.sources, Some(&serving.from), &mut b, Some(host.rom()));
+        let (.., mut archives) =
+            build_layers(disk, &self.cache_dir, &self.sources, Some(&serving.from), &mut b, Some(host.rom()));
         let changes = b.changes();
         let held: Vec<Held> = self
             .held_back(&b, &changes)
@@ -254,17 +257,22 @@ impl Inputs {
             ));
             return Err(Wait::NoRoom);
         }
-        // (a path keeps the file served before, unless that file is gone or its mod just left: then the game's own)
+        // (a path keeps the file served before, unless that file is gone or its mod just left: then the game's own. The
+        // archive made of several mods' copies there, if any, goes with the file served)
         let mut reverted = Vec::new();
         for Held { key, .. } in &held {
             let was = changes.iter().find(|c| c.key == *key).and_then(|c| c.was.as_deref());
             let gone = was.is_some_and(|p| disk.kind(p).is_none());
             let left = mode == Rebuild::Leaving && was.is_some() && !serving.held.iter().any(|h| h.key == *key);
+            archives.remove(key);
             if gone || left || serving.reverted.contains(key) {
                 b.drop_to_game(key);
                 reverted.push(key.clone());
             } else {
                 b.keep(key);
+                if let Some(copies) = serving.archives.get(key) {
+                    archives.insert(key.clone(), copies.clone());
+                }
             }
         }
         let mut served = 0usize;
@@ -301,6 +309,7 @@ impl Inputs {
         let held_count = held.len();
         serving.held = held;
         serving.reverted = reverted;
+        serving.archives = archives;
         done.served += served;
         log(&format!(
             "mods: hot reload: {names}: rebuilt while the game runs, {served} paths served anew from their next load, \
@@ -491,6 +500,7 @@ impl Loader {
             self.restart_note.changed(u32::try_from(opened.len()).unwrap_or(u32::MAX), first);
         }
         for c in gone {
+            self.archives.remove(&c.key);
             if !self.reverted.contains(&c.key) {
                 self.reverted.push(c.key);
             }
@@ -521,6 +531,7 @@ impl Loader {
                 from: self.files_from.clone(),
                 held: self.held.clone(),
                 reverted: self.reverted.clone(),
+                archives: self.archives.clone(),
             },
             what,
         };
@@ -603,6 +614,7 @@ impl Loader {
         self.swept.clear();
         self.held = serving.held;
         self.reverted = serving.reverted;
+        self.archives = serving.archives;
         // (a texture pack's numbers are those of the files served: worked out again over the new ones)
         self.textures_changed |= !self.textures_from.is_empty() && served > 0;
         for (mid, kept) in declared {

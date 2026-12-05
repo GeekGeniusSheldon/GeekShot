@@ -142,6 +142,11 @@ mods, the controller's Y moves it instead of making the menu compact. Until you 
 `01-hd-textures` for any file they both have. Files that only one mod has are used either way, and the tab says
 how many of a mod's files a lower mod takes.
 
+Many of the game's files are archives: one file that holds many (an actor's pack, the menus' layouts, a language's
+texts). When two mods each change such an archive, Longshot serves one archive with each mod's changes in it, so
+both mods work; only where both changed the same file inside it does the one lower in the Mods tab's list win. The
+tab says how many of a mod's archives are served that way.
+
 Some mods ask to load last, such as one a randomizer generates. They are marked **Loads last** and stay at the bottom of
 the list, so they win over every other mod without you moving anything. You can order them among themselves, but not
 move another mod below them.

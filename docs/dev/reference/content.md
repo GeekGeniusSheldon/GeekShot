@@ -38,9 +38,11 @@ placement's SRTHash is not known: the FNV-1a 32 of its scale, rotation and posit
 PC by a recipe (`skins/`, `romfs/`: `bntx:`, `bwav:`, `zs:`), and `plan.json` last.
 
 **The layers.** Layer 0 is the game's own RomFS; each mod that is on is a layer above it, in the list's order, and a
-path several layers have is served the last layer's copy whole. A file made in `modcache/` (a merged archive, the
-resource size table fitted to the served files) is served in the copies' place. The table is published whole: a game
-open takes it with one short read lock, so it never waits for a rebuild and never sees half of one.
+path several layers have is served the last layer's copy whole, except an archive several mods ship (a `.zs` whose
+game file is a SARC): that is served as one archive, each file inside it from the mod that changed it. A file made in
+`modcache/` (a merged archive, the resource size table fitted to the served files) is served in the copies' place. The
+table is published whole: a game open takes it with one short read lock, so it never waits for a rebuild and never
+sees half of one.
 
 ## New flags in the game's list
 

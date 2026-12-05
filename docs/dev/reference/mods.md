@@ -75,8 +75,11 @@ type, and no host code runs from a mod.
 - **Off.** A folder whose name starts with `-` or `_` is skipped with everything below it (logged as off); one starting
   with `.` is skipped silently. Prefixes inside a mod's `romfs` mean nothing. The Mods tab switches a mod off too.
 - **Switch.** A mod copied into `mods/` starts off ([profiles](profiles.md#mods)).
-- **Order.** The order is the list's: the Mods tab's, the last to supply a path wins. A mod the list does not name
-  goes after the named ones, by its path below the root, ignoring case, and is written into the list (a manual mod
+- **Order.** The order is the list's: the Mods tab's, the last to supply a path wins. An archive several mods ship
+  whole (a `.zs` whose game file is a SARC) is the exception: it is served as one archive, each file inside it from
+  the mod that changed it, and the last to supply a path wins only where several changed that same file inside it.
+  A mod the list does not name goes after the named ones, by its path below the root, ignoring case, and is written
+  into the list (a manual mod
   with `"path": "mods/<its folder>"`). With an empty list the order is the paths', so numbering mods (`01-...`,
   `02-...`) at one level still sets it.
 - **The list.** The profile's `profile.json` is the only list: its `"mods"`, each entry's switch under `"on"`
@@ -146,7 +149,10 @@ size of the RomFS's files.
 (with `, ExeFS patches` and `, cheats` when it has them), `mods: <path> <- <file>` (the first 200 files read from mods),
 `mods: none in <root>`, `mods: ... is off`, `mods: <mod>: off (the Mods tab)`, `mods: the list (the order and the
 switches) is <file>`, `mods: <mod>: ExeFS <file>: <state>`, `mods: resource size table: ...`,
-`mods: <path> is a link to a folder: left out`.
+`mods: <path> is a link to a folder: left out`, `mods: archives several mods have: ...` (how many were served as one
+archive, how many as the lowest mod's own file), `mods: <path>: <n> mods' copies served as one archive, ...`,
+`mods: <path>: <member> is changed by both <a> and <b>: <b>'s is used (lower in the list)`. A member name with a
+control character is still that one line: each such byte is `?`, and the name is cut at 160 bytes.
 
 ## The checked example
 

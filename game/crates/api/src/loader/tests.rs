@@ -1073,6 +1073,33 @@ fn the_starts_layers_follow_the_list_and_leave_out_links() {
 }
 
 #[test]
+fn the_mods_tab_says_an_archive_is_served_as_one() {
+    let disk = Arc::new(MemDisk::new());
+    let pack = "Pack/Actor/A.pack.zs";
+    // (a is only the higher mod's change, so an archive is made; c is the file the lower mod takes)
+    disk.put(format!("/p/mods/a/romfs/{pack}"), content::sarc::build(&[("a", b"A1"), ("c", b"C1")]).unwrap());
+    disk.put(format!("/p/mods/b/romfs/{pack}"), content::sarc::build(&[("a", b"A"), ("c", b"C2")]).unwrap());
+    disk.put("/p/profile.json", "{\"mods\":[{\"id\":\"local/a\"},{\"id\":\"local/b\"}]}");
+    let mut game = std::collections::BTreeMap::new();
+    game.insert(pack.to_owned(), content::sarc::build(&[("a", b"A"), ("c", b"C")]).unwrap());
+    let rom = DiskRom { disk: Arc::clone(&disk), game };
+    let mut l = Loader::new(config(&disk, &[]));
+    l.scan();
+    let layers = content::layers::Layers::new();
+    l.publish_layers(&layers, Some(&rom), None);
+    let note = |id: &str| {
+        let i = l.rows().iter().position(|r| r.id == id).expect(id);
+        l.texts(i, None).1
+    };
+    let a = note("local/a");
+    let b = note("local/b");
+    assert!(a.contains("1 of its archives is served as one with other mods' copies."), "{a}");
+    assert!(a.contains("1 file inside them is taken by a mod lower in the list."), "{a}");
+    assert!(b.contains("1 of its archives is served as one with other mods' copies."), "{b}");
+    assert!(!b.contains("taken by a mod lower"), "{b}");
+}
+
+#[test]
 fn no_romfs_publishes_nothing() {
     let disk = Arc::new(MemDisk::new());
     disk.put("/p/mods/fps/exefs/a.ips", "AAAA");
@@ -2225,6 +2252,48 @@ fn a_size_table_that_cannot_be_checked_holds_every_changed_file() {
     let mut services = Services::for_tests(Arc::clone(&disk) as Arc<dyn Disk>);
     l.start(&main, &mut services);
     assert_eq!(l.hot_layers(&mut services, &[PathBuf::from("/p/mods/a")]), Some(0), "held, not served anew");
+}
+
+/// A rebuild that holds an archive back (here: the size table cannot be checked) keeps the file served before: the Mods
+/// tab counts that one, not the archive the rebuild made of the mods' copies. Once it is served, the tab counts it.
+#[test]
+fn the_mods_tab_counts_the_archive_served_not_one_held_back() {
+    static LAYERS: content::layers::Layers = content::layers::Layers::new();
+    let disk = Arc::new(MemDisk::new());
+    let pack = "Pack/Actor/A.pack.zs";
+    let a_copy = content::sarc::build(&[("a", b"A1"), ("c", b"C1")]).unwrap();
+    disk.put(format!("/p/mods/a/romfs/{pack}"), a_copy.clone());
+    disk.put("/p/mods/b/romfs/UI/b.bin", "b");
+    profile(&disk, &[("local/a", true), ("local/b", true)]);
+    let game = std::collections::BTreeMap::from([(
+        pack.to_owned(),
+        content::sarc::build(&[("a", b"A"), ("c", b"C")]).unwrap(),
+    )]);
+    let mut l = Loader::new(config(&disk, &[]));
+    l.scan();
+    let rom = DiskRom { disk: Arc::clone(&disk), game };
+    l.publish_layers(&LAYERS, Some(&rom), None);
+    l.set_layers_host(Box::new(TestLayers { layers: &LAYERS, rom }));
+    let main = MainThread::for_tests();
+    let mut services = Services::for_tests(Arc::clone(&disk) as Arc<dyn Disk>);
+    l.start(&main, &mut services);
+    // (b ships its own copy of the pack while the game runs: made one with a's, and held back)
+    l.start_sizes = Some(None);
+    disk.put(format!("/p/mods/b/romfs/{pack}"), content::sarc::build(&[("a", b"A"), ("c", b"C2")]).unwrap());
+    assert_eq!(l.hot_layers(&mut services, &[PathBuf::from("/p/mods/b")]), Some(0), "held, not served anew");
+    assert_eq!(served(&LAYERS, &disk, pack), Some(a_copy), "a's whole copy, as before");
+    for id in ["local/a", "local/b"] {
+        let said = note(&l, id);
+        assert!(!said.contains("served as one") && !said.contains("taken by a mod lower"), "{id}: {said}");
+    }
+    // (the table is no longer checked: the archive is served, and counted)
+    l.start_sizes = None;
+    assert_eq!(l.hot_layers(&mut services, &[PathBuf::from("/p/mods/b")]), Some(1), "served anew");
+    let a = note(&l, "local/a");
+    assert!(a.contains("1 of its archives is served as one with other mods' copies."), "{a}");
+    assert!(a.contains("1 file inside them is taken by a mod lower in the list."), "{a}");
+    let b = note(&l, "local/b");
+    assert!(b.contains("1 of its archives is served as one with other mods' copies."), "{b}");
 }
 
 /// Windows: a mod's folder is one path whichever separators and letter case name it. The watch hands the changed

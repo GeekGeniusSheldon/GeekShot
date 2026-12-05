@@ -491,6 +491,8 @@ pub struct Loader {
     held: Vec<hot::Held>,
     /// The paths of those served as the game's own, the file served before having left.
     reverted: Vec<String>,
+    /// The archives the layers serve as one of several mods' copies: what the Mods tab's archive sentences count.
+    archives: SharedArchives,
     tab: TabHandle,
     tab_dirty: bool,
     edits_done: u64,
@@ -712,6 +714,7 @@ impl Loader {
             swept: Vec::new(),
             held: Vec::new(),
             reverted: Vec::new(),
+            archives: SharedArchives::new(),
             tab: TabHandle::default(),
             tab_dirty: true,
             edits_done: 0,
@@ -1127,7 +1130,8 @@ impl Loader {
     }
 
     /// The start's RomFS layers (`content::layers`), published whole before the game's first open: each mod that
-    /// loads with files to serve is a layer, in the list's order (a mod lower in it wins a file two mods have). A
+    /// loads with files to serve is a layer, in the list's order (a mod lower in it wins a file two mods have; an
+    /// archive several mods ship is served as one, each file inside it from the mod that changed it). A
     /// layer's files are its content stage's outputs (their `romfs/`, [`Loader::content_stage`]) and then its own
     /// `romfs` folder's files and folders; a folder named as an archive (its name ends in `.zs`) holds member files
     /// instead. Links are left out (a mod's files are its own folder's; two links back up made the C's walk endless).
@@ -1154,9 +1158,10 @@ impl Loader {
         }
         let mut b = layers.builder();
         let sources = self.layer_sources();
-        let (files, layer, merged) =
+        let (files, layer, merged, archives) =
             build_layers(self.cfg.disk.as_ref(), &self.cfg.cache_dir, &sources, None, &mut b, rom);
         self.files_from = self.files_sources();
+        self.archives = archives;
         if layer == 0 && sizes.is_some() {
             // (the game reads its own size table: what a mod switched on later is checked against)
             self.start_sizes = Some(None);
@@ -1171,6 +1176,10 @@ impl Loader {
             if let (Some(rom), Some(m)) = (rom, merged) {
                 content::merge::sweep(rom, &self.cfg.cache_dir, &m.used, content::merge::FILES_MAX);
             }
+            // (the scan published the tab before the layers existed: the archive sentences are in this snapshot.
+            // A rebuild while the game runs takes in the archives it serves, and the tab is published later, with the
+            // services)
+            self.publish_rows(None);
         }
         files
     }
@@ -3286,6 +3295,7 @@ impl Loader {
             } else if r.enabled != r.start_enabled {
                 all.push_str("Applies at the next start.");
             }
+            self.push_archive(&mut all, &r.id);
             return (format!("A mod of the emulators' layout: {}.", has.join(", ")), all.trim_end().to_owned());
         }
         let f = r.chosen.map(|c| &self.found[c]).or_else(|| self.found.iter().find(|f| f.id == r.id));
@@ -3354,7 +3364,35 @@ impl Loader {
         } else {
             &note
         });
+        self.push_archive(&mut all, &r.id);
         (detail.trim_end().to_owned(), all.trim_end().to_owned())
+    }
+
+    /// The Mods tab's sentences for archives the mod `id` shares with another, as the layers serve them now: how many
+    /// are served as one, and how many files inside them a mod lower in the list took. A space before them when the
+    /// note so far does not end on one.
+    fn push_archive(&self, note: &mut String, id: &str) {
+        let (mut merged, mut lost) = (0usize, 0usize);
+        for (_, n) in self.archives.values().flatten().filter(|(of, _)| of == id) {
+            merged += 1;
+            lost += n;
+        }
+        let mut more = String::new();
+        if merged > 0 {
+            let verb = if merged == 1 { "is" } else { "are" };
+            more.push_str(&format!("{merged} of its archives {verb} served as one with other mods' copies. "));
+        }
+        if lost > 0 {
+            let (noun, verb) = if lost == 1 { ("file", "is") } else { ("files", "are") };
+            more.push_str(&format!("{lost} {noun} inside them {verb} taken by a mod lower in the list. "));
+        }
+        if more.is_empty() {
+            return;
+        }
+        if !note.is_empty() && !note.ends_with(' ') {
+            note.push(' ');
+        }
+        note.push_str(&more);
     }
 
     pub(super) fn list_note(&self) -> String {
@@ -3512,9 +3550,14 @@ struct LayerSource {
     language: Option<crate::game_languages::Added>,
 }
 
+/// The archives served as one of several mods' copies, by their key in the layers: each copy's mod, and its changes of
+/// files inside that a mod lower in the list took. Kept path by path, so a path that hot reload holds back keeps its
+/// own (`content::merge::Merged::archives`, by the mods' ids).
+type SharedArchives = std::collections::BTreeMap<String, Vec<(String, usize)>>;
+
 /// Each source's layer added to `b` (see [`Loader::publish_layers`]), and with `rom` the merged-file step run over them:
-/// the files added, the layers, and what the step did. `served`: a rebuild while the game runs, with the switched mods
-/// it serves (the layers' lines are not said again). Any thread.
+/// the files added, the layers, what the step did, and the archives it serves as one. `served`: a rebuild while the
+/// game runs, with the switched mods it serves (the layers' lines are not said again). Any thread.
 fn build_layers(
     disk: &dyn Disk,
     cache_dir: &Path,
@@ -3522,7 +3565,7 @@ fn build_layers(
     served: Option<&[String]>,
     b: &mut content::layers::Builder<'_>,
     rom: Option<&dyn content::merge::Rom>,
-) -> (usize, usize, Option<content::merge::Merged>) {
+) -> (usize, usize, Option<content::merge::Merged>, SharedArchives) {
     let again = served.is_some();
     let mut parts = content::merge::Parts::default();
     // (each layer's mod, by its number: 0 is the game)
@@ -3626,7 +3669,15 @@ fn build_layers(
             None => {}
         }
     }
-    (files, layer, merged)
+    let archives: SharedArchives = merged
+        .iter()
+        .flat_map(|m| &m.archives)
+        .map(|(key, copies)| {
+            let of = copies.iter().filter_map(|(l, lost)| Some((names.get(*l)?.clone(), *lost)));
+            (key.clone(), of.collect())
+        })
+        .collect();
+    (files, layer, merged, archives)
 }
 
 /// Every file and folder under `dir` added to the table being built as layer `layer`'s (`rel`: `dir`'s RomFS path,

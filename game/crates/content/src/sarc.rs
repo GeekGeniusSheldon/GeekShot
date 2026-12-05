@@ -638,4 +638,271 @@ mod tests {
         assert_eq!(ext_of(b"a/b.game__x.bgyml"), b".bgyml");
         assert_eq!(ext_of(b"a.b/c"), b"");
     }
+
+    /// An archive of raw names (a byte of a name may be above ASCII).
+    fn raw_archive(members: &[(&[u8], &[u8])]) -> Vec<u8> {
+        let mut nodes: Vec<Node<'_>> = members
+            .iter()
+            .enumerate()
+            .map(|(i, (name, data))| Node {
+                name,
+                data,
+                hash: name_hash(name, 0x65),
+                flags: 1,
+                align: ALIGN_MIN,
+                at: i as u32,
+            })
+            .collect();
+        arc_write(&mut nodes, 0x65, 0x100, u64::from(u32::MAX)).unwrap()
+    }
+
+    /// One name held `datas.len()` times, in that order.
+    fn repeated(datas: &[&[u8]]) -> Vec<u8> {
+        let name: &[u8] = b"Layout/A.bflyt";
+        let mut nodes: Vec<Node<'_>> = datas
+            .iter()
+            .enumerate()
+            .map(|(i, data)| Node { name, data, hash: name_hash(name, 0x65), flags: 1, align: ALIGN_MIN, at: i as u32 })
+            .collect();
+        arc_write(&mut nodes, 0x65, 0x100, u64::from(u32::MAX)).unwrap()
+    }
+
+    /// `p` with every name's NUL wiped, so the name does not end inside the archive.
+    fn unterminated(members: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut a = build(members).unwrap();
+        let count = usize::from(u16_at(&a, 0x1A).unwrap());
+        let names = 0x20 + count * 16 + 8;
+        for b in &mut a[names..] {
+            if *b == 0 {
+                *b = 1;
+            }
+        }
+        a
+    }
+
+    /// The member's offset from the data and from the archive's start.
+    fn member_at(p: &[u8], name: &[u8]) -> (u32, u32) {
+        let count = usize::from(u16_at(p, 0x1A).unwrap());
+        let data = u32_at(p, 12).unwrap();
+        let names = 0x20 + count * 16 + 8;
+        for i in 0..count {
+            let e = 0x20 + i * 16;
+            let s = names + (u32_at(p, e + 4).unwrap() & 0xFF_FFFF) as usize * 4;
+            if crate::bin::cstr_at(p, s).unwrap() == name {
+                let lo = u32_at(p, e + 8).unwrap();
+                return (lo, data + lo);
+            }
+        }
+        panic!("no {}", String::from_utf8_lossy(name));
+    }
+
+    fn refuse(game: &[u8], copies: &[&[u8]], err: SarcError, what: &str) {
+        assert_eq!(merge(game, copies, 1 << 20), Err(err), "{what}");
+    }
+
+    #[test]
+    fn equal_changed_bytes_do_not_clash() {
+        // (the higher copy also changes B, so an archive is made; A's bytes are the same in both copies)
+        let game = build(&[("Dir/A.bin", b"A"), ("Dir/B.bin", b"B")]).unwrap();
+        let one = build(&[("Dir/A.bin", b"X"), ("Dir/B.bin", b"B0")]).unwrap();
+        let two = build(&[("Dir/A.bin", b"X"), ("Dir/B.bin", b"B")]).unwrap();
+        let m = merge(&game, &[&one, &two], 1 << 20).unwrap();
+        assert!(m.clashes.is_empty(), "the same bytes for a member are not a clash: {:?}", m.clashes);
+        assert_eq!(m.copies[0].lost, 0);
+        let arc = m.archive.unwrap().0;
+        assert_eq!(find(&arc, b"Dir/A.bin").unwrap(), [&b"X"[..]]);
+        assert_eq!(find(&arc, b"Dir/B.bin").unwrap(), [&b"B0"[..]]);
+    }
+
+    #[test]
+    fn three_copies_name_only_the_clash_against_the_winner() {
+        // (copy 0 changes B and C, copy 1 changes B and C, copy 2 changes C: each loser against the winner only)
+        let game = build(&[("Dir/A.bin", b"A"), ("Dir/B.bin", b"B"), ("Dir/C.bin", b"C")]).unwrap();
+        let c0 = build(&[("Dir/A.bin", b"A"), ("Dir/B.bin", b"B0"), ("Dir/C.bin", b"C0")]).unwrap();
+        let c1 = build(&[("Dir/A.bin", b"A"), ("Dir/B.bin", b"B1"), ("Dir/C.bin", b"C1")]).unwrap();
+        let c2 = build(&[("Dir/A.bin", b"A"), ("Dir/B.bin", b"B"), ("Dir/C.bin", b"C2")]).unwrap();
+        let m = merge(&game, &[&c0, &c1, &c2], 1 << 20).unwrap();
+        assert_eq!(
+            m.clashes,
+            [
+                Clash { member: b"Dir/B.bin".to_vec(), loser: 0, winner: 1 },
+                Clash { member: b"Dir/C.bin".to_vec(), loser: 0, winner: 2 },
+                Clash { member: b"Dir/C.bin".to_vec(), loser: 1, winner: 2 },
+            ]
+        );
+    }
+
+    #[test]
+    fn four_copies_name_only_the_clash_against_the_winner() {
+        // (copies 0 and 3 make the same change of A; copy 1 makes another; copy 2 changes B, so an archive is made)
+        let game = build(&[("Dir/A.bin", b"A"), ("Dir/B.bin", b"B")]).unwrap();
+        let x = build(&[("Dir/A.bin", b"X"), ("Dir/B.bin", b"B")]).unwrap();
+        let y = build(&[("Dir/A.bin", b"Y"), ("Dir/B.bin", b"B")]).unwrap();
+        let other = build(&[("Dir/A.bin", b"A"), ("Dir/B.bin", b"B2")]).unwrap();
+        let m = merge(&game, &[&x, &y, &other, &x], 1 << 20).unwrap();
+        assert_eq!(m.clashes, [Clash { member: b"Dir/A.bin".to_vec(), loser: 1, winner: 3 }]);
+        assert_eq!(
+            m.copies,
+            [
+                CopyStats { used: 0, lost: 0, dropped: 0 },
+                CopyStats { used: 0, lost: 1, dropped: 0 },
+                CopyStats { used: 1, lost: 0, dropped: 0 },
+                CopyStats { used: 1, lost: 0, dropped: 0 },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_repeated_name_is_one_member_and_keeps_its_order() {
+        // (the last copy is the game's: the higher copy's group is what an archive is made for)
+        let game = repeated(&[b"A", b"B", b"C", b"D"]);
+        let one = repeated(&[b"A", b"B2", b"C", b"D"]);
+        let two = repeated(&[b"A", b"B", b"C", b"D"]);
+        let m = merge(&game, &[&one, &two], 1 << 20).unwrap();
+        let (arc, count) = m.archive.unwrap();
+        assert_eq!(count, 1, "a name held four times is one member");
+        assert_eq!(find(&arc, b"Layout/A.bflyt").unwrap(), [&b"A"[..], &b"B2"[..], &b"C"[..], &b"D"[..]]);
+    }
+
+    #[test]
+    fn a_nested_archive_is_replaced_whole() {
+        // (each mod changes a different file of the archive inside: an inner merge would keep both)
+        let game_in = build(&[("x", b"X"), ("y", b"Y")]).unwrap();
+        let one_in = build(&[("x", b"X1"), ("y", b"Y")]).unwrap();
+        let two_in = build(&[("x", b"X"), ("y", b"Y2")]).unwrap();
+        // (k is the higher copy's own change, so an archive is made; n is the lower copy's nested archive, whole)
+        let game = build(&[("n", &game_in), ("k", b"K")]).unwrap();
+        let one = build(&[("n", &one_in), ("k", b"K1")]).unwrap();
+        let two = build(&[("n", &two_in), ("k", b"K")]).unwrap();
+        let arc = merge(&game, &[&one, &two], 1 << 20).unwrap().archive.unwrap().0;
+        let nested = find(&arc, b"n").unwrap()[0];
+        assert_eq!(nested, two_in.as_slice(), "the lower mod's nested archive, whole");
+        assert_eq!(find(nested, b"x").unwrap(), [&b"X"[..]], "the higher mod's change of it is not merged in");
+        assert_eq!(find(nested, b"y").unwrap(), [&b"Y2"[..]]);
+    }
+
+    #[test]
+    fn a_name_above_ascii_is_kept_when_its_hash_matches_the_games() {
+        let name: &[u8] = b"Dir/\xff.bin";
+        let game = raw_archive(&[(name, b"A"), (b"z", b"Z")]);
+        let higher = raw_archive(&[(name, b"A"), (b"z", b"Z1")]);
+        let last = raw_archive(&[(name, b"A1"), (b"z", b"Z")]);
+        let arc = merge(&game, &[&higher, &last], 1 << 20).unwrap().archive.unwrap().0;
+        assert_eq!(find(&arc, name).unwrap(), [&b"A1"[..]]);
+        let mut flipped = raw_archive(&[(name, b"A1")]);
+        flipped[0x20] ^= 1;
+        assert_eq!(
+            merge(&game, &[&flipped], 1 << 20),
+            Err(SarcError::CopyUnreadable { copy: 0 }),
+            "the same name hashed another way than the game's"
+        );
+    }
+
+    #[test]
+    fn unreadable_archives_are_refused() {
+        let game = build(&[("Dir/A.bin", b"A"), ("Zz/Last.bin", b"Z")]).unwrap();
+        let good = build(&[("Dir/A.bin", b"A1"), ("Zz/Last.bin", b"Z")]).unwrap();
+        let open = unterminated(&[("Dir/A.bin", b"A1"), ("Zz/Last.bin", b"Z")]);
+        refuse(&game, &[&open, &good], SarcError::CopyUnreadable { copy: 0 }, "a name that does not end");
+        let mut cut = good.clone();
+        cut.truncate(cut.len() - 30);
+        refuse(&game, &[&cut], SarcError::CopyUnreadable { copy: 0 }, "a copy cut short");
+        let zeros = [0u8; 64];
+        refuse(&game, &[&good, &zeros], SarcError::CopyUnreadable { copy: 1 }, "a copy is not a SARC");
+        let mut not_game = b"SARX".to_vec();
+        not_game.extend(std::iter::repeat_n(0u8, 64));
+        refuse(&not_game, &[&good, &good], SarcError::Unreadable, "the game's is not a SARC");
+        let mut nameless = good.clone();
+        nameless[0x27] = 0;
+        refuse(&game, &[&good, &nameless], SarcError::CopyUnreadable { copy: 1 }, "a member without a name");
+        let mut other_key = good.clone();
+        other_key[0x1C..0x20].copy_from_slice(&0x66u32.to_le_bytes());
+        refuse(&game, &[&other_key], SarcError::CopyUnreadable { copy: 0 }, "another hash key");
+        let mut nodes = vec![Node {
+            name: b"New/N.bin",
+            data: b"N",
+            hash: name_hash(b"New/N.bin", 0x66),
+            flags: 1,
+            align: ALIGN_MIN,
+            at: 0,
+        }];
+        let foreign = arc_write(&mut nodes, 0x66, 0x100, u64::from(u32::MAX)).unwrap();
+        refuse(&game, &[&foreign], SarcError::CopyUnreadable { copy: 0 }, "another hash key, no name of the game's");
+        let mut wrong_hash = good.clone();
+        wrong_hash[0x20] ^= 1;
+        refuse(&game, &[&good, &wrong_hash], SarcError::CopyUnreadable { copy: 1 }, "a hash that is not its name's");
+        let mut added = vec![
+            Node {
+                name: b"Dir/A.bin",
+                data: b"A",
+                hash: name_hash(b"Dir/A.bin", 0x65),
+                flags: 1,
+                align: ALIGN_MIN,
+                at: 0,
+            },
+            Node {
+                name: b"New/N.bin",
+                data: b"N",
+                hash: name_hash(b"New/N.bin", 0x65) ^ 1,
+                flags: 1,
+                align: ALIGN_MIN,
+                at: 1,
+            },
+        ];
+        let added_wrong = arc_write(&mut added, 0x65, 0x100, u64::from(u32::MAX)).unwrap();
+        refuse(
+            &game,
+            &[&added_wrong],
+            SarcError::CopyUnreadable { copy: 0 },
+            "an added member's hash is not its name's",
+        );
+        let mut big = good.clone();
+        big[6] = 0xFE;
+        big[7] = 0xFF;
+        refuse(&game, &[&good, &big], SarcError::CopyUnreadable { copy: 1 }, "a big-endian copy");
+    }
+
+    #[test]
+    fn the_size_limit_holds_to_the_byte() {
+        // (b is the higher copy's change, so an archive is made; a is the lower copy's longer member)
+        let game = build(&[("a", b"AAAA"), ("b", b"B")]).unwrap();
+        let higher = build(&[("a", b"AAAA"), ("b", b"CHANGED")]).unwrap();
+        let last = build(&[("a", b"BBBBBBBB"), ("b", b"B")]).unwrap();
+        let len = merge(&game, &[&higher, &last], usize::MAX).unwrap().archive.unwrap().0.len();
+        assert!(merge(&game, &[&higher, &last], len).is_ok(), "the archive's own size is within the limit");
+        assert_eq!(merge(&game, &[&higher, &last], len - 1), Err(SarcError::TooLarge));
+    }
+
+    #[test]
+    fn written_offsets_are_multiples_of_the_alignment() {
+        let mut nodes = vec![
+            Node { name: b"a.bin", data: &[7, 8, 9], hash: name_hash(b"a.bin", 0x65), flags: 1, align: 0x80, at: 0 },
+            Node { name: b"b.txt", data: b"zz", hash: name_hash(b"b.txt", 0x65), flags: 1, align: ALIGN_MIN, at: 1 },
+            Node { name: b"c.bin", data: b"q", hash: name_hash(b"c.bin", 0x65), flags: 1, align: ALIGN_MAX, at: 2 },
+        ];
+        let buf = arc_write(&mut nodes, 0x65, 0x100, u64::from(u32::MAX)).unwrap();
+        for (name, align) in [("a.bin", 0x80u32), ("b.txt", ALIGN_MIN), ("c.bin", ALIGN_MAX)] {
+            let (lo, at) = member_at(&buf, name.as_bytes());
+            assert_eq!(at % align, 0, "{name} from the archive's start");
+            assert_eq!(lo % align, 0, "{name} from the data");
+            assert_eq!(at % ALIGN_MIN, 0, "{name}");
+        }
+        // (an offset whose lowest bit is 0x4000: the alignment kept is the cap, so the two land 0x2000 apart)
+        let wide = |b: &[u8], c: &[u8]| {
+            let mut n = vec![
+                Node { name: b"a.bin", data: b, hash: name_hash(b"a.bin", 0x65), flags: 1, align: 0x4000, at: 0 },
+                Node { name: b"b.bin", data: c, hash: name_hash(b"b.bin", 0x65), flags: 1, align: 0x4000, at: 1 },
+            ];
+            arc_write(&mut n, 0x65, 0x100, u64::from(u32::MAX)).unwrap()
+        };
+        let game = wide(b"A", b"B");
+        let higher = wide(b"Z", b"B");
+        let last = wide(b"A", b"B");
+        let arc = merge(&game, &[&higher, &last], 1 << 20).unwrap().archive.unwrap().0;
+        let (_, at_a) = member_at(&arc, b"a.bin");
+        let (_, at_b) = member_at(&arc, b"b.bin");
+        assert_eq!(at_a % ALIGN_MAX, 0);
+        assert_eq!(at_b % ALIGN_MAX, 0);
+        assert_eq!(at_a.abs_diff(at_b), ALIGN_MAX, "0x4000 in the source is written at the cap");
+    }
 }
