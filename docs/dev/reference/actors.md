@@ -333,7 +333,9 @@ read with its reader count). Which of the two a hit goes through is said in the 
   QueryActorGetCreatorLink reads), else the source itself;
 - the source kind: `player` when the internal part is marked Link's (bit 0 of +0x1370, written with the internal part
   and copied to +0x18b8 after the write, which QueryGetLastInternalDamageIsDamagedFromPlayer reads) or the external
-  part's owner is Link (`Player`); unknown when the external part's owner cannot be read; `other` otherwise. The game
+  part's owner is Link (`Player`); unknown when the external part's attacker link is set but stale, being deleted or
+  unreadable, or its owner cannot be read; `other` otherwise, an empty attacker link included (its id all ones: the
+  game names no attacker, as for a Deku stick breaking). The game
   marks only its internal hits: a run read the old source kind (the mark alone) `other` for Link's sword, charged
   sword and slingshot;
 - what it was dealt with, only with an external part: the external damage's kinds (+0x2c0, its ExternalDamageTypes,
@@ -361,8 +363,13 @@ Master Sword `smallWeapon`, the Biggoron's Sword `largeWeapon` (4 a blow, 8 a ju
 source `Item_Bombchu`, its owner Link) `bomb`, Din's Fire `fire` (6, tripled to 18), each `player`. A fall on Link,
 fire on the ground under him, and a ReDead's bite while it holds him (1 a bite, again for as long as it holds) each
 `other`, no source, no kind: they are internal hits, which carry neither. The boomerang and the hookshot only stunned
-the enemies they hit: no damage, so no `actors.damaged`. Not run: a hit by either that deals damage, a scripted hit,
-Linux.
+the enemies they hit: no damage, so no `actors.damaged`.
+
+A third and a fourth run (the same PC, 2026-12-05): the boomerang and the hookshot each killed an Octorok, `player`
+with Link as the source and owner, `boomerang` and `hookshot`; a Deku stick on a pot `player`, `largeWeapon`. On a build
+that tells an empty attacker link from one that cannot be read, a Deku stick breaking read `other`, no source,
+`durability` (the game leaves its attacker link empty), and a mod's scripted hit (`actors.damage(1, link.actor)` on an
+Octorok) read `player`, no source, no kind: an internal hit, marked Link's. Not run: Linux.
 
 The damage watch (`actors.damaged`) publishes the table even with no rule,
 and notes each hit after the rules in a ring the main thread takes at the acquire phase.
@@ -417,8 +424,7 @@ also after a map change; turned off in play, the next hit landed.
 
 - Whether the game freezes far actors, and how far: such an actor is removed and spawned again with a new key.
 - The fields marked read from the code (`lifter`, `target`, `action`, velocity, ground) on a few actors.
-- `sourceKind` and `damageType` on what a run has not had yet: a boomerang or hookshot hit that deals damage (on the
-  enemies tried they only stun), a scripted hit (internal, marked Link's), and Linux.
+- `sourceKind` and `damageType` on Linux.
 - Writes: a life, a position and `shown` set on an Octorok hold, and a scripted hit kills it the game's way.
 - A lit bomb lights, counts down and blows up; an answered `isDead` changes what its tree does, and nothing else.
 - Attaching: which bones follow as expected, each mode, and a child that lasts (an unbreakable one, such as

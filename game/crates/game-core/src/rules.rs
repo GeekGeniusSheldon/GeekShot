@@ -860,6 +860,9 @@ pub struct HitParts {
     pub external: u32,
     /// The internal hits came from Link (the game's mark, fresh only with an internal part).
     pub internal_from_player: bool,
+    /// The external damage calculator's attacker link is empty (its id all ones): the game names no attacker, as for a
+    /// Deku stick breaking. Not so for a link that is set but stale or unreadable.
+    pub no_attacker: bool,
 }
 
 /// The parts of the hit a life component's damage's write takes (`None` when they cannot be read). Bounded reads.
@@ -869,6 +872,10 @@ pub fn hit_parts(component: u64) -> Option<HitParts> {
         internal: layout::INTERNAL_HIT.read(component)?,
         external: layout::EXTERNAL_HIT.read(component)?,
         internal_from_player: layout::INTERNAL_FROM_PLAYER.read(component)? & 1 != 0,
+        no_attacker: component
+            .checked_add(layout::LIFE_ATTACKER_AT)
+            .and_then(|link| layout::LINK_ID.read(link))
+            .is_some_and(|id| id == u32::MAX),
     })
 }
 
@@ -876,7 +883,8 @@ pub fn hit_parts(component: u64) -> Option<HitParts> {
 /// its internal hits as Link's (the mark its query QueryGetLastInternalDamageIsDamagedFromPlayer reads); a blow or a
 /// shot is Link's when its owner is Link (who threw or shot it; for a blow, the attacker itself). So: Link's when the
 /// write has an internal part marked his, or an external part whose owner is Link; unknown when it has an external
-/// part whose owner cannot be read (and no internal part of his); another's otherwise (another actor's blow or shot,
+/// part (and no internal part of his) whose source or owner cannot be read (a link set but stale, being deleted or
+/// unreadable); another's otherwise (another actor's blow or shot, an external part the game names no attacker for,
 /// an internal hit not his, a hit of neither part). Pure.
 #[must_use]
 pub fn source_kind(parts: &HitParts, source: &HitSource) -> Option<SourceKind> {
@@ -885,7 +893,10 @@ pub fn source_kind(parts: &HitParts, source: &HitSource) -> Option<SourceKind> {
         return Some(SourceKind::Player);
     }
     if parts.external > 0 {
-        if source.source == 0 || source.owner == 0 {
+        if source.source == 0 {
+            return parts.no_attacker.then_some(SourceKind::Other);
+        }
+        if source.owner == 0 {
             return None;
         }
         return match source.owner_type {
@@ -1409,6 +1420,10 @@ mod tests {
         let unreadable = source_kind(&blow, &HitSource::default());
         assert_eq!(unreadable, None, "a stale or unreadable attacker");
         assert_eq!(source_kind(&blow, &HitSource { owner: 0, ..by(link) }), None, "an unreadable owner");
+        let unnamed = HitParts { no_attacker: true, ..blow };
+        assert_eq!(source_kind(&unnamed, &HitSource::default()), Some(SourceKind::Other), "the game names no attacker");
+        let marked = HitParts { internal: 4, internal_from_player: true, ..blow };
+        assert_eq!(source_kind(&marked, &HitSource::default()), Some(SourceKind::Player), "his, whatever the attacker");
         let other = [LifeRule { has_source_kind: true, source_kind: SourceKind::Other, ..rule(Side::Taken) }];
         assert_eq!(apply_hit(&other, &Hit { from: unreadable, ..taken(4) }), None);
         assert_eq!(source_kind(&scripted, &HitSource::default()), Some(SourceKind::Player), "a hit the game marks his");
