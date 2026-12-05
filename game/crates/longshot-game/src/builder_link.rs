@@ -760,26 +760,14 @@ pub fn check(op: &str, args: &Value, releases: &HashSet<Release>) -> Result<(), 
 }
 
 /// The builder's `open` (a link under Longshot's pages, or a log or bug report's file or folder; the builder's rule,
-/// build_driver::game_ops): 1 opened, 0 not (refused, busy or failed), -1 when the game has no channel to a builder.
-/// The renderer's `MkwVkHost` (host/rx_backend.c) and the host's callers, any thread but a frame's (it waits for the answer).
-///
-/// # Safety
-///
-/// `what` is null or a NUL-terminated string.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn game_builder_open(what: *const core::ffi::c_char) -> core::ffi::c_int {
-    let Some(l) = link() else { return -1 };
-    if what.is_null() {
-        return 0;
-    }
-    // SAFETY: the caller's contract.
-    let Ok(what) = unsafe { core::ffi::CStr::from_ptr(what) }.to_str() else { return 0 };
+/// build_driver::game_ops): `true` opened. Any thread but a frame's (it waits for the answer).
+pub fn open(what: &str) -> bool {
+    let Some(l) = link() else { return false };
     match l.call("open", json!({ "what": what })) {
-        Ok(_) => 1,
-        Err(r) if r.code == "mod_tooling_missing" => -1,
+        Ok(_) => true,
         Err(r) => {
             host_sys::log::info(&format!("open: not opened ({}: {})", r.code, r.text));
-            0
+            false
         }
     }
 }
@@ -943,45 +931,41 @@ fn send_beside(_msg: &str, _fd: i32) -> std::io::Result<()> {
     Err(std::io::Error::other("no fd travels beside a frame here"))
 }
 
-/// The builder's `save_download` (build_driver::game_ops): `size` bytes at `data` saved as `name` (a name of Longshot's,
+/// Where the builder saved a download: the folder, and whether it is the home folder rather than Downloads.
+pub struct Saved {
+    /// The folder.
+    pub dir: String,
+    /// It is the home folder.
+    pub home: bool,
+}
+
+impl Saved {
+    /// The folder as the log names it: no user name.
+    pub fn words(&self) -> String {
+        if self.home {
+            return "your home folder".to_owned();
+        }
+        let dir = self.dir.trim_end_matches(['/', '\\']);
+        dir.rsplit(['/', '\\']).next().unwrap_or(dir).to_owned()
+    }
+}
+
+/// The builder's `save_download` (build_driver::game_ops): `bytes` saved as `name` (a name of Longshot's,
 /// `longshot-<...>.zip`) in the player's Downloads folder, the folder opened when `show`. The bytes go as a file of the
 /// game's own, never a path: Linux a memory file beside the request; Windows a temporary file the builder duplicates
-/// the handle of. 1 saved (`where`: 0 Downloads, 1 the home folder; `dir`, `cap` bytes, the folder), 0 not, -1 no
-/// channel to a builder. The renderer's `MkwVkHost`, any thread but a frame's.
-///
-/// # Safety
-///
-/// `name` is null or a NUL-terminated string; `data` points at `size` readable bytes (or `size` is 0); `dir` is null
-/// or points at `cap` writable bytes; `where_` is null or points at a writable c_int.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn game_builder_save_download(
-    name: *const core::ffi::c_char,
-    data: *const core::ffi::c_void,
-    size: usize,
-    show: core::ffi::c_int,
-    dir: *mut core::ffi::c_char,
-    cap: usize,
-    where_: *mut core::ffi::c_int,
-) -> core::ffi::c_int {
-    let Some(l) = link() else { return -1 };
-    if name.is_null() || (data.is_null() && size > 0) || size > 64 << 20 {
-        return 0;
+/// the handle of. `None`: no channel to a builder; `Some(None)`: not saved. Any thread but a frame's.
+pub fn save_download(name: &str, bytes: &[u8], show: bool) -> Option<Option<Saved>> {
+    let l = link()?;
+    if bytes.len() > 64 << 20 {
+        return Some(None);
     }
-    // SAFETY: the caller's contract.
-    let Ok(name) = unsafe { core::ffi::CStr::from_ptr(name) }.to_str() else { return 0 };
-    let bytes: &[u8] = if size == 0 {
-        &[]
-    } else {
-        // SAFETY: the caller's contract: size readable bytes at data.
-        unsafe { core::slice::from_raw_parts(data.cast::<u8>(), size) }
-    };
-    let Some(file) = download_file(bytes) else { return 0 };
+    let Some(file) = download_file(bytes) else { return Some(None) };
     #[cfg(not(windows))]
-    let args = json!({ "name": name, "show": show != 0 });
+    let args = json!({ "name": name, "show": show });
     #[cfg(windows)]
     let args = {
         use std::os::windows::io::AsRawHandle;
-        json!({ "name": name, "show": show != 0, "handle": file.as_raw_handle() as usize as u64 })
+        json!({ "name": name, "show": show, "handle": file.as_raw_handle() as usize as u64 })
     };
     #[cfg(unix)]
     let fd = {
@@ -994,25 +978,14 @@ pub unsafe extern "C" fn game_builder_save_download(
     drop(file);
     match r {
         Ok(v) => {
-            let folder = v.get("dir").and_then(Value::as_str).unwrap_or_default();
-            if !dir.is_null() && cap > folder.len() {
-                // SAFETY: the caller's contract: cap writable bytes at dir; len + 1 <= cap.
-                unsafe {
-                    core::ptr::copy_nonoverlapping(folder.as_ptr(), dir.cast::<u8>(), folder.len());
-                    *dir.add(folder.len()) = 0;
-                }
-            }
-            if !where_.is_null() {
-                let w = v.get("where").and_then(Value::as_u64).unwrap_or(0);
-                // SAFETY: the caller's contract.
-                unsafe { *where_ = core::ffi::c_int::from(w == 1) };
-            }
-            1
+            let dir = v.get("dir").and_then(Value::as_str).unwrap_or_default().to_owned();
+            let home = v.get("where").and_then(Value::as_u64) == Some(1);
+            Some((!dir.is_empty()).then_some(Saved { dir, home }))
         }
-        Err(r) if r.code == "mod_tooling_missing" => -1,
+        Err(r) if r.code == "mod_tooling_missing" => None,
         Err(r) => {
             host_sys::log::info(&format!("save_download: not saved ({}: {})", r.code, r.text));
-            0
+            Some(None)
         }
     }
 }

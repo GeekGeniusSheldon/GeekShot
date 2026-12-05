@@ -40,7 +40,7 @@ Hooks g_hooks;
 void new_refused() {}
 void fatal_end(const char*) {}
 void logf(const char*, ...) {}
-int menu_settings_apply(const LsSettings* now, const LsSettings* at_start) {
+int apply_settings_snapshot(const LsSettings* now, const LsSettings* at_start) {
     if (!now || !at_start) return 0;
     taken_now = now, taken_start = at_start;
     return 1;

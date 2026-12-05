@@ -893,7 +893,7 @@ static void pads_read(uint64_t *buttons, int32_t stick[4], int *deck_builtin_inp
     if (!sdl_pads && xinput_pads > 0) controlled = xinput_pads;   /* (XInput-only: no SDL pad to count it) */
     InterlockedExchange(&pad_raw_now, (LONG)raw);
     __atomic_store_n(&pad_count_now, (LONG)controlled, __ATOMIC_RELEASE);
-    /* Back and Start together open the Insert menu (gpu/vk/vk_menu.cpp, for pads whose Home button the system
+    /* Back and Start together open the Insert menu (gpu/vk/settings/, for pads whose Home button the system
        keeps): they reach the game only one at a time */
     const uint64_t chord = 1ULL << HOS_PAD_BACK | 1ULL << HOS_PAD_START;
     if ((raw & chord) == chord) raw &= ~chord;

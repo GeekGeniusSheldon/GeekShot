@@ -73,8 +73,8 @@ def main():
     shown = block(menu, "bool intel_compiler_row() {")
     need("#ifdef _WIN32" in shown and "dev.props.vendorID == 0x8086" in shown and
          "if (intel_compiler_row()) bits |= LS_CAP_INTEL;" in menu, "the row shows where the lock never holds")
-    intel = (ROOT / "gpu/vk/menu/intel.cpp").read_text(encoding="utf-8")
-    need("RX_VK_NO_INTEL_SERIAL" not in intel, "gpu/vk/menu/intel.cpp still reads RX_VK_NO_INTEL_SERIAL")
+    intel = (ROOT / "gpu/vk/settings/intel.cpp").read_text(encoding="utf-8")
+    need("RX_VK_NO_INTEL_SERIAL" not in intel, "gpu/vk/settings/intel.cpp still reads RX_VK_NO_INTEL_SERIAL")
     need("std::unique_lock<std::mutex>(mu)" in gate, "the compiler is not entered by one thread")
     draw = (ROOT / "gpu/vk/vk_draw.cpp").read_text(encoding="utf-8")
     win = block(draw, "__declspec(noinline) VkResult guarded_shader_module(")

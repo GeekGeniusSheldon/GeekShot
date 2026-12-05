@@ -1,4 +1,4 @@
-//! The Graphics tab's widescreen rows (`gpu/vk/menu/widescreen.cpp`) as the mod's settings: Ultrawide menus, HUD
+//! The Graphics tab's widescreen rows (`gpu/vk/settings/widescreen.cpp`) as the mod's settings: Ultrawide menus, HUD
 //! layout, the nine rows of the Custom placement and its reset. Keys, labels, help, choices and ranges are the rows'
 //! own; the two that had an `HOS_OPT_*` number keep it for input movies recorded before.
 //!

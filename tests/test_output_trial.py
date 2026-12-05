@@ -237,9 +237,7 @@ int main() {
     assert(acknowledge_output_trial_frame(new_native));
     assert(output_trial_phase(101, 0) == OUTPUT_TRIAL_SHOWN);
     assert(output_trial.request.deadline > TrialClock::now() + 9s);
-    assert(!output_preview_rebuilt.load());
     assert(output_trial_phase(101, 1) == OUTPUT_TRIAL_EXPIRED);
-    assert(!output_preview_rebuilt.load());  // Rebuild before Yes leaves no Keep to restart for.
     output_preview_queued_until = TrialClock::now() + 2s;
     const auto keeping = start('k');
     assert(make_output_trial_frame({keeping, 21, 1021, true, 0}, 0, fifo).generation == keeping);
@@ -250,16 +248,8 @@ int main() {
     assert(!output_preview_answer(true));  // A receipt from the replaced swapchain cannot keep the trial.
     output_preview_swapchain = 0;
     assert(output_preview_answer(true));
-    assert(output_trial_phase(102, 1) == OUTPUT_TRIAL_EXPIRED && !output_preview_rebuilt.load());
+    assert(output_trial_phase(102, 1) == OUTPUT_TRIAL_EXPIRED);
     assert(output_trial_phase(101, 1) == OUTPUT_TRIAL_EXPIRED);
-    assert(output_preview_rebuilt.load());
-    const nvn_tex rebuilt{201, nullptr, 900, 0, {1280, 720}};
-    observe_output_preview_native(nullptr, 0);
-    observe_output_preview_native(&rebuilt, keeping);
-    assert(!output_preview_take_rebuilt_size());
-    observe_output_preview_native(&rebuilt, 0);
-    assert(output_preview_take_rebuilt_size() == (uint64_t{1280} << 32 | 720));
-    assert(!output_preview_rebuilt.load() && !output_preview_take_rebuilt_size());
     assert(output_trial_skip_present(&candidate, asking));
     std::puts("PASS: FIFO identity, trial adoption, expired-source suppression and no-present cleanup");
 }

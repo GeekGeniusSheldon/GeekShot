@@ -12,6 +12,9 @@ import re
 import subprocess
 import tempfile
 from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from menu_model_fixture import renderer_text   # noqa: E402
 
 RUN_ALL_ARGS = ["--cxx", "g++"]
 
@@ -43,8 +46,8 @@ def check_source():
             fail.append("texture_frame no longer has: " + needle)
     if "opts.vram_mb" in tex or "preset_texture_budget" in tex or "preset_caps_memory" in tex:
         fail.append("vk_texture.cpp: a preset's texture budget again")
-    menu = (VK / "vk_menu.cpp").read_text(encoding="utf-8")
-    header = (VK / "vk_menu.h").read_text(encoding="utf-8")
+    menu = renderer_text()
+    header = (VK / "settings/options.h").read_text(encoding="utf-8")
     options = re.search(r"struct Options \{.*?\n\};", header, re.S).group()
     for name in ("vram_mb", "mirror_mb", "vram_budget"):
         if re.search(r"\bint %s\b" % name, options):

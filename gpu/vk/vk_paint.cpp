@@ -1,7 +1,7 @@
 // (longshot) The painter (vk_paint.h): the overlays over the window's image, at the window's size, after the game's picture,
 // its scaling and frame generation, in present_image. A pipeline of the renderer's own (shaders/paint.vert, paint.frag; paint_gradient.frag for gradients)
 // a target format, alpha blended as the overlays always were (colour: src alpha, 1 - src alpha; alpha: 1, 1 - src alpha).
-// It takes no input: the menu keeps its keys, gamepad and mouse (vk_menu.cpp menu_tick), UI its own (vk_ui.cpp ui_tick).
+// It takes no input: the menu keeps its keys, gamepad and mouse (gpu/vk/settings/ renderer_tick), UI its own (vk_ui.cpp ui_tick).
 //
 // Textures (the glyph atlas, UI's pages, the mods' images) are copied in on the present's own command buffer, before its
 // render pass, as only the rects that changed: nothing waits on the queue, so a new glyph never stalls the game. Each has a
@@ -33,8 +33,8 @@
 #include "vk_builtin_spv.h"   // (RX_VK_SHADER_DIR)
 #include "vk_draw.h"          // (extern_guarded_graphics, extern_guarded_shader_module)
 #include "vk_game_font.h"     // (the game's font files; stb_truetype, a static copy)
-#include "vk_menu.h"          // (settings_now's hdr_paper_white: the overlays' white on an HDR10 display)
-#include "vk_menu_i18n.h"     // (the menu's language: the letters its fonts need, script_fonts)
+#include "settings/options.h"          // (settings_now's hdr_paper_white: the overlays' white on an HDR10 display)
+#include "vk_lang.h"     // (the menu's language: the letters its fonts need, script_fonts)
 #include "shaders/paint_frag_spv.h"
 #include "shaders/paint_gradient_frag_spv.h"
 #include "shaders/paint_vert_spv.h"
@@ -645,7 +645,7 @@ void load_fonts() {
 // a font merged in costs its file's bytes in memory and nothing more until its letters are drawn. Merged once a language,
 // when the menu is first drawn in it (begin)
 struct ScriptFonts {
-    const char* lang;            // (vk_menu_i18n.h lang_code)
+    const char* lang;            // (vk_lang.h lang_code)
     const char* game[2];         // (the game's fonts by name: vk_game_font.h read_script)
     const char* system[6];       // (the system's, by path: Windows' own folder, then Linux's usual places: Debian and
                                  // Ubuntu, Arch, Fedora's two package layouts)
@@ -719,7 +719,7 @@ void script_fonts(const char* lang) {
         logf("vk: paint: the letters of %s: %s", lang, merged.empty() ? "no font of them found (they may show as ?)" : merged.c_str());
     }
 }
-/// The languages' names the Language rows showed (vk_menu_i18n.h names_shown_since) that the fonts lack a letter of: that
+/// The languages' names the Language rows showed (vk_lang.h names_shown_since) that the fonts lack a letter of: that
 /// language's fonts merged in as for a menu in it, so an English menu draws 日本語 and Русский rather than ???
 void name_fonts() {
     for (const auto& [code, name] : i18n::names_shown_since()) {

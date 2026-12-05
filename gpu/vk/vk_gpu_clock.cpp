@@ -25,7 +25,7 @@
 #endif
 
 #include "gpu_clock.h"
-#include "menu/settings_apply.h"   // (settings_start: gpu_clock)
+#include "settings/settings.h"   // (settings_start: gpu_clock)
 #include "setting_text.h"
 #include "vk_internal.h"
 

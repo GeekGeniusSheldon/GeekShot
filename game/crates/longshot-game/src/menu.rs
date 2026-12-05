@@ -188,7 +188,7 @@ fn build(from: Arc<Vec<MenuRow>>, every: bool) -> Arc<Built> {
     };
     let mut rows = Vec::with_capacity(from.len());
     // (without `every`, the area mods' settings are left out: the renderer asks this list only for other mods'
-    // settings by key, menu_game_setting)
+    // settings by key, game_setting_value)
     for r in from.iter().filter(|r| every || !api::settings::AREA_MODS.contains(&r.mod_id.as_str())) {
         let (k, lo, mut hi, step) = kind_of(&r.kind);
         let (choice_ptrs, n) = match &r.kind {

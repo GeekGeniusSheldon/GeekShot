@@ -28,14 +28,14 @@ FORMAT = (4, "2f5b0c6609d8ee6605ceab2b7bdb73564b2f2440a3ace00257d105ffd4d4732d")
 # (headers of gpu/vk, outside the stamped folders, that a stamped file includes: why a change there changes no record)
 UNSTAMPED = {
     "flat_map.h": "a container: what is looked up in it, not what is emitted",
-    "menu/sim_turf.h": "declarations; whether the turf pass runs is the setting's, carried by the program it is run for",
+    "settings/sim_turf.h": "declarations; whether the turf pass runs is the setting's, carried by the program it is run for",
     "mesh_mode.h": "what translation takes of it goes into translator_stamp by value: dev's mesh facts, the record layout",
     "switches.h": "which switch names are gone, read by the stamp itself",
     "vk_api.h": "the host's interface (a menu, input or audio change moves it): what translation reads of it is stamped by value",
     "vk_draw.h": "declarations of the draw side, which takes programs and makes none",
     "vk_internal.h": "declarations; the device's facts translation reads are in translator_stamp by value",
     "vk_jobs.h": "the worker threads",
-    "vk_menu.h": "declarations of the menu",
+    "settings/options.h": "declarations of the menu",
     "vk_new.h": "how a refused allocation ends",
     "vk_paths.h": "where files are",
     "vk_progcache.h": "the cache's reads and writes, under kProgramCacheFormat",

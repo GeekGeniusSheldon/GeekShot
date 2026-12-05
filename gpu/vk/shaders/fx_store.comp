@@ -1,7 +1,7 @@
 #version 450
 // (longshot) The last screen effect's picture back into the game's (gpu/vk/vk_effects.cpp): kept finite and not below 0
 // (a NaN would spread through the frames: the renderer's float outputs rule), and square-root encoded again for the
-// gameplay upscale's input (kRoot on). FX_RGBA16F: the RGBA16F scene's picture (a mod's, vk_menu.h scene_rgba16f), else B10G11R11.
+// gameplay upscale's input (kRoot on). FX_RGBA16F: the RGBA16F scene's picture (a mod's, settings/options.h scene_rgba16f), else B10G11R11.
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(binding = 0) uniform sampler2D src;
 #ifdef FX_RGBA16F

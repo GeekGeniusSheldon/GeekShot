@@ -197,7 +197,7 @@ int hos_sdl_load(void) {
            manager's SIGTERM into it: the run went on until SIGKILL. SDL installs them when its first subsystem starts
            (sound, video and the controllers each start its events) and reads this hint only then, so it is set here,
            before any: in a headless run the sound starts first, for the Insert menu's list of outputs
-           (gpu/vk/vk_menu.cpp menu_init). Without them the signals end the run as usual. With a window, the window's
+           (gpu/vk/settings/ settings_init). Without them the signals end the run as usual. With a window, the window's
            loop reads the quit event) */
         if (version && env_on("HOS_HEADLESS")) {
             if (version == 3) CALL(_Bool (*)(const char *, const char *), SetHint)("SDL_NO_SIGNAL_HANDLERS", "1");
@@ -475,8 +475,8 @@ void hos_sdl_relative_mouse(void *window, int on) {
     else CALL(int (*)(int), SetRelativeMouseMode)(on);
 }
 int hos_sdl_desktop_size(int *width, int *height) {
-    /* (longshot) no SDL loaded (a windowless start: HOS_HEADLESS), so the screen is unknown. The menu asks while it runs
-       (MkwVkHost.screen_size, rx_backend.c), and SDL2's branch below would call an empty slot */
+    /* (longshot) no SDL loaded (a windowless start: HOS_HEADLESS), so the screen is unknown. The game asks while it runs
+       (hos_monitor_screen_size, fullscreen_monitor.c), and SDL2's branch below would call an empty slot */
     if (!version) return 0;
     if (version == 3) {   /* (SDL_DisplayMode: displayID, format, w and h at 8 and 12 in screen units, pixel_density at
                              16: in pixels, as SDL2 gave them) */

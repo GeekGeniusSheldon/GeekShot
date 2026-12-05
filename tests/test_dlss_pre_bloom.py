@@ -108,7 +108,7 @@ def check_sources():
     # (#2434 f: the row is system/graphics' declaration, under DLSS model with the upscaler rows, shown while DLSS or
     # DLAA is the Upscaler; the renderer's module takes it, locked while the Upscaler holds it, and by the game while the
     # run sets it)
-    module = (vk / "menu" / "upscaler.cpp").read_text(encoding="utf-8")
+    module = (vk / "settings" / "upscaler.cpp").read_text(encoding="utf-8")
     row, model, res = setting("dlss_pre_bloom"), setting("dlss_model"), setting("resolution")
     assert row and row["type"] == "toggle" and row.get("store") == "options" and not row.get("default"), "the row (off by default)"
     assert row["place"]["after"] == model["place"]["after"] == res["place"]["after"] and \

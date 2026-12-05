@@ -1,7 +1,7 @@
 //! The Insert menu's input recordings, for `longshot/settings-host` (`host_sys::movies`, `host/input_movie.c`): Record
 //! input's value and its line, and the Play recording page's rows (Stop playback while one plays, the last recording,
 //! the folder's newest first), their declarations, states and presses. Their texts are keys and values
-//! (`{ key, vars }`), as the old page's said them (`gpu/vk/menu/input_recording.cpp`).
+//! (`{ key, vars }`), as the old page's said them.
 
 use host_sys::movies::{self, PLAYING, RECORDING, Status};
 use serde_json::{Value as J, json};

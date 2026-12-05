@@ -53,7 +53,7 @@
 #include "draw_key.h"     // (the draw path's questions answered from their arguments alone: pipe_same, dyn_same, ...)
 #include "page_table_census.h"
 #include "flat_map.h"
-#include "vk_menu.h"          // (opts.anisotropy: the Anisotropic filtering row; resolution_scale)
+#include "settings/options.h"          // (opts.anisotropy: the Anisotropic filtering row; resolution_scale)
 #include "vk_program_hooks.h"   // (longshot: the mods' program hooks, gfx.programs)
 #include "upscaler_rows.h"    // (upscale_lod_bias: which upscalers draw the 3D smaller)
 #include "dlss_actor.h"
@@ -3211,20 +3211,7 @@ void state_record_compute(uint64_t key) {
     if (state_file && state_seen.insert(h).second) fwrite(&r, sizeof r, 1, state_file), fflush(state_file);
 }
 /// (longshot) The player's own state list as it is now, whole records only (state_mu held, so no record is half written): what
-/// the menu's Save my pipeline list zips (vk_menu.cpp). *present: whether there is one
-std::string state_list_bytes(bool* present) {
-    std::lock_guard lk(state_mu);
-    if (state_file) fflush(state_file);
-    std::string bytes;
-    *present = false;
-    if (FILE* f = fopen(state_list_path("longshot_pipeline_states.bin").c_str(), "rb")) {
-        *present = true;
-        char b[1 << 16];
-        for (size_t n; (n = fread(b, 1, sizeof b, f)) > 0;) bytes.append(b, n);
-        fclose(f);
-    }
-    return bytes;
-}
+/// the menu's Save my pipeline list zips (settings/pipeline_list.cpp). *present: whether there is one
 /// Every pipeline of the state lists (the player's own and the shipped one): its program translated
 /// when the program cache lacks it, then noted in longshot_pipelines.bin for precompile_run to build. RX_VK_NO_STATE_LIST=1: off
 void state_list_prepare(void (*progress)(size_t done, size_t total), bool open_seed = false) {
@@ -5368,7 +5355,7 @@ bool slow_desc_timing() {
 // (longshot) one switch read over a row: the environment variable says it for test runs (any value, 0 off); else the row's
 // value as the run started (the game's snapshot: an older file's old default moved already, longshot-game options_store.rs
 // migrate)
-bool menu_env_on(const char* env_name, int start_value) {
+bool switch_env_on(const char* env_name, int start_value) {
     if (const char* e = getenv(env_name)) return !env_value_off(e);   // (longshot_env.h: the switches' one rule)
     return start_value != 0;
 }
@@ -5381,11 +5368,11 @@ bool menu_env_on(const char* env_name, int start_value) {
 /// RX_VK_DESC_REUSE goes over the row for a run, with the row's values: 0 (or off) its Off, 1 (or on) its On; never: level 0.
 /// (It replaces RX_VK_DESC_SLOTGEN, same values, RX_VK_NO_DESC_REUSE=1, now never, and RX_VK_DESC_REUSE_DGEN, which turned
 /// off the texture-destroy check and is gone: host/hos_main.c names the replacement when one is still set)
-/// The row applies in play (menu_debug_rows): a draw keeps descriptors only from a build made at the same level, desc_fp_on.
+/// The row applies in play (debug_rows_apply): a draw keeps descriptors only from a build made at the same level, desc_fp_on.
 /// RX_VK_DESC_REUSE holds the level for the run
 std::atomic<int> desc_reuse_row{-1}, sampler_cache_row{-1};   // (the rows as the menu has them now; -1 before it has loaded)
 } // namespace
-void menu_debug_rows(int descriptor_reuse, int sampler_cache) {   // (vk_draw.h: the menu, when it loads and when either row changes)
+void debug_rows_apply(int descriptor_reuse, int sampler_cache) {   // (vk_draw.h: the menu, when it loads and when either row changes)
     desc_reuse_row.store(descriptor_reuse != 0, std::memory_order_relaxed);
     sampler_cache_row.store(sampler_cache != 0, std::memory_order_relaxed);
 }
@@ -5396,7 +5383,7 @@ int desc_reuse_level() {
     if (start < 0) {
         const char* e = getenv("RX_VK_DESC_REUSE");
         env = e != nullptr;
-        start = e && !strcmp(e, "never") ? 0 : menu_env_on("RX_VK_DESC_REUSE", settings_start().descriptor_reuse) ? 2 : 1;
+        start = e && !strcmp(e, "never") ? 0 : switch_env_on("RX_VK_DESC_REUSE", settings_start().descriptor_reuse) ? 2 : 1;
         if (start == 2)
             logf("vk: descriptor slotgen ready: draws keep their descriptors through the registrations of slots they do not "
                  "sample (menu: Descriptor reuse)");
@@ -5417,14 +5404,14 @@ bool desc_delta_on() {
 }
 /// (longshot) the Sampler cache row / RX_VK_SAMPLER_CACHE=1: what a sampler id holds is kept next to its version on the replay
 /// thread, so resolving an id that was not registered anew takes no lock (the registrations' mutex contends with the texture streaming)
-/// The row applies in play (menu_debug_rows): what is kept is checked by the slot's version, so entries from before it was
+/// The row applies in play (debug_rows_apply): what is kept is checked by the slot's version, so entries from before it was
 /// turned off and on again are still good while the slot was not registered anew. RX_VK_SAMPLER_CACHE holds it for the run
 bool sampler_cache_on() {
     static int start = -1;
     static bool env = false;
     if (start < 0) {
         env = getenv("RX_VK_SAMPLER_CACHE") != nullptr;
-        start = menu_env_on("RX_VK_SAMPLER_CACHE", settings_start().sampler_cache);
+        start = switch_env_on("RX_VK_SAMPLER_CACHE", settings_start().sampler_cache);
         if (start) logf("vk: sampler cache ready: sampler ids answer their parameters without the registrations' lock (menu: Sampler cache)");
     }
     const int row = env ? -1 : sampler_cache_row.load(std::memory_order_relaxed);
@@ -6419,7 +6406,11 @@ void pack_template_data(const DescWriter& wr, uint8_t* dst) {
 }
 } // namespace
 bool desc_span_fast_on() { return desc_span_fast_mode; }
-std::string state_list_snapshot(bool* present) { return state_list_bytes(present); }   // (vk_draw.h: the menu's)
+std::string state_list_flush() {   // (vk_draw.h: Save my pipeline list's)
+    std::lock_guard lk(state_mu);
+    if (state_file) fflush(state_file);
+    return state_list_path("longshot_pipeline_states.bin");
+}
 bool uniform_snapshot_on() {   // (vk_internal.h: ub_snapshot_wanted's answer for vk_memory.cpp's guard)
     static const bool on = ub_snapshot_wanted();
     return on;
@@ -12137,7 +12128,7 @@ static bool temporal_rejected_network(VkCommandBuffer cmd, uint64_t key, Texture
                                       const nvn_tex* out);
 
 /// (the FPS counter's footer, upscale_route.h) The gameplay upscale's formats: the scene's B10G11R11, or the RGBA16F the
-/// scene buffer is while a mod asks for it (vk_menu.h scene_rgba16f)
+/// scene buffer is while a mod asks for it (settings/options.h scene_rgba16f)
 static bool route_scene_format(VkFormat f) {
     return f == VK_FORMAT_B10G11R11_UFLOAT_PACK32 || (f == VK_FORMAT_R16G16B16A16_SFLOAT && scene_rgba16f());
 }

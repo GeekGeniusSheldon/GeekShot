@@ -125,13 +125,13 @@ void pipeline_cache_save(bool force);
 /// (longshot) the serial builds' thread between two builds: a save put off for builds under way, run there (vk_jobs.cpp)
 void pipeline_cache_between_builds();
 /// (longshot) the Debug tab's Descriptor reuse and Sampler cache rows as the menu has them: they apply in play
-void menu_debug_rows(int descriptor_reuse, int sampler_cache);
+void debug_rows_apply(int descriptor_reuse, int sampler_cache);
 void pipeline_cache_save_play();   // what play made since the last save, into a play file now
 // (the window closed: what play made since the last save, a few ms; the start's cache is not written there, as before)
 void pipeline_cache_close();
 void pipeline_cache_play();   // (the start-up done: what play makes goes into play files of its own)
-/// (longshot) longshot_pipeline_states.bin's bytes now, no record half written (the menu's Save my pipeline list); *present: it is there
-std::string state_list_snapshot(bool* present);
+/// (longshot) longshot_pipeline_states.bin written out, no record half written, and its path (Save my pipeline list)
+std::string state_list_flush();
 
 /// The stream's uniform updates (UPDATE_UB, vk_replay.cpp) that overlap [addr, addr + n) and may not be in guest
 /// memory yet when the GPU reads it: a copy of the range with them applied, at the offset alloc(n, align) returns in

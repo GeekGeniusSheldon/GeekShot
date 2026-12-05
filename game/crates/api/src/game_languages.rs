@@ -9,14 +9,14 @@
 
 use std::sync::RwLock;
 
-/// The game's own languages, in the Game language row's order after its Auto (`gpu/vk/vk_menu_i18n.cpp` `kGameLangs`,
+/// The game's own languages, in the Game language row's order after its Auto (`gpu/vk/vk_lang.cpp` `kGameLangs`,
 /// `host/nn_applet.c` `languages`).
 pub const STOCK: [&str; 16] = [
     "en-US", "en-GB", "fr", "fr-CA", "de", "it", "es", "es-419", "pt-BR", "nl", "pl", "ru", "ja", "ko", "zh-Hans",
     "zh-Hant",
 ];
 
-/// Each of [`STOCK`] by its own name, as the Game language row shows them (`gpu/vk/vk_menu_i18n.cpp` `kGameLangs`).
+/// Each of [`STOCK`] by its own name, as the Game language row shows them (`gpu/vk/vk_lang.cpp` `kGameLangs`).
 pub const STOCK_NAMES: [&str; 16] = [
     "English (US)",
     "English (UK)",

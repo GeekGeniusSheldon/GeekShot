@@ -95,7 +95,7 @@ def main():
         fail("no Frame generation by row of DLSS FG, Built-in FG and FSR 3.1 FG (0 to 2), at once, outside the Quality preset")
     if "take_setting(opts.framegen_by, now.frame_generation_by);" not in menu:
         fail("the renderer does not take Frame generation by from the game's snapshot")
-    caps = block(menu, "int menu_capabilities(")
+    caps = block(menu, "int fill_capabilities(")
     if "if (framegen_by_dlss_offered()) bits |= LS_CAP_DLSS_FG;" not in caps or \
             "out->framegen_by_fixed = framegen_by_fixed() ? 1 : 0;" not in menu:
         fail("the capabilities do not say where DLSS FG runs, or that RX_VK_DLSS_FG=1 fixes the row")
@@ -105,7 +105,7 @@ def main():
     # (NGX asked before a present needs it: the start-up screen's background questions, and the menu's open)
     found(r"dlss_probe\(\);\s*dlss_fg_probe\(\);", block(menu, "static void probe_upscalers_soon() {"),
           "probe_upscalers_soon: NGX is not asked about frame generation at the start-up screen")
-    found(r"if \(open_now\.load\(\)\)\s*dlss_probe\(\),\s*dlss_fg_probe\(\)", menu,
+    found(r"if \(modal && !modal_now[^\n]*\{[^\n]*\n[^\n]*\n\s*dlss_probe\(\),\s*dlss_fg_probe\(\)", (ROOT / "gpu/vk/vk_ui.cpp").read_text(encoding="utf-8"),
           "the menu's open does not ask NGX about frame generation")
     found(r"std::lock_guard\s*lk\(g\.mu\);[^\n]*\n\s*if \(!g\.closed\)\s*fg_start\(g\);", block(dlss, "void dlss_fg_probe() {\n"),
           "dlss_fg_probe: NGX is not asked under the Fg lock (as dlss_fg_frames)")

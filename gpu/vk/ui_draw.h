@@ -11,7 +11,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define MKW_UI_VERSION 12u
+#define MKW_UI_VERSION 13u
 
 /* a quad's kind */
 #define MKW_UI_QUAD_SHAPE 0u    /* a rounded rect: its fill, and its border inside its edge (a width a side) */
@@ -184,7 +184,7 @@ typedef struct MkwUiFrame {
     const MkwUiRoot *roots;  /* every batch in one root group, in order */
 } MkwUiFrame;
 
-/* One present's input (160 bytes on 64-bit) */
+/* One present's input (136 bytes on 64-bit). (version 13: no hosted page or menu fields: what is hosted is the game's) */
 typedef struct MkwUiInput {
     uint32_t version;         /* MKW_UI_VERSION */
     uint32_t flags;           /* MKW_UI_IN_* */
@@ -201,20 +201,9 @@ typedef struct MkwUiInput {
     const uint8_t *compose;   /* the IME's composition, UTF-8 (ncompose 0: none) */
     uint32_t nkeys, ntext, ncompose;
     int32_t compose_caret;    /* bytes into compose, -1 its end */
-    float host_rect[4];       /* the page the renderer hosts (host_surface not 0): where, pixels */
-    const uint8_t *host_mod;  /* whose: its mod's id, UTF-8, nhost_mod bytes */
-    uint32_t nhost_mod;
-    uint32_t host_surface;    /* 0 none, 1 the mod's settings page, 2 its debug page */
-    float bar_rect[4];        /* the host's banner (left, top, right, bottom, pixels; all 0: none): the hosted page's
-                                 top Tabs' titles go there (MKW_UI_ROOT_HOSTED_BAR), its panels stay in host_rect */
     uint64_t taken;           /* MKW_UI_IN_TAKEN: the serial of the last frame whose texture changes were taken; until
                                  then a frame's changes are handed over again (carried into newer frames), never dropped */
-    float menu_unit;          /* host_surface 1: the Insert menu's unit (pixels per point of a 720-line window, its Menu size's) */
-    float menu_safe;          /* and the edge it keeps clear, pixels: the game side draws the menu's frame by them */
     int64_t now_ns;           /* (version 9) this present on the host's clock (hos_now_ns: longshot/time's now()), 0 none */
-    float menu_share;         /* (version 11) host_surface 1: the Menu size's share of Medium (vk_ui_theme.h unit: 1 at
-                                 Medium); the hosted page's rows are drawn at it, as the frame at menu_unit */
-    uint32_t reserved;        /* 0 */
     const struct MkwUiPopoutIn *popouts;   /* (version 12) the windows the host shows popped out, npopouts of them */
     uint32_t npopouts, pad;
     uint64_t pointer_in;      /* the popped-out window the pointer is in (its key; 0 the game's picture): pointer is in
@@ -275,11 +264,10 @@ MKW_UI_ASSERT(sizeof(MkwUiFrame) == 144 && offsetof(MkwUiFrame, quads) == 24 && 
                offsetof(MkwUiFrame, nquads) == 96 && offsetof(MkwUiFrame, roots) == 136, "MkwUiFrame: draw.rs's FrameC");
 MKW_UI_ASSERT(sizeof(MkwUiRoot) == 88 && offsetof(MkwUiRoot, key) == 16 && offsetof(MkwUiRoot, pad) == 84,
                "MkwUiRoot: draw.rs's RootGroup");
-MKW_UI_ASSERT(sizeof(MkwUiInput) == 200 && offsetof(MkwUiInput, menu_share) == 160 && offsetof(MkwUiInput, popouts) == 168 &&
-               offsetof(MkwUiInput, pointer_in) == 184 && offsetof(MkwUiInput, focus_in) == 192 && sizeof(MkwUiPopoutIn) == 16 && sizeof(MkwUiPopoutAsk) == 48 &&
-               offsetof(MkwUiPopoutAsk, title) == 32 && offsetof(MkwUiInput, now_ns) == 152 && offsetof(MkwUiInput, menu_unit) == 144 && offsetof(MkwUiInput, keys) == 48 && offsetof(MkwUiInput, nkeys) == 72 &&
-               offsetof(MkwUiInput, compose_caret) == 84 && offsetof(MkwUiInput, host_mod) == 104 &&
-               offsetof(MkwUiInput, bar_rect) == 120 && offsetof(MkwUiInput, taken) == 136,
+MKW_UI_ASSERT(sizeof(MkwUiInput) == 136 && offsetof(MkwUiInput, keys) == 48 && offsetof(MkwUiInput, nkeys) == 72 &&
+               offsetof(MkwUiInput, compose_caret) == 84 && offsetof(MkwUiInput, taken) == 88 && offsetof(MkwUiInput, now_ns) == 96 &&
+               offsetof(MkwUiInput, popouts) == 104 && offsetof(MkwUiInput, pointer_in) == 120 && offsetof(MkwUiInput, focus_in) == 128 &&
+               sizeof(MkwUiPopoutIn) == 16 && sizeof(MkwUiPopoutAsk) == 48 && offsetof(MkwUiPopoutAsk, title) == 32,
                "MkwUiInput: input.rs's InputC");
 MKW_UI_ASSERT(sizeof(MkwUiOutput) == 88 && offsetof(MkwUiOutput, popouts) == 72 && offsetof(MkwUiOutput, ime_rect) == 8 && offsetof(MkwUiOutput, copy) == 24 &&
                offsetof(MkwUiOutput, nlabel) == 48 && offsetof(MkwUiOutput, focus) == 56 &&

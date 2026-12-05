@@ -673,14 +673,13 @@ UI in Rust"). These rules keep the threads apart and the game untouched when no 
 1. **The renderer reads one frame that never changes.** Once a present, on the thread that presents, `ui_tick` hands
    the input over and takes the frame back (`MkwVkHost.ui_present`, version 64: `game/game.h` `game_ui_present`); the
    frame is the host's until the next call, and no pointer into it is kept past that call. The Mods tab is a mod's UI
-   too (the mods-tab system mod, over `longshot/mods-host`); the renderer reads only what play needs of the mods
-   (version 63: `mod_keys`, `mods_state`).
+   too (the mods-tab system mod, over `longshot/mods-host`).
 2. **Nothing without a mod UI.** With no mod that has mounted anything the frame is empty: nothing is uploaded or drawn,
    and nothing of the UI service is made before a mod's first commit (gate 5, [parity-gates.md](parity-gates.md)).
 3. **A focused mod window holds the game's input back as the menu does, and the menu stays on top.** While the last
    frame says a window has the focus (`MKW_UI_OUT_FOCUS`, unless it passes the input on: `ui_captures_input`), its
-   keys are taken from the window's queue before the menu reads them (`ui_tick` runs first in `menu_tick`;
-   `MkwVkHost.take_key_press`), so Esc closes the window instead of opening the menu. F1, Insert and the controller's
+   keys are the window's: the menu, which reads its own keys before UI takes the rest (`MkwVkHost.ui_begin`, then
+   `take_key_press`), leaves Esc to a window with the focus, so Esc closes the window instead of opening the menu. F1, Insert and the controller's
    menu button still open the menu, which then has every input, and draws over the mods' HUD and windows.
 4. **The renderer never changes a mod's value.** It hands the player's input over; the game side's widgets decide, and
    the mod hears their events at its next frame.
@@ -818,7 +817,7 @@ them (`gpu/vk/fx_list.h`), checks them against the template (`gpu/vk/fx_spirv.h`
    each with its `GameOutStep` (its image's size and format, what it samples at bindings 0 to 3, the params the renderer
    fills). The window's scaling (`vk_framegen.cpp` `framegen_scale`, from the window's present, frame generation's
    display thread and the headless captures) takes them for the SDR picture, after the scaling and the sides, with the
-   HUD and the made frames in it, before the Insert menu and the mods' windows (`menu_record`): `fx_output_run` draws
+   HUD and the made frames in it, before the Insert menu and the mods' windows (`record_overlays`): `fx_output_run` draws
    each pass into its own image or, the last, into the stage's (RGBA8 for the SDR picture, RGBA16F for nits) with up to
    four samplers (nearest or linear, clamped or opaque black outside), and the window takes its last image as it took
    the scaled picture. An effect without `hdr` is on the SDR picture always: before the expansion while the game
@@ -851,7 +850,7 @@ them (`gpu/vk/fx_list.h`), checks them against the template (`gpu/vk/fx_spirv.h`
    upscale no depth is offered (it would be render-sized and jittered under an output-sized picture); frame generation's
    made frames carry what the effect drew on the real frames before them. `tests/test_fx_depth.py`.
 9. **The renderer's state is its status.** `gfx.renderer()` reads `LsRendererStatus.render_state` (an HDR10 swapchain,
-   `present_native_pq`, `menu_is_open()`, as bits) and `.memory_tier` through `longshot-game::post`'s sink, when a
+   `present_native_pq`, the menu open, as bits) and `.memory_tier` through `longshot-game::post`'s sink, when a
    mod calls it: nothing is pushed to the game side.
 
 ## Program hooks
@@ -898,7 +897,7 @@ The game side keeps the hooks (`api::services::gfx_programs`) and publishes them
 5. **The scene buffer's format is the host's.** A mod asks for the RGBA16F scene (`game_core::render::want_scene_rgba16f`);
    the host takes it with Native HDR alone (`hos_scene_rgba16f`, the site `render.sceneFormat`), and the renderer asks
    the host (`MkwVkHost.scene_rgba16f`, version 73) where the upscalers decide which scene they take
-   (`vk_menu.h scene_rgba16f`).
+   (`settings/options.h scene_rgba16f`).
 
 ## The world layer
 
@@ -1012,8 +1011,15 @@ The game owns every setting of the Insert (F1) menu. Each is a `[[settings]]` ta
 area mods (`game/mods/graphics`, `audio`, `controls`, `gameplay`, `interface`, `developer`) for what the renderer and
 the host act on, and the feature's own mod for a row that changes the game (Field of view, Sprint, the HUD's layout,
 the cheats...). The menu system mod (`game/mods/menu`, TypeScript) draws them on the mods' UI: `src/layout.ts` keeps the tabs, pages, headings and links,
-and each setting goes where its declaration's `place` says (`view.ts` `laidOut`). The renderer hosts that tree as the menu's body and gives it the keys (`menu_host_ask`,
-`vk_ui.cpp` `ui_tick`; [settings declarations](settings-declarations.md#hosting-the-menus-frame)).
+and each setting goes where its declaration's `place` says (`view.ts` `laidOut`).
+
+The renderer knows no menu. Whether it is open, and every way it opens and closes, is the game's (`api`
+`services/menu_input.rs`: its keys, the controller's button, the page's Back, the held close, a permission prompt, debug
+pages, the compact key, the test script), and so is the hosted page ([settings declarations](settings-declarations.md#hosting-the-menus-frame)).
+Each present the renderer calls `MkwVkHost.ui_begin` before it takes the UI's keys (`game_ui_begin`: whether the game's
+page has every input, and which keys are the game's), hands the input to `ui_present`, where the game says what is
+hosted and reads the page's answer, and draws the frame it gets back. The state is one `Mutex`: presents come one at a
+time, and the game's and the control bridge's threads read it or ask it to hold or close.
 
 - **A setting's key is its line** in the options file and its name over the control bridge. Every saved key is in
   FROZEN in `tests/test_menu_ini_keys.py`: a new setting's key goes there, and a setting renamed or moved keeps its key,
@@ -1024,23 +1030,36 @@ and each setting goes where its declaration's `place` says (`view.ts` `laidOut`)
   generated from the declarations). The host reads a field per use (`HOS_SETTING(field, otherwise)`,
   `host/game_settings.h`; `HOS_SETTING_START` for one read once for the run). The renderer reads them where they are
   used: `settings_now().<field>`, or `settings_start().<field>` for one that takes a restart or is read once for the run
-  (`gpu/vk/menu/settings_apply.h`). A feature's file of `gpu/vk/menu/` registers an applier (`MENU_SETTINGS`) only for an
-  effect run when a value moves, or a value the renderer holds itself (`take_setting`, into `vk_menu.h`'s `Options`: a
-  preview in trial, a module's lock); `menu_settings_apply` (`MkwVkRenderer.settings_apply`) runs them, and menu_init
-  runs every applier once first, taking the values with no effect (the start pass, `menu::starting()`).
+  (`gpu/vk/settings/settings.h`). A feature's file of `gpu/vk/settings/` registers an applier (`ON_SETTINGS`) only for an
+  effect run when a value moves, or a value the renderer holds itself (`take_setting`, into `settings/options.h`'s
+  `Options`: a preview in trial, a lock); `apply_settings_snapshot` (`MkwVkRenderer.settings_apply`) runs them, and
+  `settings_init` runs every applier once first, taking the values with no effect (the start pass,
+  `settings_reg::starting()`).
 - **Settings flow one way.** The game makes every rule (`longshot-game` `engine_rules.rs`: the Quality presets, Custom,
   Auto (this PC)'s choice at a start, its Render resolution for the upscaler that runs and its tuning in play, a
   low-spec first start, a new install's Output resolution) and keeps every line of the file, the
   renderer's bookkeeping too (`memory_budget`, `auto_for`, `auto_tuned`, `auto_steps`: the graphics mod's hidden
   settings; the devices' ids and names, written from the capabilities' lists). The renderer writes nothing back.
-- **What only the renderer knows goes back** as its capabilities (`LsCapabilities`: the devices, the upscalers that run,
-  each setting it locks and why, `MENU_LOCK`) and its status (`LsRendererStatus`, [`game/settings_caps.h`](../../../game/settings_caps.h)).
-  A button of the renderer's (Test vibration, Restart...) is pressed by its key (`MENU_PRESS`).
+- **The devices are the game's** (`api` `services/devices.rs`, over `host/game_host.h`): the audio output, the microphone
+  and its test, the fullscreen monitor, the NFC tags, the vibration test, Restart and Quit. It tells the host a choice as
+  the settings move, lists the devices as the menu opens, and takes their buttons; their lists and facts go into the
+  capabilities and status on the way to the game (`host_sys::settings_link::GamePart`), so the renderer never sees them.
+- **The output sizes and shapes are the game's too** (`api` `services/output.rs`): the Output resolution's sizes from
+  the screen's modes and sizes, the picture each makes, and the Aspect ratio's shapes, following the window's screen.
+  The renderer asks the host for the run's picture size (`MkwVkHost.output_picture`).
+- **The renderer says why in codes.** A setting it locks (`RENDERER_LOCK`) and an upscaler it does not offer come back as a
+  reason code (`not_dlss`, `fsr4:3`), which the game turns into the menu's text (`api` `services/renderer_reasons.rs`).
+- **What only the renderer knows goes back** as its capabilities (`LsCapabilities`: the GPUs, the upscalers that run,
+  each setting it locks and why) and its status (`LsRendererStatus`, [`game/settings_caps.h`](../../../game/settings_caps.h)).
+  A button of the renderer's (Bug report, the ReShade rescan...) is pressed by its key (`RENDERER_ACTION`). Save my
+  pipeline list is the game's (`longshot-game` `pipeline_share.rs`): the renderer writes its list out and gives the
+  GPU's facts (`MkwVkRenderer.pipeline_list`).
   The facts it reports (Auto's choice and this PC's fingerprint, `low_spec`, `auto_preset_off`, the start's size, the
   devices' ids; `auto_load`, what it measured in play) the game takes at
   its frame (`settings_now.rs` `take_facts`).
-- What a feature's file asks of the rest of the renderer is declared in `gpu/vk/menu_module.h`'s "what modules ask the
-  renderer" section. The build compiles every `gpu/vk/menu/*.cpp`.
+- What a feature's file asks of the rest of the renderer is declared in `gpu/vk/settings/module.h`. The build compiles
+  every `gpu/vk/settings/*.cpp`: besides the features' files, `settings.cpp` (the snapshots and registries), `caps.cpp`,
+  `actions.cpp` and `tick.cpp` (the renderer's own work of each present).
 - What the game decides about the picture comes as post-process passes (`game_post_passes`): the CRT filter and Colour
   vision are the CRT and colour-vision system mods' output effects ([screen effects](#screen-effects)).
 

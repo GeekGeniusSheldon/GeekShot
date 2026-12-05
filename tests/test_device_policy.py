@@ -929,7 +929,7 @@ def check_source():
         raise SystemExit("FAIL: create_device: the Game queue priority (the start's game_queue_priority) is not in the facts "
                          "(game_queue_low) before the policy is made")
     if not create.index("vkCreateDevice(dev.physical, &ci") \
-            < create.find("if (fg_restart && menu_row_takes_restart(&opts.framegen)) framegen_hold();"):
+            < create.find("if (fg_restart && row_takes_restart(&opts.framegen)) framegen_hold();"):
         raise SystemExit("FAIL: create_device: the menu's frame generation row is not made to take a restart, where the "
                          "replay's queue's level follows it, once the device is made with it, and frame generation then "
                          "held to the start's kind where the row took one (vk_framegen.cpp framegen_hold)")

@@ -26,6 +26,7 @@ static int hos_monitor_find(const MkwVkMonitor *list, int count, const char *id)
 }
 int hos_monitor_count(void);
 int hos_monitor_info(int index, MkwVkMonitor *out);
+int hos_monitor_get(int index, char *id, int id_capacity, char *name, int name_capacity, int *flags);
 void hos_monitor_select(const char *id);
 int hos_monitor_screen_size(int *width, int *height);
 /* The current or main monitor's size without reading the game's settings (the saved monitor left out): the screen's

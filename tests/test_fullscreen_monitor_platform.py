@@ -12,6 +12,8 @@ RUN_ALL_ARGS = ["--cc", "clang"]
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT / "tests"))
 from srccut import block
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from menu_model_fixture import renderer_text   # noqa: E402
 
 BASE = r'''
 #include <stdint.h>
@@ -278,7 +280,7 @@ def main():
         # (framed is the default: unset is on, only a value that is off turns it off)
         assert code(block(windows,"static int fullscreen_framed(")).count('env_on_or("HOS_FULLSCREEN_FRAMED", 1)')==1,             "host/display.c fullscreen_framed no longer reads HOS_FULLSCREEN_FRAMED as on by default"
         # (the Insert menu's Fullscreen row: it must read the mark, or a framed fullscreen run saves fullscreen=0)
-        tick=code(block((ROOT/"gpu/vk/vk_menu.cpp").read_text(encoding="utf-8"),"void fullscreen_tick() {"))
+        tick=code(block(renderer_text(),"void fullscreen_tick() {"))
         for anchor in ("GetPropA(main_window, HOS_FS_FRAMED_PROP) != nullptr",
                        "hos_fullscreen_shown(GetWindowLongA(main_window, GWL_STYLE), WS_CAPTION, framed)"):
             assert tick.count(anchor)==1, "gpu/vk/vk_menu.cpp fullscreen_tick no longer has: "+anchor

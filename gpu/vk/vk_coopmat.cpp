@@ -17,7 +17,7 @@
 
 #include "vk_internal.h"
 #include "setting_text.h"   // (the hidden settings as their old switches' text, for the rules below)
-#include "menu/settings_apply.h"   // (settings_start)
+#include "settings/settings.h"   // (settings_start)
 #include "vk_draw.h"   // (extern_guarded_shader_module, extern_guarded_compute)
 #include "shader_recompiler/backend/spirv/mma_layout.h"
 #include "shader_recompiler/backend/spirv/mma_software.h"

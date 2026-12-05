@@ -3,7 +3,7 @@
 What each of the renderer's threads does, how work passes between them, the orders that hold across them, where they run,
 and how to see it in the log. The code is `gpu/vk/vk_replay.cpp` (the render thread and the presenter),
 `gpu/vk/vk_recorder.h` (the recorder thread), `gpu/vk/threaded_rendering.h` (whether the render thread and the recorder
-thread run), and the Threaded rendering row (`gpu/vk/vk_menu.cpp`
+thread run), and the Threaded rendering row (`gpu/vk/settings/settings.cpp`
 `threaded_choice`). The frame's waits, in time, are in [the frame pipeline](architecture.md#the-frame-pipeline); the switches' rows are
 in [switches.md](switches.md).
 
@@ -30,7 +30,7 @@ the texture threads.
 ## Who records
 
 The render thread replays every command buffer; from 4 cores (`threaded::kAutoCores`), where Auto's mode is safe (the
-buffer pools mirrored, as a discrete GPU's are by default; the capture on: `vk_menu.cpp` `threaded_choice`), the recorder thread makes the driver's
+buffer pools mirrored, as a discrete GPU's are by default; the capture on: `settings/settings.cpp` `threaded_choice`), the recorder thread makes the driver's
 calls for it. When only buffer-pool mirrors are absent (integrated GPUs where `!f.discrete()`, or `buffer_mirrors=Off`), the
 render thread stays off and Auto runs the recorder thread alone with serial replay at 4 or more physical cores
 (`threaded::kAutoRecorderOnlyCores`), leaving fewer systems off.

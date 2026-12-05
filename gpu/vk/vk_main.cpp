@@ -28,13 +28,13 @@
 #include "vk_texture.h"
 #include "vk_framegen.h"
 #include "vk_internal.h"
-#include "vk_menu_i18n.h"   // (i18n::played_language: the host's game language)
+#include "vk_lang.h"   // (i18n::played_language: the host's game language)
 #include "setting_text.h"   // (mesh_shaders, native_float_add and task_mesh_fallback as their old switches' text)
 #include "vk_new.h"
 #include "cxx_escape.h"
 #include "renderer_guard.h"
 #include "gpu_choice.h"
-#include "vk_menu.h"
+#include "settings/options.h"
 #include "vk_bug_report.h"
 #include "auto_settings.h"
 #include "vk_dlss.h"
@@ -141,7 +141,7 @@ int64_t prof_ns[PROF_COUNT];
 Device dev;
 PFN_vkGetInstanceProcAddr instance_proc() { return vkx::instance_proc_addr(); }
 /// (longshot) The driver as it names itself (VkPhysicalDeviceDriverProperties: "NVIDIA 580.95.05", "radv Mesa 25.2.4"), else its
-/// version number: the log's "vk: driver:" line and the menu's Save my pipeline list (vk_menu.cpp)
+/// version number: the log's "vk: driver:" line and the menu's Save my pipeline list (settings/pipeline_list.cpp)
 std::string driver_text() {
     VkPhysicalDeviceDriverProperties drv{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};
     VkPhysicalDeviceProperties2 p2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
@@ -337,7 +337,7 @@ bool create_instance() {
 }
 
 bool pick_device() {
-    menu_init();
+    settings_init();
     uint32_t n = 0;
     vkEnumeratePhysicalDevices(dev.instance, &n, nullptr);
     std::vector<VkPhysicalDevice> all(n);
@@ -370,7 +370,7 @@ bool pick_device() {
             gpu_device_cards.push_back({p.vendorID, p.deviceID});   // (the row's saved card: gpu_choice.h card_id)
         }
     }
-    menu_set_gpu_count((int)valid_gpus.size());
+    set_gpu_count((int)valid_gpus.size());
 
     // (AMD laptops) With AMD graphics in the processor and an AMD card, Windows has two AMD drivers installed, one an
     // adapter, and each one's Vulkan driver lists every AMD GPU: the card shows up twice. It came first through the
@@ -898,7 +898,7 @@ bool create_device() {
         pf.robust_image_access = f13.robustImageAccess;
         pf.subgroup_size = dev.subgroup_size, pf.subgroup_max = dev.subgroup_max;
         pf.sg32_stages = dev.sg32_stages;
-        // (frame generation as the run starts: the menu's row, loaded by pick_device's menu_init with RX_VK_FRAMEGEN_MULT
+        // (frame generation as the run starts: the menu's row, loaded by pick_device's settings_init with RX_VK_FRAMEGEN_MULT
         // over it; RX_VK_FRAMEGEN=0 keeps it off for the run, and so does a run with no window, HOS_HEADLESS as the host
         // reads it: vk_framegen.cpp framegen_on, never offscreen)
         pf.framegen = policy_rule::framegen_at_start(opts.framegen, getenv("RX_VK_FRAMEGEN"), env_on("HOS_HEADLESS"));
@@ -930,7 +930,7 @@ bool create_device() {
     // driver on Windows, its switch unset, RX_VK_FRAMEGEN not 0, a window: device_policy.h replay_priority_follows_framegen;
     // never with the row at Off), the level frame generation would have is looked for even with it off or at Auto at the
     // start, unasked; where the family lists it, turning frame generation on or off in the menu then asks for a restart
-    // (menu_row_takes_restart, once the device is made). What is asked and what takes a restart are device_policy.h's
+    // (row_takes_restart, once the device is made). What is asked and what takes a restart are device_policy.h's
     // queue_priority_look, _chained and _restart. The presents' own queue's family is a compute family without graphics
     // (above), so never the replay's: each queue's level is its own create info's
     VkDeviceQueueGlobalPriorityCreateInfoKHR queue_priority[2] = {{VK_STRUCTURE_TYPE_DEVICE_QUEUE_GLOBAL_PRIORITY_CREATE_INFO_KHR},
@@ -1076,7 +1076,7 @@ bool create_device() {
     // (longshot) Frame generation's row asks for a restart where the replay's queue's level follows it (above): the device
     // keeps the level it was made with, and frame generation keeps the kind it started with until then (framegen_hold).
     // With no room left in the menu for the row, each change runs at once, as without the level
-    if (fg_restart && menu_row_takes_restart(&opts.framegen)) framegen_hold();
+    if (fg_restart && row_takes_restart(&opts.framegen)) framegen_hold();
     else if (fg_restart)
         logf("vk: frame generation's row has no slot left in the menu to take a restart: turning frame generation on or off "
              "applies at once, and the replay's queue keeps the global priority it was made with (%s) until the next start",
@@ -1335,10 +1335,10 @@ bool create_swapchain(uint32_t width, uint32_t height) {
     if (invalidate_lost_surface(result)) return false;
     if (result != VK_SUCCESS || modes.empty())
         logf("vk: querying present modes failed (VkResult %d, count %u); trying mandatory FIFO mode", (int)result, n);
-    // (longshot) the Insert menu's V-Sync (menu_vsync): On is FIFO, as on a
+    // (longshot) the Insert menu's V-Sync (vsync_row): On is FIFO, as on a
     // card or driver with vsync forced; Auto and Off as below. FIFO is the one mode every driver has
     VkPresentModeKHR mode = VK_PRESENT_MODE_FIFO_KHR;
-    const int vsync = menu_vsync();
+    const int vsync = vsync_row();
     // (longshot) V-Sync Auto with DLSS Frame Generation at 2x and up: FIFO. Mailbox, NVIDIA's Fast Sync, puts the made frames on
     // the refresh grid whenever they come slower than the display (DLSS Frame Gen 3x: ~135 shown on a 165 Hz screen), so evenly
     // timed presents still reached the screen unevenly; FIFO on a VRR display shows each one when it is presented. Only where
@@ -2118,8 +2118,8 @@ bool open_window_surface(bool log_failure) {
     return true;
 }
 
-/// (longshot) What this PC reports about itself, for the Quality preset Auto (this PC) (auto_settings.h, vk_menu.cpp
-/// menu_auto_for_gpu): once, when the window is known (its screen's size and refresh), the card already chosen
+/// (longshot) What this PC reports about itself, for the Quality preset Auto (this PC) (auto_settings.h, vk_auto.cpp
+/// auto_for_gpu): once, when the window is known (its screen's size and refresh), the card already chosen
 void auto_profile() {
     static bool done;
     if (done) return;
@@ -2168,7 +2168,7 @@ void auto_profile() {
     if (w && w->version >= 3 && w->desktop_size) w->desktop_size(w->window, &hw.screen_w, &hw.screen_h);
 #endif
     if (main_window || !hw.refresh_hz) hw.refresh_hz = (display_refresh_mhz() + 500) / 1000;
-    menu_auto_for_gpu(p, hw);
+    auto_for_gpu(p, hw);
 }
 
 int start(void* hwnd) {
@@ -2390,9 +2390,9 @@ static const MkwVkRenderer* init_body(const MkwVkHost* h) {
     };
     cxx_escape::g_hooks.fatal = fatal_end;   // (vk_replay.cpp's replay_fatal: the crash window reads its "vk: FATAL:")
     // (#2434: the settings before anything reads them. Once: load_global's dlssg_load and create_device ask settings_start();
-    // before menu_init, its start pass reads the same snapshots)
+    // before settings_init, its start pass reads the same snapshots)
     if (host->game_settings && host->game_settings_at_start)
-        (void)menu_settings_apply(host->game_settings(), host->game_settings_at_start());
+        (void)apply_settings_snapshot(host->game_settings(), host->game_settings_at_start());
     if (!load_global()) {
 #ifdef _WIN32
         logf("vk: load_global failed (Vulkan loader library or vkCreateInstance missing)");

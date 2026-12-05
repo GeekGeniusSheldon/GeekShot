@@ -1,5 +1,5 @@
 //! The shader stamp over a small gpu/vk tree: it moves when a stamped file's code changes, stays when only a stamped
-//! file's comments or line ends change, and stays when a file it does not cover (vk_menu.cpp) changes.
+//! file's comments or line ends change, and stays when a file it does not cover (vk_stats.cpp) changes.
 
 use build_compile::generated::shader_stamp::{files, stamp};
 use std::path::{Path, PathBuf};
@@ -14,7 +14,7 @@ fn tree(name: &str) -> PathBuf {
         ("vk_shader.cpp", "#include \"vk_state.h\"\nint shader;\n"),
         ("vk_bank.cpp", "int bank;\n"),
         ("vk_state.h", "struct State { int a; };\n"),
-        ("vk_menu.cpp", "int menu = 1;\n"),
+        ("vk_stats.cpp", "int stats = 1;\n"),
     ] {
         let p = vk.join(rel);
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
@@ -41,7 +41,7 @@ fn the_stamp_covers_the_translator_and_nothing_else() {
     assert_eq!(first.len(), 16);
     assert!(first.bytes().all(|b| b.is_ascii_hexdigit()));
 
-    assert_eq!(edit(&vk, "vk_menu.cpp", "int menu = 2;\n"), first, "vk_menu.cpp is not stamped");
+    assert_eq!(edit(&vk, "vk_stats.cpp", "int stats = 2;\n"), first, "vk_stats.cpp is not stamped");
     let comment = "// the translator\nint translate(int x) {\n  return x + 1; /* one more */\n}\n";
     assert_eq!(edit(&vk, "eden/recompiler.cpp", comment), first, "comments and indentation are not code");
     let crlf = "int translate(int x) {\r\n    return x + 1;\r\n}\r\n";

@@ -40,7 +40,7 @@ A file of `host/` or `gpu/` names no `game_` or `hos_game_` symbol: the game's h
 - Anything a second game would need the same: the Horizon layer, the file system, the threads, the renderer's
   passes. Those stay in `host/` and `gpu/`, and the game reaches them through `game_host.h`.
 - What a setting that changes the picture, not the game, does (upscalers, HDR, the frame rate cap): the renderer's, in
-  `gpu/vk/menu/`. The setting itself is declared here, in an area mod (`mods/graphics`).
+  `gpu/vk/settings/`. The setting itself is declared here, in an area mod (`mods/graphics`).
 - Anything made from the game's files: no game files, keys or anything built from them go in this repository
   ([CONTRIBUTING.md](../CONTRIBUTING.md#the-rule-with-no-exceptions)). The tables hold names, offsets and a few masked
   words per site, nothing else of the game.

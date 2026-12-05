@@ -48,7 +48,6 @@ inline void guard_renderer(MkwVkRenderer& t) {
     MKWVK_GUARD(output_trial_phase);
     MKWVK_GUARD(output_trial_publish);
     MKWVK_GUARD(nvn_present_trial);
-    MKWVK_GUARD(control_state);
     MKWVK_GUARD(settings_apply);
     MKWVK_GUARD(capabilities);
     MKWVK_GUARD(renderer_status);
@@ -61,6 +60,7 @@ inline void guard_renderer(MkwVkRenderer& t) {
     MKWVK_GUARD(shot_full);
     MKWVK_GUARD(frame_samples);
     MKWVK_GUARD(nvn_skip_tail_wait);
+    MKWVK_GUARD(pipeline_list);
 #undef MKWVK_GUARD
 }
 

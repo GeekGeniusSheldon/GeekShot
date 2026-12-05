@@ -112,8 +112,8 @@ namespace gpu_choice { static int menu_device(int, int) { return -1; } }
 #define VK_API_VERSION_1_3 ((1u << 22) | (3u << 12))
 #define VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU 2
 #define VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU 1
-static void menu_init() {}
-static void menu_set_gpu_count(int) {}
+static void settings_init() {}
+static void set_gpu_count(int) {}
 static void vkEnumeratePhysicalDevices(int, uint32_t *n, VkPhysicalDevice *) { *n = 0; }
 static void vkGetPhysicalDeviceProperties(int, VkPhysicalDeviceProperties *) {}
 static void vkGetPhysicalDeviceMemoryProperties(int, int *) {}

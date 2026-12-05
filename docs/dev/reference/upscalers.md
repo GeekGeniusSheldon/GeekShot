@@ -217,7 +217,7 @@ it draws, and `vk: over the driver's video-memory allowance` says when the game 
 ### The RGBA16F scene
 
 While the scene buffer is RGBA16F (a mod asks for it with Native HDR: the hdr system mod with its PsychoV35 tone mapper;
-`vk_menu.h scene_rgba16f`, the host's answer), the network's input and output are RGBA16F instead of packed B10G11R11.
+`settings/options.h scene_rgba16f`, the host's answer), the network's input and output are RGBA16F instead of packed B10G11R11.
 DLSS/DLAA, FSR 4 and its native AA, XeSS and its Native AA, FSR 3.1 on the chain and GSR 2 take that scene
 (`takes_rgba16f_scene`), and so does FSR 3.1 interpolation's admission. (`RX_VK_PSYCHOV35_DLSS` is gone: the route is
 the scene's format, nothing else.)
@@ -361,7 +361,7 @@ V-Sync Auto's FIFO (`swapchain_dlssg`) are a fixed multiplier's.
 
 - **The rule** (`framegen_rows.h` `auto_dlss_multiplier`): the highest M from 2 to the runtime's most + 1 with
   cap × M ≤ refresh × 1.005, the refresh from `display_refresh_mhz` (60 Hz when not known; the Visual FPS target,
-  `menu_framegen_target`, where that is lower) and the cap from `menu_fps_cap`. The slack takes a /1.001 mode (119.88 Hz) as its round rate. Uncapped takes 2x from 120 Hz. Where 2x
+  `framegen_target_row`, where that is lower) and the cap from `frame_rate_cap_now`. The slack takes a /1.001 mode (119.88 Hz) as its round rate. Uncapped takes 2x from 120 Hz. Where 2x
   does not fit (the rule's 1), Auto stays the renderer's own: a frame for each refresh, by FSR 3.1 or the built-in one.
 - **When it is taken** (`auto_settle`, in `framegen_auto_dlss_update`, once a present on the replay's thread before
   `framegen_record`): the rule's value once it has held for 2 s, so a refresh that comes and goes does not make the sets
@@ -594,7 +594,7 @@ pass, the mask pass, the scale and HDR passes again, a blit and Streamline's own
 **Reflex's frame limit.** While DLSS-G makes frames, Streamline's Reflex holds the frames shown, the made ones with the
 game's, to `refresh - refresh² / 3600` (`frame_limit_us`, from the display's refresh): 116 fps at 120 Hz, 138 at 144,
 224 at 240, as NVIDIA's driver caps them under G-SYNC with V-Sync. It is set with V-Sync On and Auto, and none with the
-menu's V-Sync Off (`menu_vsync() == 2`), as the driver sets none without V-Sync: the renderer cannot tell a G-SYNC or
+menu's V-Sync Off (`vsync_row() == 2`), as the driver sets none without V-Sync: the renderer cannot tell a G-SYNC or
 FreeSync display from one that is not (`vk_reflex.cpp` `fifo_min_interval_us`), so the menu decides, not VRR. The
 game's frames are that divided by the multiplier: at 2x, 58 fps at 120 Hz, 29.5 at 60 Hz; under the game's 60 fps cap
 from about 124 Hz down at 2x, and at 165 Hz at 3x (52 fps). Measured at 2x on a 48-240 Hz VRR display: at 240 Hz the

@@ -208,7 +208,7 @@ PARTS = ("all", "child", "adult", "opening", "child-overworld", "child-dungeons"
 
 
 def dungeons_from(a):
-    """The first dungeon's index in the teleport list (vk_menu.cpp teleport_sections: "Dungeons")"""
+    """The first dungeon's index in the teleport list (game/mods/cheats/debug.json teleportSections: "Dungeons")"""
     return a.get("dungeons", len(a["teleports"]))
 
 

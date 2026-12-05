@@ -47,7 +47,7 @@ from . import build, common, jobqueue, packs, routes, vcs
 
 WHO = "dev.py ab"
 # (the scenes: a repository save (assets/saves) to start from, then the Debug tab's teleport to a destination of
-# gpu/vk/vk_menu.cpp's teleport_names (None: stay where the save loads), Link's age, the hour (None: the save's))
+# the cheats mod's teleport_to (game/mods/cheats; None: stay where the save loads), Link's age, the hour (None: the save's))
 SCENES = {
     "kokiri-house": ("kokiri-start", None, "child", None, "Link's house, as the repository save loads (indoors)"),
     "kokiri-forest": ("kokiri-start", "Kokiri Forest", "child", None, "Kokiri Forest, child"),
@@ -96,7 +96,7 @@ RUN_ONLY = re.compile(r"LONGSHOT_BUILD_NAME$|LONGSHOT_JOB")
 ON_OR_OFF = ("HOS_CONTROL",)
 TRACE_AFTER_S = 10   # (longest wait for the trace's first frame from after the menu's read: it is written every 60 frames)
 CLOCK_APART_S = 3600   # (the trace's last frame this far from perf_counter_ns at the menu's read: not the same clock)
-UNREADY_ROW_TEXT = "Load an area"   # (gpu/vk/menu/sim_turf_settings.h decimal: shown while a per-area row is locked)
+UNREADY_ROW_TEXT = "Load an area"   # (gpu/vk/settings/sim_turf_settings.h decimal: shown while a per-area row is locked)
 # (a switch's menu row, as its switches.def row names its options-file key: "the options file's fullscreen=",
 # "(frame_rate_cap in the options file)")
 MENU_KEY = re.compile(r"options file's (\w+)=|\((\w+) in the options file\)")
@@ -188,7 +188,7 @@ def destination(scene, actions):
         return None
     labels = [label for label, _ in actions["teleports"]]
     if scene["to"] not in labels:
-        die("the Debug tab has no destination %r (gpu/vk/vk_menu.cpp teleport_names): fix SCENES" % scene["to"])
+        die("the Debug tab has no destination %r (game/mods/cheats teleport_to): fix SCENES" % scene["to"])
     i = labels.index(scene["to"])
     banc = actions["bancs"][i][0 if scene["age"] == "child" else 1]
     if not banc:

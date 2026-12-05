@@ -22,13 +22,13 @@ pub struct Screen {
 }
 
 /// Design px (virtual px of a 1080-line screen at the Medium Menu size) in pixels: the unit over its 1080p Medium
-/// value (`ui::unit`, vk_ui_theme.h: 1080 / 720 x 0.9).
+/// value (`ui::unit`, vk_paint.h: 1080 / 720 x 0.9).
 #[must_use]
 pub fn dp(unit: f32) -> f32 {
     unit.max(0.1) / 1.35
 }
 
-/// The controller bar's height when it shows, pixels (vk_ui_theme.h `prompt_bar_top`).
+/// The controller bar's height when it shows, pixels (vk_paint.h `prompt_bar_top`).
 #[must_use]
 pub fn bar_h(unit: f32) -> f32 {
     (48.0 * dp(unit)).round()

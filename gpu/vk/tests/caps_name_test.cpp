@@ -1,9 +1,9 @@
-// Game-free check of the capabilities' name copy (gpu/vk/menu/caps_name.h): a long UTF-8 name is cut on a character's
+// Game-free check of the capabilities' name copy (gpu/vk/settings/caps_name.h): a long UTF-8 name is cut on a character's
 // boundary, never inside one.
 #include <cstdio>
 #include <cstring>
 
-#include "../menu/caps_name.h"
+#include "../settings/caps_name.h"
 
 namespace {
 int failures = 0;

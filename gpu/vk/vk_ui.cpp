@@ -2,11 +2,11 @@
 // The mods' UI: the game side's UI thread (game/crates/ui) lays out and paints the mods' longshot/ui trees
 // into a draw list each present; the renderer only uploads what changed and draws it.
 //
-// Each present, ui_tick (menu_tick, first) gathers the input (the mouse through MkwVkHost.pointer, read once a present
+// Each present, ui_tick (renderer_tick, first) gathers the input (the mouse through MkwVkHost.pointer, read once a present
 // here; the controller's D-pad, confirm and back as the menu answers them, with its repeat; the keys from the window's
 // queue, and typed text while a field is typed into, both only while the last frame said a UI window has the focus),
 // hands it over (MkwVkHost.ui_present) and keeps the frame it gets back, the host's until the next call. ui_draw
-// (menu_record, into the painter's frame list, over the game and under the Insert menu) then draws it on the painter
+// (record_overlays, into the painter's frame list, over the game and under the Insert menu) then draws it on the painter
 // (vk_paint.h: pipelines of the renderer's own, shaders/paint.vert, paint.frag and paint_gradient.frag):
 //   1. the pages the frame drops, and its images, are given back (ui::user_texture_release: destroyed once no present in
 //      flight samples them); a fresh page gets a kept texture (Alpha8 for coverage, RGBA32 for colour glyphs), its dirty rect
@@ -20,7 +20,7 @@
 //      along). Colours are made the painter's (sRGB, straight alpha), so the HDR and sRGB paths are the painter's own.
 // While a field is typed into, the input method's composition comes from the host (MkwVkHost.text_compose, version 66) and its
 // windows are placed by the field's caret (text_area); a field's selection copied or cut goes on the clipboard (clipboard_put).
-// Headless (no window), the UI is ticked with no input at the shots' size and drawn into each shot by menu_record_image, as
+// Headless (no window), the UI is ticked with no input at the shots' size and drawn into each shot by record_overlays_image, as
 // the overlays are. Not done: the Colour vision mod's correction (it applies, as to the painter's other vertex colours).
 #include "vk_ui.h"
 
@@ -36,10 +36,12 @@
 
 #include "ui_draw.h"
 #include "vk_game_font.h"   // (the game's own menu font, for the UI's fallbacks)
+#include "vk_dlss.h"        // (dlss_probe, dlss_fg_probe: asked as the game's page first opens)
+#include "vk_fsr4.h"        // (fsr4_probe)
+#include "vk_xess.h"        // (xess_probe)
 #include "vk_paint.h"       // (the lists; user_texture, user_texture_kept: the pages' and images' textures)
-#include "vk_menu.h"        // (settings_now: the Menu theme; menu_is_open)
-#include "vk_menu_hit.h"    // (to_image, to_column: the pointer in the window image's pixels, the menu column's)
-#include "vk_menu_keys.h"   // (the buttons that confirm and go back)
+#include "settings/options.h"        // (settings_now: the Menu theme)
+#include "vk_ui_keys.h"   // (the buttons that confirm and go back, a held key's repeats)
 #include "vk_world_depth.h"  // (World roots tested against the scene's depth)
 #include "vk_world_layer.h"  // (World roots drawn in the scene: occlude "depth")
 #include "world_depth.h"
@@ -68,10 +70,10 @@ bool pad_last = false;   // (the last input was the controller's: its glyphs)
 bool text_on = false;    // (take_text is given HOS_TEXT_ON: the window's text input is on)
 int theme_told = -1;
 bool fonts_told = false;
-menu_keys::HeldRepeats pad_repeats[4];   // (the D-pad held)
+ui_keys::HeldRepeats pad_repeats[4];   // (the D-pad held)
 // (the keys that move through a list, held: the window hands over a key's first press alone, so their repeats are made here)
 constexpr int kRepeatKeys[] = {VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, 'W', 'A', 'S', 'D', VK_PRIOR, VK_NEXT};
-menu_keys::HeldRepeats key_repeats[std::size(kRepeatKeys)];
+ui_keys::HeldRepeats key_repeats[std::size(kRepeatKeys)];
 bool told_version = false, told_room = false;
 uint32_t shot_size[2] = {1280, 720};   // (headless: the size the shots are drawn at: the replay's RX_VK_SHOT_W/H, told once they are read)
 float ime_told[4] = {-1, -1, -1, -1};   // (the caret's box last given to the host: text_area once it moves)
@@ -89,26 +91,11 @@ struct PopDraw {
     uint64_t seen = 0;          // (the present its root was last in the frame: ui_draw's count)
 };
 std::unordered_map<uint64_t, PopDraw> pop_draws;
-// (the page the Insert menu hosts, as its last draw asked: ui_host; and what the page asked back since the menu read it)
-struct HostAsk {
-    float rect[4] = {0, 0, 0, 0};
-    float bar[4] = {0, 0, 0, 0};   // (its banner: the page's top Tabs' titles drawn there; all 0 none)
-    std::string mod;
-    uint32_t surface = 0;
-} host_ask;
-std::atomic<uint32_t> host_asks{0};
-std::string help_label, help_text;
-std::atomic<uint32_t> host_nav{0};   // (actions handed over for the hosted page: ui_host_nav, the menu's script)
-// (the debug page open in play, the menu closed: its mod's id, "" none; ui_debug_toggle, its key or the Mods tab's line)
-std::mutex debug_mu;
-/// (the control bridge's status: what is up, as of the last tick; read on its thread, ui_control_state)
-std::mutex state_mu;
-std::string state_hosted, state_focus;
-bool state_window = false;
-std::string debug_mod;
-/// The debug page is hosted in play this tick (ui_tick: the menu closed, a mod's debug page asked for): the one case a
-/// hosted root is drawn with the menu closed (ui_draw)
-std::atomic<bool> debug_hosted{false};
+// (what the game says this present, ui_begin: whether its screen has every input (the game's input held), whether it
+//  hosts a debug page in play instead, and the keys that are its own this present)
+std::atomic<bool> modal_now{false}, debug_hosted{false};
+uint32_t reserved_keys[8] = {};
+bool hosted_asked = false;   // (the last present asked the game's page of UI)
 /// Presents in a row whose frame had a hosted root while the menu was closed and no debug page asked (dropped,
 /// ui_draw), and whether that was logged this run
 uint32_t stray_hosted = 0;
@@ -551,8 +538,14 @@ bool ui_captures_input() {
     const uint32_t a = asked.load(std::memory_order_relaxed);
     return (a & MKW_UI_OUT_FOCUS) && !(a & MKW_UI_OUT_PASS_INPUT);
 }
-bool ui_window_focused() { return ui_captures_input(); }
 bool ui_owns_text() { return (asked.load(std::memory_order_relaxed) & MKW_UI_OUT_TEXT) != 0; }
+
+/// The cursor in the window's pixels as one in the window's image's (the swapchain's: the same size as a rule, but not
+/// while a resize is on its way)
+static void to_image(const MkwVkPointer& p, int* x, int* y) {
+    *x = p.width > 0 ? (int)((long long)p.x * (int)dev.swap_extent.width / p.width) : p.x;
+    *y = p.height > 0 ? (int)((long long)p.y * (int)dev.swap_extent.height / p.height) : p.y;
+}
 
 static uint32_t nav_of(int vk) {
     switch (vk) {
@@ -580,12 +573,13 @@ static void repeat_keys(MkwUiInput& in, std::vector<uint16_t>& keys, bool front,
 
 static bool keys_taken = false;   // (whether this present's take_keys ran: ui_drop_untaken_keys)
 
-/// Key vk one UI hears (not F1 or Insert, the menu's own; a modifier only while a Keybind listens; not a mod's debug page key
-/// in play: mods_debug_keys' toggles it)
+/// Whether key vk is the game's this present (ui_begin)
+static bool reserved(int vk) { return (reserved_keys[(vk >> 5) & 7] >> (vk & 31)) & 1u; }
+
+/// Key vk one UI hears (not one of the game's own; a modifier only while a Keybind listens)
 static bool ui_hears(int vk, bool listens) {
-    if (vk < 0x08 || vk > 0xFE || vk == 0x70 || vk == 0x2D) return false;
-    if (!listens && ((vk >= 0x10 && vk <= 0x12) || (vk >= 0xA0 && vk <= 0xA5))) return false;
-    return menu_is_open() || !ui_debug_vk[vk].load(std::memory_order_relaxed);
+    if (vk < 0x08 || vk > 0xFE || reserved(vk)) return false;
+    return listens || !((vk >= 0x10 && vk <= 0x12) || (vk >= 0xA0 && vk <= 0xA5));
 }
 
 /// Key vk pressed: into keys, and as in's moves
@@ -603,13 +597,12 @@ static void put_key(MkwUiInput& in, std::vector<uint16_t>& keys, int vk) {
     }
 }
 
-/// The keys pressed since the last present, taken from the window's queue (so neither the menu nor the game sees them;
-/// but F1 and Insert, the menu's own, and the modifiers unless a Keybind listens: MKW_UI_OUT_LISTENS, which takes them
+/// The keys pressed since the last present, taken from the window's queue (so the game does not see them; but its own
+/// keys of this present (ui_begin), and the modifiers unless a Keybind listens: MKW_UI_OUT_LISTENS, which takes them
 /// as its key), into keys and as in's moves. A headless run's too: the control bridge's menu_key presses come through the
 /// same queue (l8: its headless walks never left their first tab)
-static void take_keys(MkwUiInput& in, std::vector<uint16_t>& keys, bool hosting) {
+static void take_keys(MkwUiInput& in, std::vector<uint16_t>& keys) {
     keys_taken = true;
-    (void)hosting;   // (the menu's letters and Space are UI's own now: Core::wasd)
     const bool listens = (asked.load(std::memory_order_relaxed) & MKW_UI_OUT_LISTENS) != 0;
     for (int vk = 0x08; vk <= 0xFE; vk++) {
         if (!ui_hears(vk, listens)) continue;
@@ -618,22 +611,46 @@ static void take_keys(MkwUiInput& in, std::vector<uint16_t>& keys, bool hosting)
     }
 }
 
-/// The window latches a press until it is taken. On a present whose keys are not UI's (the menu closed, a text field
-/// typed into) what is latched is the game's or the field's, and is dropped: else W, A, S, D and Space pressed in play
-/// moved the menu as it opened and changed its rows. Not F1 and Insert (menu_tick's), nor with the menu closed a debug
-/// page's key (mods_debug_keys')
-void ui_drop_untaken_keys() {
-    if (!usable() || keys_taken || !host->take_key_press) return;
-    for (int vk = 0x08; vk <= 0xFE; vk++) {
-        if (vk == 0x70 || vk == 0x2D) continue;
-        if (!menu_is_open() && ui_debug_vk[vk].load(std::memory_order_relaxed)) continue;
-        host->take_key_press(vk);
+/// The window latches a press until it is taken. On a present whose keys are not UI's (no screen of the game's up, a
+/// text field typed into) what is latched is the game's or the field's, and is dropped: else W, A, S, D and Space pressed
+/// in play moved a page as it opened and changed its rows. Not the game's own keys
+static void drop_untaken_keys() {
+    if (keys_taken || !host->take_key_press) return;
+    for (int vk = 0x08; vk <= 0xFE; vk++)
+        if (!reserved(vk)) host->take_key_press(vk);
+}
+
+bool ui_modal() { return modal_now.load(std::memory_order_relaxed); }
+
+/// The present's start with the game (MkwVkHost.ui_begin): MKW_UI_SHELL_*, and the keys that are its own
+static uint32_t begin_present(bool front) {
+    if (!host->ui_begin) return 0;
+    const uint32_t shell = host->ui_begin((front ? MKW_UI_BEGIN_FRONT : 0u) | (dev.offscreen ? MKW_UI_BEGIN_OFFSCREEN : 0u),
+                                          reserved_keys);
+    const bool modal = (shell & MKW_UI_SHELL_MODAL) != 0;
+    if (modal && !modal_now.load(std::memory_order_relaxed)) {
+        // (what a settings page says this PC has, asked once)
+        dlss_probe(), dlss_fg_probe(), fsr4_probe(), xess_probe();
+        // (opened by a controller's button still held: the controller's look, its glyphs and focus from its first present)
+        if (host->pad_raw && host->pad_raw() != 0) pad_last = true;
     }
+    modal_now.store(modal, std::memory_order_relaxed);
+    debug_hosted.store((shell & MKW_UI_SHELL_DEBUG) != 0, std::memory_order_relaxed);
+    if (shell & MKW_UI_SHELL_KEYS) pad_last = false;
+    if (shell & MKW_UI_SHELL_PAD) pad_last = true;
+    return shell;
 }
 
 void ui_tick() {
     if (!usable()) return;
     keys_taken = false;
+    // (the keyboard's and the pads' own, only while a window of the game's is in front)
+    HWND fg = GetForegroundWindow();
+    DWORD fg_pid = 0;
+    if (fg) GetWindowThreadProcessId(fg, &fg_pid);
+    const bool front = fg && fg_pid == GetCurrentProcessId();
+    begin_present(front);
+    struct DropUntaken { ~DropUntaken() { drop_untaken_keys(); } } drop_at_end;
     tell_fonts();
     if (const int theme = settings_now().menu_theme; theme_told != theme && host->ui_theme) host->ui_theme(theme), theme_told = theme;
     const uint32_t last = asked.load(std::memory_order_relaxed);
@@ -671,7 +688,6 @@ void ui_tick() {
     std::string typed;
     char compose[256];
     int compose_caret = -1, ncompose = 0;
-    static menu_keys::HeldAlone compact_key;   // (the compact menu's key: below)
     const auto glyphs = [] {
         if (!pad_last) return 0u;
         switch (host->prompt_face ? host->prompt_face() : -1) {
@@ -682,52 +698,21 @@ void ui_tick() {
         default: return 0u;
         }
     };
-    // (whether the menu is open, read once: it may close on another thread meanwhile, and a tick that saw it open and then
-    //  closed asked for its page and cleared the ask it points into, or told UI the menu was open with no page hosted)
-    const bool menu_open = menu_is_open();
-    // (the menu opened by the controller's button (Home, a back button), still held: the controller's look, its glyphs
-    //  and its focus, from its first present, not from the first D-pad press)
-    static bool was_open = false;
-    if (menu_open && !was_open && host->pad_raw && host->pad_raw() != 0) pad_last = true;
-    was_open = menu_open;
-    // (the menu open over a page of the UI's it hosts: the menu's input is the page's)
-    // (or, the menu closed, the debug page open in play: in the middle of the picture, its input the page's)
-    std::string debug_now;
-    if (!menu_open) {
-        std::lock_guard lk(debug_mu);
-        debug_now = debug_mod;
-    }
+    const bool modal = modal_now.load(std::memory_order_relaxed), debug = debug_hosted.load(std::memory_order_relaxed);
+    // ((RX_VK_UI_PROMPTS=pad or keys: the prompts for screenshots of test runs, which have no controller and no focus))
+    static const char* force_prompts = getenv("RX_VK_UI_PROMPTS");
+    if (force_prompts) pad_last = !strcmp(force_prompts, "pad");
     const uint32_t tw = dev.offscreen ? shot_size[0] : dev.swap_extent.width, th = dev.offscreen ? shot_size[1] : dev.swap_extent.height;
-    // (the menu open and its draw not asked yet: its page asked for here, at the rects the draw asks, so it is laid out from
-    // this tick; headless the menu is drawn only into a shot, and a page asked by the draw alone came after the first one)
-    if (menu_open && host_ask.mod.empty()) menu_host_ask();
-    const bool asked_host = (menu_open && host_ask.surface && !host_ask.mod.empty()) || !debug_now.empty();
-    const bool hosting = asked_host && ui_hosted();
-    debug_hosted.store(asked_host && !debug_now.empty(), std::memory_order_relaxed);
-    if (asked_host && !debug_now.empty()) {
-        const float w = (float)tw, h = (float)th;   // (headless: the shots' size, as the rest of the frame)
-        const float debug_rect[4] = {w * 0.15f, h * 0.1f, w * 0.85f, h * 0.9f};
-        std::memcpy(in.host_rect, debug_rect, sizeof in.host_rect);
-        in.host_mod = (const uint8_t*)debug_now.data(), in.nhost_mod = (uint32_t)debug_now.size();
-        in.host_surface = 2;
-    } else if (asked_host) {
-        std::memcpy(in.host_rect, host_ask.rect, sizeof in.host_rect);
-        std::memcpy(in.bar_rect, host_ask.bar, sizeof in.bar_rect);
-        in.host_mod = (const uint8_t*)host_ask.mod.data(), in.nhost_mod = (uint32_t)host_ask.mod.size();
-        in.host_surface = host_ask.surface;
-        menu_unit_now(th, &in.menu_unit, &in.menu_safe, &in.menu_share);   // (the game side draws the menu's frame at the menu's unit)
-    }
-    if (!menu_open) host_ask = HostAsk{};   // (asked again at the menu's next open: menu_host_ask, then its draws)
+    // (the game's page, while it asks one: the input's then, and its hosting is the game's to say (game_ui_present))
+    hosted_asked = modal || debug;
+    const bool hosting = hosted_asked && ui_hosted();
     if (dev.offscreen) {
-        // (headless: no window, no input; the UI laid out at the shots' size, drawn into each by menu_record_image)
-        if (menu_open) in.flags = MKW_UI_IN_MENU_OPEN | (hosting ? MKW_UI_IN_HOSTED : 0u);
-        if (hosting) in.nav = host_nav.exchange(0);   // (the menu's script's)
-        if (hosting && host->take_key_press) take_keys(in, keys, hosting);   // (and the control bridge's menu_key presses)
-        else if (const uint32_t lost = host_nav.exchange(0))
-            logf("vk: UI: the menu script's keys 0x%x not handed over: no hosted page (asked %d)", lost, asked_host ? 1 : 0);
-    } else if (menu_open && !hosting) {   // (the menu has every input: the UI hears that alone, and gives up its field's keyboard)
-        in.flags = MKW_UI_IN_MENU_OPEN;
-        compact_key = {};
+        // (headless: no window, no input; the UI laid out at the shots' size, drawn into each by record_image; the
+        //  control bridge's menu_key presses come through the window's queue)
+        if (hosting && host->take_key_press) take_keys(in, keys);
+    } else if (modal && !hosting) {   // (the game has every input and no page yet: UI gives up its field's keyboard)
+        MkwVkPointer ptr{};
+        if (host->pointer && host->pointer(&ptr)) in.pressed = ptr.pressed & 7u;   // (a right click: the game's)
         if (text_on && host->take_text) {
             uint32_t drop[64];
             host->take_text(HOS_TEXT_OFF, drop, 64), text_on = false;
@@ -747,13 +732,13 @@ void ui_tick() {
             if (in.pressed || pop_ptr->wheel) pad_last = false;
         } else if (in_game) {
             int mx = 0, my = 0;
-            // (the menu's page is laid out in the menu's column and drawn moved over with it, draw_menu: the cursor goes
-            // back by the same offset, or a click on a window wider than 16:9 lands right of the cursor; the rest of UI is
-            // drawn where it is laid out)
-            if (hosting && menu_open)
-                menu_hit::to_column(ptr.x, ptr.y, ptr.width, ptr.height, (int)dev.swap_extent.width, (int)dev.swap_extent.height, &mx, &my);
-            else
-                menu_hit::to_image(ptr.x, ptr.y, ptr.width, ptr.height, (int)dev.swap_extent.width, (int)dev.swap_extent.height, &mx, &my);
+            to_image(ptr, &mx, &my);
+            // (a mouse moved over a page: the mouse's look, not the controller's. Not the first read: a cursor resting
+            //  over a page as it opens leaves the look alone)
+            static int last_x = -1, last_y = -1;
+            static bool read_before = false;
+            if (modal && read_before && (mx != last_x || my != last_y)) pad_last = false;
+            last_x = mx, last_y = my, read_before = modal;
             in.flags |= MKW_UI_IN_POINTER_IN;
             in.pointer[0] = (float)mx, in.pointer[1] = (float)my;
             in.buttons = ptr.held & 7u;   // (HOS_MOUSE_* are MKW_UI_BUTTON_*)
@@ -763,12 +748,7 @@ void ui_tick() {
         }
         in.released = (held_buttons & ~in.buttons) | (pop_ptr ? pop_ptr->released & 7u & ~in.buttons : 0u);
         held_buttons = in.buttons;
-        if (hosting) in.flags |= MKW_UI_IN_MENU_OPEN | MKW_UI_IN_HOSTED;
-        // (the keyboard's state as the system has it, only while a window of the game's is in front)
-        HWND fg = GetForegroundWindow();
-        DWORD fg_pid = 0;
-        if (fg) GetWindowThreadProcessId(fg, &fg_pid);
-        const bool front = fg && fg_pid == GetCurrentProcessId();
+        // (the keyboard's state as the system has it)
         if (front && (GetAsyncKeyState(VK_SHIFT) & 0x8000)) in.flags |= MKW_UI_IN_SHIFT;
         if (front && (GetAsyncKeyState(VK_CONTROL) & 0x8000)) in.flags |= MKW_UI_IN_CTRL;
         const bool ours = hosting || (last & MKW_UI_OUT_FOCUS) || pop_focus;
@@ -777,8 +757,8 @@ void ui_tick() {
         pad_held = raw;
         if (ours && !pass) {
             // the controller: its D-pad (held: repeated as the menu's), the buttons A and B are bound to, the shoulders
-            int confirm = menu_keys::kSouth, back = menu_keys::kEast;
-            if (host->binding) menu_keys::confirm_back(host->binding(HOS_BIND_PAD, HOS_SW_A, 0), host->binding(HOS_BIND_PAD, HOS_SW_B, 0), &confirm, &back);
+            int confirm = ui_keys::kSouth, back = ui_keys::kEast;
+            if (host->binding) ui_keys::confirm_back(host->binding(HOS_BIND_PAD, HOS_SW_A, 0), host->binding(HOS_BIND_PAD, HOS_SW_B, 0), &confirm, &back);
             const int pads[4] = {HOS_PAD_UP, HOS_PAD_DOWN, HOS_PAD_LEFT, HOS_PAD_RIGHT};
             const uint32_t dirs[4] = {MKW_UI_NAV_UP, MKW_UI_NAV_DOWN, MKW_UI_NAV_LEFT, MKW_UI_NAV_RIGHT};
             for (int i = 0; i < 4; i++) {
@@ -789,10 +769,6 @@ void ui_tick() {
             if (press >> back & 1) in.nav |= MKW_UI_NAV_BACK;
             if (press >> HOS_PAD_LSHOULDER & 1) in.nav |= MKW_UI_NAV_TAB_PREV;
             if (press >> HOS_PAD_RSHOULDER & 1) in.nav |= MKW_UI_NAV_TAB_NEXT;
-            if (hosting && menu_open) {   // (the button its Y is printed on)
-                const bool nintendo = host->prompt_face && host->prompt_face() == HOS_PROMPT_SWITCH;
-                if (press >> menu_keys::compact(nintendo, confirm, back) & 1) in.nav |= MKW_UI_NAV_COMPACT;
-            }
             if (press) pad_last = true;
             if (pop_focus) {
                 // a popped-out window has the system's focus: its own window's keys and text (the game window has none)
@@ -824,39 +800,27 @@ void ui_tick() {
                 // (the input method's composition, drawn in the field; its caret)
                 if (ime_usable()) ncompose = host->text_compose(compose, (int)sizeof compose, &compose_caret);
             } else if (host->take_key_press) {
-                // the keys: taken from the window's queue, so neither the menu nor the game sees them (but F1 and Insert,
-                // the menu's own, and the modifiers, read above)
-                take_keys(in, keys, hosting);
+                // the keys: taken from the window's queue, so the game does not see them (but its own, and the modifiers,
+                // read above)
+                take_keys(in, keys);
                 repeat_keys(in, keys, front, now);
             }
         }
-        // (the Insert menu's compact key, the Compact menu key row's (any key a keybind takes; 0 none), when it is let go
-        //  and nothing else was pressed meanwhile; UI leaves it alone while a text field is typed into or a Keybind
-        //  listens: Core::toggle_compact. A key the menu already uses keeps its job there and makes nothing compact
-        //  (menu_keys::menu_uses). A key that is no modifier comes through take_keys: taken out of the keys here, so the
-        //  page never hears it and it is not another key pressed with itself; not while a field or a Keybind takes keys)
-        const int bound = settings_now().compact_menu_key;
-        const int compact_vk = bound > 0 && bound < 0xFF && !menu_keys::menu_uses(bound) ? bound : 0;
-        const auto down = [&](int vk) { return front && (GetAsyncKeyState(vk) & 0x8000) != 0; };
-        if (compact_vk && !(last & (MKW_UI_OUT_TEXT | MKW_UI_OUT_LISTENS)))
-            keys.erase(std::remove(keys.begin(), keys.end(), (uint16_t)compact_vk), keys.end());
-        bool other = !keys.empty() || !typed.empty();
-        for (const int vk : {VK_LSHIFT, VK_RSHIFT, VK_LCONTROL, VK_RCONTROL, VK_LMENU, VK_RMENU})
-            other |= !menu_keys::same_key(vk, compact_vk) && down(vk);
-        const bool can = compact_vk && front && hosting && menu_open && !(last & MKW_UI_OUT_TEXT) &&
-                         (host->version < 81 || !host->keyboard_counts || host->keyboard_counts(compact_vk));
-        if (compact_key.tick(compact_vk && down(compact_vk), can, other)) in.nav |= MKW_UI_NAV_COMPACT;
         if (text_on && !(ours && (last & MKW_UI_OUT_TEXT)) && host->take_text) {   // (the field ended: no input method open)
             uint32_t drop[64];
             host->take_text(HOS_TEXT_OFF, drop, 64), text_on = false;
         }
-        if (hosting) in.nav |= host_nav.exchange(0);
         // (two opposite moves in one present, such as E and Q from the control bridge's one request: they cancel, as
         // pressed one after the other they would; the nav bits keep no order, and one alone would win)
         for (const uint32_t pair : {MKW_UI_NAV_TAB_PREV | MKW_UI_NAV_TAB_NEXT, MKW_UI_NAV_UP | MKW_UI_NAV_DOWN,
                                     MKW_UI_NAV_LEFT | MKW_UI_NAV_RIGHT})
             if ((in.nav & pair) == pair) in.nav &= ~pair;
         if (pad_last) in.flags |= MKW_UI_IN_PAD;
+    }
+    // (the window takes text only for a field)
+    if (host->take_text && !ui_owns_text()) {
+        uint32_t typed_before[64];
+        host->take_text(HOS_TEXT_OFF, typed_before, 64);
     }
     if (pop_host && host->popouts_able()) in.flags |= MKW_UI_IN_POPOUTS;
     in.popouts = npop_in ? pop_in : nullptr, in.npopouts = npop_in;
@@ -896,27 +860,6 @@ void ui_tick() {
         frame = nullptr;
     }
     asked.store(out.flags, std::memory_order_relaxed);
-    if ((out.flags & (MKW_UI_OUT_BACK | MKW_UI_OUT_CLOSE)) && !debug_now.empty()) {
-        std::lock_guard lk(debug_mu);   // (the debug page in play: Back, or its "@close", closes it)
-        if (debug_mod == debug_now) debug_mod.clear();
-    } else if (out.flags & (MKW_UI_OUT_BACK | MKW_UI_OUT_CLOSE)) {
-        host_asks.fetch_or(out.flags & (MKW_UI_OUT_BACK | MKW_UI_OUT_CLOSE));
-    }
-    // (the focused control's name and help, for the menu's help box: copied, the texts live until the next present)
-    help_label.assign(out.label ? (const char*)out.label : "", out.label ? out.nlabel : 0);
-    help_text.assign(out.help ? (const char*)out.help : "", out.help ? out.nhelp : 0);
-    {   // (what is up now, for the control bridge's status: the hosted page's mod, the focused control, a window's focus)
-        const bool shown = asked_host && ui_hosted();
-        std::lock_guard lk(state_mu);
-        state_hosted = !shown ? std::string() : !debug_now.empty() ? debug_now : host_ask.mod;
-        state_focus.assign(out.focus ? (const char*)out.focus : "", out.focus ? out.nfocus : 0);
-        state_window = (out.flags & MKW_UI_OUT_FOCUS) != 0;
-    }
-}
-
-void ui_control_state(std::string* hosted, std::string* focus, bool* window) {
-    std::lock_guard lk(state_mu);
-    *hosted = state_hosted, *focus = state_focus, *window = state_window;
 }
 
 bool ui_shown() {
@@ -1109,6 +1052,16 @@ void draw_popout(const MkwUiFrame* f, const MkwUiRoot& g) {
 
 }  // namespace
 
+namespace {
+/// The game's page and what goes with it (the root the game hosts, what it draws over it (its prompts, over the page that
+/// scrolls under them), its bar)
+void draw_hosted(paint::List* dl, const MkwUiFrame* f) {
+    for (const uint32_t kind : {(uint32_t)MKW_UI_ROOT_HOSTED, (uint32_t)MKW_UI_ROOT_OVER_HOSTED, (uint32_t)MKW_UI_ROOT_HOSTED_BAR})
+        for (uint32_t i = 0; f->roots && i < f->nroots; i++)
+            if (f->roots[i].kind == kind) draw_batches(dl, f, f->roots[i].first, f->roots[i].count);
+}
+}  // namespace
+
 void ui_draw(paint::List* dl) {
     if (!usable() || !dl) return;
     const MkwUiFrame* f = frame;
@@ -1146,7 +1099,7 @@ void ui_draw(paint::List* dl) {
     //  menu's page, its tabs and its prompts never, so a frame of the menu's left from before its close (a frame the
     //  UI made from an older input) cannot leave the page drawn over the game. Dropped for more than two presents in a
     //  row: said once, with what names its path)
-    const bool closed = !menu_is_open(), debug = debug_hosted.load(std::memory_order_relaxed);
+    const bool closed = !ui_modal(), debug = debug_hosted.load(std::memory_order_relaxed);
     bool stray = false;
     for (uint32_t i = 0; closed && !debug && f->roots && i < f->nroots; i++)
         stray |= f->roots[i].kind == MKW_UI_ROOT_HOSTED || f->roots[i].kind == MKW_UI_ROOT_OVER_HOSTED;
@@ -1156,17 +1109,17 @@ void ui_draw(paint::List* dl) {
         uint64_t key = 0;
         for (uint32_t i = 0; f->roots && i < f->nroots; i++)
             if (f->roots[i].kind == MKW_UI_ROOT_HOSTED) key = f->roots[i].key;
-        logf("vk: UI: a hosted root (mod serial %u, node %u) in %u frames in a row with the menu closed, not drawn: frame "
-             "%llu (same %d, taken %llu), ask '%s' surface %u, debug page %d, menu open %d",
+        logf("vk: UI: a hosted root (mod serial %u, node %u) in %u frames in a row with no page asked, not drawn: frame "
+             "%llu (same %d, taken %llu), debug page %d, a page asked %d",
              (unsigned)(key >> 32), (unsigned)key, stray_hosted, (unsigned long long)f->serial, f->same ? 1 : 0,
-             (unsigned long long)serial_taken, host_ask.mod.c_str(), host_ask.surface, debug ? 1 : 0, closed ? 0 : 1);
+             (unsigned long long)serial_taken, debug ? 1 : 0, closed ? 0 : 1);
     }
     if (!f->nroots || !f->roots) {
         draw_batches(dl, f, 0, f->nbatches);
     } else {
         for (uint32_t i = 0; i < f->nroots; i++) {
             const MkwUiRoot& g = f->roots[i];
-            // (the host draws them, ui_draw_hosted; but the debug page in play, the menu closed, is drawn here)
+            // (drawn after the rest, draw_hosted; but the debug page in play, the menu closed, is drawn here)
             // (a window popped out is drawn into its own system window, never over the game's picture)
             if (g.kind == MKW_UI_ROOT_POPOUT) {
                 draw_popout(f, g);
@@ -1199,62 +1152,14 @@ void ui_draw(paint::List* dl) {
             scene_gen = scene_gen_drawn = scene_gen_queued = scene_last = 0;
         }
     }
+    if (ui_modal() && ui_hosted()) draw_hosted(dl, f);
 }
-
-void ui_host(const float rect[4], const float bar[4], const char* mod, uint32_t surface) {
-    if (!rect || !mod) return;
-    std::memcpy(host_ask.rect, rect, sizeof host_ask.rect);
-    if (bar) std::memcpy(host_ask.bar, bar, sizeof host_ask.bar);
-    else std::memset(host_ask.bar, 0, sizeof host_ask.bar);
-    host_ask.mod = mod, host_ask.surface = surface;
-}
-
-uint32_t ui_take_host_asks() { return host_asks.exchange(0); }
-
-void ui_host_nav(uint32_t nav) { host_nav.fetch_or(nav); }
-
-const std::string& ui_help_label() { return help_label; }
-const std::string& ui_help_text() { return help_text; }
 
 bool ui_hosted() {
     const MkwUiFrame* f = usable() ? frame : nullptr;
     for (uint32_t i = 0; f && f->roots && i < f->nroots; i++)
         if (f->roots[i].kind == MKW_UI_ROOT_HOSTED) return true;
     return false;
-}
-
-void ui_draw_hosted(paint::List* dl) {
-    const MkwUiFrame* f = usable() && dl ? frame : nullptr;
-    for (uint32_t i = 0; f && f->roots && i < f->nroots; i++)
-        if (f->roots[i].kind == MKW_UI_ROOT_HOSTED) draw_batches(dl, f, f->roots[i].first, f->roots[i].count);
-}
-
-void ui_draw_over_hosted(paint::List* dl) {
-    const MkwUiFrame* f = usable() && dl ? frame : nullptr;
-    for (uint32_t i = 0; f && f->roots && i < f->nroots; i++)
-        if (f->roots[i].kind == MKW_UI_ROOT_OVER_HOSTED) draw_batches(dl, f, f->roots[i].first, f->roots[i].count);
-}
-
-std::atomic<bool> ui_debug_vk[256];
-
-void ui_debug_toggle(const char* mod) {
-    if (!mod) return;
-    std::lock_guard lk(debug_mu);
-    debug_mod = debug_mod == mod ? std::string() : std::string(mod);
-}
-
-void ui_debug_open(const char* mod) {
-    if (!mod) return;
-    std::lock_guard lk(debug_mu);
-    debug_mod = mod;
-}
-
-bool ui_draw_hosted_bar(paint::List* dl) {
-    const MkwUiFrame* f = usable() && dl ? frame : nullptr;
-    bool drawn = false;
-    for (uint32_t i = 0; f && f->roots && i < f->nroots; i++)
-        if (f->roots[i].kind == MKW_UI_ROOT_HOSTED_BAR) draw_batches(dl, f, f->roots[i].first, f->roots[i].count), drawn = true;
-    return drawn;
 }
 
 }  // namespace mkwvk

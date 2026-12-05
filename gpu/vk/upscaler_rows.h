@@ -1,4 +1,4 @@
-/* The Insert menu's scaling rows (vk_menu.cpp), as plain functions: what the Render resolution row steps through for each
+/* The Insert menu's scaling rows (gpu/vk/settings/), as plain functions: what the Render resolution row steps through for each
    Upscaler, and the names it shows for DLSS's (and FSR 3.1's, FSR 4's and XeSS's) modes. No Vulkan, no menu: tests/test_upscaler_rows.cpp checks them. */
 #pragma once
 
@@ -45,7 +45,7 @@ inline bool scales_by_mode(int upscaler) { return upscaler == DLSS || upscaler =
 
 /// opts.resolution: 0 Auto (the game's dynamic resolution), else a share of the output in percent. 1 to 4 are the values from
 /// before (100, 75, 67, 50: saved options keep their meaning); 5 and 6 came with DLSS's Balanced and Ultra Performance. Each
-/// is a twelfth of the output (vk_menu.cpp twelfths): 8/12, 7/12, 6/12 and 4/12 are DLSS's own ratios. 7 to 9
+/// is a twelfth of the output (vk_drs.cpp twelfths): 8/12, 7/12, 6/12 and 4/12 are DLSS's own ratios. 7 to 9
 /// came with the render-resolution slider (kSlider): 5/12, 10/12 and 11/12
 constexpr int kPercent[] = {0, 100, 75, 67, 50, 58, 33, 42, 83, 92};
 constexpr int kValues = sizeof kPercent / sizeof kPercent[0];

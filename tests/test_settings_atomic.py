@@ -244,9 +244,9 @@ def sources():
     need(not re.search(r'fopen\([^;]*"w[b+]?"\)|hos_atomic_write\(', body(text("host/nn_applet.c"), "static const char *desired_language(void) {")),
          "host/nn_applet.c: desired_language writes no file")
     # (the Game language row's choice: the settings' game_language=, written by the settings' own save, not into language.txt)
-    i18n = text("gpu/vk/vk_menu_i18n.cpp")
+    i18n = text("gpu/vk/vk_lang.cpp")
     need(not re.search(r'fopen\([^;]*"w[b+]?"\)', body(i18n, "bool set_game_language(int index) {")),
-         "gpu/vk/vk_menu_i18n.cpp: set_game_language writes no file in place")
+         "gpu/vk/vk_lang.cpp: set_game_language writes no file in place")
     for rel, (marker, call) in sites.items():
         src = text(rel)
         need("hos_atomic_file.h" in src, rel + " includes the helper")

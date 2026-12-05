@@ -2,7 +2,7 @@
 //!
 //! To add a face: an entry in [`FACES`], its `HOS_PROMPT_*` in `gpu/vk/vk_api.h` (in this order, after the Switch),
 //! its name in `host/prompts_faces.h` (generated from these tables: [`c_header`]), and the Insert menu's names for it
-//! (`gpu/vk/vk_menu.cpp`).
+//! (`gpu/vk/settings/`).
 //!
 //! Each face has: the Kenney Input Prompts font its icons come from (`third_party/kenney_input`) and its glyph names'
 //! prefix; each pad input's glyph (`/name`: the whole name; one left out keeps the game's icon; no Guide: the makers'

@@ -50,7 +50,7 @@
 #include "vk_fps.h"
 #include "vk_framegen.h"
 #include "vk_internal.h"
-#include "vk_menu.h"
+#include "settings/options.h"
 #include "vk_paths.h"
 #include "vk_reactive.h"
 #include "vk_temporal.h"

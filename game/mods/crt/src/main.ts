@@ -1,5 +1,5 @@
 // CRT filter, a system mod: the finished picture, the game's HUD included, shown through one of four CRT filters
-// (ported from gpu/vk/menu/crt.cpp, #1633; the player's guide: docs/user/graphics-and-controls.md). TypeScript, through
+// (ported from gpu/vk/settings/crt.cpp, #1633; the player's guide: docs/user/graphics-and-controls.md). TypeScript, through
 // the public API alone: an output effect of longshot/gfx (docs/modding/gfx.md#output-effects) and two settings.
 //
 // The effect is two passes over the picture at present, after the window's scaling, frame generation and the HUD,

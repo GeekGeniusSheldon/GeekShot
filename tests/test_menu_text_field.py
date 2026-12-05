@@ -24,6 +24,8 @@ ROOT = Path(__file__).resolve().parents[1]
 import sys  # noqa: E402
 sys.path.insert(0, str(ROOT / "tests"))
 from vk_host_members import host_members, host_table  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from menu_model_fixture import renderer_text   # noqa: E402
 
 
 def block(text, marker):
@@ -145,13 +147,13 @@ int main(void) {
 
 
 def check_host_table(fields, table):
-    """vk_host sets take_text to host_take_text and screen_size to host_screen_size, members both of MkwVkHost"""
+    """vk_host sets take_text to host_take_text and clipboard_put to host_clipboard_put, members both of MkwVkHost"""
     if "take_text" not in fields or table.get("take_text") != "host_take_text":
         raise SystemExit("FAIL: vk_api.h / rx_backend.c: vk_host does not set take_text to host_take_text (%r)"
                          % table.get("take_text"))
-    if "screen_size" not in fields or table.get("screen_size") != "host_screen_size":
-        raise SystemExit("FAIL: vk_api.h / rx_backend.c: vk_host does not set screen_size to host_screen_size (%r)"
-                         % table.get("screen_size"))
+    if "clipboard_put" not in fields or table.get("clipboard_put") != "host_clipboard_put":
+        raise SystemExit("FAIL: vk_api.h / rx_backend.c: vk_host does not set clipboard_put to host_clipboard_put (%r)"
+                         % table.get("clipboard_put"))
 
 
 def compile_run(cxx, lang, std, source, name, tmp):
@@ -167,7 +169,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--cxx", default="g++")
     a = p.parse_args()
-    menu = (ROOT / "gpu/vk/vk_menu.cpp").read_text(encoding="utf-8")
+    menu = renderer_text()
     api = (ROOT / "gpu/vk/vk_api.h").read_text(encoding="utf-8")
     backend = (ROOT / "host/rx_backend.c").read_text(encoding="utf-8")
     hid = (ROOT / "host/nn_hid.c").read_text(encoding="utf-8")
@@ -195,7 +197,7 @@ def main():
     fields = host_members(api)
     table = host_table(backend)
     check_host_table(fields, table)
-    for member, other in (("take_text", "host_screen_size"), ("screen_size", "host_take_text")):
+    for member, other in (("take_text", "host_clipboard_put"), ("clipboard_put", "host_take_text")):
         try:
             check_host_table(fields, dict(table, **{member: other}))
         except SystemExit:
@@ -205,7 +207,7 @@ def main():
     comment_version = re.search(r"/\* \(longshot, version (\d+)\) typed text", api)
     if not comment_version or int(comment_version.group(1)) != 22:
         raise SystemExit("FAIL: text API comment must name its introduction at version 22")
-    print("PASS: test_api_append: vk_host sets take_text and screen_size to the host's own")
+    print("PASS: test_api_append: vk_host sets take_text and clipboard_put to the host's own")
     need(win, r"case WM_CHAR: \{.*?hos_text_put\(c\);.*?return 0;", "display.c: WM_CHAR does not reach the menu's text field")
     need(win, r"case WM_KEYDOWN: \{.*?if \(hos_text_focus\(\)\) \{.*?paste_clipboard\(w\);.*?hos_text_put\(HOS_TEXT_KEY \| \(uint32_t\)wp\);",
          "display.c: the editing keys and Ctrl+V do not reach the menu's text field")
@@ -226,7 +228,7 @@ def main():
     ui_cpp = (ROOT / "gpu/vk/vk_ui.cpp").read_text(encoding="utf-8")
     need(ui_cpp, r"host->take_text\(HOS_TEXT_ON, got_text, 64\)", "vk_ui.cpp: the UI's field does not take the typed text")
     need(ui_cpp, r"host->take_text\(HOS_TEXT_OFF, drop, 64\), text_on = false;", "vk_ui.cpp: the field's end does not give the keyboard back")
-    need(menu, r"if \(host && host->take_text && !ui_owns_text\(\)\) \{", "vk_menu.cpp: the menu takes the keyboard from the UI's field")
+    need(ui_cpp, r"if \(host->take_text && !ui_owns_text\(\)\) \{", "vk_ui.cpp: the keyboard is taken from the UI's field")
     need(hid, r"static int key\(int vk\) \{ return !hos_input_held\(\) &&",
          "nn_hid.c: the game's keys are not held back while the menu (and so a field) has the keyboard")
     print("PASS: the text field's wiring: the interface's take_text, WM_CHAR, SDL's text input, the UI's field")

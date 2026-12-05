@@ -1,6 +1,6 @@
 /* (longshot) The game's close: the window's (host/display.c's WM_CLOSE, host/posix/display_sdl.c's quit), the control
    bridge's quit and relaunch (host/control.c) and the game's own quit (hos_quit) end here. The Insert menu's Restart now
-   (gpu/vk/vk_menu.cpp) saves its options and asks the window to close for a restart (WM_APP + 9: hos_restart_ask); the
+   has the options and the pipeline cache saved, then the game asks the window to close for a restart (hos_window_restart: WM_APP + 9, hos_restart_ask); the
    window closes as when the player closes it, and at its end the game asks the builder that started it to start it again
    (the channel's restart op, game/game.h game_restart_via_builder), then exits normally. The game never starts a process
    of itself: only the builder starts it (docs/dev/reference/build.md, "Only the builder starts the game"). */

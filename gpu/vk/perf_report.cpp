@@ -24,7 +24,7 @@
 #include "vk_fps.h"
 #include "vk_framegen.h"
 #include "vk_internal.h"
-#include "vk_menu.h"
+#include "settings/options.h"
 #include "vk_paths.h"
 #include "vk_shader.h"
 #include "vk_temporal.h"   // (temporal_row: the Upscaler as it runs)
@@ -39,8 +39,8 @@
 namespace mkwvk {
 
 std::atomic<bool> perf_measure{false};
-double menu_target_ms();   // (vk_menu.cpp fps_target_ms: the frame time the game aims for, 0 uncapped)
-int menu_fps_cap();        // (vk_menu.cpp fps_cap_now: the cap in effect, the same rule)
+double target_frame_ms();   // (vk_stats.cpp fps_target_ms: the frame time the game aims for, 0 uncapped)
+int frame_rate_cap_now();        // (vk_stats.cpp fps_cap_now: the cap in effect, the same rule)
 bool shaders_preparing();  // (vk_main.cpp: the start-up screen's shader preparation)
 
 namespace {
@@ -157,7 +157,7 @@ void read_machine(const char* version) {
 void read_settings() {
     machine.upscaler = upscaler_name(temporal_row());   // (as it runs: under Streamline a change can wait for the restart)
     machine.preset = preset_name(opts.preset);
-    machine.fps_cap = menu_fps_cap();
+    machine.fps_cap = frame_rate_cap_now();
     // (version 2 labels: the report's finding that nothing said how a frame was presented)
     switch (dev.swap_mode) {
         case VK_PRESENT_MODE_IMMEDIATE_KHR: machine.present_mode = "immediate"; break;
@@ -167,7 +167,7 @@ void read_settings() {
         default: machine.present_mode = "other"; break;
     }
     static const char* const v[] = {"auto", "on", "off"};
-    const int setting = menu_vsync();
+    const int setting = vsync_row();
     machine.vsync = setting >= 0 && setting < 3 ? v[setting] : "other";
     machine.framegen = framegen_on() ? "on" : "off";
 }
@@ -485,7 +485,7 @@ void perf_frame(const fs::Frame& f, double wait_ms, int64_t pipe_waits) {
     // average, before this frame: a frame twice the usual, never every frame of a game the GPU holds under its cap)
     const double usual = avg_ms ? avg_ms : f.ms;
     avg_ms = usual * 0.98 + f.ms * 0.02;
-    const double cap_ms = menu_target_ms();
+    const double cap_ms = target_frame_ms();
     const double target = cap_ms > 0 ? cap_ms : usual;
     // (the render thread's time in each phase, the same intervals as the waits above, summed for the summary)
     if (primed) {   // (one frame's intervals: phases, waits and per-cause detail together)

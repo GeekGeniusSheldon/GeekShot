@@ -1,5 +1,5 @@
 //! The Controls tab's rows this mod owns, as settings: Sprint (its controls' layout: `game/crates/binds`), Walk mode and Walk speed
-//! (`gpu/vk/menu/walk.cpp`). Keys, labels, help, choices and ranges are the rows' own; each keeps its old
+//! (`gpu/vk/settings/walk.cpp`). Keys, labels, help, choices and ranges are the rows' own; each keeps its old
 //! `HOS_OPT_*` number for input movies recorded before.
 //!
 //! Sprint's Toggle is no row of the Insert menu: it is the Controls page's Toggle cell (the options file's

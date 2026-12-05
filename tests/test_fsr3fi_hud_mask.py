@@ -91,7 +91,7 @@ int dlss_fg_most() { return 0; }
 // (NVIDIA Streamline's DLSS-G: not making the frames here either)
 bool dlssg_hudless_wanted() { return true; }
 int dlssg_making() { return 0; }
-bool menu_is_open() { return false; }
+bool ui_modal() { return false; }
 VkSampler hud_nearest() { return fg.nearest; }   // (the HUD passes' sampler: frame generation's)
 int framegen_now() { return 2; }
 // (its Native HDR HUD-less colour, hudless_pq: never asked here, DLSS-G not making the frames)

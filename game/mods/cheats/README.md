@@ -47,4 +47,4 @@ Longshot.exe mod check game/mods/cheats
 
 ## Why it is built in
 
-It replaces `host/cheats.c` and the cheat rows of `gpu/vk/vk_menu.cpp`. Raw memory access is of the unsafe tier, which a built-in mod holds without the player's code warning.
+It replaces `host/cheats.c` and the cheat rows of the old renderer menu. Raw memory access is of the unsafe tier, which a built-in mod holds without the player's code warning.

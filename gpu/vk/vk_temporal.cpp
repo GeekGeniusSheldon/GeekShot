@@ -34,7 +34,7 @@
 //    bloom row on (off by default for a run).
 // Anything unexpected (no camera this frame, other sizes, the engine not there or failing) leaves the network to run, the
 // reason in the log when it changes.
-// Also takes the RGBA16F scene's input/output (a mod's, vk_menu.h scene_rgba16f) with the supported HDR engines
+// Also takes the RGBA16F scene's input/output (a mod's, settings/options.h scene_rgba16f) with the supported HDR engines
 // (upscaler_rows.h takes_rgba16f_scene: the engines given linear light in an HDR context). The network's perceptual
 // encoding is unchanged: the HDR prep still squares it to linear, and a typed RGBA16F output pass writes it back as is.
 //
@@ -84,7 +84,7 @@
 #include "vk_fsr4.h"
 #include "vk_xess.h"
 #include "xess_rules.h"
-#include "vk_menu.h"
+#include "settings/options.h"
 #include "vk_texture.h"
 #include "vk_world_depth.h"   // (longshot: the mods' World roots tested against the scene's depth, temporal_world_depth)
 #include "vk_world_layer.h"   // (longshot: the mods' world layer, world_layer_any and temporal_world_scene)
@@ -155,7 +155,7 @@ bool temporal_full_scale() { return ur::full_scale(temporal_mode()); }
 
 namespace {
 /// (longshot) DLAA before the game's bloom and tone map (temporal_pre_bloom) now, the mode being DLAA: the Upscaler's DLAA
-/// before the bloom row (opts.dlss_pre_bloom, off by default for a run, vk_menu.cpp). Read at
+/// before the bloom row (opts.dlss_pre_bloom, off by default for a run, gpu/vk/settings/). Read at
 /// each call, the row changing at once; a change is logged
 bool pre_bloom_wanted(int mode) {
     const bool asked = opts.dlss_pre_bloom != 0;

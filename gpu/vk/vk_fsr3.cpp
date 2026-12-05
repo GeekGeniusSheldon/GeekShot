@@ -22,7 +22,7 @@
 #include "vk_fsr3_inputs.h"
 #include "vk_draw.h"      // (descriptors_disturbed)
 #include "vk_gprof.h"     // (RX_VK_PASS_TIMING: a span per pass, so the report names them)
-#include "vk_menu.h"
+#include "settings/options.h"
 #include "vk_reactive.h"
 #include "vk_temporal.h"   // (temporal_env_chosen: RX_VK_DLSS / RX_VK_FSR4 over the row's FSR 3.1)
 #include "vk_texture.h"
@@ -417,7 +417,7 @@ std::vector<Image*> all_images() {
 
 /// Render resolution = Auto (opts.resolution == 0): the host's DRS or the game's own dynamic resolution steps the render
 /// size from frame to frame. Any other row is one fixed render size
-bool dynamic_render_size() { return menu_render_resolution_auto(); }
+bool dynamic_render_size() { return render_resolution_auto(); }
 
 /// Whether the images made are fit for an evaluation at these sizes. Auto: every render size up to max_render_size, so a
 /// dynamic-resolution step reuses them and keeps the history. A fixed render size: only the size they were made for, so
@@ -927,7 +927,7 @@ bool chain_evaluate(VkCommandBuffer cmd, const TemporalFrame& f) {
 }
 void chain_release() { fsr3::release(); }   // (the passes stay; their images are made again when FSR 3.1 draws next)
 uint64_t chain_memory() { return fsr3::memory(); }   // (its internal images, for the chain's status line)
-// The vendored passes are already compiled with HDR_COLOR_INPUT=1. Only the RGBA16F scene (a mod's, vk_menu.h
+// The vendored passes are already compiled with HDR_COLOR_INPUT=1. Only the RGBA16F scene (a mod's, settings/options.h
 // scene_rgba16f) opts into the chain's linear HDR preparation/output; the game's own scene keeps its perceptual path.
 bool chain_hdr() { return scene_rgba16f(); }
 // (fsr_depth: its passes are built with FFX_FSR3UPSCALER_OPTION_INVERTED_DEPTH, shaders/recipes.toml; retry: an

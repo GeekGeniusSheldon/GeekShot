@@ -45,7 +45,7 @@
 #ifdef TRACY_ENABLE
 #include "../../host/hos_tracy.h"   // (LONGSHOT_TRACY: the profiler's zones; nothing in any other build)
 #endif
-#include "vk_menu.h"
+#include "settings/options.h"
 #include "vk_draw.h"
 #include "vk_programs.h"
 #include "vk_gprof.h"
@@ -92,7 +92,7 @@
 #include "longshot_env.h"
 #endif
 #include "cxx_escape.h"   // (fork_join: a helper that cannot be started at the commit limit leaves its part to the caller)
-#include "menu/settings_apply.h"   // (settings_start: the hidden settings read once)
+#include "settings/settings.h"   // (settings_start: the hidden settings read once)
 #include "setting_text.h"          // (a hidden setting as its old switch's text, for linux_pressure's rules)
 #include "vk_work.h"   // (after the others: counts the commands that do GPU work, for full_barrier)
 
@@ -3934,7 +3934,7 @@ bool low_vram_texture_mips() {
     // Custom with no preset behind it goes by Auto's tier for
     // this PC: a Steam Deck on an options file from before memory_budget drew the terrain's 1365x1365x90 arrays at full size, and
     // the arrivals that decode them again took twice as long, 1.0 against 2.2-2.4 s at the save's load)
-    return !disabled && (small || shared) && (opts.preset == 1 || menu_memory_tier() == 1);
+    return !disabled && (small || shared) && (opts.preset == 1 || memory_tier_now() == 1);
 }
 /// (longshot) A 6 GB card (mirror_budget.h six_gb_card) at Low's settings or Minimum's leaves out the same top levels. Low is
 /// what Auto (this PC) picks for it; Balanced and up keep them. A rule of its own beside low_vram_texture_mips, which also
@@ -3943,7 +3943,7 @@ bool six_gb_texture_mips() {
     static const bool disabled = settings_start().low_vram_mips == 1;   // (low_vram_mips Off, RX_VK_LOW_VRAM_MIPS=0)
     static const bool six_gb = dev.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU &&
                                mirror_rule::six_gb_card(device_vram_bytes());
-    const int tier = menu_memory_tier();
+    const int tier = memory_tier_now();
     return !disabled && six_gb && (opts.preset == 1 || tier == 1 || tier == 2);
 }
 

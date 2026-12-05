@@ -3,7 +3,7 @@
 The game reads figures' NFC tags through `nn::nfp`. Longshot implements it over tag dumps of the player's own, kept as
 files, and, on Windows, over the reader of a Switch 2 Pro Controller plugged in by USB, which the builder holds and
 the game asks over its pads connection ([below](#switch-2-pro-controller-reader-windows-usb)). All of it is in
-[`host/nn_nfp.c`](../../../host/nn_nfp.c); the Insert menu's NFC tab (`gpu/vk/menu/nfc.cpp`) is its front.
+[`host/nn_nfp.c`](../../../host/nn_nfp.c); the Insert menu's NFC tab ([`api/src/services/devices.rs`](../../../game/crates/api/src/services/devices.rs)) is its front.
 
 **No tag dump is ever committed, uploaded or attached to an issue.** The checks build pretend tags in code.
 

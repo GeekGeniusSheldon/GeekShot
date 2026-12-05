@@ -16,7 +16,7 @@
 #include <cstdint>
 #include <type_traits>
 
-#include "menu/settings_apply.h"   // (settings_start: mirror_heat_cap_kb)
+#include "settings/settings.h"   // (settings_start: mirror_heat_cap_kb)
 #include "vk_internal.h"
 
 namespace mkwvk {

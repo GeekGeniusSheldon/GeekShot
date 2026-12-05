@@ -426,7 +426,7 @@ MOVED = {
     "&opts.hdr_tonemap": "game:HDR",
     "&opts.debug_tools": "game:CHEATS",
     # (the grass system mod: Grass distance. The Simulated turf page's rows around Link, #2772, are system/graphics' settings,
-    # an area mod's: the renderer's turf takes them from the game's snapshot, gpu/vk/menu/sim_turf.cpp)
+    # an area mod's: the renderer's turf takes them from the game's snapshot, gpu/vk/settings/sim_turf.cpp)
     "&opts.grass_distance": "game:GRASS",
     # (the FPS counter, #2434: the system mod fps-counter's, which draws it on the mods' UI from longshot/stats)
     "&opts.show_fps": "game:FPS_COUNTER",

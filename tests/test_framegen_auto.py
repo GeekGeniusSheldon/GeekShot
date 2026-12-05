@@ -674,8 +674,8 @@ def main():
         if res.returncode != 0:
             sys.exit(res.returncode)
 
-    # Wiring checks in vk_framegen.cpp, vk_menu.cpp, and menu/framegen.cpp
-    for needle in ('"RX_VK_FG_AUTO_GUARD"', "menu_framegen_target()", "framegen_auto::target_period_ns",
+    # Wiring checks in vk_framegen.cpp, vk_menu.cpp, and settings/framegen.cpp
+    for needle in ('"RX_VK_FG_AUTO_GUARD"', "framegen_target_row()", "framegen_auto::target_period_ns",
                    "framegen_auto::target_cap", "auto_guard.step(", "framegen_auto::clamp_auto_made",
                    "if (guard_on && (dec.max_made <= 0 || dec.max_made < cap_made))",
                    "if (!on || opts.framegen != 1) fg_auto.was_auto = false;",
@@ -685,10 +685,10 @@ def main():
         if needle not in source:
             raise SystemExit(f"FAIL: vk_framegen.cpp missing {needle}")
     # (the target is the game's, read from its snapshot on any thread as Auto frame generation asks: settings_now)
-    menu_fg = (ROOT / "gpu" / "vk" / "menu" / "framegen.cpp").read_text(encoding="utf-8")
-    for needle in ("int menu_framegen_target() { return std::clamp(settings_now().frame_generation_target, 0, 4); }",):
+    menu_fg = (ROOT / "gpu" / "vk" / "settings" / "framegen.cpp").read_text(encoding="utf-8")
+    for needle in ("int framegen_target_row() { return std::clamp(settings_now().frame_generation_target, 0, 4); }",):
         if needle not in menu_fg:
-            raise SystemExit(f"FAIL: gpu/vk/menu/framegen.cpp missing {needle}")
+            raise SystemExit(f"FAIL: gpu/vk/settings/framegen.cpp missing {needle}")
     gfx_mod = (ROOT / "game" / "mods" / "graphics" / "mod.toml").read_text(encoding="utf-8")
     for needle in ('id = "frame_generation_target"', 'label = "Visual FPS target"'):
         if needle not in gfx_mod:

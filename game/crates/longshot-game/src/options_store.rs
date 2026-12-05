@@ -8,7 +8,7 @@
 //!   new one goes at the end, and every line the game does not know (a mod's not loaded, the controls' `pad_` and
 //!   `key_` lines, a hand-written comment) is kept as it is. A file read and written back unchanged is the same bytes.
 //! - **Values as the renderer read them.** A number is read as C's `atoi` reads it (leading blanks, a sign, the digits
-//!   up to the first other byte; none is 0), then held to the setting's range, as `vk_menu.cpp` `menu_init` did.
+//!   up to the first other byte; none is 0), then held to the setting's range, as `gpu/vk/settings/` `settings_init` did.
 //! - **The old files' moves** ([`migrate`]): what the renderer's `options_version` 2 to 7 changed in an older file.
 //!
 //! The game owns the file : `crate::settings_now` reads it at the start, keeps it as one document and
@@ -19,7 +19,7 @@ use std::collections::BTreeMap;
 use api::settings::{Codec, SettingDecl, SettingKind, Store};
 use host_sys::settings_abi::LsSettings;
 
-/// The `options_version` the renderer writes (`vk_menu.cpp` `save`): a file of a lower one is moved by [`migrate`].
+/// The `options_version` the renderer writes (`gpu/vk/settings/` `save`): a file of a lower one is moved by [`migrate`].
 pub const OPTIONS_VERSION: i64 = 9;
 
 /// One line of the file.
@@ -177,7 +177,7 @@ pub enum Saved {
     Preset(i64, String),
 }
 
-/// The game's languages in the Game language row's order after its Auto (`gpu/vk/vk_menu_i18n.cpp` `kGameLangs`,
+/// The game's languages in the Game language row's order after its Auto (`gpu/vk/vk_lang.cpp` `kGameLangs`,
 /// `host/nn_applet.c` `languages`): the [`Codec::Language`] value `k` is the `k - 1`-th, 0 none chosen; after them
 /// the game languages the mods add (`api::game_languages`).
 pub const GAME_LANGUAGES: [&str; 16] = api::game_languages::STOCK;
@@ -367,7 +367,7 @@ pub fn write_values(doc: &mut OptionsDoc, decls: &[SettingDecl], values: &BTreeM
     }
 }
 
-/// What the renderer's `menu_init` changed in a file an older Longshot wrote (`options_version` below
+/// What the renderer's `settings_init` changed in a file an older Longshot wrote (`options_version` below
 /// [`OPTIONS_VERSION`]), on the values read from it. `aspect`: the shape the host started the game at (its
 /// `aspect_ratio`), for version 6's move; `None` with `HOS_ASPECT` set or no host.
 pub fn migrate(doc: &OptionsDoc, values: &mut BTreeMap<String, Saved>, aspect: Option<f32>) {

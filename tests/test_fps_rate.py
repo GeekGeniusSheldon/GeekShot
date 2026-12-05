@@ -9,6 +9,8 @@ from pathlib import Path
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # (tests/srccut.py: python -I leaves this folder off the path)
 from srccut import block   # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from menu_model_fixture import renderer_text   # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -17,10 +19,10 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--cxx", default="g++")
     a = p.parse_args()
-    source = (ROOT / "gpu" / "vk" / "vk_menu.cpp").read_text(encoding="utf-8")
-    tick = source[source.index("void menu_tick()"):source.index("void menu_record(")]
-    # (menu_tick measures the statistics a mod reads in stats_tick, longshot/stats)
-    if "stats_tick();" not in tick or "fps_take(" not in block(source, "static void stats_tick("):
+    source = renderer_text()
+    tick = source[source.index("void renderer_tick()"):source.index("void record_overlays(")]
+    # (renderer_tick measures the statistics a mod reads in stats_tick, longshot/stats)
+    if "stats_tick();" not in tick or "fps_take(" not in block(source, "void stats_tick("):
         raise SystemExit("the counter still divides the frames since launch by one second")
     declared = source.index("bool fps_take(")   # (declared above stats_tick, defined after it)
     fn = block(source[source.index("bool fps_take(", declared + 1):], "bool fps_take(")

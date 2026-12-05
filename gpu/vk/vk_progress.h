@@ -1,4 +1,4 @@
-// (longshot) The start-up screen's numbers (vk_main.cpp, vk_menu.cpp): how far the shaders' preparation is, and about how long
+// (longshot) The start-up screen's numbers (vk_main.cpp, vk_startup.cpp): how far the shaders' preparation is, and about how long
 // it has left. Plain C++, no Vulkan: tests/test_startup_progress.py compiles it on its own.
 #pragma once
 
@@ -93,7 +93,7 @@ inline std::string fill_format(const char* format, const std::vector<std::string
 
 /// A start-up screen's text as a key and its values, never its finished words (MKWVK_API_VERSION 70's way, as the menu's
 /// texts): "%s / %s pipelines" with "12,345" and "38,809", shown in the menu's language by formatting the key's translation
-/// once (vk_menu.cpp startup_text). A literal is its own key with no values
+/// once (vk_startup.cpp startup_text). A literal is its own key with no values
 struct ProgressText {
     std::string key;
     std::vector<std::string> vars;
@@ -166,7 +166,7 @@ inline std::string percent_of(double f) {
     return std::to_string(p) + "%";
 }
 
-/// What the start-up screen shows (vk_menu.cpp draw_startup draws it)
+/// What the start-up screen shows (vk_startup.cpp draw_startup draws it)
 struct StartupView {
     std::string version;            // ("v2.0.5"; empty: the build's)
     std::string step, title, pct;   // ("STEP 1 OF 2", "Preparing shaders", "32%"); an empty title: the wordmark alone

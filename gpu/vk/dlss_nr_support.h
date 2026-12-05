@@ -1,4 +1,4 @@
-// Why DLSS 5 (NVIDIA's neural rendering, vk_dlss.cpp) does not run, shared by the menu (gpu/vk/menu/dlss5.cpp: the DLSS 5
+// Why DLSS 5 (NVIDIA's neural rendering, vk_dlss.cpp) does not run, shared by the menu (gpu/vk/settings/dlss5.cpp: the DLSS 5
 // row's line) and the renderer (its log line). No GPU-name guesses: NGX's own answer decides.
 #pragma once
 

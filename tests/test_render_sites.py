@@ -22,6 +22,8 @@ from srccut import block   # noqa: E402
 from sitecheck import engine_callback, site   # noqa: E402
 
 # (name, function, form, offset, the Rust callback game_core::render installs there)
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from menu_model_fixture import renderer_text   # noqa: E402
 SITES = (
     ("render.sceneFormat", "f_80672260", "replace", 0xec, "on_scene_format"),
     ("dynres.fixedPath", "f_80825aa0", "branch", 0x130, "on_fixed_path"),
@@ -62,7 +64,7 @@ class RenderSitesTests(unittest.TestCase):
         self.assertIn("volatile uint32_t hos_fixed_scale_bits = 0x3f800000;", vi, "the fixed scale is not 1.0 at start")
         # (the renderer asks the host for the scene's format, MkwVkHost.scene_rgba16f; the tone mapper is no option of its)
         self.assertIn("static int host_scene_rgba16f(void) { return hos_scene_rgba16f; }", read("host/rx_backend.c"))
-        self.assertIn("host->scene_rgba16f && host->scene_rgba16f() != 0", read("gpu/vk/vk_menu.cpp"))
+        self.assertIn("host->scene_rgba16f && host->scene_rgba16f() != 0", renderer_text())
         code = re.sub(r"/\*.*?\*/|//[^\n]*", "", read("gpu/vk/vk_api.h") + read("gpu/vk/vk_replay.cpp") + vi, flags=re.S)
         self.assertNotIn("HOS_OPT_HDR_TONEMAP", code)   # (a comment may still say what 47 was)
         # (a mod asks through the core's render module: the hdr system mod)

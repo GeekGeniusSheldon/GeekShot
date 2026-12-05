@@ -24,7 +24,7 @@
 #include "vram_size_class.h"
 #include "memory_priority.h"
 #include "target_pool.h"
-#include "menu/settings_apply.h"   // (settings_start: image_block_mb, image_prealloc_blocks)
+#include "settings/settings.h"   // (settings_start: image_block_mb, image_prealloc_blocks)
 #include "vk_work.h"   // (last: RX_VK_RECORDER=defer drains before the destructions and the invalidate below)
 
 namespace mkwvk {

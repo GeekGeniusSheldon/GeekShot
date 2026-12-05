@@ -24,7 +24,7 @@ def main():
     trace = ""
     if "    // Geometry trace:" in source[end:]:
         start = source.index("    // Geometry trace:", end)
-        trace = source[start:source.index("    menu_record(", start)]
+        trace = source[start:source.index("    record_overlays(", start)]
     fixture = (ROOT / "tests/present_geometry_trace_test.cpp").read_text(encoding="utf-8")
     fixture = fixture.replace("/* ACTUAL_DRAW */", draw).replace("/* ACTUAL_TRACE */", trace)
     with tempfile.TemporaryDirectory(prefix="present-geometry-trace-") as temp:

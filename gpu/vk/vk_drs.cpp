@@ -1,0 +1,104 @@
+// Dynamic resolution as the renderer runs it (drs.h): the host controller fed by the replay's windows, and the scale in
+// effect, read from any thread.
+#include "settings/internal.h"
+
+namespace mkwvk {
+
+int resolution_scale() {
+    const float s = upscaler_rows::percent(ur::snap_render(upscaler(), opts.resolution)) / 100.0f;
+    return s > 0 ? (int)(twelfths(s) * 10000.0f / 12.0f + 0.5f) : 0;   // (the twelfth game_size labels)
+}
+namespace {
+bool drs_enabled() {
+    static const bool on = [] {
+        if (!env_on_or("RX_VK_DRS", 1)) return false;
+        const char* s = getenv("HOS_RES_SCALE");
+        return !(s && *s);
+    }();
+    return on;
+}
+bool drs_integrated_gpu() { return dev.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU; }
+drs::State drs_state;
+// Packed atomic snapshot of (upscaler, effective_resolution_id) + valid/active bits for lock-free cross-thread reads:
+// bit 31 = valid, bit 30 = host DRS active (res is a validated drs::stops_for stop ID, e.g. 42%),
+// bits 8..15 = upscaler, bits 0..7 = effective resolution ID (0 = Auto, else stop ID).
+constexpr uint32_t kDrsSnapValid = 1u << 31;
+constexpr uint32_t kDrsSnapActive = 1u << 30;
+std::atomic<uint32_t> drs_snapshot{0};
+uint32_t drs_pack_snapshot(int u, int res, bool drs_active) {
+    return kDrsSnapValid | (drs_active ? kDrsSnapActive : 0u) | (((uint32_t)u & 0xffu) << 8) | ((uint32_t)res & 0xffu);
+}
+uint32_t drs_load_snapshot() {
+    const uint32_t snap = drs_snapshot.load(std::memory_order_acquire);
+    if (snap & kDrsSnapValid) return snap;
+    drs_publish_snapshot();
+    return drs_snapshot.load(std::memory_order_acquire);
+}
+}   // namespace
+void drs_publish_snapshot() {
+    std::lock_guard lk(settings_mu);
+    drs_probe_dirty.exchange(false, std::memory_order_acq_rel);
+    const int u = upscaler();
+    // Publish stays read-only on drs_state so settings_init() (before pick_device() fills dev.props) cannot latch
+    // a discrete-GPU initial stop onto an iGPU before auto_for_gpu() / drs_tick() observe real props.
+    drs::State tmp = drs_state;
+    const int res = drs::effective_resolution(tmp, opts.resolution, u, drs_integrated_gpu(), drs_enabled());
+    const bool drs_active = drs_enabled() && opts.resolution == 0 && !ur::full_scale(u) && res != 0;
+    drs_snapshot.store(drs_pack_snapshot(u, res, drs_active), std::memory_order_release);
+}
+void drs_reset() {
+    std::lock_guard lk(settings_mu);
+    drs_state.reset();
+    drs_publish_snapshot();
+}
+bool drs_allowed() { return drs_enabled(); }
+bool render_resolution_auto() {
+    std::lock_guard lk(settings_mu);
+    return opts.resolution == 0;
+}
+bool effective_resolution_auto() { return (int)(drs_load_snapshot() & 0xffu) == 0; }
+int effective_resolution_scale() {
+    const uint32_t snap = drs_load_snapshot();
+    const int u = (int)((snap >> 8) & 0xffu);
+    const int res = (int)(snap & 0xffu);
+    const int pct = (snap & kDrsSnapActive) ? upscaler_rows::percent(res) : upscaler_rows::percent(ur::snap_render(u, res));
+    const float s = pct / 100.0f;
+    return s > 0 ? (int)(twelfths(s) * 10000.0f / 12.0f + 0.5f) : 0;
+}
+
+/// The usable GPUs counted (vk_main.cpp pick_device, gpu_device_cards filled): the row offers them, and a card the options file
+/// saved (gpu_device_id=) is found where it is in this run's list, whatever its place was (gpu_choice.h). One not here (taken
+/// out, an eGPU unplugged) is Auto for the run, and stays saved (save) until the row is changed. A file from before the card
+/// was saved keeps its place (gpu_device=), and saves the card at its next save
+
+void drs_tick(double gpu_ms, double draws, double native_fps) {
+    if (!drs_enabled()) return;
+    std::lock_guard lk(settings_mu);
+    const int u = upscaler();
+    drs::Sample s{};
+    s.gpu_ms = (float)gpu_ms;
+    s.draws = (float)draws;
+    s.native_fps = (float)native_fps;
+    s.cap_fps = fps_cap_now();
+    s.display_hz = (display_refresh_mhz() + 500) / 1000;
+    s.framegen_active = framegen_on();
+    s.fifo_vsync = (dev.swapchain && (dev.swap_mode == VK_PRESENT_MODE_FIFO_KHR ||
+                                      dev.swap_mode == VK_PRESENT_MODE_FIFO_RELAXED_KHR)) ||
+                   (!dev.swapchain && vsync_row() == 1);
+    const int fg_m = framegen_now();
+    s.fg_fixed_mult = fg_m >= 2 ? fg_m : 0;
+    s.upscaler = u;
+    s.saved_resolution = opts.resolution;
+    s.min_percent = drs::min_percent_for_option(opts.drs_min_scale);
+    s.integrated_gpu = drs_integrated_gpu();
+    s.enabled = true;
+    const drs::Result r = drs::update(drs_state, s);
+    drs_publish_snapshot();
+    if (r.action == drs::Action::StepDown || r.action == drs::Action::StepUp) {
+        samplers_changed();   // (keep upscaler texture LOD bias matched to the active DRS stop)
+        logf("vk: drs: %d%% -> %d%% (gpu %.1f ms / budget %.1f ms, native %.1f fps)",
+             r.old_percent, r.new_percent, gpu_ms, r.budget_ms, native_fps);
+    }
+}
+
+} // namespace mkwvk

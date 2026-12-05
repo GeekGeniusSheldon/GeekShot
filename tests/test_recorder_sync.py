@@ -49,6 +49,9 @@ import subprocess
 import tempfile
 
 # (env_on, the switches' rule, before the code cut out of the sources: gpu/vk/compat/longshot_env.h)
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from menu_model_fixture import renderer_text   # noqa: E402
 ENV_ON_H = str(Path(__file__).resolve().parents[1] / "gpu" / "vk" / "compat" / "longshot_env.h")
 
 RUN_ALL_ARGS = ["--cxx", "{cxx}", "--headers", "{vulkan_headers}"]
@@ -226,7 +229,7 @@ def check_sources():
     for name in set(BOUNDARY_OK) - set(unbounded):
         print("(%s: no boundary calls without vk_work.h now; its entry in BOUNDARY_OK can go)" % name)
     # (vk_paint.cpp's entries above hold only if every painter's recording starts after a B_DIRECT boundary)
-    menu = (VK / "vk_menu.cpp").read_text(encoding="utf-8")
+    menu = renderer_text()
     problems += direct_unbounded(menu)
     # (controls: each way of losing the last boundary must be caught: a line comment, a block comment over lines,
     # removal with the call spaced `ui::record_to (`, removal with the call split over lines)

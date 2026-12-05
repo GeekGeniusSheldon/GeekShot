@@ -14,7 +14,7 @@
 
 #include "vk_draw.h"
 #include "vk_gprof.h"
-#include "vk_menu.h"       // (settings_now)
+#include "settings/options.h"       // (settings_now)
 #include "vk_temporal.h"   // (the scene's camera and depth)
 #include "vk_texture.h"
 #include "world_depth.h"

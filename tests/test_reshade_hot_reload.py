@@ -280,7 +280,7 @@ def main():
     end = game.index("} GameReshadeList;") + len("} GameReshadeList;")
     structs = "\n".join(line for line in game[start:end].splitlines() if not line.startswith("//"))
     source = (VK / "reshade" / "fx_runtime.cpp").read_text(encoding="utf-8")
-    module = (VK / "menu" / "reshade.cpp").read_text(encoding="utf-8")
+    module = (VK / "settings" / "reshade.cpp").read_text(encoding="utf-8")
     with tempfile.TemporaryDirectory(prefix="reshade-hot-") as tmp:
         tmp = Path(tmp)
         (tmp / "vk_internal.h").write_text(STAND_IN % structs, encoding="utf-8")
@@ -291,8 +291,8 @@ def main():
         parts = {
             "runtime": "\n".join(types + functions),
             "select": block(source, "void select(int preset)"),
-            "settings": block(module, "MENU_SETTINGS(reshade,").replace(
-                'MENU_SETTINGS(reshade, "reshade_preset", "reshade_user_pick")', "void settings(const Now& now)"),
+            "settings": block(module, "ON_SETTINGS(reshade,").replace(
+                'ON_SETTINGS(reshade, "reshade_preset", "reshade_user_pick")', "void settings(const Now& now)"),
         }
         program.write_text(PROGRAM % parts, encoding="utf-8")
         exe = tmp / "hot"

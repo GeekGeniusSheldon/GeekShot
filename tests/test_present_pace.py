@@ -49,7 +49,7 @@ def wiring():
           "pace_cap_period()" not in loop,
           "the period is read at the hand-over, not on the presenter thread (opts.framegen is the applier's)")
     cap = between(replay, "int64_t pace_cap_period() {", "\n}\n")
-    check("framegen_on()" in cap and "VK_PRESENT_MODE_FIFO_KHR" in cap and "menu_fps_cap()" in cap,
+    check("framegen_on()" in cap and "VK_PRESENT_MODE_FIFO_KHR" in cap and "frame_rate_cap_now()" in cap,
           "no pacing uncapped, with frame generation, or under FIFO at a cap the refresh holds")
     vi = (ROOT / "host/nn_vi.c").read_text(encoding="utf-8")
     presented = between(vi, "void hos_vi_native_presented(", "\n}\n")

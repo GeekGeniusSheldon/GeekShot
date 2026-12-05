@@ -1,20 +1,17 @@
-"""The Insert menu's mouse: the cursor's way into the menu's column (gpu/vk/vk_menu_hit.h) compiled and run
-(tests/test_menu_hit.cpp), and the sources checked for the rest of the path: the window lets the mouse go while the menu is
-open and takes it back after (WM_APP + 8, host/display.c and host/posix/display_sdl.c), and the free mouse reaches the menu
-(MkwVkHost.pointer, host/rx_backend.c); the menu's rows are the menu system mod's now, hit-tested by the mods' UI.
+"""The Insert menu's mouse: the window lets it go while the menu is open and takes it back after (the game asks,
+hos_window_menu_mouse: WM_APP + 8, host/display.c and host/posix/display_sdl.c), and the free mouse reaches the renderer's
+UI input (MkwVkHost.pointer, host/rx_backend.c); a page's rows are hit-tested by the mods' UI.
 
-    python -I -B tests/test_menu_hit.py [--cxx g++]
+    python -I -B tests/test_menu_hit.py
 """
 import argparse
-import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # (python -I leaves the check's own folder off the path)
 from vk_host_members import host_table  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-RUN_ALL_ARGS = ["--cxx", "g++"]
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -24,11 +21,10 @@ def read(*parts):
 
 
 def sources():
-    menu, api, backend = read("gpu", "vk", "vk_menu.cpp"), read("gpu", "vk", "vk_api.h"), read("host", "rx_backend.c")
+    api, backend = read("gpu", "vk", "vk_api.h"), read("host", "rx_backend.c")
     win, sdl = read("host", "display.c"), read("host", "posix", "display_sdl.c")
-    # (the menu's rows are the menu system mod's, drawn and hit-tested by the mods' UI (UI, vk_ui.cpp); the renderer's own menu
-    # draws only its frame, so it records no control of its own)
-    if "PostMessageA(app_window(), WM_APP + 8" not in menu:
+    glue = read("game", "crates", "longshot-game", "src", "menu_input.rs")
+    if "host::menu_mouse(free, esc_opened)" not in glue or "PostMessageA(hwnd, WM_APP + 8, free != 0" not in win:
         raise SystemExit("the menu does not tell the window it opened or closed")
     if "int (*pointer)(MkwVkPointer *out);" not in api or host_table(backend).get("pointer") != "hos_mouse_pointer":
         raise SystemExit("the free mouse does not reach the renderer")
@@ -50,15 +46,8 @@ def sources():
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--cxx", default="g++")
-    args = parser.parse_args()
+    argparse.ArgumentParser(description=__doc__).parse_args()
     sources()
-    with tempfile.TemporaryDirectory(prefix="menu-hit-") as tmp:
-        exe = Path(tmp) / "menu-hit"
-        subprocess.run([args.cxx, "-std=c++20", "-Wall", "-Wextra", "-Werror", str(ROOT / "tests" / "test_menu_hit.cpp"),
-                        "-o", str(exe)], check=True)
-        subprocess.run([str(exe)], check=True)
     print("PASS: the menu's mouse")
 
 

@@ -50,7 +50,7 @@ int main() {
     assert(std::strstr(message(Issue::missing_dlss_runtime), "libnvidia-ngx-dlss.so"));
 #endif
     assert(blocking(Issue::runtime_path) && !blocking(Issue::configuration_rejected));
-    for (int i = 1; i < kIssues; ++i)   // (the DLSS 5 row's line enumerates them: menu/dlss5.cpp hn_dlss5)
+    for (int i = 1; i < kIssues; ++i)   // (the DLSS 5 row's line enumerates them: settings/dlss5.cpp hn_dlss5)
         assert(std::strlen(message(static_cast<Issue>(i))) > 30);
     assert(kIssues == static_cast<int>(Issue::checking_files) + 1);
     // (the FP16 file's direct path, Windows: what to do in each case; its check at the start holds DLSS 5 a moment)

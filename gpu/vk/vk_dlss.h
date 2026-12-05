@@ -32,13 +32,13 @@ bool dlss_nr_closing();
 /// The model over the upscaler's picture (vk_temporal.cpp draw_engine): true with result the picture to show instead of
 /// f.output; false, nothing done (off, not available, or failed: the upscaler's picture is shown)
 bool dlss_nr_chain(VkCommandBuffer cmd, TemporalFrame& f, bool native_hdr, TemporalImage& result);
-/// The menu's DLSS 5 rows show (gpu/vk/menu/dlss5.cpp): NVIDIA's model, nvngx_dlssnr.dll, is in one of the folders NGX
+/// The menu's DLSS 5 rows show (gpu/vk/settings/dlss5.cpp): NVIDIA's model, nvngx_dlssnr.dll, is in one of the folders NGX
 /// searches for DLSS's runtime (runtime_dirs: RX_VK_DLSS_DIR, the game's ngx folder, LOCALAPPDATA's Longshot/ngx), or
 /// (Windows) the known community FP16 one in such a folder's fp16 folder (dlss_nr_model.h), on an NVIDIA GPU, in a build
 /// with DLSS. Linux: only with RX_VK_DLSS_NR_LINUX=1 (native NGX finds its own runtime). Looked for once a run: a DLL put in
 /// while the game runs shows the rows at the next start
 bool dlss_nr_offered();
-/// The DLSS 5 model row shows (gpu/vk/menu/dlss5.cpp): an RTX 50 with both files, NVIDIA's and the known FP16 one (Windows)
+/// The DLSS 5 model row shows (gpu/vk/settings/dlss5.cpp): an RTX 50 with both files, NVIDIA's and the known FP16 one (Windows)
 bool dlss_nr_model_offered();
 enum DlssNrStatus { NR_WAITING, NR_ACTIVE, NR_PENDING, NR_FAILED };
 DlssNrStatus dlss_nr_status();   // (the last evaluation's, for the menu: never inferred from the On row)
@@ -114,8 +114,8 @@ bool dlss_fg_forced();
 /// DLSS-G is never asked, so this is what says NGX could make the frames after a restart
 bool dlss_fg_runtime_found();
 /// (longshot) NGX asked once a run whether DLSS-G runs here (its runtime, the GPU and the driver), before any present needs
-/// it, so the Frame generation by row knows its choices: at the start-up screen on a thread of its own (vk_menu.cpp
-/// probe_upscalers_soon), and when the menu opens on the present thread (menu_tick, present_image_mu held). The answer is
+/// it, so the Frame generation by row knows its choices: at the start-up screen on a thread of its own (settings/settings.cpp
+/// probe_upscalers_soon), and when the menu opens on the present thread (renderer_tick, present_image_mu held). The answer is
 /// logged
 void dlss_fg_probe();
 /// (longshot) Whether the set dlss_fg_frames did not make is the game's frame alone (vk_framegen.cpp framegen_record): DLSS FG

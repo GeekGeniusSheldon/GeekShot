@@ -32,6 +32,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # (tests/srccut.py: python -I leaves this folder off the path)
 from srccut import block   # noqa: E402
 from vk_host_members import host_table  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from menu_model_fixture import renderer_text   # noqa: E402
 
 RUN_ALL_ARGS = ["--cxx", "{cxx}", "--glslang", "{glslang}"]
 
@@ -412,7 +414,7 @@ def check_wiring(c):
     backend = (ROOT / "host/rx_backend.c").read_text(encoding="utf-8")
     c.eq("host/rx_backend.c: vk_host sets game_post_report to the game side's", host_table(backend).get("game_post_report"),
          "game_post_report")
-    menu = (vk / "vk_menu.cpp").read_text(encoding="utf-8")
+    menu = renderer_text()
     tab = (ROOT / "game/mods/mods-tab/src/main.tsx").read_text(encoding="utf-8")
     c.true("Mods tab: a mod's page lists its screen effects, each with the player's switch (the renderer's fx_player_set)",
            '<Section title={t("Screen effects")}>' in tab and 'edit("effect", {' in tab and "fx_player_set(" in menu)

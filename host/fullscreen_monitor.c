@@ -47,6 +47,15 @@ void hos_monitor_publish(const MkwVkMonitor *list,int count,int window_ready) {
 int hos_monitor_count(void) {
     AcquireSRWLockShared(&monitor_lock); int n=monitor_n; ReleaseSRWLockShared(&monitor_lock); return n;
 }
+int hos_monitor_get(int index,char *id,int id_capacity,char *name,int name_capacity,int *flags) {
+    MkwVkMonitor m;
+    if (!id || id_capacity<=0 || !name || name_capacity<=0 || !flags || !hos_monitor_info(index,&m)) return 0;
+    m.id[sizeof m.id-1]=m.name[sizeof m.name-1]=0;
+    snprintf(id,(size_t)id_capacity,"%s",m.id);
+    snprintf(name,(size_t)name_capacity,"%s",m.name);
+    *flags=m.flags;
+    return 1;
+}
 int hos_monitor_info(int index,MkwVkMonitor *out) {
     if (!out) return 0;
     AcquireSRWLockShared(&monitor_lock);

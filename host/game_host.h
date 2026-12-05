@@ -307,6 +307,10 @@ const LsSettings *game_settings(void);
 int rx_renderer_status(LsRendererStatus *out);
 /* The game's action, typed (version 74): 1 done, 0 none, -2 refused. */
 int rx_renderer_action(const LsRendererAction *action);
+/* Save my pipeline list's facts, the list written out first: 1 filled. */
+int rx_pipeline_list(LsPipelineList *out);
+/* UTF-8 text put on the system's clipboard by the window's thread. */
+void rx_clipboard_put(const char *utf8, size_t len);
 /* The Output resolution's live preview, the game's op (version 76, `LS_PREVIEW_*`). */
 int rx_output_preview(int op, uint32_t width, uint32_t height);
 /* The start-up screen as the renderer has it now (version 78): 1 filled. */
@@ -319,7 +323,74 @@ int rx_frame_samples(LsStatsColumn *out, int cap, int64_t since_ns);
 /* A mod's screen effects (version 74): their count, `out` filled up to `cap` of them. */
 int rx_renderer_effects(const char *mod_id, LsEffectStatus *out, int cap);
 
+/* ---- the devices the Insert menu's settings name and its buttons drive (the game side's, api services/devices.rs).
+   Playback devices (host/audio_output_devices.c), microphones (host/nn_audio_in.c), monitors
+   (host/fullscreen_monitor.c), NFC tags (host/nn_nfp.c), the controller's vibration (host/pad_sdl.c) and the window
+   (host/game_host.c, display.c, posix/display_sdl.c). Any thread's. */
+/* The playback devices listed now. */
+int hos_audio_output_count(void);
+/* Playback device `index`: its endpoint ID and name, NUL-ended; 1, 0 past the last. */
+int hos_audio_output_info(int index, char *id, int id_capacity, char *name, int name_capacity);
+/* The playback device chosen by its ID (`""` the system's default), taken by the audio thread. */
+void hos_audio_output_select(const char *id);
+/* The microphones, listed again by this call. */
+int hos_mic_count(void);
+/* Microphone `index`'s name as last listed (`""` past the last); the pointer's text lasts until the next call. */
+const char *hos_mic_name(int index);
+/* The microphone chosen: 0 off, 1 the default, 2 `name` (its place `index`, -1 while unplugged). */
+void hos_mic_select(int mode, const char *name, int index);
+/* The microphone test on or off at `gain` percent: its state, `levels` (2) its incoming and adjusted levels, 0 to
+   1000. */
+int hos_mic_test(int enabled, int gain, int *levels);
+/* The monitors listed now. */
+int hos_monitor_count(void);
+/* Monitor `index`: its preference ID and name, NUL-ended, and its HOS_MONITOR_* flags; 1, 0 past the last. */
+int hos_monitor_get(int index, char *id, int id_capacity, char *name, int name_capacity, int *flags);
+/* The monitor the game's window is on, its size: 1, or 0 before the monitors are known (host/fullscreen_monitor.c). */
+int hos_monitor_screen_size(int *width, int *height);
+/* The main screen's size (Windows' primary; Linux: the window's monitor, else the desktop): 1, or 0 where not known. */
+int hos_screen_primary(int *width, int *height);
+/* Display mode `index` of the monitor the window is on (Windows; every refresh rate and depth is a mode of its own):
+   1, or 0 past the last and where the modes are not known (Linux). */
+int hos_screen_mode(int index, int *width, int *height);
+/* The fullscreen monitor chosen by its ID (`""` the window's own screen), taken by the window's thread. */
+void hos_monitor_select(const char *id);
+/* The player's NFC tags, listed again by this call. */
+int hos_nfc_count(void);
+/* NFC tag `index`'s file name (`""` past the last); the pointer's text lasts until the next call. */
+const char *hos_nfc_name(int index);
+/* Tag `index` held to the reader, -1 taken away: 1, 0 not an NFC tag's dump. */
+int hos_nfc_tap(int index);
+/* A scan with a controller's reader asked for (`start` 1) and its state, host/nn_nfp.c SCAN_*. */
+int hos_nfc_scan(int start);
+/* The scanned tag's file name; the pointer's text lasts until the next call. */
+const char *hos_nfc_scan_name(void);
+/* A short rumble on the controller used last (Test vibration). */
+void hos_sdl_rumble_test(void);
+/* What plays the controller used last: its VIB_PAD_* times 16 plus its VIB_SAY_* (host/vibration.h). */
+int hos_vibration_status(void);
+/* 1 while a window of the game's process is in front. */
+int hos_window_focused(void);
+/* The window closed as by the player and the game started again by the builder (Restart now). */
+void hos_window_restart(void);
+/* The window closed as by the player (Quit); nothing with no window. */
+void hos_window_quit(void);
+
+/* The window told to let the mouse go (`free`: the Insert menu open, or a mod's window with the focus; `esc_opened`:
+   the Esc that opened the menu had let a captured mouse go already) or to take it back. 0 with no window yet. */
+int hos_window_menu_mouse(int free, int esc_opened);
+
 /* ---- input (host/nn_hid.c, host/game_host.c) */
+/* One press of `key` (a Windows virtual key) taken from the window's queue of presses, as the UI takes them: 0 none,
+   MKW_VK_KEY_PRESS_OWN a press in the window, MKW_VK_KEY_PRESS_BRIDGE one the control bridge's key command sent (a
+   test's keyboard, taken whatever has the desktop's focus). */
+int hos_vk_take_key_press(int key);
+/* The pads' and the controls' buttons now, by position (HOS_PAD_*). */
+uint32_t hos_pad_raw(void);
+/* 1 when the Keyboard row (Auto, On, Off) lets this key count. */
+int hos_keyboard_counts(int vk);
+/* The face of the prompts in use (HOS_PROMPT_*). */
+int hos_prompts_face(void);
 /* Presses for the game, as the input movie's text writes them (`"0:A/200"`). */
 void hos_hid_tap(const char *presses);
 /* 1 while the player's input is not the game's (the Insert menu is open, or another window is in front). */

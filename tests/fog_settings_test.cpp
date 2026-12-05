@@ -40,7 +40,7 @@ static MkwVkHost mock;
 const MkwVkHost* host = &mock;
 } // namespace mkwvk
 
-#include "menu/fog_settings.h"
+#include "settings/fog_settings.h"
 
 namespace {
 using namespace mkwvk;

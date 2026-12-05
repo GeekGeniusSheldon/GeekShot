@@ -546,7 +546,7 @@ fn every_sentence_still_has_its_translation() {
 fn render_resolution_says_each_shares_size() {
     let d = declared();
     let mut a = At::new();
-    // (a 3840x2160 16:9 output under the game's own network, as gpu/vk/vk_menu.cpp menu_renderer_status fills it)
+    // (a 3840x2160 16:9 output under the game's own network, as gpu/vk/settings/ fill_renderer_status fills it)
     for (v, p) in [(1, 12), (2, 9), (3, 8), (4, 6), (5, 7), (6, 4), (7, 5), (8, 10), (9, 11)] {
         a.s.render_size[v] = [u16::try_from((3840 * p + 11) / 12).unwrap(), u16::try_from(2160 * p / 12).unwrap()];
     }

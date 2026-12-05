@@ -18,6 +18,8 @@ sys.path.insert(0, str(ROOT / "tests"))
 sys.path.insert(0, str(ROOT / "scripts"))
 from devtools import mod_manifest  # noqa: E402
 from vk_host_members import host_sets, host_table  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from menu_model_fixture import renderer_text   # noqa: E402
 
 
 def setting(key):
@@ -46,7 +48,7 @@ def main():
     p.add_argument("--cxx", default="g++")
     a = p.parse_args()
     vk = ROOT / "gpu" / "vk"
-    menu = (vk / "vk_menu.cpp").read_text(encoding="utf-8")
+    menu = renderer_text()
     # (#2434: the counter is the system mod fps-counter's, on longshot/stats: the rows its declarations, the renderer's
     # part the measuring a mod's read asks for)
     row = setting("fps_counter")
@@ -65,15 +67,15 @@ def main():
     texts = body(menu, "static void fps_texts(")
     for use in ("fs::kDev", "draw_stats(", "draw_stats2(", "texture_stats(", "vram_usage(", "texture_count()", "out.dev"):
         need(use in texts, "fps_texts does not write the Dev level's %s" % use)
-    tick = body(menu, "static void stats_tick()")
+    tick = body(menu, "void stats_tick()")
     need("fps_level_now.store(" in tick and "fps_texts(" in tick and "fps_graph(" in tick and "stats_asked.exchange(0" in tick,
          "stats_tick does not tell vk_fps.cpp the level a mod asked for, or write the lines and the graph")
-    need("stats_tick();" in menu[menu.index("void menu_tick()"):menu.index("void menu_record(")], "menu_tick does not run stats_tick")
-    need("stats_asked.compare_exchange_weak(" in body(menu, "int menu_frame_stats("), "a mod's read does not ask for its detail")
+    need("stats_tick();" in menu[menu.index("void renderer_tick()"):menu.index("void record_overlays(")], "renderer_tick does not run stats_tick")
+    need("stats_asked.compare_exchange_weak(" in body(menu, "int fill_frame_stats("), "a mod's read does not ask for its detail")
     target = body(menu, "double fps_target_ms()")
     cap = body(menu, "int fps_cap_now()")   # (the cap in effect: the target's, and the performance summary's label)
     need("fps_stats::cap_rate(settings_now().frame_rate_cap" in cap and "HOS_FPS_MAX" in cap and "fps_cap_now()" in target
-         and "menu_vsync() == 1" in target,
+         and "vsync_row() == 1" in target,
          "the target is not the Game frame rate cap row's (HOS_FPS_MAX over it), or the display's with V-Sync On")
     need("draw_fps" not in menu, "the renderer still draws a counter of its own")
 

@@ -43,7 +43,7 @@ struct Frame {
 bool wanted();
 
 /// Matching scene/network formats for the independent input path. RGBA16F is limited to
-/// frame interpolation of the RGBA16F scene (vk_menu.h scene_rgba16f); it does not enable the legacy upscaler.
+/// frame interpolation of the RGBA16F scene (settings/options.h scene_rgba16f); it does not enable the legacy upscaler.
 bool scene_format(VkFormat format);
 bool colour_pair(VkFormat input, VkFormat output);
 

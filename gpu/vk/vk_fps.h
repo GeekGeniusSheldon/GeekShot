@@ -1,5 +1,5 @@
 // (longshot) The FPS counter's measurements (vk_fps.cpp): each frame of the game, present to present on the thread that
-// presents, and from Breakdown on where its time went (fps_stats.h Part). vk_menu.cpp sets the level and draws them.
+// presents, and from Breakdown on where its time went (fps_stats.h Part). vk_stats.cpp sets the level and draws them.
 // Off and FPS measure nothing here; Frame time and Graph read a clock at each present; Breakdown adds a clock read at the
 // renderer's entries and around its waits, and the counters the renderer keeps anyway (the GPU's timestamps, the pipelines
 // made, the draws left out). Nothing waits for the GPU's timestamps: they are read when their recording slot comes round.
@@ -35,8 +35,8 @@ void perf_report_final(int event);
 int64_t fps_clock();   // (ns, the clock the frames are stamped with)
 /// At the game's present (vk_replay.cpp present), on the thread that presents: the frame since the last one, into the ring
 void fps_presented();
-/// (longshot) The game was held by Pause in background and goes on (the host's HOS_OPT_BACKGROUND_PAUSED, vk_menu.cpp
-/// menu_option_set; host/background_pause.c): the next present ends no frame, so the hold is neither in the frame times
+/// (longshot) The game was held by Pause in background and goes on (the host's HOS_OPT_BACKGROUND_PAUSED, vk_stats.cpp
+/// renderer_option_set; host/background_pause.c): the next present ends no frame, so the hold is neither in the frame times
 /// nor a hitch in the performance summary
 void fps_hold_gap();
 /// (longshot) The frame fps_presented measured last, its parts (the frame trace, vk_replay.cpp status_tick, at the same present)

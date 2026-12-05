@@ -1,5 +1,5 @@
 //! Cheats, a system mod: the mods' Atmosphere cheat files and the Debug tab's cheat rows (ported from
-//! `host/cheats.c` and the cheat rows of `gpu/vk/vk_menu.cpp`).
+//! `host/cheats.c` and the cheat rows of `gpu/vk/settings/`).
 //!
 //! Each mod that was on at the start may hold `cheats/<build id>.txt`, the build id the first 8 bytes of the game
 //! code's build id in hex, as Atmosphere and the emulators name it (`E0F3CCFAF50065AE.txt` for 1.1.1); the file name's

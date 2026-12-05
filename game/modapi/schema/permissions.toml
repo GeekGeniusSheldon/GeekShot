@@ -1,6 +1,6 @@
 # The module "longshot/permissions": what the player granted the mod (Modding API spec 12.4), and an optional permission
 # asked for at run time, which the game asks the player in its own window. Game side: api::perms; the prompt is drawn by
-# the Insert menu (gpu/vk/vk_menu.cpp). docs/modding/scripting.md#permissions.
+# the Insert menu (the menu system mod). docs/modding/scripting.md#permissions.
 
 [namespace]
 name = "permissions"

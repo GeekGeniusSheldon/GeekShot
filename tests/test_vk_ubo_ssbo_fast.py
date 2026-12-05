@@ -707,8 +707,8 @@ def compile_and_run(cxx, header_text, tmp_dir, name, extra_flags=()):
     d.mkdir(parents=True, exist_ok=True)
     (d / "vk_internal.h").write_text(VK_INTERNAL_STUB, encoding="utf-8")
     (d / "ubo_ssbo_fast.h").write_text(header_text, encoding="utf-8")
-    (d / "menu").mkdir(exist_ok=True)
-    (d / "menu" / "settings_apply.h").write_text(SETTINGS_STUB, encoding="utf-8")
+    (d / "settings").mkdir(exist_ok=True)
+    (d / "settings" / "settings.h").write_text(SETTINGS_STUB, encoding="utf-8")
     cpp = d / "test.cpp"
     exe = d / ("test.exe" if sys.platform == "win32" else "test")
     cpp.write_text(HARNESS, encoding="utf-8")

@@ -8,7 +8,7 @@
 //! (`settings.toml`: the one the log names, a profile's, else the game folder's; an older `longshot_options.ini` too) and the mods in its
 //! mods folder. Where the player played is left for them to fill in. Nothing is uploaded.
 //!
-//! The game's Insert menu does the same in C++ (`gpu/vk/pipeline_share.h`); this is the builders'.
+//! The game's Insert menu does the same (`game/crates/longshot-game/src/pipeline_share.rs`); this is the builders'.
 
 use crate::pipelines;
 use build_core::{Error, IoContext, Result, fsx};
@@ -22,7 +22,7 @@ pub const ISSUE_URL: &str = "https://git.magicbean.dev/MagicBeanDev/Longshot/iss
 pub const LIST: &str = "longshot_pipeline_states.bin";
 /// The report, in the zip.
 pub const REPORT: &str = "longshot_pipeline_report.txt";
-/// The issue's template, its lines in its order (`gpu/vk/pipeline_share.h` writes the same).
+/// The issue's template, its lines in its order (longshot-game's `pipeline_share.rs` writes the same).
 pub const FIELDS: [&str; 8] = [
     "Longshot version",
     "OS, GPU and driver",
@@ -228,7 +228,7 @@ fn upscaler_text(values: &BTreeMap<String, String>) -> String {
         return format!("{name}, Auto (dynamic)");
     }
     let (w, h, _) = output_size(values);
-    let k = ((f64::from(p) / 100.0 * 12.0 + 0.5) as u32).clamp(1, 12); // (a twelfth of the output: vk_menu.cpp game_size)
+    let k = ((f64::from(p) / 100.0 * 12.0 + 0.5) as u32).clamp(1, 12); // (a twelfth of the output: gpu/vk/upscaler_rows.h share_size)
     let size = format!("{}x{}", (w * k).div_ceil(12), h * k / 12);
     let mode = match p {
         67 => Some("Quality"),

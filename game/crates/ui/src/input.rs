@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 /// `MKW_UI_NAV_*`: the menu's own actions, from the keys and the controller as the Insert menu reads them
-/// (`gpu/vk/vk_menu_keys.h`): each bit set the present it was pressed (the renderer repeats a held one as the menu
+/// (`gpu/vk/vk_ui_keys.h`): each bit set the present it was pressed (the renderer repeats a held one as the menu
 /// does).
 pub mod nav {
     /// Up (the arrow, the D-pad, the left stick).
@@ -194,31 +194,11 @@ pub struct InputC {
     pub ncompose: u32,
     /// The caret inside the composition, bytes (-1: at its end).
     pub compose_caret: i32,
-    /// The page the renderer hosts (`host_surface` not 0): where, pixels (left, top, right, bottom).
-    pub host_rect: [f32; 4],
-    /// Whose: its mod's id, UTF-8 (`nhost_mod` bytes).
-    pub host_mod: *const u8,
-    /// `host_mod`'s bytes.
-    pub nhost_mod: u32,
-    /// 0 none, 1 the mod's settings page, 2 its debug page.
-    pub host_surface: u32,
-    /// The host's banner, pixels (left, top, right, bottom; all 0: none): the hosted page's top Tabs' titles are
-    /// drawn there (`root::HOSTED_BAR`), its panels in `host_rect`.
-    pub bar_rect: [f32; 4],
     /// [`flag::TAKEN`]: the serial of the last frame whose texture changes the renderer took. Until then a frame's
     /// changes are handed over again (carried into newer frames), never dropped.
     pub taken: u64,
-    /// `host_surface` 1: the Insert menu's unit (pixels per point of a 720-line window, at its Menu size).
-    pub menu_unit: f32,
-    /// And the edge it keeps clear, pixels (the menu's frame is drawn by them: `longshot-game` `screens`).
-    pub menu_safe: f32,
     /// This present's time on the host's clock (`hos_now_ns`, longshot/time's `now()`), ns; 0 none.
     pub now_ns: i64,
-    /// (version 11) `host_surface` 1: the Menu size's share of Medium (1 at Medium: vk_ui_theme.h `unit`); the
-    /// hosted page's rows are drawn at it, as the frame at `menu_unit`.
-    pub menu_share: f32,
-    /// 0.
-    pub reserved: u32,
     /// (version 12, [`flag::POPOUTS`]) the windows the host shows popped out (`npopouts` of them).
     pub popouts: *const PopoutC,
     /// How many.

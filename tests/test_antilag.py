@@ -1,10 +1,10 @@
-"""AMD Anti-Lag 2 (gpu/vk/vk_antilag.cpp): compiles its actual frame calls (plus menu_antilag_changed/menu_antilag from
-gpu/vk/menu/framegen.cpp) against the Vulkan headers with a recording vkAntiLagUpdateAMD, checks that:
+"""AMD Anti-Lag 2 (gpu/vk/vk_antilag.cpp): compiles its actual frame calls (plus antilag_row_changed/antilag_row from
+gpu/vk/settings/framegen.cpp) against the Vulkan headers with a recording vkAntiLagUpdateAMD, checks that:
 - unavailable devices (!ready) skip locking a.mu on antilag_frame/present/input and at present_out hand_off,
 - a.mu is not held across vkAntiLagUpdateAMD (INPUT, PRESENT, OFF),
 - turning Anti-Lag 2 off while INPUT or PRESENT is in flight defers MODE_OFF_AMD until in-flight calls finish,
 - a paused MODE_OFF_AMD cannot be overtaken by a concurrent On transition (want=1 waits until Off finishes),
-- concurrent menu_antilag_changed() updates synchronize cleanly with presentation/input threads, and
+- concurrent antilag_row_changed() updates synchronize cleanly with presentation/input threads, and
 - device setup, present_out hand_off -> presenter_loop, present_commit, and frame generation wire it properly.
 No GPU or driver required.
 
@@ -60,17 +60,17 @@ for call in ("antilag_device_extensions(want, exts);", "antilag_device_features(
 if main.index("antilag_device_features(tail);") > main.index("vkGetPhysicalDeviceFeatures2(dev.physical, &f);"):
     errors.append("vk_main.cpp: Anti-Lag 2's feature joins the chain after the features were queried")
 
-# atomic menu option publication: wanted() reads menu_antilag(), published from menu/framegen.cpp and vk_menu.cpp
+# atomic menu option publication: wanted() reads antilag_row(), published from settings/framegen.cpp and vk_menu.cpp
 wanted_fn = block(source, "bool wanted()")
-if "menu_antilag()" not in wanted_fn or "opts.antilag" in wanted_fn:
-    errors.append("vk_antilag.cpp: wanted() must read atomic menu_antilag() instead of plain opts.antilag")
-menu_fg = (ROOT / "gpu" / "vk" / "menu" / "framegen.cpp").read_text(encoding="utf-8")
+if "antilag_row()" not in wanted_fn or "opts.antilag" in wanted_fn:
+    errors.append("vk_antilag.cpp: wanted() must read atomic antilag_row() instead of plain opts.antilag")
+menu_fg = (ROOT / "gpu" / "vk" / "settings" / "framegen.cpp").read_text(encoding="utf-8")
 if "std::atomic<int> live_antilag" not in menu_fg:
-    errors.append("gpu/vk/menu/framegen.cpp: AMD Anti-Lag 2's choice is not kept in an atomic for the presentation threads")
+    errors.append("gpu/vk/settings/framegen.cpp: AMD Anti-Lag 2's choice is not kept in an atomic for the presentation threads")
 # (the row's value comes from the game's snapshot: framegen_rows' settings applier publishes it for those threads)
-rows = block(menu_fg, "MENU_SETTINGS(framegen_rows,")
-if "menu_antilag_changed(now.amd_anti_lag_2);" not in rows:
-    errors.append("gpu/vk/menu/framegen.cpp: framegen_rows does not publish the snapshot's amd_anti_lag_2 via menu_antilag_changed()")
+rows = block(menu_fg, "ON_SETTINGS(framegen_rows,")
+if "antilag_row_changed(now.amd_anti_lag_2);" not in rows:
+    errors.append("gpu/vk/settings/framegen.cpp: framegen_rows does not publish the snapshot's amd_anti_lag_2 via antilag_row_changed()")
 
 replay = (ROOT / "gpu" / "vk" / "vk_replay.cpp").read_text(encoding="utf-8")
 # (present ahead, #1720: present_image's present is its end, present_out, which present_commit also runs)
@@ -121,8 +121,8 @@ if block(framegen, "void display_main()").count(pick) != 2:
 
 menu_atomic_code = "\n".join((
     "std::atomic<int> live_antilag{0};",
-    block(menu_fg, "void menu_antilag_changed(int on)"),
-    block(menu_fg, "int menu_antilag()"),
+    block(menu_fg, "void antilag_row_changed(int on)"),
+    block(menu_fg, "int antilag_row()"),
 ))
 markers = ["struct AntiLag {", "AntiLag& al()", "bool wanted()", "void update(", "bool on("]
 for opt in ("bool take_off()", "void send_off()"):
@@ -187,7 +187,7 @@ void VKAPI_CALL record(VkDevice,const VkAntiLagDataAMD* d){
 ''' + menu_atomic_code + "\n" + functions + r'''
 #define CHECK(c) do{if(!(c)){std::printf("FAIL line %d: %s\n",__LINE__,#c);return 1;}}while(0)
 int main(){
-    menu_antilag_changed(1);
+    antilag_row_changed(1);
     // not available: nothing is ever called AND a.mu is never locked (NVIDIA / Steam Deck zero-lock fast path)
     {
         CHECK(!antilag_available());
@@ -286,7 +286,7 @@ int main(){
     // concurrency 3: turning off must NOT hold a.mu across vkAntiLagUpdateAMD(OFF)
     {
         calls.clear();
-        menu_antilag_changed(0);
+        antilag_row_changed(0);
         arm_hook(-1);
         uint64_t seen_frame = ~0ull;
         std::thread reader([&seen_frame] {
@@ -311,7 +311,7 @@ int main(){
     antilag_present();antilag_input();
     CHECK(calls.size()==1&&calls[0].mode==VK_ANTI_LAG_MODE_OFF_AMD&&calls[0].stage==-1&&antilag_frame()==0);
     // on again: a set made before gives nothing; the next frame's stages go out
-    calls.clear();menu_antilag_changed(1);
+    calls.clear();antilag_row_changed(1);
     antilag_present_frame=g+1;antilag_present();CHECK(calls.empty());
     antilag_present_frame=kAntiLagThisFrame;antilag_present();CHECK(calls.empty());   // (no input stage since)
     antilag_input();f=antilag_frame();antilag_present();
@@ -331,7 +331,7 @@ int main(){
                 std::unique_lock lk(hook.mu);
                 hook.cv.wait_for(lk, std::chrono::milliseconds(400), [] { return hook.entered; });
             }
-            menu_antilag_changed(0);
+            antilag_row_changed(0);
             seen_frame = antilag_frame();
             antilag_present_frame = prev_f;
             antilag_present();
@@ -360,7 +360,7 @@ int main(){
     // concurrency 5: turning off while antilag_present() is in flight AND another thread observes want=0 first
     // also defers MODE_OFF_AMD until PRESENT returns, ending in a single MODE_OFF_AMD
     {
-        menu_antilag_changed(1);
+        antilag_row_changed(1);
         antilag_input();
         const uint64_t cur_f = antilag_frame();
         CHECK(cur_f != 0);
@@ -373,7 +373,7 @@ int main(){
                 std::unique_lock lk(hook.mu);
                 hook.cv.wait_for(lk, std::chrono::milliseconds(400), [] { return hook.entered; });
             }
-            menu_antilag_changed(0);
+            antilag_row_changed(0);
             seen_frame = antilag_frame();
             {
                 std::lock_guard clk(calls_mu);
@@ -396,12 +396,12 @@ int main(){
     // back on must NOT allow a MODE_ON_AMD call to overtake the in-flight MODE_OFF_AMD; once Off finishes, the next
     // frame starts MODE_ON_AMD cleanly
     {
-        menu_antilag_changed(1);
+        antilag_row_changed(1);
         antilag_input();
         const uint64_t prev_f = antilag_frame();
         CHECK(prev_f != 0);
         calls.clear();
-        menu_antilag_changed(0);
+        antilag_row_changed(0);
         arm_hook(-1);
         size_t calls_while_off_paused = 0;
         uint64_t seen_frame = ~0ull;
@@ -410,7 +410,7 @@ int main(){
                 std::unique_lock lk(hook.mu);
                 hook.cv.wait_for(lk, std::chrono::milliseconds(400), [] { return hook.entered; });
             }
-            menu_antilag_changed(1);
+            antilag_row_changed(1);
             antilag_input();
             antilag_present_frame = prev_f;
             antilag_present();
@@ -441,12 +441,12 @@ int main(){
         CHECK(calls.size() == 3 && calls[1].mode == VK_ANTI_LAG_MODE_ON_AMD && calls[1].stage == VK_ANTI_LAG_STAGE_INPUT_AMD && calls[1].frame == next_f);
         CHECK(calls[2].mode == VK_ANTI_LAG_MODE_ON_AMD && calls[2].stage == VK_ANTI_LAG_STAGE_PRESENT_AMD && calls[2].frame == next_f);
     }
-    // concurrency 7 (L1): concurrent menu_antilag_changed() toggles while presentation/input threads run
+    // concurrency 7 (L1): concurrent antilag_row_changed() toggles while presentation/input threads run
     {
         calls.clear();
         std::atomic<bool> stop{false};
         std::thread menu_thread([&stop] {
-            for (int i = 0; i < 200; i++) menu_antilag_changed(i & 1);
+            for (int i = 0; i < 200; i++) antilag_row_changed(i & 1);
             stop.store(true, std::memory_order_release);
         });
         std::thread presenter([&stop] {
@@ -463,7 +463,7 @@ int main(){
         menu_thread.join();
         presenter.join();
         // settle Off cleanly and verify steady-state Off sends nothing further
-        menu_antilag_changed(0);
+        antilag_row_changed(0);
         antilag_input();
         const size_t after_off = calls.size();
         CHECK(antilag_frame() == 0);
@@ -474,7 +474,7 @@ int main(){
     // presenter hand-off: snapshot antilag_frame() before next antilag_input() advances to f2, then present f1 on
     // presenter thread while INPUT(f2) is in flight; stale id across Off->On toggle emits nothing
     {
-        menu_antilag_changed(1);
+        antilag_row_changed(1);
         calls.clear();
         antilag_input();
         const uint64_t f1 = antilag_frame();
@@ -500,9 +500,9 @@ int main(){
         CHECK(calls[1].stage == VK_ANTI_LAG_STAGE_INPUT_AMD && calls[1].frame == f2);
         CHECK(calls[2].stage == VK_ANTI_LAG_STAGE_PRESENT_AMD && calls[2].frame == f1);
         // stale id handed off before Off->On toggle emits nothing
-        menu_antilag_changed(0);
+        antilag_row_changed(0);
         antilag_input();
-        menu_antilag_changed(1);
+        antilag_row_changed(1);
         calls.clear();
         antilag_present_frame = f2;
         antilag_present();

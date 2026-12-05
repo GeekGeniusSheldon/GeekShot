@@ -34,11 +34,11 @@ enum {
     LS_CAP_LAPTOP = 1u << 19,
     /* (FSR 4's Lite network runs here: the FSR 4 model setting has a choice) */
     LS_CAP_FSR4_LITE = 1u << 20,
-    /* (DLSS 5 runs here: NVIDIA's nvngx_dlssnr.dll found, an NVIDIA GPU, a build with DLSS: gpu/vk/menu/dlss5.cpp) */
+    /* (DLSS 5 runs here: NVIDIA's nvngx_dlssnr.dll found, an NVIDIA GPU, a build with DLSS: gpu/vk/settings/dlss5.cpp) */
     LS_CAP_DLSS5 = 1u << 21,
     /* (the DLSS 5 model has a choice: an RTX 50 with both files, NVIDIA's and the FP16 one) */
     LS_CAP_DLSS5_MODEL = 1u << 22,
-    /* (the renderer's simulated turf around Link can run: push descriptors and the turf's pools, gpu/vk/menu/sim_turf.cpp) */
+    /* (the renderer's simulated turf around Link can run: push descriptors and the turf's pools, gpu/vk/settings/sim_turf.cpp) */
     LS_CAP_SIM_TURF = 1u << 23,
     /* (Snapdragon GSR 2 runs here: gpu/vk/vk_sgsr2.h) */
     LS_CAP_SGSR2 = 1u << 24,
@@ -67,12 +67,14 @@ typedef struct LsSize {
 #define LS_CAPS_KEY_BYTES 32
 
 /* A setting the renderer cannot change here now, and why: its .ini key and the reason, a text key the game translates
-   (the renderer's own English, as its rows said it) */
+   (the renderer gives a reason code, the game puts its text there: api services/renderer_reasons.rs) */
 typedef struct LsLocked {
     char key[LS_CAPS_KEY_BYTES];
     char why[LS_CAPS_WHY_BYTES];
 } LsLocked;
 
+/* (the device lists, monitors, outputs, mics and NFC tags and their ids, and the status's microphone test, NFC scan,
+   vibration and device bits are the game's: api services/devices.rs fills them in the game; the renderer leaves them 0) */
 typedef struct LsCapabilities {
     uint32_t size;            /* sizeof(LsCapabilities) */
     uint32_t layout;          /* LS_CAPS_LAYOUT */
@@ -104,7 +106,8 @@ typedef struct LsCapabilities {
     char reshade_files[LS_CAPS_LIST][LS_CAPS_NAME_BYTES];
     char outputs[LS_CAPS_NAMES][LS_CAPS_NAME_BYTES];
     char mics[LS_CAPS_NAMES][LS_CAPS_NAME_BYTES];
-    char upscaler_why[3][LS_CAPS_WHY_BYTES];   /* why DLSS, FSR and XeSS are not offered ("" offered): text keys */
+    char upscaler_why[3][LS_CAPS_WHY_BYTES];   /* why DLSS, FSR and XeSS are not offered ("" offered): the renderer's
+                                                  reason codes, their text keys once the game has them */
     LsLocked locked[LS_CAPS_LOCKS];            /* the settings locked now, and why */
     /* the choice lists the rows made alone: the choices' own data, which the game names */
     uint16_t n_aspects;       /* the Aspect ratio's values, in its order */
@@ -145,8 +148,8 @@ typedef struct LsRendererStatus {
     uint32_t size;            /* sizeof(LsRendererStatus) */
     uint32_t layout;          /* LS_CAPS_LAYOUT */
     uint8_t upscaler;         /* LS_RUNNING_* (the About page's trademark line goes by it) */
-    uint8_t memory_tier;      /* the tier the settings go by, 1 Minimum ... 5 Ultra, 0 not known (menu_memory_tier) */
-    uint8_t measured_tier;    /* Auto (this PC) measured in play, 0 not yet (menu_auto_tune) */
+    uint8_t memory_tier;      /* the tier the settings go by, 1 Minimum ... 5 Ultra, 0 not known (memory_tier_now) */
+    uint8_t measured_tier;    /* Auto (this PC) measured in play, 0 not yet (auto_tune_measure) */
     uint8_t render_thread;    /* Threaded rendering as this run resolved it: bit 0 the render thread, bit 1 the recorder's */
     uint8_t hdr_native;       /* the game presents in native HDR now: an HDR display, HDR set to Native (host/nn_vi.c) */
     uint8_t vibration;        /* what plays the controller used last (menu_vibration_status_option) */
@@ -197,7 +200,7 @@ enum {
     LS_FG_UPSCALER_KEEPS_OUT = 1u << 2, /* the Upscaler alone keeps Streamline out: NGX makes DLSS FG's frames
                                            (dlssg_upscaler_keeps_out) */
     LS_FG_WAITS_RESTART = 1u << 3,      /* Frame generation's change waits for a restart: the replay's queue's global
-                                           priority follows it (vk_main.cpp create_device, menu_row_takes_restart) */
+                                           priority follows it (vk_main.cpp create_device, row_takes_restart) */
     LS_FG_THROUGH_RESTART = 1u << 4,    /* the DLSS FG through row alone takes a restart (dlssg_through_restart): its own
                                            restart, which LS_FG_STREAMLINE_RESTART then leaves out */
     LS_FG_AUTO_DLSS = 1u << 5,          /* Frame generation's Auto runs DLSS FG at a fixed multiplier (vk_framegen.cpp framegen_now) */
@@ -225,8 +228,10 @@ enum {
     LS_ACTION_HOLD_CLOSE = 5,   /* value 1: closing the menu asks the game first (close_asked), 0: it closes */
     LS_ACTION_CLOSE = 6,    /* the menu closed, as the player closes it (its question answered) */
     LS_ACTION_SAVE_CACHE = 7,  /* the pipeline cache saved now, whole (Restart now: before the window closes) */
-    LS_ACTION_PAGE = 8,        /* the page the menu shows now: key its id (a tab's or a link's page); the mic test's */
-    LS_ACTION_OPEN = 9         /* the menu opened, as its key opens it (settingsHost.open); nothing when it is open */
+    LS_ACTION_PAGE = 8,        /* the page the menu shows now: key its id (a tab's or a link's page); the mic test's, taken
+                                  by the game itself (api services/devices.rs), never the renderer */
+    LS_ACTION_OPEN = 9         /* the menu opened, as its key opens it (settingsHost.open); nothing when it is open; taken by the
+                                  game itself, never the renderer */
 };
 /* (MkwVkRenderer.output_preview's op, version 76) the Output resolution's live preview, which the game drives */
 enum {
@@ -256,6 +261,22 @@ typedef struct LsEffectStatus {
     uint32_t gpu_us;      /* its GPU time a frame, in microseconds, 0 not measured */
     char why[LS_FX_WHY_BYTES];   /* why it is stopped or not drawn, "" none (English, cut to fit) */
 } LsEffectStatus;
+
+/* Save my pipeline list (MkwVkRenderer.pipeline_list): the renderer writes its list out and says what it alone knows;
+   the game makes and saves the zip (longshot-game pipeline_share.rs). Texts UTF-8, NUL-ended */
+typedef struct LsPipelineList {
+    uint32_t size;          /* sizeof(LsPipelineList) */
+    uint32_t layout;        /* LS_CAPS_LAYOUT */
+    char path[1024];        /* longshot_pipeline_states.bin, written out; it may not be there yet */
+    char version[64];       /* the renderer's version */
+    char device[320];       /* "<GPU>, driver <driver>" */
+    int32_t upscaler;       /* the upscaler that runs (gpu/vk/upscaler_rows.h) */
+    int32_t resolution;     /* the Render resolution's value */
+    uint32_t render[2];     /* the 3D's size at it, 0 x 0 dynamic */
+    uint32_t output[2];     /* the picture's size */
+    int32_t framegen;       /* 0 off, 1 Auto, else Fixed */
+    int32_t hdr;            /* 0 off, 1 Expanded, 2 Native */
+} LsPipelineList;
 
 /* (#2434) The start-up screen as the renderer has it now (MkwVkRenderer.startup_view, version 78): the game side draws it
    (longshot-game screens/startup.rs, on UI). Its texts are in the menu's language already, UTF-8, NUL-ended */

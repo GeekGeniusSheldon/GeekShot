@@ -15,6 +15,8 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # (tests/srccut.py: python -I leaves this folder off the path)
 from srccut import block   # noqa: E402
 from area_settings import SETTINGS_CXX   # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from menu_model_fixture import renderer_text   # noqa: E402
 
 RUN_ALL_ARGS = ["--cxx", "{cxx}", "--headers", "{vulkan_headers}"]
 
@@ -33,8 +35,8 @@ def main():
     policy = block(source, "bool low_vram_texture_mips() {") if "bool low_vram_texture_mips() {" in source else ""
     if "bool six_gb_texture_mips() {" in source:
         policy += "\n" + block(source, "bool six_gb_texture_mips() {")
-    menu = (ROOT / "gpu/vk/vk_menu.cpp").read_text(encoding="utf-8-sig")
-    tier = block(menu, "int menu_memory_tier() {") if "int menu_memory_tier() {" in menu else ""
+    menu = renderer_text()
+    tier = block(menu, "int memory_tier_now() {") if "int memory_tier_now() {" in menu else ""
     helpers = "\n".join(block(source, marker) for marker in (
         "bool is_bc(VkFormat f)", "bool is_astc(VkFormat f)", "uint64_t texture_level_units("))
     fixture = r'''
@@ -63,7 +65,7 @@ struct Texture {
 struct { bool sparse_images = false; VkPhysicalDevice physical{}; VkPhysicalDeviceProperties props{}; } dev;
 struct { int preset = 1; } opts;
 // (the preset as the menu holds it, opts.preset, and as the game's snapshot has it, quality_preset and memory_budget: the
-// tier menu_memory_tier reads)
+// tier memory_tier_now reads)
 static void choose(int preset, int budget) {
     opts.preset = preset;
     mkwvk::test_settings().quality_preset = preset, mkwvk::test_settings().memory_budget = budget;
@@ -71,7 +73,7 @@ static void choose(int preset, int budget) {
     const char* e = std::getenv("RX_VK_LOW_VRAM_MIPS");
     mkwvk::test_settings().low_vram_mips = e && !std::strcmp(e, "0") ? 1 : 0;
 }
-constexpr int kAutoPreset = 6;   // (gpu/vk/vk_menu.h: the Quality preset Auto (this PC), its tier's budgets in budget)
+constexpr int kAutoPreset = 6;   // (gpu/vk/settings/options.h: the Quality preset Auto (this PC), its tier's budgets in budget)
 struct { int tier = 0; } auto_choice;   // (vk_menu.cpp: Auto (this PC)'s choice for this PC, made at the start)
 @TIER@
 uint64_t allowed, ram;

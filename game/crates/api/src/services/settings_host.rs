@@ -205,7 +205,7 @@ fn generation_of(rows: &[MenuRow]) -> u64 {
 }
 
 /// The renderer's capabilities' generation plus 1 (0: none yet), asked of the renderer at most every
-/// [`CAPS_EVERY_NS`]: `menu_capabilities` probes the upscalers and hashes every list each call, and this ran at every
+/// [`CAPS_EVERY_NS`]: `fill_capabilities` probes the upscalers and hashes every list each call, and this ran at every
 /// frame on the main thread (0.18 % of its samples, Hyrule Field) for a value that moves when a card, a monitor or a
 /// list changes. A change is seen within a quarter of a second; none yet is asked again at once (the fake renderer
 /// of the tests at every call).
@@ -1407,7 +1407,7 @@ impl Services {
         j["previewSeconds"] = json!(seconds);
         j["restart"] = json!(if question == "restart" { pending } else { Vec::new() });
         // (a mod's permission prompt waits: the menu shows the Mods tab, which draws it, whatever tab was chosen; the
-        //  renderer opens the menu for it once, game_mods_state)
+        //  menu opens for it once, menu_input.rs PromptOpens)
         j["prompt"] = json!(self.perms.borrow().menu().waiting() != 0);
         j
     }
@@ -1673,14 +1673,14 @@ impl SettingsHostApi for Services {
             .filter(|r| matches!(r.kind, SettingKind::Binding { .. }))
             .and_then(|r| Some((r, hb::button_of(key)?)))
         {
-            // (a binding's Reset: the host's, not the renderer's (its MENU_PRESS has none: unknown_row): its inputs, and
+            // (a binding's Reset: the host's, not the renderer's (its RENDERER_ACTION has none: unknown_row): its inputs, and
             // its Toggle (its own setting), back to their defaults)
             hb::reset(button);
             self.settings.borrow().menu().set(&row.mod_id, &row.key, row.default.clone());
             self.binds_moved();
             promise.resolve(Value::Bool(true));
         } else if link::action(link::Action::Press(key)) == 1 {
-            // (the renderer's buttons: its MENU_PRESS table)
+            // (the renderer's buttons: its RENDERER_ACTION table)
             promise.resolve(Value::Bool(true));
         } else if let Some(row) = self.service_row(key).filter(|r| r.kind == SettingKind::Button) {
             self.settings.borrow().menu().set(&row.mod_id, &row.key, SettingValue::None);
@@ -1799,7 +1799,7 @@ fn set_takes(binding: bool, v: i32) -> bool {
 
 /// The page the menu shows told to the renderer (`Action::Page`) when it moved: the page of the first placed row among
 /// the keys `rows` read (the menu reads a page's rows as it shows it; a key of no row, the Play recording page's, says
-/// nothing). The renderer runs the microphone test while it is Audio (menu_on_tab).
+/// nothing). The microphone test runs while it is Audio (`devices.rs`, which takes the action).
 fn tell_page(told: &mut Option<String>, rows: &[MenuRow], keys: &[&str], act: &dyn Fn(link::Action<'_>)) {
     let page = keys.iter().find_map(|k| rows.iter().find(|r| r.key == *k && placed(r) && !r.section.tab.is_empty()));
     let Some(page) = page.map(|r| r.section.tab.as_ref()) else { return };
@@ -1868,7 +1868,7 @@ mod tests {
         assert_eq!(
             *log.borrow(),
             ["Page(\"audio\")", "Page(\"graphics\")"],
-            "Audio told once (the mic test runs there: menu_on_tab), nothing for keys of no placed row, then Graphics"
+            "Audio told once (the mic test runs there: devices.rs), nothing for keys of no placed row, then Graphics"
         );
     }
 
@@ -2053,7 +2053,7 @@ mod tests {
     fn every_capability_moves_the_generation_on() {
         use host_sys::settings_link::{LsCapabilities, fake_set};
         let _one = FAKE_RENDERER.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        // (the renderer's generation is a hash that takes its capabilities in, gpu/vk/vk_menu.cpp menu_capabilities: a
+        // (the renderer's generation is a hash that takes its capabilities in, gpu/vk/settings/ fill_capabilities: a
         // change in any of its 64 bits moves the declarations' on)
         let lists = 0x1234_5678_9abc_def0_u64;
         let with = |generation| {
@@ -2298,7 +2298,7 @@ mod tests {
     }
 
     /// `settingsHost.texts` for a `textWhen` slider (like `pad_speaker_sync`, 51 stops) or a `choicesFrom` choice
-    /// must resolve capabilities at most once per call rather than once or twice per value (each `menu_capabilities`
+    /// must resolve capabilities at most once per call rather than once or twice per value (each `fill_capabilities`
     /// FFI call probes upscalers and hashes lists on the main thread, exceeding the 5 ms script budget on 51 stops).
     #[test]
     fn texts_reads_capabilities_once_across_all_values() {

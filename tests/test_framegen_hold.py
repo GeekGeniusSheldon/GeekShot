@@ -7,9 +7,9 @@ changed at once: turned Off from 2x, the game ran without frame generation at th
 and turned to 2x from Off, with made frames at the driver's own priority, which is the uneven pacing the low one fixed.
 
 The real framegen_capped, framegen_now, framegen_wanted and framegen_on (gpu/vk/vk_framegen.cpp), the line of
-vk_main.cpp's create_device that makes the row take a restart, and gpu/vk/menu/framegen.cpp's framegen_restart_value
+vk_main.cpp's create_device that makes the row take a restart, and gpu/vk/settings/framegen.cpp's framegen_restart_value
 (what the restart compares: a fixed multiplier, or Off and Auto) are compiled with stand-ins for the menu's
-menu_row_takes_restart (whether the row got a slot), DLSS FG's runtime's most made frames and the device. Each case starts
+row_takes_restart (whether the row got a slot), DLSS FG's runtime's most made frames and the device. Each case starts
 the game at one value, then sets the row to others and checks the multiplier that runs (framegen_now) and whether the
 interpolation runs (framegen_on):
 - 2x at the start, the row taking a restart: Off or Auto keep the last fixed multiplier running; 3x and 8x run at once;
@@ -22,7 +22,7 @@ interpolation runs (framegen_on):
 - NVIDIA Streamline making DLSS FG's frames (vk_dlssg.h dlssg_active, a game built with it on Windows: it starts only at a
   fixed multiplier): the row at Low takes no hold. Off, Auto or another multiplier run at once (framegen_running, what the
   menu's lines, the FPS counter and the renderer read, as Streamline's own rows_now reads the row), and the row is not
-  pending for the queue's restart (its restart_value in the game's build, gpu/vk/menu/framegen.cpp, compared with the
+  pending for the queue's restart (its restart_value in the game's build, gpu/vk/settings/framegen.cpp, compared with the
   start's as the menu's slot does): Fixed to Off asks for none, as #2456 has it. The renderer's frames are Streamline's
   then (framegen_now 0, framegen_on false);
 - Streamline giving up during the run (on the GPU, or the Upscaler's engine not running here): the hold is back from what
@@ -57,7 +57,7 @@ struct { bool offscreen = false; } dev;
 struct { bool failed = false; } fg;
 namespace headset { bool on() { return false; } }   /* (vk_headset.h: no headset) */
 static int most = 0;        /* (DLSS FG's runtime's most made frames: 0 when it does not make them) */
-static int slot_left = 1;   /* (the menu had a slot for the row: menu_row_takes_restart's answer) */
+static int slot_left = 1;   /* (the menu had a slot for the row: row_takes_restart's answer) */
 int dlss_fg_most() { return most; }
 static int sl_steps = 0;    /* (NVIDIA Streamline makes DLSS FG's frames for the first sl_steps steps, then gives up) */
 static int step_at = 0;
@@ -71,14 +71,14 @@ int auto_dlss_multiplier(int, int, int) { return 0; }
 int auto_settle(AutoSettle& s, int, long long) { return s.value; }
 }
 int display_refresh_mhz() { return 60000; }
-int menu_fps_cap() { return 60; }
-int menu_framegen_target() { return 0; }
+int frame_rate_cap_now() { return 60; }
+int framegen_target_row() { return 0; }
 namespace framegen_auto { int target_fps_of(int) { return 0; } }   /* (Display Hz) */
 long long now_ns() { return 0; }
 void logf(const char*, ...) {}
-int ROW_RESTART(int v);     /* (the row's restart_value in the game's build, gpu/vk/menu/framegen.cpp) */
+int ROW_RESTART(int v);     /* (the row's restart_value in the game's build, gpu/vk/settings/framegen.cpp) */
 static int start_kind = -1; /* (the menu's slot: the row's restart_value at the start; -1 no slot) */
-bool menu_row_takes_restart(const int* value) {
+bool row_takes_restart(const int* value) {
     if (value != &opts.framegen || !slot_left) return false;
     start_kind = ROW_RESTART(*value);
     return true;
@@ -145,10 +145,10 @@ CASES = [
 def row_restart(module):
     """The name of what Frame generation's pending restart compares in the game (#2434: the row is system/graphics', and
     the renderer says the restart pending in its status, framegen_status_bits' LS_FG_WAITS_RESTART)."""
-    bits = between(module, "unsigned framegen_status_bits() {", "\n}\n", where="gpu/vk/menu/framegen.cpp")
+    bits = between(module, "unsigned framegen_status_bits() {", "\n}\n", where="gpu/vk/settings/framegen.cpp")
     named = re.search(r"(\w+)\(opts\.framegen\) != start \? LS_FG_WAITS_RESTART", bits)
     if not named:
-        raise SystemExit("FAIL: gpu/vk/menu/framegen.cpp: framegen_status_bits says no restart pending for Frame generation")
+        raise SystemExit("FAIL: gpu/vk/settings/framegen.cpp: framegen_status_bits says no restart pending for Frame generation")
     return named.group(1)
 
 
@@ -159,14 +159,14 @@ def main():
 
     framegen = (ROOT / "gpu/vk/vk_framegen.cpp").read_text(encoding="utf-8")
     main_cpp = (ROOT / "gpu/vk/vk_main.cpp").read_text(encoding="utf-8")
-    module = (ROOT / "gpu/vk/menu/framegen.cpp").read_text(encoding="utf-8")
+    module = (ROOT / "gpu/vk/settings/framegen.cpp").read_text(encoding="utf-8")
     restart_value = re.search(r"^int framegen_restart_value\(int v\) \{.*\}\n", module, re.M)
-    assert restart_value, "gpu/vk/menu/framegen.cpp: no framegen_restart_value"
+    assert restart_value, "gpu/vk/settings/framegen.cpp: no framegen_restart_value"
     capped = between(framegen, "int framegen_capped(int framegen, int dlss_most) {", "FgMaker framegen_maker() {",
                      where="gpu/vk/vk_framegen.cpp")
     wanted = between(framegen, "bool framegen_wanted(int menu_value, int allow) {", "void framegen_idle(bool recorded) {",
                      where="gpu/vk/vk_framegen.cpp")
-    start = between(main_cpp, "if (fg_restart && menu_row_takes_restart", "\n", where="gpu/vk/vk_main.cpp")
+    start = between(main_cpp, "if (fg_restart && row_takes_restart", "\n", where="gpu/vk/vk_main.cpp")
     # (with no slot left for the row, the device keeps the start's level while frame generation changes at once: the log
     # says so, so a run where the level and frame generation disagree can be read)
     after = between(main_cpp, start, ";\n", where="gpu/vk/vk_main.cpp")[len(start):]
@@ -176,7 +176,7 @@ def main():
     restart_fn = row_restart(module)
     if not re.search(r"^int %s\(int v\) \{" % restart_fn, restart_value.group(0) + capped, re.M):
         raise SystemExit("FAIL: Frame generation's restart_value in the game's build, %s, is neither "
-                         "gpu/vk/menu/framegen.cpp's framegen_restart_value nor in vk_framegen.cpp's hold" % restart_fn)
+                         "gpu/vk/settings/framegen.cpp's framegen_restart_value nor in vk_framegen.cpp's hold" % restart_fn)
     source_text = FIXTURE.replace("ROW_RESTART", restart_fn).replace("RESTART_VALUE", restart_value.group(0)) \
         .replace("CAPPED", capped).replace("WANTED", wanted).replace("START", start)
     with tempfile.TemporaryDirectory(prefix="framegen-hold-") as tmp:

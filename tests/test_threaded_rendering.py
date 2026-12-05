@@ -313,8 +313,8 @@ READERS_FIXTURE = r'''
 #include <cstdlib>
 #include <cstring>
 static mkwvk::threaded::Choice row;   // (the menu's threaded_choice, for the arguments)
-[[maybe_unused]] static bool menu_render_thread() { return row.render_thread; }
-[[maybe_unused]] static bool menu_recorder_thread() { return row.recorder_thread; }
+[[maybe_unused]] static bool render_thread_wanted() { return row.render_thread; }
+[[maybe_unused]] static bool recorder_thread_wanted() { return row.recorder_thread; }
 namespace rec {
 @@MODE_ENUM@@
 inline bool (*g_setting_thread)() = nullptr;
@@ -464,7 +464,7 @@ def block(text, marker):
 
 
 def read_sources():
-    paths = dict(rule=VK / "threaded_rendering.h", menu=VK / "vk_menu.cpp", menu_h=VK / "vk_menu.h", replay=VK / "vk_replay.cpp",
+    paths = dict(rule=VK / "threaded_rendering.h", menu=VK / "settings/settings.cpp", menu_h=VK / "settings/options.h", replay=VK / "vk_replay.cpp",
                  recorder=VK / "vk_recorder.h", api=VK / "vk_api.h", progcache=VK / "vk_progcache.cpp",
                  internal=VK / "vk_internal.h", policy=VK / "device_policy.h", main=VK / "vk_main.cpp",
                  switches=VK / "switches.def", native=ROOT / "host" / "nvn_native.c",
@@ -551,16 +551,16 @@ def check_sources(s):
                        "off for Auto where the mode is not safe, and logged)")
     if "RX_VK_ASYNC" in resolved or "RX_VK_RECORDER" in resolved:
         bad.append("vk_menu.cpp: threaded_choice() is the row's answer alone: the switches are read over it by their own readers")
-    for need in ("bool menu_render_thread() { return threaded_choice().render_thread; }",
-                 "bool menu_recorder_thread() { return threaded_choice().recorder_thread; }"):
+    for need in ("bool render_thread_wanted() { return threaded_choice().render_thread; }",
+                 "bool recorder_thread_wanted() { return threaded_choice().recorder_thread; }"):
         if need not in menu:
             bad.append("vk_menu.cpp: no " + need.split(" {")[0] + " giving its own half of the row")
-    if "bool menu_render_thread();" not in s["menu_h"] or "bool menu_recorder_thread();" not in s["menu_h"]:
-        bad.append("vk_menu.h: menu_render_thread and menu_recorder_thread are not declared")
+    if "bool render_thread_wanted();" not in s["menu_h"] or "bool recorder_thread_wanted();" not in s["menu_h"]:
+        bad.append("vk_menu.h: render_thread_wanted and recorder_thread_wanted are not declared")
 
     # (the replay: RX_VK_ASYNC in one place, the switch over the row's render thread)
     mode = block(s["replay"], "int render_thread_mode() {")
-    if 'const char* e = getenv("RX_VK_ASYNC");' not in mode or "return e ? atoi(e) : menu_render_thread() ? 1 : 0;" not in mode:
+    if 'const char* e = getenv("RX_VK_ASYNC");' not in mode or "return e ? atoi(e) : render_thread_wanted() ? 1 : 0;" not in mode:
         bad.append("vk_replay.cpp: render_thread_mode() is no longer RX_VK_ASYNC when set, else the row's render thread as 1 or 0")
     if "render_thread_mode() != 0" not in block(s["replay"], "bool async_on() {"):
         bad.append("vk_replay.cpp: async_on() no longer reads render_thread_mode()")
@@ -569,12 +569,12 @@ def check_sources(s):
         bad.append("vk_menu.cpp reads RX_VK_ASYNC: the replay's render_thread_mode() alone does")
     # (the recorder: the switch when set; unset, the row's recorder thread, through the pointer vk_replay.cpp sets)
     if "inline bool (*g_setting_thread)() = nullptr;" not in s["recorder"] or \
-            "(rec::g_setting_thread = menu_recorder_thread, true)" not in s["replay"]:
+            "(rec::g_setting_thread = recorder_thread_wanted, true)" not in s["replay"]:
         bad.append("the recorder's question to the row is not its own half (vk_recorder.h g_setting_thread, vk_replay.cpp: "
-                   "menu_recorder_thread)")
+                   "recorder_thread_wanted)")
 
     # (the host: the present poll asks the renderer, which answers async_on(), the render thread's half)
-    if "menu_render_thread() ? 1 : 0" not in block(s["menu"], "int menu_renderer_status(LsRendererStatus* out) {"):
+    if "render_thread_wanted() ? 1 : 0" not in block(s["menu"], "int fill_renderer_status(LsRendererStatus* out) {"):
         bad.append("vk_menu.cpp: the renderer's status no longer says whether the render thread runs (render_thread bit 0)")
     poll = block(s["native"], "int hos_site_present_event_poll(")
     if "nvn_present_nowait(e, e ? 0 : st ? (st->render_thread & 1) : -1);" not in poll or 'getenv("HOS_PRESENT_NOWAIT")' not in poll:
@@ -754,10 +754,10 @@ BROKEN = [
     ("usable_cores counting every core of the PC, not the mask's", "progcache",
      "threaded::cores_of(masks.data(), (unsigned)masks.size(), (uint64_t)proc)",
      "threaded::cores_of(masks.data(), (unsigned)masks.size(), ~0ull)", "rule"),
-    ("the recorder hooked to the render thread's half", "replay", "(rec::g_setting_thread = menu_recorder_thread, true)",
-     "(rec::g_setting_thread = menu_render_thread, true)", "readers"),
-    ("the replay on the recorder thread's half", "replay", "return e ? atoi(e) : menu_render_thread() ? 1 : 0;",
-     "return e ? atoi(e) : menu_recorder_thread() ? 1 : 0;", "readers"),
+    ("the recorder hooked to the render thread's half", "replay", "(rec::g_setting_thread = recorder_thread_wanted, true)",
+     "(rec::g_setting_thread = render_thread_wanted, true)", "readers"),
+    ("the replay on the recorder thread's half", "replay", "return e ? atoi(e) : render_thread_wanted() ? 1 : 0;",
+     "return e ? atoi(e) : recorder_thread_wanted() ? 1 : 0;", "readers"),
     ("the row over RX_VK_RECORDER", "recorder", 'if (!e && g_setting_thread && g_setting_thread()) e = "thread";',
      'if (g_setting_thread && g_setting_thread()) e = "thread";', "readers"),
     ("the menu counting logical processors", "menu", "threaded::choose(settings_start().threaded_rendering, cores, unsafe != nullptr)",
@@ -769,8 +769,8 @@ BROKEN = [
     ("the mirrors not asked", "menu", "if (threaded::auto_picked(c) && !pools_mirrored()) {",
      "if (false && !pools_mirrored()) {", "source"),
     ("the menu's recorder half from the render thread", "menu",
-     "bool menu_recorder_thread() { return threaded_choice().recorder_thread; }",
-     "bool menu_recorder_thread() { return threaded_choice().render_thread; }", "source"),
+     "bool recorder_thread_wanted() { return threaded_choice().recorder_thread; }",
+     "bool recorder_thread_wanted() { return threaded_choice().render_thread; }", "source"),
     ("the device policy by logical processors", "policy", "threaded::auto_picks(f.cores_usable)",
      "threaded::auto_picks(f.cpus_usable)", "source"),
     # (#2434 f: the row's per-choice help, hn_threaded, went with the rows: its broken copies with it)
@@ -825,7 +825,7 @@ def main():
     bad = check_sources(s)
     if bad:
         raise SystemExit("FAIL: " + "\nFAIL: ".join(bad))
-    for path in sorted(list(VK.glob("*.cpp")) + list(VK.glob("*.h")) + list((VK / "menu").glob("*.cpp")) +
+    for path in sorted(list(VK.glob("*.cpp")) + list(VK.glob("*.h")) + list((VK / "settings").glob("*.cpp")) +
                        list((ROOT / "host").glob("*.c")) + list((ROOT / "game").glob("*.c"))):
         text = path.read_text(encoding="utf-8", errors="replace")
         reads = len(re.findall(r'getenv\("RX_VK_ASYNC"\)', text))

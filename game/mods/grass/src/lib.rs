@@ -11,7 +11,7 @@
 //! holds no hook, so the renderer copies nothing.
 //!
 //! The simulated turf around Link (#2772: its renderer, preset, density, reach and fade) is the renderer's, its rows
-//! system/graphics' settings (`gpu/vk/menu/sim_turf.cpp`); the per-area turf profiles this mod tuned before are gone
+//! system/graphics' settings (`gpu/vk/settings/sim_turf.cpp`); the per-area turf profiles this mod tuned before are gone
 //! with the renderer's page that had them.
 
 use api::mods::{Mod, ModCx, ModError};

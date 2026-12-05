@@ -3,7 +3,7 @@ handlers off before SDL starts anything. With no window nothing reads SDL's quit
 signals into that event: a smoke run under `timeout 150` went on rendering for 83 minutes, until SIGKILL. SDL installs its
 handlers when its first subsystem starts (sound, video and the controllers each start its events) and reads
 SDL_NO_SIGNAL_HANDLERS only then. In a headless run the first is the sound (the Insert menu's list of outputs at the
-renderer's start, gpu/vk/vk_menu.cpp menu_init), before the controllers (host/pad_sdl.c pads_start), which set the hint
+renderer's start, gpu/vk/vk_menu.cpp settings_init), before the controllers (host/pad_sdl.c pads_start), which set the hint
 too late.
 
 host/hos_sdl.c's hos_sdl_load and hos_sdl_init are cut out and run against a stand-in SDL (SDL3 and SDL2) that installs

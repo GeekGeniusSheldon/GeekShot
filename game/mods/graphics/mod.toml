@@ -778,7 +778,7 @@ presetExempt = true
 place = { tab = "graphics", section = "resolution", after = "output_res", order = 25 }
 
 # ---- DLSS 5 (#2503, #2513, #2582): NVIDIA's neural rendering model over the upscaler's picture, before the HUD
-# (gpu/vk/vk_dlss.cpp dlss_nr_chain, gpu/vk/menu/dlss5.cpp). Offered only where it can run ("dlss5": NVIDIA's
+# (gpu/vk/vk_dlss.cpp dlss_nr_chain, gpu/vk/settings/dlss5.cpp). Offered only where it can run ("dlss5": NVIDIA's
 # nvngx_dlssnr.dll in a folder NGX searches, or on Windows its community FP16 conversion, an NVIDIA GPU, a build with
 # DLSS) behind a temporal Upscaler (DLSS, DLAA or FSR: settings_host hides the rows with another). DLSS 5 is on the
 # Graphics tab after Sharpness; the menu's DLSS 5 settings link (game/mods/menu/src/layout.ts, shown while DLSS 5 is On)
@@ -1061,7 +1061,7 @@ place = { tab = "dlss5_settings", order = 120 }
 
 # The simulated turf around Link (#2772): the renderer's own turf, its page sim_turf_settings (the Detail heading's link,
 # game/mods/menu layout.ts), shown where the renderer can draw it (simTurf: push descriptors and the turf's pools,
-# gpu/vk/menu/sim_turf.cpp). The preset sets Density, Reach and Fade start, and shows the one they match
+# gpu/vk/settings/sim_turf.cpp). The preset sets Density, Reach and Fade start, and shows the one they match
 # (game/crates/api/src/settings/sim_turf.rs).
 [[settings]]
 id = "sim_turf_actor_renderer"

@@ -765,7 +765,7 @@ game's thread wrapper and its core cache). No game
 address of a build is written in the host's C for these; a build that names none leaves that code inert.
 
 `turf.sceneManager` and `turf.resourceVtable` are still in the list, from the grass system mod's per-area turf profiles;
-those are gone (the simulated turf is the renderer's, `gpu/vk/menu/sim_turf.cpp`), and nothing reads the two now.
+those are gone (the simulated turf is the renderer's, `gpu/vk/settings/sim_turf.cpp`), and nothing reads the two now.
 
 ## Adding a site
 

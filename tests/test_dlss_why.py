@@ -1,4 +1,4 @@
-"""Why the Insert menu says DLSS does not run (gpu/vk/vk_dlss.cpp ngx_init_locked, vk_menu.cpp dlss_why_text), game-free.
+"""Why the Insert menu says DLSS does not run (gpu/vk/vk_dlss.cpp ngx_init_locked, api services/renderer_reasons.rs), game-free.
 
 A player's RTX 3080 was told "DLSS and DLAA: need an NVIDIA RTX GPU.": every failure of NGX's start was said as the GPU's
 fault, whatever NGX answered and whether DLSS's runtime was there. Checked here: the line
@@ -10,6 +10,7 @@ ngx_init_locked, vk_dlss.h's DlssWhy and the menu's text are cut from the source
     python -I -B tests/test_dlss_why.py [--cxx g++]
 """
 import argparse
+import re
 import subprocess
 import sys
 import tempfile
@@ -191,7 +192,12 @@ def main():
     a = ap.parse_args()
     dlss = (VK / "vk_dlss.cpp").read_text(encoding="utf-8")
     enum = between((VK / "vk_dlss.h").read_text(encoding="utf-8"), "enum DlssWhy {", "DlssWhy dlss_why();")
-    text = block((VK / "vk_menu.cpp").read_text(encoding="utf-8"), "const char* dlss_why_text(int why) {")
+    # (the renderer says "dlss:<DlssWhy>"; the game holds each code's text: api services/renderer_reasons.rs)
+    reasons = (ROOT / "game/crates/api/src/services/renderer_reasons.rs").read_text(encoding="utf-8")
+    lines = dict(re.findall(r'\(\s*"dlss:(\d+)",\s*("(?:[^"\\]|\\.)*"),?\s*\)', reasons))
+    assert lines, "no DLSS reasons in renderer_reasons.rs"
+    cases = "".join("    case %s: return %s;\n" % kv for kv in lines.items())
+    text = "const char* dlss_why_text(int why) {\n    switch (why) {\n" + cases + "    default: return nullptr;\n    }\n}\n"
     init = block(dlss, "bool ngx_init_locked() {")
     # (what ngx_init_locked calls of its own file, when it has it)
     helper = "bool runtime_there(const std::vector<fs::path>& dirs"

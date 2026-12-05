@@ -1,5 +1,5 @@
 // (longshot) Auto frame generation's Visual FPS target clamping, overload guard, and single-frame hitch suppression
-// (vk_framegen.cpp, menu/framegen.cpp). Pure C++ with no Vulkan headers so tests/test_framegen_auto.py compiles it directly.
+// (vk_framegen.cpp, settings/framegen.cpp). Pure C++ with no Vulkan headers so tests/test_framegen_auto.py compiles it directly.
 #pragma once
 
 #include <algorithm>
@@ -7,7 +7,7 @@
 
 namespace mkwvk::framegen_auto {
 
-// Visual FPS target stops for the Insert menu's "Visual FPS target" row (the settings' frame_generation_target, menu_framegen_target):
+// Visual FPS target stops for the Insert menu's "Visual FPS target" row (the settings' frame_generation_target, framegen_target_row):
 // 0 = Display Hz (monitor refresh), 1 = 60, 2 = 72, 3 = 90, 4 = 120.
 inline constexpr int kTargetStops[] = {0, 60, 72, 90, 120};
 inline constexpr int kTargetCount = (int)(sizeof kTargetStops / sizeof kTargetStops[0]);

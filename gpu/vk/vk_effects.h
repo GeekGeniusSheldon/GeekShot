@@ -73,7 +73,7 @@ bool fx_output_any(int stage, int present);
 bool fx_output_run(VkCommandBuffer cmd, const FxOutputFrame& f, VkImageView src, uint32_t sw, uint32_t sh, uint32_t dw,
                    uint32_t dh, FxOutputImage* out);
 
-/// One of a mod's effects, for its page in the Mods tab (vk_menu.cpp)
+/// One of a mod's effects, for its page in the Mods tab (gpu/vk/settings/)
 struct FxSummary {
     uint64_t id = 0;
     int point = 0;              // (MKWVK_FX_*)

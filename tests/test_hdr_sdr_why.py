@@ -26,6 +26,8 @@ RUN_ALL_ARGS = ["--cxx", "{cxx}"]
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))   # (python -I leaves the check's own folder off the path)
 from area_settings import SETTINGS_CXX  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from menu_model_fixture import renderer_text   # noqa: E402
 
 
 def block(text, marker):
@@ -219,7 +221,7 @@ def main():
     parser.add_argument("--cxx", default="g++")
     args = parser.parse_args()
     main_cpp = (ROOT / "gpu" / "vk" / "vk_main.cpp").read_text(encoding="utf-8")
-    menu = (ROOT / "gpu" / "vk" / "vk_menu.cpp").read_text(encoding="utf-8")
+    menu = renderer_text()
     internal = (ROOT / "gpu" / "vk" / "vk_internal.h").read_text(encoding="utf-8")
 
     enum = re.search(r"enum HdrSdrWhy : int \{[^}]*\};", internal)

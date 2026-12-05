@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Which file runs DLSS 5 (vk_dlss.cpp), shared by the renderer, the menu's DLSS 5 model row (gpu/vk/menu/dlss5.cpp) and the
+// Which file runs DLSS 5 (vk_dlss.cpp), shared by the renderer, the menu's DLSS 5 model row (gpu/vk/settings/dlss5.cpp) and the
 // tests. No Vulkan, NGX or files here.
 //
 // NVIDIA's own nvngx_dlssnr.dll is its FP8 model, which runs on RTX 50 cards only: NGX loads it (feature 18) through its

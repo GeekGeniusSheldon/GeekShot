@@ -2,7 +2,7 @@
 
 SDL numbers the touchpad click button 20 (SDL_CONTROLLER_BUTTON_TOUCHPAD in SDL2, SDL_GAMEPAD_BUTTON_TOUCHPAD in SDL3),
 past the buttons host/pad_sdl.c reads for the game. Its poll turns that button into HOS_PAD_TOUCHPAD, and
-gpu/vk/vk_menu.cpp presses F1 (press[6]) with it: the menu opens, and closes again, as the key does. The touchpad is not
+the menu (api services/menu_input.rs) toggles with it as with F1: the menu opens, and closes again, as the key does. The touchpad is not
 one of the inputs the Controls page binds, so its bit is past HOS_PAD_N.
 
 The poll's button block is compiled over a stand-in SDL, which reports one button at a time.
@@ -15,6 +15,8 @@ import re
 import subprocess
 import tempfile
 from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 RUN_ALL_ARGS = ["--cxx", "{cxx}"]
 
@@ -31,7 +33,6 @@ def main():
     p.add_argument("--cxx", default="g++")
     a = p.parse_args()
     pad = (ROOT / "host/pad_sdl.c").read_text(encoding="utf-8")
-    menu = (ROOT / "gpu/vk/vk_menu.cpp").read_text(encoding="utf-8")
 
     # (the buttons, exactly as pad_sdl.c numbers them: SDL2 and SDL3 agree up to the touchpad)
     m = re.search(r"^enum \{ BTN_A,.*?BTN_N = \d+ \};$", pad, re.M | re.S)
@@ -80,14 +81,11 @@ int main(void) {
                         "-o", str(exe)], check=True)
         subprocess.run([str(exe)], check=True)
 
-    tick = menu[menu.index("void menu_tick() {"):]
-    # press[6] is F1 (the key that always opens the menu), which the touchpad presses
-    need(tick, r"keys\[K_N\] = \{VK_INSERT, VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, VK_ESCAPE, VK_F1,",
-         "vk_menu.cpp: press[6] is not F1")
-    need(tick, r"if \(pad\(HOS_PAD_TOUCHPAD\)\) press\[6\] = true;",
-         "vk_menu.cpp: a touchpad click does not open the menu as F1")
-    if re.search(r"press\[(0|5|7)\] \|=? ?pad\(HOS_PAD_TOUCHPAD\)", tick):
-        raise SystemExit("FAIL: vk_menu.cpp: the touchpad also acts as Insert, confirm or back")
+    # (the menu's, api services/menu_input.rs: the touchpad toggles it as F1 does; its test
+    # the_controller_s_button_the_chord_and_the_touchpad runs it)
+    rust = (ROOT / "game/crates/api/src/services/menu_input.rs").read_text(encoding="utf-8")
+    need(rust, r"let mut toggle = f1 \|\| insert \|\| hit\(pad::TOUCHPAD\)",
+         "menu_input.rs: a touchpad click does not open the menu as F1")
     print("PASS: a DualShock 4 / DualSense touchpad click opens the menu as F1")
 
 

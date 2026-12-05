@@ -76,7 +76,7 @@ int main() {
     replay = (vk / "vk_replay.cpp").read_text(encoding="utf-8")
     scale = (vk / "vk_framegen.cpp").read_text(encoding="utf-8")
     present = replay[replay.index("void present_image("):replay.index("static bool present_out(", replay.index("void present_image(") + 1)]
-    assert present.index("framegen_scale(") < present.index("framegen_hdr(") < present.index("menu_record("), "output effects before HDR encode and Longshot overlays"
+    assert present.index("framegen_scale(") < present.index("framegen_hdr(") < present.index("record_overlays("), "output effects before HDR encode and Longshot overlays"
     present_fg = ("present_image(j.set->frame[f].image, fg.w, fg.h, nullptr, j.set->frame[f].view, "
                   "false, true, fg.color_format);")
     assert scale.count(present_fg) == 2, "both generated-frame schedules pass the colour format to the output stage"

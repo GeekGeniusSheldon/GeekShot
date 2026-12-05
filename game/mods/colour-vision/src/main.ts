@@ -1,5 +1,5 @@
 // Colour vision, a system mod: the picture recoloured for red-green or blue-yellow colour vision deficiency (ported
-// from gpu/vk/menu/colour_vision.cpp). TypeScript, through the public API alone: an output effect of longshot/gfx
+// from gpu/vk/settings/colour_vision.cpp). TypeScript, through the public API alone: an output effect of longshot/gfx
 // (docs/modding/gfx.md#output-effects) and one setting.
 //
 // One pass, effects/correct.glsl (compiled beside it by `Longshot.exe mod shaders`), at present after the CRT filter
@@ -10,7 +10,7 @@
 //
 // Its setting keeps the Insert menu's key, colour_vision ("store": "options": players' longshot_options.ini reads the
 // same; its "place" puts the row where it was). The renderer reads the same row for the Insert menu's own palette
-// (menu_colour_vision_mode), which is drawn after every output effect, while this mod's effect runs. Turning the mod
+// (colour_vision_mode), which is drawn after every output effect, while this mod's effect runs. Turning the mod
 // off takes the effect away, as any mod's.
 
 import type { Effect } from "longshot";

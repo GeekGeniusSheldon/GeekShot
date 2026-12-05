@@ -2,8 +2,8 @@
 is compiled with a stub of the host's key queue.
 
 With the menu closed, the hosted debug page has the input, and take_keys takes every key pressed from the window's queue
-for it. The page's own key (its Open debug page keybind, vk_menu.cpp mods_debug_keys) must stay in the queue, so
-mods_debug_keys sees it and toggles the page shut; with the menu open, the menu's page takes it (a Keybind listening).
+for it. The page's own key (its Open debug page keybind) is the game's then (ui_begin's reserved keys; api services/menu_input.rs) and must stay
+in the queue, so the game sees it and toggles the page shut; with the menu open, the menu's page takes it (a Keybind listening).
 Run: python3 -I tests/test_ui_debug_key.py [--cxx g++]
 """
 import argparse
@@ -34,9 +34,8 @@ static int queue[256];   // (the window's key presses)
 static int take(int vk) { const int g = queue[vk]; queue[vk] = 0; return g; }
 static struct { int (*take_key_press)(int); } host_v{take}, *host = &host_v;
 static bool pad_last = true;
-static bool menu_open = false;
-static bool menu_is_open() { return menu_open; }
-std::atomic<bool> ui_debug_vk[256];
+static uint32_t reserved_keys[8];   // (vk_ui.cpp's: the game's keys of this present, ui_begin)
+static void reserve(int vk, bool on) { reserved_keys[vk >> 5] = on ? reserved_keys[vk >> 5] | 1u << (vk & 31) : reserved_keys[vk >> 5] & ~(1u << (vk & 31)); }
 #define MKW_UI_OUT_LISTENS 2048u   // (ui_draw.h's: a Keybind listens)
 std::atomic<uint32_t> asked{0};    // (vk_ui.cpp's: MKW_UI_OUT_* of the last frame taken; no Keybind listens here)
 static bool keys_taken;            // (vk_ui.cpp's: whether this present's take_keys ran)
@@ -44,16 +43,16 @@ static bool keys_taken;            // (vk_ui.cpp's: whether this present's take_
 
 FIXTURE = r'''
 int main() {
-    ui_debug_vk['K'].store(true);   // (Enemy Names' Open debug page on K)
+    reserve('K', true);   // (Enemy Names' Open debug page on K: the game's with the menu closed)
     MkwUiInput in{};
     std::vector<uint16_t> keys;
     queue['K'] = queue['J'] = 1;
-    take_keys(in, keys, true);
+    take_keys(in, keys);
     CHECK(keys.size() == 1 && keys[0] == 'J');   // (the page's other keys: its own)
-    CHECK(queue['K'] == 1);                       // (its key left for mods_debug_keys: K closes the page)
-    menu_open = true;                             // (the menu open: its page takes K, a Keybind listening)
+    CHECK(queue['K'] == 1);                       // (its key left in the queue: the game's, K closes the page)
+    reserve('K', false);                          // (the menu open: its page takes K, a Keybind listening)
     keys.clear();
-    take_keys(in, keys, true);
+    take_keys(in, keys);
     CHECK(keys.size() == 1 && keys[0] == 'K' && queue['K'] == 0);
     puts("a debug page's key left in the queue with the menu closed");
 }
@@ -68,9 +67,10 @@ def main():
     # (take_keys and what it calls: ui_hears, the keys UI hears, put_key, a key with its moves, and nav_of, the arrows')
     fn = "".join(block(src_ui, sig) + "\n" for sig in (
         "static uint32_t nav_of(int vk)",
+        "static bool reserved(int vk)",
         "static bool ui_hears(int vk, bool listens)",
         "static void put_key(MkwUiInput& in, std::vector<uint16_t>& keys, int vk)",
-        "static void take_keys(MkwUiInput& in, std::vector<uint16_t>& keys, bool hosting)"))
+        "static void take_keys(MkwUiInput& in, std::vector<uint16_t>& keys)"))
     with tempfile.TemporaryDirectory(prefix="ui-debug-key-") as tmp:
         src = Path(tmp) / "fixture.cpp"
         exe = Path(tmp) / ("fixture.exe" if sys.platform == "win32" else "fixture")

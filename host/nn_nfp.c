@@ -259,7 +259,7 @@ static void area_save(void) {
     fclose(f);
 }
 
-/* ---- the Insert menu's side (MkwVkHost: nfc_count, nfc_name, nfc_tap, nfc_state) ---------------------------------------------- */
+/* ---- the Insert menu's side (game_host.h: nfc_count, nfc_name, nfc_tap, for api services/devices.rs) ----------------------- */
 int hos_nfc_count(void) {
     AcquireSRWLockExclusive(&nfc_lk);
     list_files();
@@ -296,14 +296,6 @@ int hos_nfc_tap(int index) {
     }
     ReleaseSRWLockExclusive(&nfc_lk);
     return ok;
-}
-/* What the reader is doing, as bits: 1 the game uses NFC tags (nn::nfp started), 2 it is waiting for one now, 4 one is held
-   to it, 8 the game has read it */
-int hos_nfc_state(void) {
-    AcquireSRWLockShared(&nfc_lk);
-    const int s = (nfp_ready ? 1 : 0) | (dev_state == ST_SEARCHING ? 2 : 0) | (tag_held ? 4 : 0) | (dev_state == ST_MOUNTED ? 8 : 0);
-    ReleaseSRWLockShared(&nfc_lk);
-    return s;
 }
 
 /* ---- the Switch 2 Pro Controller's own reader (the controller over USB, the builder's: build_core::switch2) -----------------------
@@ -511,7 +503,7 @@ static void reader_start(void) {
     static LONG started;
     if (!InterlockedExchange(&started, 1)) CreateThread(NULL, 0, reader_main, NULL, 0, NULL);
 }
-/* The Insert menu's Scan row (MkwVkHost.nfc_scan): start 1 begins a scan; returns its state (SCAN_*: 0 none, 1 looking for a
+/* The Insert menu's Scan row (game_host.h): start 1 begins a scan; returns its state (SCAN_*: 0 none, 1 looking for a
    tag, 2 saved, 3 no tag in ten seconds, 4 the tag is no figure's, 5 no controller, 6 failed, 7 unavailable: the builder
    serves no pads, and the controller is the builder's to read, build_core::switch2).
    The saved file's name: hos_nfc_scan_name */

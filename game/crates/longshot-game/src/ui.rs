@@ -124,29 +124,8 @@ unsafe fn slice<'a, T>(p: *const T, n: u32) -> &'a [T] {
 /// `c`'s pointers are null or point to their counts' bytes or keys.
 unsafe fn input_of(c: &InputC) -> Input {
     // SAFETY: the caller's.
-    let (keys, text, compose, host_mod) = unsafe {
-        (slice(c.keys, c.nkeys), slice(c.text, c.ntext), slice(c.compose, c.ncompose), slice(c.host_mod, c.nhost_mod))
-    };
-    let host = (c.host_surface != 0 && !host_mod.is_empty()).then(|| {
-        let mod_id = String::from_utf8_lossy(host_mod).into_owned();
-        // (the Insert menu's body: the engine's fallback page in system/menu's place while it has one)
-        let fallback = (c.host_surface == 1 && crate::menu_fallback::MENU_MODS.contains(&mod_id.as_str()))
-            .then(|| crate::menu_fallback::ID.to_owned());
-        game_ui::core::Host {
-            rect: c.host_rect,
-            mod_id,
-            surface: c.host_surface,
-            bar: (c.bar_rect[2] > c.bar_rect[0] && c.bar_rect[3] > c.bar_rect[1]).then_some(c.bar_rect),
-            fallback,
-            // (the menu's frame's "The menu is starting.": only in a tick that hosts no page)
-            unhosted: (c.host_surface == 1).then(|| crate::screens::menu_frame::LINE_ID.to_owned()),
-            // (the Insert menu's page's rects, the frame's: game_ui_present)
-            action: None,
-            hint_bar: 0.0,
-            lift: false,
-            density: 1.0,
-        }
-    });
+    let (keys, text, compose) =
+        unsafe { (slice(c.keys, c.nkeys), slice(c.text, c.ntext), slice(c.compose, c.ncompose)) };
     Input {
         flags: c.flags,
         pointer: c.pointer,
@@ -162,7 +141,8 @@ unsafe fn input_of(c: &InputC) -> Input {
         text: String::from_utf8_lossy(text).into_owned(),
         compose: String::from_utf8_lossy(compose).into_owned(),
         compose_caret: usize::try_from(c.compose_caret).ok(),
-        host,
+        // (the page hosted is the menu's to say: menu_input)
+        host: None,
         taken: (c.flags & game_ui::input::flag::TAKEN != 0).then_some(c.taken),
         // (version 12: the windows the host shows popped out, the one the pointer is in, the one with the focus)
         popouts: if c.version >= 12 {
@@ -196,12 +176,6 @@ pub unsafe extern "C" fn game_ui_present(
 ) -> *const FrameC {
     let Some(t) = thread() else { return std::ptr::null() };
     // SAFETY: the caller's: null or a valid input.
-    let (unit, safe, share) = unsafe { input.as_ref() }.map_or((0.0, 0.0, 1.0), |c| {
-        // (the Menu size's share of Medium: version 11's; 1 from an older renderer, or none given)
-        let share = if c.version >= 11 && c.menu_share > 0.0 { c.menu_share } else { 1.0 };
-        (c.menu_unit, c.menu_safe, share)
-    });
-    // SAFETY: the caller's: null or a valid input.
     let inp = unsafe { input.as_ref() }.map_or_else(Input::default, |c| {
         // SAFETY: the caller's: its arrays as its counts say.
         unsafe { input_of(c) }
@@ -231,6 +205,9 @@ pub unsafe extern "C" fn game_ui_present(
     // (where the menu's page goes: in the frame's card, its tabs and its power menu in the banner, the page's room
     //  ending at the hint bar's top; compact, when the player's is)
     let mut inp = inp;
+    // (the menu's: its page hosted, its moves, its unit; the renderer knows none of it)
+    let (unit, safe, share) =
+        if input.is_null() { (0.0, 0.0, 1.0) } else { crate::menu_input::input(&mut inp, width, height) };
     let settings = host_sys::settings_link::now();
     let compact = settings.as_ref().is_some_and(|s| s.compact_menu != 0);
     if let Some(h) = inp.host.as_mut().filter(|h| h.surface == 1 && unit > 0.0) {
@@ -297,6 +274,7 @@ pub unsafe extern "C" fn game_ui_present(
     let (frame, o) = g.present_with(msgs, inp, width, height);
     let hosted = frame.is_some_and(|f| f.roots.iter().any(|r| r.kind == game_ui::draw::root::HOSTED));
     p.hosted = hosted;
+    crate::menu_input::presented(hosted, &o);
     let view = frame.map(|f| View(f.view()));
     drop(g);
     // (the compact key or button: the Compact menu row flipped, once for each ask)
@@ -391,8 +369,8 @@ mod handover_tests {
 mod menu_line_tests {
     use super::*;
     use crate::screens::menu_frame::FrameIn;
+    use api::services::menu_input::{Hosted, MENU_MOD, Present};
     use game_ui::core::Core;
-    use game_ui::input::flag;
     use game_ui::shadow::{Grants, Shadow};
 
     /// The menu's frame's line while it hosts no page.
@@ -400,18 +378,21 @@ mod menu_line_tests {
 
     /// The renderer's input as the UI reads it: the Insert menu open, hosting `system/menu`'s page.
     fn menu_open() -> Input {
-        const MENU: &str = "system/menu";
         // SAFETY: every field of `InputC` is a number or a pointer, and all-zero (null) is one of each.
-        let mut c: InputC = unsafe { std::mem::zeroed() };
-        c.flags = flag::MENU_OPEN | flag::HOSTED;
-        c.host_surface = 1;
-        c.host_mod = MENU.as_ptr();
-        c.nhost_mod = u32::try_from(MENU.len()).unwrap();
-        c.host_rect = [300.0, 80.0, 1100.0, 1000.0];
-        c.menu_unit = 1.35;
-        c.menu_safe = 27.0;
-        // SAFETY: `host_mod` points to its bytes; the other pointers are null, their counts 0.
-        unsafe { input_of(&c) }
+        let c: InputC = unsafe { std::mem::zeroed() };
+        // SAFETY: its pointers are null, their counts 0.
+        let mut input = unsafe { input_of(&c) };
+        let open = Present {
+            host: Some(Hosted { mod_id: MENU_MOD.to_owned(), surface: 1 }),
+            menu_open: true,
+            hosting: true,
+            ..Present::default()
+        };
+        crate::menu_input::apply(&mut input, &open, 1920, 1080, 2);
+        if let Some(h) = input.host.as_mut() {
+            h.rect = [300.0, 80.0, 1100.0, 1000.0];
+        }
+        input
     }
 
     /// The UI with the menu's frame as the first present after Insert sends it (the present before had no hosted

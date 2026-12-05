@@ -21,6 +21,7 @@ pub const FAKE: bool = cfg!(feature = "fake");
 
 pub mod bindings;
 pub mod ctx;
+pub mod devices;
 #[cfg(feature = "fake")]
 pub mod fake;
 // (generated from host/game_host.h by game/tools/ffi-gen, left as it writes it)

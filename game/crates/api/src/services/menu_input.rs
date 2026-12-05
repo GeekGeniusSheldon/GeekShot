@@ -1,0 +1,769 @@
+//! Whether the Insert menu is open, and every way it opens and closes: its keys (F1, Insert, and Esc where the Menu
+//! shortcut row says), the controller's menu button, Select with Start and the touchpad, the hosted page's Back and
+//! `@close`, the restart question that holds a close, a mod's permission prompt, a mod's debug page, the compact key
+//! and the test runs' script (`RX_VK_MENU_SCRIPT`). The renderer knows no menu: it asks what the UI hosts and which keys
+//! are the game's ([`Menu::begin`]), hands over the present's input ([`Menu::present`]) and the UI's answer
+//! ([`Menu::presented`]).
+//!
+//! One state behind one `Mutex` ([`with`]): the renderer's presents come one at a time (its present lock), the game's
+//! thread asks to hold or close it and reads whether it is open, the control bridge's reads its status. Nothing under
+//! the lock calls back into any of them.
+
+use std::sync::{Mutex, PoisonError};
+
+/// The UI's output flags this reads (`game_ui::input::out`, `gpu/vk/ui_draw.h` `MKW_UI_OUT_*`).
+pub mod out {
+    /// A window of the UI has the focus.
+    pub const FOCUS: u32 = 1;
+    /// A text field is typed into.
+    pub const TEXT: u32 = 2;
+    /// The focused window leaves the game its keys.
+    pub const PASS_INPUT: u32 = 4;
+    /// A Keybind listens.
+    pub const LISTENS: u32 = 2048;
+}
+
+/// `game_ui::input::nav`.
+pub mod nav {
+    /// Up.
+    pub const UP: u32 = 1;
+    /// Down.
+    pub const DOWN: u32 = 2;
+    /// Left.
+    pub const LEFT: u32 = 4;
+    /// Right.
+    pub const RIGHT: u32 = 8;
+    /// Confirm.
+    pub const CONFIRM: u32 = 16;
+    /// Back.
+    pub const BACK: u32 = 32;
+    /// The tab before.
+    pub const TAB_PREV: u32 = 64;
+    /// The tab after.
+    pub const TAB_NEXT: u32 = 128;
+    /// The compact menu, or the full one.
+    pub const COMPACT: u32 = 512;
+}
+
+/// The gamepad's buttons by position (`gpu/vk/vk_api.h` `HOS_PAD_*`), as bits of `hos_pad_raw`.
+pub mod pad {
+    /// The bottom face button.
+    pub const SOUTH: i32 = 0;
+    /// The right one.
+    pub const EAST: i32 = 1;
+    /// The left one.
+    pub const WEST: i32 = 2;
+    /// The top one.
+    pub const NORTH: i32 = 3;
+    /// Select.
+    pub const BACK: i32 = 4;
+    /// Home.
+    pub const GUIDE: i32 = 5;
+    /// Start.
+    pub const START: i32 = 6;
+    /// The right paddle.
+    pub const RPADDLE1: i32 = 17;
+    /// The left paddle.
+    pub const LPADDLE1: i32 = 18;
+    /// A DualShock 4's or DualSense's touchpad click.
+    pub const TOUCHPAD: i32 = 31;
+}
+
+/// Windows virtual-key codes.
+pub mod vk {
+    /// Esc.
+    pub const ESCAPE: u16 = 0x1B;
+    /// Insert.
+    pub const INSERT: u16 = 0x2D;
+    /// F1.
+    pub const F1: u16 = 0x70;
+}
+
+/// The keys besides F1, Insert and Esc that are the menu's: the arrows, Enter, Delete, Backspace, Q, E, Tab, Page Up,
+/// Page Down, Home, End and F10.
+pub const LIST_KEYS: [u16; 15] =
+    [0x26, 0x28, 0x25, 0x27, 0x0D, 0x2E, 0x08, 0x51, 0x45, 0x09, 0x21, 0x22, 0x24, 0x23, 0x79];
+/// `MKW_VK_KEY_PRESS_BRIDGE`: a press the control bridge sent, taken whatever has the desktop's focus.
+const PRESS_BRIDGE: i32 = 2;
+/// The Menu shortcut row's values that matter: F1 alone (Insert left to an overlay), and Esc too.
+const SHORTCUT_F1: i32 = 1;
+const SHORTCUT_ESC: i32 = 2;
+/// The hosted page of the menu.
+pub const MENU_MOD: &str = "system/menu";
+
+/// Which gamepad buttons confirm and go back, by the positions the Switch's A and B are bound to (`-1` none): the menu
+/// answers to A and B as the game does. A binding it cannot use (none, or not a face button) falls back to the bottom
+/// button confirming and the right one going back.
+#[must_use]
+pub fn confirm_back(a: i32, b: i32) -> (i32, i32) {
+    let face = |p: i32| (pad::SOUTH..=pad::NORTH).contains(&p);
+    let confirm = if face(a) { a } else { pad::SOUTH };
+    let back = if face(b) && b != confirm {
+        b
+    } else if confirm == pad::EAST {
+        pad::SOUTH
+    } else {
+        pad::EAST
+    };
+    (confirm, back)
+}
+
+/// The button that pastes into a text field: the top face button, else the first of the left, the right and the bottom
+/// that neither confirms nor goes back.
+fn paste_button(confirm: i32, back: i32) -> i32 {
+    [pad::NORTH, pad::WEST, pad::EAST, pad::SOUTH]
+        .into_iter()
+        .find(|&p| p != confirm && p != back)
+        .unwrap_or(pad::NORTH)
+}
+
+/// The button that makes the menu compact and full again: the one Y is printed on (a Nintendo pad's left one, any
+/// other's top one), or a spare one where it confirms or goes back.
+#[must_use]
+pub fn compact_button(nintendo: bool, confirm: i32, back: i32) -> i32 {
+    let y = if nintendo { pad::WEST } else { pad::NORTH };
+    if y != confirm && y != back { y } else { paste_button(confirm, back) }
+}
+
+/// Whether the menu has a job of its own for the virtual key `key`: the Compact menu key bound to one keeps that job and
+/// makes nothing compact, so the menu is never left without a way to move, choose or close.
+#[must_use]
+pub fn menu_uses(key: i32) -> bool {
+    matches!(key, 0x01 | 0x08 | 0x09 | 0x0D | 0x1B | 0x20..=0x28 | 0x2D | 0x2E | 0x70)
+        || b"QEWASD".iter().any(|&c| i32::from(c) == key)
+}
+
+/// Whether `key` is the compact key `bound` or one of its sides (Shift bound: either Shift).
+#[must_use]
+pub fn same_key(key: i32, bound: i32) -> bool {
+    key == bound
+        || match bound {
+            0x10 => key == 0xA0 || key == 0xA1,
+            0x11 => key == 0xA2 || key == 0xA3,
+            0x12 => key == 0xA4 || key == 0xA5,
+            _ => false,
+        }
+}
+
+/// The compact menu's key: it acts when let go, and only if it went down with the menu's page shown (`can`, all the
+/// while) and no other key was pressed while it was held (Right Shift+Tab is Shift+Tab).
+#[derive(Debug, Default, Clone, Copy)]
+pub struct HeldAlone {
+    held: bool,
+    alone: bool,
+}
+
+impl HeldAlone {
+    /// One present; whether it acts.
+    pub fn tick(&mut self, down: bool, can: bool, other: bool) -> bool {
+        if down && !self.held {
+            self.alone = true;
+        }
+        if !can || other {
+            self.alone = false;
+        }
+        let acts = self.held && !down && self.alone;
+        self.held = down;
+        acts
+    }
+}
+
+/// The menu opened for a mod's permission prompt (the Mods tab draws it): once for each prompt, when its serial comes,
+/// never again while it waits, so the player's close stands (the prompt waits in the Mods tab). It opened the menu
+/// itself and the prompt is answered with the menu still open: the menu closes again.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct PromptOpens {
+    seen: u32,
+    opened: bool,
+}
+
+/// What [`PromptOpens::tick`] asks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Prompt {
+    /// Open the menu.
+    Open,
+    /// Close it.
+    Close,
+    /// Neither.
+    Leave,
+}
+
+impl PromptOpens {
+    /// One present: `serial` the prompt waiting (0 none), `open` whether the menu is open.
+    pub fn tick(&mut self, serial: u32, open: bool) -> Prompt {
+        if !open {
+            self.opened = false;
+        }
+        if serial != 0 && serial != self.seen {
+            self.seen = serial;
+            if open {
+                return Prompt::Leave;
+            }
+            self.opened = true;
+            return Prompt::Open;
+        }
+        if serial == 0 && self.seen != 0 {
+            self.seen = 0;
+            let close = self.opened && open;
+            self.opened = false;
+            return if close { Prompt::Close } else { Prompt::Leave };
+        }
+        Prompt::Leave
+    }
+}
+
+/// The Menu size row's pixels per point and margin in a window `h` pixels high, and its share of Medium's: 1 Small, 3
+/// Large (a wider margin), else Medium.
+#[must_use]
+pub fn unit(h: f32, size: i32) -> (f32, f32, f32) {
+    let k = match size {
+        1 => 0.78,
+        3 => 1.2,
+        _ => 0.9,
+    };
+    let margin = h * if size == 3 { 0.05 } else { 0.025 };
+    let unit = h / 720.0 * k;
+    let medium = h / 720.0 * 0.9;
+    (unit, margin, if medium > 0.0 { unit / medium } else { 1.0 })
+}
+
+/// A test run's timed menu keys (`RX_VK_MENU_SCRIPT`): `<seconds>:<INS|UP|DOWN|LEFT|RIGHT|ESC|ENTER|TABL|TABR>,...`,
+/// the pad's face buttons by position `PADS PADE PADW PADN`, `COMPACT`; `confirm:` before them counts from an Output
+/// resolution preview's question.
+#[derive(Debug, Default, Clone)]
+pub struct Script {
+    left: String,
+    at_confirmation: bool,
+    start_ns: Option<u64>,
+}
+
+impl Script {
+    /// The script of `text`.
+    #[must_use]
+    pub fn new(text: &str) -> Self {
+        let (at_confirmation, rest) = match text.strip_prefix("confirm:") {
+            Some(rest) => (true, rest),
+            None => (false, text),
+        };
+        Self { left: rest.to_owned(), at_confirmation, start_ns: None }
+    }
+
+    /// The key due now, with its time in the script; `preview`: an Output resolution preview's question is up.
+    pub fn tick(&mut self, now_ns: u64, preview: bool) -> Option<(String, f64)> {
+        if self.left.is_empty() {
+            return None;
+        }
+        if self.start_ns.is_none() && (!self.at_confirmation || preview) {
+            self.start_ns = Some(now_ns);
+        }
+        let start = self.start_ns?;
+        let (at, rest) = self.left.split_once(':')?;
+        let at: f64 = at.trim().parse().ok()?;
+        let key: String = rest.chars().take_while(char::is_ascii_uppercase).take(7).collect();
+        #[allow(clippy::cast_precision_loss, reason = "a script's seconds")]
+        let elapsed = now_ns.saturating_sub(start) as f64 / 1e9;
+        if key.is_empty() || elapsed < at {
+            return None;
+        }
+        let after = &rest[key.len()..];
+        self.left = after.strip_prefix(',').unwrap_or("").to_owned();
+        Some((key, at))
+    }
+
+    /// Whether the run has a script (it never has the window's focus, and counts as focused for what needs it).
+    #[must_use]
+    pub fn env() -> Option<String> {
+        static SCRIPT: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+        SCRIPT.get_or_init(|| std::env::var("RX_VK_MENU_SCRIPT").ok().filter(|v| !v.is_empty())).clone()
+    }
+}
+
+/// The present's start, as the host has it.
+#[derive(Debug, Default, Clone)]
+pub struct Begin {
+    /// A window of the game's is in front.
+    pub front: bool,
+    /// The menu's other keys held now and counting ([`LIST_KEYS`], a bit each): a press of one makes the prompts name
+    /// keys, in play too.
+    pub list_keys: u32,
+    /// No window: a headless run.
+    pub offscreen: bool,
+    /// A clock, ns.
+    pub now_ns: u64,
+    /// The Menu shortcut row.
+    pub shortcut: i32,
+    /// The Controller menu button row.
+    pub menu_button: i32,
+    /// The mods' permission prompt waiting (0 none).
+    pub prompt: u32,
+    /// The pads' buttons now, by position.
+    pub pad: u32,
+    /// The pad positions the Switch's A and B are bound to.
+    pub bound: (i32, i32),
+    /// An Output resolution preview's question is up.
+    pub preview: bool,
+}
+
+/// What the renderer needs to know before it takes a present's keys.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Shell {
+    /// The menu is open: it holds the game's input, and the UI hosts its page.
+    pub modal: bool,
+    /// The menu closed, a mod's debug page is up in play.
+    pub debug: bool,
+    /// A key of the menu's was pressed: the prompts name keys.
+    pub keys_used: bool,
+    /// A controller's button was: they show its buttons.
+    pub pad_used: bool,
+    /// The keys that are the game's this present, a bit a virtual-key code: not the UI's to take or drop.
+    pub reserved: [u32; 8],
+}
+
+impl Shell {
+    fn reserve(&mut self, key: u16) {
+        if let Some(word) = self.reserved.get_mut(usize::from(key >> 5)) {
+            *word |= 1 << (key & 31);
+        }
+    }
+}
+
+/// What the UI hosts this present.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Hosted {
+    /// The mod whose page it is.
+    pub mod_id: String,
+    /// 1 the menu's, 2 a debug page in play.
+    pub surface: u32,
+}
+
+/// What the game changes in a present's input.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Present {
+    /// The page hosted.
+    pub host: Option<Hosted>,
+    /// The menu has every input (`flag::MENU_OPEN`).
+    pub menu_open: bool,
+    /// The input is the hosted page's (`flag::HOSTED`).
+    pub hosting: bool,
+    /// Moves to add (`nav::*`).
+    pub nav: u32,
+    /// A key to take out of the present's keys (the compact menu's).
+    pub swallow: Option<u16>,
+}
+
+/// What a present's input says that the menu reads.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Input<'a> {
+    /// The keys pressed.
+    pub keys: &'a [u16],
+    /// Whether text was typed.
+    pub typed: bool,
+    /// The mouse's buttons pressed (`HOS_MOUSE_RIGHT` is 2).
+    pub pressed: u32,
+    /// The Compact menu key's code (0 none).
+    pub compact_key: i32,
+    /// The pads' buttons now.
+    pub pad: u32,
+    /// The pad positions of A and B.
+    pub bound: (i32, i32),
+    /// A Nintendo pad's prompts.
+    pub nintendo: bool,
+}
+
+/// The menu's state.
+#[derive(Debug, Default)]
+pub struct Menu {
+    open: bool,
+    /// The game holds a close for its question ([`Menu::hold_close`]).
+    held: bool,
+    /// The player closed it while held.
+    asked: bool,
+    /// The game closes it.
+    close_wanted: bool,
+    /// The game opens it.
+    open_wanted: bool,
+    /// [`Begin::list_keys`] of the present before.
+    list_keys: u32,
+    /// A debug page was asked for from it: it closes.
+    close_for_debug: bool,
+    /// The mod whose debug page is up in play.
+    debug: String,
+    /// Each mod's debug page's key, and whether they are to be read again.
+    debug_keys: Vec<(String, u16)>,
+    debug_keys_read: bool,
+    was_open: bool,
+    prompt: PromptOpens,
+    prompt_told: u32,
+    pad_begin: u32,
+    pad_present: u32,
+    /// The last frame had the hosted page.
+    hosted: bool,
+    /// The last frame's [`out`] flags.
+    flags: u32,
+    /// The hosted page's mod and the focused control, for the control bridge.
+    shown: String,
+    focus: String,
+    front: bool,
+    offscreen: bool,
+    script: Script,
+    /// Moves the script made this present.
+    script_nav: u32,
+    compact: HeldAlone,
+    /// Opened by Esc this present: the window had let its captured mouse go already.
+    esc_opened: bool,
+    mouse_told: bool,
+}
+
+impl Menu {
+    /// A menu, closed, with a test run's script.
+    #[must_use]
+    pub fn new(script: Option<&str>) -> Self {
+        Self { script: script.map(Script::new).unwrap_or_default(), ..Self::default() }
+    }
+
+    /// Whether it is open.
+    #[must_use]
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
+    /// Whether the player closed it while the game holds the close.
+    #[must_use]
+    pub fn close_asked(&self) -> bool {
+        self.asked
+    }
+
+    /// The game holds the menu's close for its question (`on`), or no longer.
+    pub fn hold_close(&mut self, on: bool) {
+        self.held = on;
+        if !on {
+            self.asked = false;
+        }
+    }
+
+    /// The game closes the menu (its question answered).
+    pub fn close(&mut self) {
+        self.asked = false;
+        self.close_wanted = true;
+    }
+
+    /// The game opens the menu, as its key opens it (`settingsHost.open`, the pause menu's button).
+    pub fn open(&mut self) {
+        self.open_wanted = true;
+    }
+
+    /// A mod's debug page opened in play: the menu closes.
+    pub fn debug_open(&mut self, mod_id: &str) {
+        mod_id.clone_into(&mut self.debug);
+        self.close_for_debug = true;
+    }
+
+    fn shut(&mut self) {
+        self.open = false;
+    }
+
+    /// The player closed it: the game's question first when it holds the close.
+    fn player_close(&mut self) {
+        if self.held {
+            self.asked = true;
+        } else {
+            self.shut();
+        }
+    }
+
+    fn window_has_input(&self) -> bool {
+        self.flags & out::FOCUS != 0 && self.flags & out::PASS_INPUT == 0
+    }
+
+    fn owns_text(&self) -> bool {
+        self.flags & out::TEXT != 0
+    }
+
+    /// Each mod's debug page by its key, the menu closed: the key opens the page, and closes it again. The keys are read
+    /// again each time the menu closes (where the player sets one).
+    fn debug_keys(&mut self, mod_keys: &dyn Fn() -> String, take: &mut dyn FnMut(u16) -> i32) {
+        if (self.was_open && !self.open) || !self.debug_keys_read {
+            self.debug_keys_read = true;
+            // (a line a mod with a page: its UI id, its debug page's key's code, then its keybinds' codes)
+            self.debug_keys = mod_keys()
+                .lines()
+                .filter_map(|line| {
+                    let mut f = line.split('\t');
+                    let id = f.next()?;
+                    let key: u16 = f.next()?.parse().ok()?;
+                    (key != 0).then(|| (id.to_owned(), key))
+                })
+                .collect();
+        }
+        self.was_open = self.open;
+        if self.open || self.owns_text() {
+            return;
+        }
+        for i in 0..self.debug_keys.len() {
+            let (id, key) = &self.debug_keys[i];
+            if take(*key) != 0 {
+                self.debug = if self.debug == *id { String::new() } else { id.clone() };
+            }
+        }
+    }
+
+    /// A present's start: the menu's keys and buttons taken and acted on, before the renderer takes the UI's keys.
+    /// `take`: one press of a key from the window's queue (0 none, `MKW_VK_KEY_PRESS_*`); `mod_keys`: the mods' keys
+    /// as the game lists them.
+    pub fn begin(&mut self, i: &Begin, take: &mut dyn FnMut(u16) -> i32, mod_keys: &dyn Fn() -> String) -> Shell {
+        self.front = i.front;
+        self.offscreen = i.offscreen;
+        self.script_nav = 0;
+        self.esc_opened = false;
+        let was_open = self.open;
+        let mut shell = Shell::default();
+        let counts = |key: u16, take: &mut dyn FnMut(u16) -> i32| {
+            let got = take(key);
+            got == PRESS_BRIDGE || (got != 0 && i.front)
+        };
+        // (both read even when one is disabled, so an old press cannot toggle the menu after a change)
+        let f1 = counts(vk::F1, take);
+        let mut insert = counts(vk::INSERT, take) && i.shortcut != SHORTCUT_F1;
+        // (a UI text field has the keyboard: Insert neither opens nor closes the menu there, with Shift it pastes)
+        if insert && self.owns_text() {
+            insert = false;
+        }
+        // (Esc is the menu's when it may open it, or when the menu is open with no page of its own to hear it)
+        // (a debug page in play that is up hears Esc itself; one asked for that nothing hosts does not)
+        let debug_up = !self.open && !self.debug.is_empty() && self.hosted;
+        let esc_ours = !debug_up
+            && !self.window_has_input()
+            && ((!self.open && i.shortcut == SHORTCUT_ESC) || (self.open && !self.hosted));
+        let mut esc = esc_ours && counts(vk::ESCAPE, take);
+        let list_keys = if i.front { i.list_keys } else { 0 };
+        let list_pressed = list_keys & !self.list_keys != 0;
+        self.list_keys = list_keys;
+        shell.keys_used = f1 || insert || esc || list_pressed;
+
+        let pads = if i.front { i.pad } else { 0 };
+        let pressed = pads & !self.pad_begin;
+        let chord = 1u32 << pad::BACK | 1 << pad::START;
+        let chord_now = pads & chord == chord && self.pad_begin & chord != chord;
+        self.pad_begin = pads;
+        shell.pad_used = pressed != 0;
+        let hit = |p: i32| pressed >> p & 1 != 0;
+        let button = match i.menu_button {
+            1 => Some(pad::GUIDE),
+            2 => Some(pad::LPADDLE1),
+            3 => Some(pad::RPADDLE1),
+            _ => None,
+        };
+        let mut toggle = f1 || insert || hit(pad::TOUCHPAD) || button.is_some_and(hit) || chord_now;
+        let (_, back_button) = confirm_back(i.bound.0, i.bound.1);
+        let mut back = self.open && hit(back_button);
+
+        if let Some((key, at)) = self.script.tick(i.now_ns, i.preview) {
+            let place = if self.hosted {
+                "to the hosted page"
+            } else if self.open {
+                "the menu open, no hosted page yet"
+            } else {
+                "the menu closed"
+            };
+            host_sys::log::info(&format!("vk: menu script: {key} at {at:.1} s ({place})"));
+            if self.hosted {
+                self.script_nav |= match key.as_str() {
+                    "UP" => nav::UP,
+                    "DOWN" => nav::DOWN,
+                    "LEFT" => nav::LEFT,
+                    "RIGHT" => nav::RIGHT,
+                    "ENTER" | "PADS" => nav::CONFIRM,
+                    "ESC" | "PADE" => nav::BACK,
+                    "TABL" => nav::TAB_PREV,
+                    "TABR" => nav::TAB_NEXT,
+                    "COMPACT" => nav::COMPACT,
+                    _ => 0,
+                };
+            }
+            toggle |= key == "INS";
+            esc |= key == "ESC";
+            if let Some(position) = ["PADS", "PADE", "PADW", "PADN"].iter().position(|p| *p == key)
+                && self.open
+            {
+                back |= i32::try_from(position).is_ok_and(|p| p == back_button);
+                shell.pad_used = true;
+            }
+        }
+        self.debug_keys(mod_keys, take);
+
+        match self.prompt.tick(i.prompt, self.open) {
+            Prompt::Open => {
+                self.open = true;
+                host_sys::log::info(&format!(
+                    "menu: opened for a mod's permission prompt (serial {}), on the Mods tab",
+                    i.prompt
+                ));
+            }
+            Prompt::Close => self.shut(),
+            Prompt::Leave => {
+                if i.prompt != 0 && !self.open && self.prompt_told != i.prompt {
+                    self.prompt_told = i.prompt;
+                    host_sys::log::info(&format!(
+                        "menu: closed with a mod's permission prompt waiting (serial {}): it stays closed, the prompt \
+                         waits in the Mods tab",
+                        i.prompt
+                    ));
+                }
+            }
+        }
+        if std::mem::take(&mut self.close_wanted) && self.open {
+            self.shut();
+        }
+        // (nothing when it is open)
+        toggle |= std::mem::take(&mut self.open_wanted) && !self.open;
+        let esc_opens = i.shortcut == SHORTCUT_ESC && esc && !self.open;
+        if esc_opens {
+            esc = false;
+        }
+        if toggle && self.open && self.held {
+            self.asked = true;
+        } else if toggle || esc_opens {
+            self.open = !self.open;
+            self.esc_opened = esc_opens;
+        }
+        if self.open {
+            if self.hosted && was_open {
+                // (the page has the input: Back is the menu's only when the page did not take it, Menu::presented)
+                if std::mem::take(&mut self.close_for_debug) {
+                    self.shut();
+                }
+            } else if was_open && (esc || back) {
+                self.player_close();
+            }
+        }
+        // (a debug page is up only while the menu is closed)
+        shell.modal = self.open;
+        shell.debug = !self.open && !self.debug.is_empty();
+        shell.reserve(vk::F1);
+        shell.reserve(vk::INSERT);
+        if !self.open {
+            for (_, key) in &self.debug_keys {
+                shell.reserve(*key);
+            }
+        }
+        shell
+    }
+
+    /// What the UI hosts now.
+    #[must_use]
+    pub fn hosted_page(&self) -> Option<Hosted> {
+        if self.open {
+            Some(Hosted { mod_id: MENU_MOD.to_owned(), surface: 1 })
+        } else {
+            (!self.debug.is_empty()).then(|| Hosted { mod_id: self.debug.clone(), surface: 2 })
+        }
+    }
+
+    /// A present's input, as the menu changes it. `down`: whether a key is held; `counts`: whether the keyboard row lets
+    /// a key count.
+    pub fn present(&mut self, i: &Input<'_>, down: &dyn Fn(i32) -> bool, counts: &dyn Fn(i32) -> bool) -> Present {
+        let host = self.hosted_page();
+        let hosting = host.is_some() && self.hosted;
+        let mut p = Present { menu_open: self.open || (hosting && !self.offscreen), hosting, ..Present::default() };
+        p.host = host;
+        let pressed = i.pad & !self.pad_present;
+        self.pad_present = i.pad;
+        if self.offscreen {
+            p.menu_open = self.open;
+            p.hosting = self.open && hosting;
+            if hosting {
+                p.nav = self.script_nav;
+            }
+            return p;
+        }
+        // (a right click with no page to hear it is Back)
+        if self.open && !hosting {
+            self.compact = HeldAlone::default();
+            if i.pressed & 2 != 0 {
+                self.player_close();
+            }
+            return p;
+        }
+        if hosting {
+            p.nav |= self.script_nav;
+        }
+        let passes = self.flags & out::PASS_INPUT != 0 && self.flags & out::TEXT == 0;
+        if hosting && self.open && !passes {
+            let (confirm, back) = confirm_back(i.bound.0, i.bound.1);
+            if pressed >> compact_button(i.nintendo, confirm, back) & 1 != 0 {
+                p.nav |= nav::COMPACT;
+            }
+        }
+        // (the compact key, when it is let go and nothing else was pressed meanwhile; not while a text field is typed
+        // into or a Keybind listens)
+        let bound = Some(i.compact_key).filter(|&k| k > 0 && k < 0xFF && !menu_uses(k)).unwrap_or(0);
+        let typing = self.flags & (out::TEXT | out::LISTENS) != 0;
+        let swallowed = u16::try_from(bound).ok().filter(|&k| k != 0 && !typing);
+        p.swallow = swallowed;
+        let held = |k: i32| self.front && down(k);
+        let other = i.keys.iter().any(|&k| Some(k) != swallowed)
+            || i.typed
+            || [0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5].into_iter().any(|k| !same_key(k, bound) && held(k));
+        let can = bound != 0 && self.front && hosting && self.open && self.flags & out::TEXT == 0 && counts(bound);
+        if self.compact.tick(bound != 0 && held(bound), can, other) {
+            p.nav |= nav::COMPACT;
+        }
+        p
+    }
+
+    /// The UI's answer to a present: `hosted` whether its frame has the hosted page, `flags` its [`out`] flags, `back`
+    /// whether it asked to go back or close, `focus` the focused control. The mouse's change for the window, when it
+    /// changed: let go (and whether Esc had let it go already), or taken back.
+    pub fn presented(&mut self, hosted: bool, flags: u32, back: bool, focus: &str) -> Option<(bool, bool)> {
+        let page = self.hosted_page();
+        self.shown = page.as_ref().filter(|_| hosted).map(|h| h.mod_id.clone()).unwrap_or_default();
+        self.hosted = hosted;
+        self.flags = flags;
+        focus.clone_into(&mut self.focus);
+        if back {
+            match page.map(|h| h.surface) {
+                // (the debug page in play: Back, or its "@close", closes it)
+                Some(2) => self.debug.clear(),
+                Some(1) if hosted => self.player_close(),
+                _ => {}
+            }
+        }
+        let free = self.open || self.window_has_input();
+        (free != self.mouse_told).then_some((free, self.open && self.esc_opened))
+    }
+
+    /// The window was told the mouse's state `free`.
+    pub fn mouse_told(&mut self, free: bool) {
+        self.mouse_told = free;
+    }
+
+    /// What is up, for the control bridge's status: a JSON object.
+    #[must_use]
+    pub fn control_state(&self) -> String {
+        let text = |s: &str| if s.is_empty() { serde_json::Value::Null } else { s.into() };
+        serde_json::json!({
+            "menu_open": self.open,
+            "hosted": text(&self.shown),
+            "focus": text(&self.focus),
+            "ui_focus": self.flags & out::FOCUS != 0,
+        })
+        .to_string()
+    }
+}
+
+static MENU: Mutex<Option<Menu>> = Mutex::new(None);
+
+/// The game's one menu.
+pub fn with<R>(f: impl FnOnce(&mut Menu) -> R) -> R {
+    let mut held = MENU.lock().unwrap_or_else(PoisonError::into_inner);
+    f(held.get_or_insert_with(|| Menu::new(Script::env().as_deref())))
+}
+
+/// Whether the Insert menu is open. Any thread.
+#[must_use]
+pub fn is_open() -> bool {
+    with(|m| m.is_open())
+}
+
+#[cfg(test)]
+mod tests;

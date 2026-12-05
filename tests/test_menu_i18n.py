@@ -1,5 +1,5 @@
 """The Insert menu's translations, the menu system mod's strings/<lang>.json (game/mods/menu, keyed by the renderer's English
-texts): every table's texts are the menu's own (vk_menu.cpp and its modules, gpu/vk/menu/, the mods' declarations and
+texts): every table's texts are the menu's own (vk_menu.cpp and its modules, gpu/vk/settings/, the mods' declarations and
 settings-host, game/crates/api, write each English text), every
 translation keeps its text's printf conversions in order and its leading and trailing spaces (the menu joins pieces), and
 the Menu language row's list (vk_menu_i18n.cpp kLangs) has a table for each of its languages but English. The Automatic prompt hint must remain
@@ -66,7 +66,7 @@ def tables():
     for path in sorted(STRINGS.glob("*.json")):
         table = json.loads(path.read_text(encoding="utf-8"))
         out[path.stem] = [(c_escaped(en), c_escaped(tx)) for en, tx in table.items()]
-    src = (VK / "vk_menu_i18n.cpp").read_text(encoding="utf-8")
+    src = (VK / "vk_lang.cpp").read_text(encoding="utf-8")
     block = src[src.index("constexpr Lang kLangs[] = {"):]
     block = block[:block.index("};")]
     langs = re.findall(r'\{"([\w-]+)", "((?:[^"\\]|\\.)*)"\}', block)
@@ -76,7 +76,7 @@ def tables():
 class MenuI18nTests(unittest.TestCase):
     def setUp(self):
         self.tables, self.langs = tables()
-        self.menu = set(c_strings(menu_sources()))   # (vk_menu.cpp's texts and its modules', gpu/vk/menu/: #1633)
+        self.menu = set(c_strings(menu_sources()))   # (vk_menu.cpp's texts and its modules', gpu/vk/settings/: #1633)
         # (the system mods' settings, which the menu system mod draws and translates as
         # its own: their labels, help, choices and hints, as game/mods/*/src writes them, a Rust string's line breaks joined)
         for path in sorted((ROOT / "game" / "mods").glob("*/src/*.rs")):
@@ -241,7 +241,7 @@ class MenuI18nTests(unittest.TestCase):
 
     def test_streamline_texts_are_translated(self):
         # (what the Frame generation rows and NVIDIA Reflex say while NVIDIA Streamline makes DLSS FG's frames, or could:
-        # gpu/vk/menu/framegen.cpp. The restart's name keeps the table's own name of the Frame generation row)
+        # gpu/vk/settings/framegen.cpp. The restart's name keeps the table's own name of the Frame generation row)
         texts = (
             "After a restart, NVIDIA Streamline makes DLSS FG's frames and shows them at even times. Until then, NVIDIA's NGX "
             "makes them.",

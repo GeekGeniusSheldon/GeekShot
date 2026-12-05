@@ -120,7 +120,7 @@ typedef struct HosControlGame {
     /* Copies the last observed source dimensions. 0 before a native game present. */
     int (*picture)(HosControlPicture *out);
     /* (longshot) what is up in the renderer: a JSON object into out (cap bytes), its length, 0 none (status's "overlays";
-       gpu/vk/vk_api.h MkwVkRenderer.control_state). NULL: no renderer here */
+       game.h game_menu_control_state). NULL: no renderer here */
     int (*overlays)(char *out, size_t cap);
     /* (longshot, issue 1113) input recordings (host/input_movie.c). record_start: a recording from Link's next update to path
        (NULL: the player's recordings folder; route: no guest words, for assets/routes/), 0 when something is recorded or

@@ -43,7 +43,7 @@
 #include "shaders/fx_store_rgba_comp_spv.h"
 #include "shaders/fx_vert_spv.h"
 #include "shaders/fx_copy_frag_spv.h"   // (an output effect's split: the picture as given, left of its line)
-#include "menu/settings_apply.h"   // (settings_start: fx_budget_us)
+#include "settings/settings.h"   // (settings_start: fx_budget_us)
 #include "vk_work.h"   // (after the others: counts the commands that do GPU work, for full_barrier)
 
 namespace mkwvk {

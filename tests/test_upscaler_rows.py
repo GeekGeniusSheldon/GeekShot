@@ -83,12 +83,12 @@ def main():
     if "Not available here" in menu:
         raise SystemExit("a row still says Not available here: its declaration's needs hide it instead")
     # (the renderer's status names the upscaler that runs, upscaler_rows.h's family, for the host and settings-host)
-    if "return ur::family(upscaler());" not in function(menu, "int menu_upscaler_family() {") or \
-            "const int family = menu_upscaler_family();" not in menu:
+    if "return ur::family(upscaler());" not in function(menu, "int upscaler_family_now() {") or \
+            "const int family = upscaler_family_now();" not in menu:
         raise SystemExit("the renderer's status does not give ur::family(upscaler())")
     # the help: why DLSS is not offered, the renderer's texts (the Upscaler's line and the capabilities give them, and
     # FSR 4's and XeSS's: test_menu_hooks.py)
-    reasons = function(menu, "const char* dlss_why_text(int why) {")
+    reasons = "".join(line for line in menu.split("\n") if '"DLSS and DLAA:' in line)
     for why in ("not in this build", "RX_VK_DLSS=0", "NVIDIA RTX GPU", "newer NVIDIA driver", "runtime was not found"):
         if why not in reasons:
             raise SystemExit("the help no longer says why DLSS is not offered (%s)" % why)
@@ -99,7 +99,7 @@ def main():
     # (present_image with no source): taken as the picture's, the row read "Not needed" while the output was another size
     replay = (ROOT / "gpu" / "vk" / "vk_replay.cpp").read_text(encoding="utf-8")
     present = function(replay, "void present_image_with_trial(VkImage src, uint32_t sw, uint32_t sh, const int crop[4], VkImageView view,\n                              bool source_srgb, bool allow_scale, OutputTrialSource trial, VkFormat framegen_format) {")
-    note = present.index("menu_note_present_sizes(")
+    note = present.index("note_present_sizes(")
     if "if (src) {" not in present[:note] or present.rindex("if (src) {", 0, note) < present.rindex("\n    }", 0, note):
         raise SystemExit("present_image: the start-up screen's frames (no src) count as the game's picture for the filter row")
     dlss = (ROOT / "gpu" / "vk" / "vk_dlss.cpp").read_text(encoding="utf-8")
@@ -187,7 +187,7 @@ def main():
                          "temporal upscaler, as fsr3_stand_in comes before temporal_stand_in): its fixed Render resolution "
                          "steps are a plain stretch on cards that leave those networks out (issue #1829)")
     # (the Upscaler's choices where they run: the capabilities' bits from upscalers_available)
-    if "const unsigned up = upscalers_available();" not in function(menu, "int menu_capabilities(LsCapabilities* out) {"):
+    if "const unsigned up = upscalers_available();" not in function(menu, "int fill_capabilities(LsCapabilities* out) {"):
         raise SystemExit("the capabilities do not say which upscalers run here")
     with tempfile.TemporaryDirectory(prefix="upscaler-rows-") as tmp:
         exe = Path(tmp) / "upscaler-rows"

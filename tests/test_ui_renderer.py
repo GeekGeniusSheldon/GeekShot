@@ -3,10 +3,10 @@ docs/dev/reference/ui-draw-list.md), game-free:
 
   - the C twins of the draw list and the input (gpu/vk/ui_draw.h) compiled as C and as C++, their static_asserts holding
     the sizes and offsets the Rust twins (game/crates/ui/src/draw.rs, input.rs) test too;
-  - the wiring, in the source: nothing with a host that has no UI; the Insert menu's page asked for at UI's first tick
+  - the wiring, in the source: nothing with a host that has no UI; the game's page drawn last
     with the menu open, not only by a draw of it (headless, the menu is drawn only into a shot); MkwVkHost's three members of
     version 64 after 56's, and host/rx_backend.c's table filling them; UI drawn inside the painter's frame under the menu, its
-    tick first in menu_tick; only changed pages and fresh images uploaded, no pipeline of its own; the
+    tick first in renderer_tick; only changed pages and fresh images uploaded, no pipeline of its own; the
     switch's row.
 
 python -I -B tests/test_ui_renderer.py [--cxx g++]
@@ -19,6 +19,7 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # (tests/srccut.py: python -I leaves this folder off the path)
+from menu_model_fixture import renderer_text   # noqa: E402
 from srccut import block   # noqa: E402
 from vk_host_members import api_version, host_members, host_sets, host_table, in_order  # noqa: E402
 
@@ -43,14 +44,14 @@ class Checks:
 def check_header_compiles(cxx, tmp, c):
     """ui_draw.h as C (game.h's way) and as C++, its static_asserts held; and the numbers the Rust twins test"""
     src = tmp / "ui_draw_check.c"
-    src.write_text('#include "ui_draw.h"\nint main(void) { return MKW_UI_VERSION == 12u ? 0 : 1; }\n', encoding="utf-8")
+    src.write_text('#include "ui_draw.h"\nint main(void) { return MKW_UI_VERSION == 13u ? 0 : 1; }\n', encoding="utf-8")
     for lang, std in (("c", "c11"), ("c++", "c++17")):
         r = subprocess.run([cxx, "-x", lang, "-std=" + std, "-fsyntax-only", "-Wall", "-Wextra", "-Werror", "-I", str(VK), str(src)],
                            capture_output=True, text=True, timeout=120)
         c.true("ui_draw.h compiles as %s, its sizes held" % lang, r.returncode == 0, r.stdout + r.stderr)
     draw = (ROOT / "game/crates/ui/src/draw.rs").read_text(encoding="utf-8")
     for line in ("size_of::<Quad>(), 112", "size_of::<Vertex>(), 24", "size_of::<Clip>(), 48", "size_of::<Batch>(), 20",
-                 "size_of::<Page>(), 48", "size_of::<Image>(), 24", "pub const VERSION: u32 = 12;"):
+                 "size_of::<Page>(), 48", "size_of::<Image>(), 24", "pub const VERSION: u32 = 13;"):
         c.true("draw.rs: its twins hold %s, as ui_draw.h" % line, line in draw)
     header = (VK / "ui_draw.h").read_text(encoding="utf-8")
     c.true("ui_draw.h: the frame is 144 bytes, as draw.rs's FrameC (24 + 9 pointers + 10 counts + the roots' pointer)",
@@ -77,26 +78,21 @@ def check_wiring(c):
            "&& (!closed || !debug)))" in draw and "debug_hosted.load(" in draw and "stray_hosted > 2 && !stray_logged" in draw,
            draw[:600])
     tick = block(ui, "void ui_tick() {")
-    c.true("vk_ui.cpp: ui_tick says whether this tick hosts the debug page in play (ui_draw's one hosted root with the "
-           "menu closed)", "debug_hosted.store(asked_host && !debug_now.empty()" in tick)
-    c.true("vk_ui.cpp: ui_tick reads whether the menu is open once (a close on another thread mid-tick left its page "
-           "asked for with the ask cleared under it)", tick.count("menu_is_open()") == 1, tick[:300])
+    c.true("vk_ui.cpp: the present's start with the game says whether a debug page is hosted in play (ui_draw's one hosted "
+           "root with no page of the game's over the input)", "debug_hosted.store((shell & MKW_UI_SHELL_DEBUG) != 0" in ui)
     c.true("vk_ui.cpp: ui_draw paints nothing of its own (no fill of a bar beside a picture not the window's shape: "
            "nothing outside the menu's cards and banner)",
            "AddRect" not in draw and "PathFill" not in draw, draw[:400])
     c.true("vk_ui.cpp: no pipeline of its own (the painter's lists, vk_paint.cpp)",
            "vkCmd" not in ui and "VkPipeline" not in ui)
-    menu = (VK / "vk_menu.cpp").read_text(encoding="utf-8")
-    record = block(menu, "void menu_record(")
-    overlays = block(menu, "void draw_overlays(")
-    c.true("vk_menu.cpp: UI drawn in the overlays' frame, before the menu (under it)",
-           "draw_overlays(c, ui, open);" in record
-           and 0 <= overlays.index("ui_draw(c.d);") < overlays.index("if (open) draw_menu(c);"), overlays[:400])
-    c.true("vk_menu.cpp: a frame of UI's begins a painter's frame (its textures are taken each present)",
-           "!open && !ui) {" in record)
-    tick = block(menu, "void menu_tick() {")
-    c.true("vk_menu.cpp: UI's tick first (its window's keys before the menu reads its own)",
-           tick[tick.index("{") + 1:].lstrip().startswith("ui_tick();"))
+    c.true("vk_ui.cpp: UI's frame draws the game's page last, over the rest",
+           draw.rstrip().rstrip("}").rstrip().endswith("if (ui_modal() && ui_hosted()) draw_hosted(dl, f);"), draw[-300:])
+    menu = renderer_text()
+    record = block(menu, "void record_overlays(")
+    c.true("tick.cpp: a frame of UI's begins a painter's frame (its textures are taken each present)",
+           "!start && !ui_has) {" in record and "ui_draw(ui::frame_list());" in record, record[:400])
+    tick = block(menu, "void renderer_tick() {")
+    c.true("tick.cpp: UI's tick first", tick[tick.index("{") + 1:].lstrip().startswith("ui_tick();"), tick[:300])
     api = (VK / "vk_api.h").read_text(encoding="utf-8")
     # (version 64's after version 56's, the last before them; later versions' after them: tests/vk_host_members.py)
     c.true("vk_api.h: version 64's three members together in MkwVkHost, after version 56's",
@@ -234,31 +230,6 @@ def check_popouts(c):
            and "if (first_line && (c == '\\n' || c == '\\r')) break;" in block(sdl, "static void pop_text_utf8("))
 
 
-def check_menu_page_asked_at_once(c):
-    """The Insert menu's page is asked for at UI's first tick with the menu open, not only by a draw of the menu: headless,
-    the menu is drawn only into a shot (RX_VK_SHOT_MENU), so a page asked for by the draw alone was laid out after the
-    first shot, which said "The menu is starting." however long after Insert it was taken"""
-    ui = (VK / "vk_ui.cpp").read_text(encoding="utf-8")
-    menu = (VK / "vk_menu.cpp").read_text(encoding="utf-8")
-    tick = block(ui, "void ui_tick() {")
-    asks, reads = tick.find("menu_host_ask("), tick.find("const bool asked_host")
-    c.true("vk_ui.cpp: ui_tick asks for the menu's page itself (menu_host_ask) while the menu is open, before it reads the ask",
-           0 <= asks < reads, tick[:600])
-    # (the compact key: the one the Compact menu key row binds, none when that is a key the menu itself uses)
-    keys = tick[tick.find("const int bound = settings_now().compact_menu_key;"):tick.find("in.nav |= MKW_UI_NAV_COMPACT;\n        if (text_on")]
-    c.true("vk_ui.cpp: the compact menu's key is the bound one alone, let go with nothing else pressed (HeldAlone)",
-           "const int compact_vk = bound > 0 && bound < 0xFF && !menu_keys::menu_uses(bound) ? bound : 0;" in keys
-           and "!keys.empty()" in keys and "other |= !menu_keys::same_key(vk, compact_vk) && down(vk);" in keys
-           and "compact_key.tick(compact_vk && down(compact_vk), can, other)" in keys, keys)
-    has = "void menu_host_ask(" in menu
-    c.true("vk_menu.cpp: menu_host_ask, the hosted page asked for without a draw", has)
-    if has:
-        # (the page's rects are the game side's, menu_layout.rs, for both asks: the early one is not laid out again)
-        ask = "ui_host(kNoRect, kNoRect, kHostedMod, 1)"
-        c.true("vk_menu.cpp: menu_host_ask asks for system/menu's page", ask in block(menu, "void menu_host_ask("))
-        c.true("vk_menu.cpp: the draw asks for it as menu_host_ask does", ask in block(menu, "void draw_options("))
-
-
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--cxx", default="g++")
@@ -272,7 +243,6 @@ def main():
     check_wiring(c)
     check_cursor(c)
     check_popouts(c)
-    check_menu_page_asked_at_once(c)
     if c.failures:
         print("FAIL: " + "\n".join(c.failures))
         sys.exit(1)

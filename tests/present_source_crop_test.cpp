@@ -112,7 +112,7 @@ int64_t now_ns() { return 1000000; }
 // (compat/longshot_env.h's reading of a switch's value: RX_VK_FG_GAME_CLOCK, read by framegen_record, is unset here)
 bool env_value_off(const char* v) { return v && v[0] == '0'; }
 int display_refresh_mhz() { return 60000; }
-int menu_framegen_target() { return 0; }
+int framegen_target_row() { return 0; }
 int64_t gpu_time_ns() { return 0; }
 bool auto_guard_enabled() { return true; }
 #if __has_include("framegen_auto.h")

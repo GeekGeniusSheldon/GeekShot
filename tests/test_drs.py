@@ -35,6 +35,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # (tests/srccut.py: python -I leaves this folder off the path)
 from srccut import block  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from menu_model_fixture import renderer_text   # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -947,7 +949,7 @@ def check_wiring():
     switches = (ROOT / "gpu/vk/switches.def").read_text(encoding="utf-8")
     need("gpu/vk/switches.def", switches, "SW(RX_VK_DRS,")
 
-    menu = (ROOT / "gpu/vk/vk_menu.cpp").read_text(encoding="utf-8")
+    menu = renderer_text()
     need("gpu/vk/vk_menu.cpp", menu, 'env_on_or("RX_VK_DRS", 1)')
     need("gpu/vk/vk_menu.cpp", menu, "std::atomic<uint32_t> drs_snapshot")
     need("gpu/vk/vk_menu.cpp", menu, "std::atomic<bool> drs_probe_dirty")
@@ -955,11 +957,11 @@ def check_wiring():
     if "static void probe_upscalers_soon(" in menu:
         probe = block(menu, "static void probe_upscalers_soon(")
         if "drs_publish_snapshot(" in probe:
-            print("FAIL: detached probe_upscalers_soon must not call drs_publish_snapshot (locks menu_mu)", file=sys.stderr)
+            print("FAIL: detached probe_upscalers_soon must not call drs_publish_snapshot (locks settings_mu)", file=sys.stderr)
             ok = False
         need("vk_menu.cpp probe_upscalers_soon", probe, "drs_probe_dirty.store(true")
-    need("gpu/vk/vk_menu.cpp", menu, "bool menu_drs_enabled()")
-    need("gpu/vk/vk_menu.cpp", menu, "void menu_drs_tick(")
+    need("gpu/vk/vk_menu.cpp", menu, "bool drs_allowed()")
+    need("gpu/vk/vk_menu.cpp", menu, "void drs_tick(")
     need("gpu/vk/vk_menu.cpp", menu, "bool effective_resolution_auto()")
     need("gpu/vk/vk_menu.cpp", menu, "int effective_resolution_scale()")
     need("gpu/vk/vk_menu.cpp", menu, "vk: drs:")
@@ -986,31 +988,31 @@ def check_wiring():
     if "void set_row(" in menu:
         sr = block(menu, "void set_row(")
         need("vk_menu.cpp set_row", sr, "drs_reset();")
-    if "void menu_drs_tick(" in menu:
-        tick = block(menu, "void menu_drs_tick(")
-        need("vk_menu.cpp menu_drs_tick", tick, "if (!drs_enabled()) return;")
-        need("vk_menu.cpp menu_drs_tick", tick, "VK_PRESENT_MODE_FIFO_KHR")
-        need("vk_menu.cpp menu_drs_tick", tick, "VK_PRESENT_MODE_FIFO_RELAXED_KHR")
-        need("vk_menu.cpp menu_drs_tick", tick, "framegen_now()")
-        need("vk_menu.cpp menu_drs_tick", tick, "drs::min_percent_for_option(opts.drs_min_scale)")
-        need("vk_menu.cpp menu_drs_tick", tick, "drs_publish_snapshot();")
+    if "void drs_tick(" in menu:
+        tick = block(menu, "void drs_tick(")
+        need("vk_menu.cpp drs_tick", tick, "if (!drs_enabled()) return;")
+        need("vk_menu.cpp drs_tick", tick, "VK_PRESENT_MODE_FIFO_KHR")
+        need("vk_menu.cpp drs_tick", tick, "VK_PRESENT_MODE_FIFO_RELAXED_KHR")
+        need("vk_menu.cpp drs_tick", tick, "framegen_now()")
+        need("vk_menu.cpp drs_tick", tick, "drs::min_percent_for_option(opts.drs_min_scale)")
+        need("vk_menu.cpp drs_tick", tick, "drs_publish_snapshot();")
         if "if (!drs_enabled()) return;" in tick and "std::lock_guard" in tick:
             if tick.index("if (!drs_enabled()) return;") > tick.index("std::lock_guard"):
-                print("FAIL: menu_drs_tick must short-circuit before locking menu_mu", file=sys.stderr)
+                print("FAIL: drs_tick must short-circuit before locking settings_mu", file=sys.stderr)
                 ok = False
         if "opts.resolution =" in tick or "save();" in tick:
-            print("FAIL: menu_drs_tick must never mutate opts.resolution or call save()", file=sys.stderr)
+            print("FAIL: drs_tick must never mutate opts.resolution or call save()", file=sys.stderr)
             ok = False
     # (a Quality preset chosen: the game sets its rows, the renderer's core applier starts the controller again)
-    need("gpu/vk/vk_menu.cpp core applier", block(menu, "MENU_SETTINGS(core,"), "if (preset) drs_reset();")
+    need("gpu/vk/vk_menu.cpp core applier", block(menu, "ON_SETTINGS(core,"), "if (preset) drs_reset();")
 
-    upscaler = (ROOT / "gpu/vk/menu/upscaler.cpp").read_text(encoding="utf-8")
-    need("gpu/vk/menu/upscaler.cpp", upscaler, "drs_reset();")
-    need("gpu/vk/menu/upscaler.cpp upscaler_rows", block(upscaler, "MENU_SETTINGS(upscaler_rows,"), "take_setting(opts.drs_min_scale, now.drs_min_scale)")
+    upscaler = (ROOT / "gpu/vk/settings/upscaler.cpp").read_text(encoding="utf-8")
+    need("gpu/vk/settings/upscaler.cpp", upscaler, "drs_reset();")
+    need("gpu/vk/settings/upscaler.cpp upscaler_rows", block(upscaler, "ON_SETTINGS(upscaler_rows,"), "take_setting(opts.drs_min_scale, now.drs_min_scale)")
 
     replay = (ROOT / "gpu/vk/vk_replay.cpp").read_text(encoding="utf-8")
-    need("gpu/vk/vk_replay.cpp", replay, "if (menu_drs_enabled())")
-    need("gpu/vk/vk_replay.cpp", replay, "menu_drs_tick(")
+    need("gpu/vk/vk_replay.cpp", replay, "if (drs_allowed())")
+    need("gpu/vk/vk_replay.cpp", replay, "drs_tick(")
     need("gpu/vk/vk_replay.cpp", replay, "effective_resolution_auto()")
     need("gpu/vk/vk_replay.cpp", replay, "effective_resolution_scale()")
 

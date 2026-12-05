@@ -180,7 +180,7 @@ fn mod_effects_cache() -> Option<std::path::PathBuf> {
     shared.or_else(|| paths::dir(Dir::Cache)).map(|d| d.join("mod-effects"))
 }
 
-/// What the renderer draws of the mods' asks: the permission prompt (the Mods tab's page 6, `gpu/vk/vk_menu.cpp`
+/// What the renderer draws of the mods' asks: the permission prompt (the Mods tab's page 6, `gpu/vk/settings/`
 /// `draw_prompt`, answered by `game_mod_prompt_answer`), a mod's shader passes (`gpu/vk/vk_effects.cpp`, which reports
 /// each through `game_post_report`), the world layer (`gpu/vk/vk_world_layer.cpp`, over `game_world_draws`) and its
 /// models (the same, over `game_world_models`), and the program hooks (`gpu/vk/vk_program_hooks.cpp`, over

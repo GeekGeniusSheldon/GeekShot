@@ -24,7 +24,7 @@
 #include "vk_draw.h"   // (descriptors_disturbed)
 #include "vk_fsr3.h"
 #include "vk_fsr3fi.h"
-#include "vk_menu.h"
+#include "settings/options.h"
 #include "vk_temporal.h"   // (temporal_camera_cut)
 #include "vk_texture.h"
 

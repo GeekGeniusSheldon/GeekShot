@@ -23,7 +23,7 @@ overlays' own. A coverage page is an R8 texture seen as white with its coverage 
 RGBA8 one (sRGB for an sRGB target). It is an approximation of this contract on purpose: an SDF drawer with the formulas
 below may replace the tessellation later, against the same frames.
 
-`MKW_UI_VERSION` is 12 (2: a border's width a side; 3: the output's copy, label, help, Back and close, the root groups, the hosted page's input; 4: the input's `bar_rect`, the hosted page's banner group; 5: the input's `taken`; 6: the output's `focus`; 7: the input's `menu_unit` and `menu_safe`; 8: the GRADIENT quad; 9: the input's `now_ns`; 10: the output's `cursor`; 11: the input's `menu_share`; 12: the windows popped out, the input's `popouts`, `pointer_in` and `focus_in` and the output's `popouts`). It changes with any struct or rule below; a renderer draws nothing of a frame whose `version` is
+`MKW_UI_VERSION` is 13 (13: no `host_rect`, `host_mod`, `host_surface`, `bar_rect` or `menu_*` in the input: what is hosted is the game's; 2: a border's width a side; 3: the output's copy, label, help, Back and close, the root groups, the hosted page's input; 4: the input's `bar_rect`, the hosted page's banner group; 5: the input's `taken`; 6: the output's `focus`; 7: the input's `menu_unit` and `menu_safe`; 8: the GRADIENT quad; 9: the input's `now_ns`; 10: the output's `cursor`; 11: the input's `menu_share`; 12: the windows popped out, the input's `popouts`, `pointer_in` and `focus_in` and the output's `popouts`). It changes with any struct or rule below; a renderer draws nothing of a frame whose `version` is
 not its own.
 
 ## Getting a frame
@@ -78,10 +78,11 @@ bytes): every batch is in one group, the groups in order (`nroots` 0: draw the b
   its point (`point`, `depth`; the Vulkan renderer's `vk_world_depth.h`), eased; `DEPTH` draws it in the scene (the
   world layer's labels, `rect`'s pixels into a cell of their atlas, `metres` high in the world or as high as it is
   drawn); `NONE` draws it anyway. Farther ones come first. `key` is the same root's from frame to frame.
-- `MKW_UI_ROOT_HOSTED` (2): the page the renderer asked to host (`host_*` of the input), drawn by the host where it
-  asked (the Insert menu's body), not with the rest.
+- `MKW_UI_ROOT_HOSTED` (2): the page the game hosts (the Insert menu's body, or a mod's debug page: `longshot-game`
+  `menu_input.rs`), already laid out in its place; a renderer draws it over the engine's frame behind it, cut to that
+  place, not with the rest.
 - `MKW_UI_ROOT_HOSTED_BAR` (3): that page's top Tabs' titles (the first Tabs down its Boxes from its root), with the
-  tab keys' caps either side, when the input gave a `bar_rect`: drawn by the host in its banner, after the page and
+  tab keys' caps either side, when the page has a banner (`game_ui::core::Host::bar`): drawn after the page and
   outside its clip (the Insert menu's own tabs' place). The page then lays that Tabs out with no strip of its own, and
   the titles are clicked there.
 
@@ -236,7 +237,7 @@ drawn with a white texel or skipped; say so in the log once.
 ## Drawing it
 
 - **Where**: over the game's picture, after frame generation (each presented image, a made one too), under the Insert
-  menu (`gpu/vk/vk_menu.cpp` `menu_record`: UI drawn first in the overlays' frame). Load the
+  menu (`gpu/vk/settings/tick.cpp` `record_overlays`; the roots the game hosts, its settings page, are drawn last). Load the
   target, store it.
 - **Blending**: premultiplied over, `ONE, ONE_MINUS_SRC_ALPHA` for colour; keep the target's alpha (`ZERO, ONE`): the
   window image's alpha means nothing there. (Today's drawer: the painter's straight-alpha blending, its colours made straight.)
@@ -253,26 +254,26 @@ drawn with a white texel or skipped; say so in the log once.
   The paper white is the HDR mod's (its `hdr_paper_white` setting, 80 to 400 nits). Blending happens in the target's
   encoding (gamma, or PQ), as the old overlays' did; an sRGB view blends in linear light.
 - **Headless** (no window): the UI is ticked with no input at the shots' size and drawn into each shot as the overlays are
-  (`menu_record_image`).
+  (`record_overlays_image`).
 
 ## Input, and what the UI asks
 
-`MkwUiInput` (136 bytes, `gpu/vk/ui_draw.h`) is the renderer's input of one present: `flags` (`MKW_UI_IN_*`:
-the Insert menu open, the pointer in the window, the last input the controller's, Shift, Ctrl, the hosted page's
-input), `pointer` (the target's pixels), `buttons`, `pressed`, `released` (`MKW_UI_BUTTON_*`), `nav` (the menu's
-actions this present, `MKW_UI_NAV_*`: the arrows and the D-pad, confirm and back as the player's A and B are bound,
-the shoulders, Delete (the keyboard's tab and page keys are `keys`: `Core::menu_keys`, `page_keys`); a held one repeated as the menu repeats it), `wheel`, `dt`, `glyphs` (the
-controller's face for prompts), `keys` (Windows key codes pressed), `text` (typed UTF-8), `compose` and
-`host_rect`, `host_mod` and `host_surface` (the page the renderer hosts this present: a mod's settings page, 1, or debug
-page, 2, laid into that rect; `bar_rect` its banner, all 0 none: `MKW_UI_ROOT_HOSTED_BAR`), `compose_caret` (an input method's composition, UTF-8, its caret in bytes: the Vulkan renderer's from
-`MkwVkHost.text_compose`, version 66, which the window's thread fills from SDL's text editing events or Windows'
-`WM_IME_COMPOSITION`), `menu_unit` and `menu_safe` (with `host_surface` 1: the Insert menu's unit, pixels per point of a 720-line window at its Menu size, and the edge it keeps clear; the game side lays out the menu's frame by them, an engine screen under the hosted page), `taken` (with `MKW_UI_IN_TAKEN`: the `serial` of the last frame whose texture changes the
-renderer took).
+`MkwUiInput` (136 bytes, `gpu/vk/ui_draw.h`) is the renderer's input of one present: `flags` (`MKW_UI_IN_*`: the
+pointer in the window, the last input the controller's, Shift, Ctrl, `taken`, pop-outs), `pointer` (the target's
+pixels), `buttons`, `pressed`, `released` (`MKW_UI_BUTTON_*`), `nav` (the arrows and the D-pad, confirm and back as the
+player's A and B are bound, the shoulders, Delete; the keyboard's tab and page keys are `keys`: `Core::menu_keys`,
+`page_keys`; a held one repeated), `wheel`, `dt`, `glyphs` (the controller's face for prompts), `keys` (Windows key
+codes pressed), `text` (typed UTF-8), `compose` and `compose_caret` (an input method's composition, UTF-8, its caret in
+bytes: the Vulkan renderer's from `MkwVkHost.text_compose`, version 66, which the window's thread fills from SDL's text
+editing events or Windows' `WM_IME_COMPOSITION`), `taken` (with `MKW_UI_IN_TAKEN`: the `serial` of the last frame whose
+texture changes the renderer took), `now_ns` and the pop-out windows.
 
-- While the **Insert menu is open** the renderer sets `MKW_UI_IN_MENU_OPEN` and gives nothing else, unless the page it
-  hosts shows: then `MKW_UI_IN_HOSTED` too, and the menu's keys, controller, typed text and pointer are the page's.
+- **The renderer says nothing of the Insert menu.** Whether it is open, what it hosts and its size are the game's: it
+  adds `MKW_UI_IN_MENU_OPEN` and `MKW_UI_IN_HOSTED` to the input itself (`longshot-game` `menu_input.rs`). The renderer
+  calls `MkwVkHost.ui_begin` before it takes keys, whose answer says whether the game's screen has every input
+  (`MKW_UI_SHELL_*`) and which keys are the game's this present.
 - The keys, the controller and typed text are given **only while the last `out` said `MKW_UI_OUT_FOCUS`** (and not
-  `PASS_INPUT`), taken from the window's queue so neither the game nor the menu sees them (F1 and Insert stay the
+  `PASS_INPUT`), taken from the window's queue so the game does not see them (the keys `ui_begin` reserves are not taken: F1, Insert
   menu's). While `MKW_UI_OUT_TEXT`, they come from the window's text input (characters into `text`, editing keys into
   `keys`, Ctrl+A, Ctrl+C and Ctrl+X among them; Ctrl+V pastes) and its text input is on; the input method's windows
   are placed by `ime_rect` (`MkwVkHost.text_area`), and the field draws the composition itself.

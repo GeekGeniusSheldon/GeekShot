@@ -1,5 +1,5 @@
 // DLSS 5's model settings (vk_dlss.cpp neural_render): latched when its feature is made, so an edit makes the feature
-// again, once the edits settle (Edits). The menu's rows (gpu/vk/menu/dlss5.cpp) give them; no GPU here.
+// again, once the edits settle (Edits). The menu's rows (gpu/vk/settings/dlss5.cpp) give them; no GPU here.
 #pragma once
 
 #include <algorithm>

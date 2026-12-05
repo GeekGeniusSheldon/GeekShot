@@ -29,4 +29,4 @@ Longshot.exe mod test game/mods/colour-vision
 
 ## Why it is built in
 
-It replaces the Insert menu's colour vision row (`gpu/vk/menu/colour_vision.cpp`), keeping its key, so players' files read the same. Built-in, it is there in every profile.
+It replaces the Insert menu's colour vision row (`gpu/vk/settings/colour_vision.cpp`), keeping its key, so players' files read the same. Built-in, it is there in every profile.

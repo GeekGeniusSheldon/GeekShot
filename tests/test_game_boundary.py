@@ -203,7 +203,7 @@ def main():
     planted = (
         ("host/nn_hid.c", '#include "../game/phases.h"\n', "a game header's include"),
         ("host/nn_hid.c", "int " + "o" "ot_planted(void);\n", "a name after the title"),
-        ("gpu/vk/menu/audio.cpp", '#include "../../game/phases.h"\n', "a game header through the renderer's -I gpu/vk"),
+        ("gpu/vk/settings/display.cpp", '#include "../../game/phases.h"\n', "a game header through the renderer's -I gpu/vk"),
         ("game/crates/script/shim/qjs_shim.c", "#include <control.h>\n", "a host header through -I host, with <...>"),
         ("game/crates/script/shim/qjs_shim.c", "void hos_restart_ask(void);\n",
          "a host symbol host/game_host.h does not give"),

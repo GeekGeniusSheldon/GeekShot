@@ -1,5 +1,5 @@
 // (longshot) The overlays' three fonts (vk_paint.cpp loads them for the renderer's own drawing), apart from the renderer's
-// headers: vk_ui_theme.h's drawing needs only these.
+// headers: vk_paint.h's drawing needs only these.
 #pragma once
 
 namespace mkwvk::paint {

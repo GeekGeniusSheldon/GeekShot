@@ -1,9 +1,8 @@
 //! The Mods tab's side of the game for `longshot/mods-host` (`api::services::mods_host`): the loader's snapshot and
 //! edits, the menu's Restart, the cheats the folders bring (`sysmod_cheats::tab`). The system
 //! mod `system/mods-tab` (`game/mods/mods-tab`, TypeScript) draws the tab with it. The renderer reads one thing of it
-//! for play: the keys each mod binds ([`game_mod_keys`]).
+//! for play: the keys each mod binds ([`current_mod_keys`]).
 
-use core::ffi::c_char;
 use std::sync::{Arc, OnceLock};
 
 use api::loader::{Edit, TabHandle, TabSnapshot};
@@ -73,48 +72,17 @@ pub fn mod_keys(snap: &TabSnapshot) -> String {
     out
 }
 
-/// The serial of the permission prompt waiting for the player's answer (0 none: the renderer opens the menu for the Mods
-/// tab system mod to show it) and a number for the mods' order and switches (0 while they are the start's: the restart
-/// question names them). Any thread.
-///
-/// # Safety
-///
-/// Each pointer null or writable.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn game_mods_state(prompt: *mut u32, changed: *mut u64) {
-    let snap = latest(false);
-    // SAFETY: the caller's contract.
-    unsafe {
-        if !prompt.is_null() {
-            *prompt = snap.prompt.as_ref().map_or(0, |p| p.serial);
-        }
-        if !changed.is_null() {
-            *changed = snap.changed;
-        }
-    }
+/// The serial of the permission prompt waiting for the player's answer (0 none: the menu opens for it once, on the Mods
+/// tab, which draws it).
+#[must_use]
+pub fn prompt_serial() -> u32 {
+    latest(false).prompt.as_ref().map_or(0, |p| p.serial)
 }
 
-/// [`mod_keys`] of the newest snapshot into `out` (`cap` bytes, cut at a line's end when it is too long): the bytes the
-/// whole text takes, so a caller with too little room can ask again. The renderer's menu thread.
-///
-/// # Safety
-///
-/// `out` null or writable for `cap` bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn game_mod_keys(out: *mut c_char, cap: usize) -> usize {
-    let text = mod_keys(&latest(false));
-    if !out.is_null() && cap > 0 {
-        let mut n = text.len().min(cap - 1);
-        while n > 0 && !text.is_char_boundary(n) {
-            n -= 1;
-        }
-        // SAFETY: the caller's contract: cap bytes; n + 1 <= cap.
-        unsafe {
-            core::ptr::copy_nonoverlapping(text.as_ptr(), out.cast::<u8>(), n);
-            *out.add(n) = 0;
-        }
-    }
-    text.len() + 1
+/// [`mod_keys`] of the newest snapshot.
+#[must_use]
+pub fn current_mod_keys() -> String {
+    mod_keys(&latest(false))
 }
 
 /// The game's Mods tab.

@@ -623,7 +623,7 @@ pub fn vk_sources(gpu: &Path) -> Vec<PathBuf> {
         );
     }
     out.extend(sorted_files(&vk, |f| f.ends_with(".cpp") && f != NGX_MSVC_RT));
-    out.extend(sorted_files(&vk.join("menu"), |f| f.ends_with(".cpp")));
+    out.extend(sorted_files(&vk.join("settings"), |f| f.ends_with(".cpp")));
     out.extend(sorted_files(&vk.join("texdecode"), |f| f.ends_with(".cpp")));
     out.sort();
     out
@@ -1013,7 +1013,7 @@ mod tests {
         for f in [
             "vk/vk_draw.cpp",
             "vk/vk_ngx_msvc_rt.cpp",
-            "vk/menu/threads.cpp",
+            "vk/settings/threads.cpp",
             "vk/texdecode/astc.cpp",
             "vk/texdecode/block_linear.cpp",
             "vk/texdecode/texdecode.h",
@@ -1034,7 +1034,7 @@ mod tests {
             got,
             [
                 "vk/eden/a/b.cpp",
-                "vk/menu/threads.cpp",
+                "vk/settings/threads.cpp",
                 "vk/sirit/src/c.cpp",
                 "vk/texdecode/astc.cpp",
                 "vk/texdecode/block_linear.cpp",

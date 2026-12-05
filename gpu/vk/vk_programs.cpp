@@ -32,7 +32,7 @@
 #include "load_default.h"
 #include "vk_programs.h"
 #include "descriptor_array_census.h"
-#include "menu/settings_apply.h"   // (settings_start: the load workers' settings)
+#include "settings/settings.h"   // (settings_start: the load workers' settings)
 #include "setting_text.h"          // (program_load as RX_VK_LOAD's text, for load_default::choose)
 
 namespace mkwvk {

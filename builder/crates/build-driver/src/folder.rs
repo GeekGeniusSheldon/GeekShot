@@ -879,7 +879,7 @@ pub fn folder_compile_shaders(out: &Path) -> Option<CompileShaders> {
 }
 
 /// `compile_shaders=<n>` into the folder's `longshot_options.ini`, its other lines as they are. A file with only this
-/// line still makes the game's first start a first start (gpu/vk/vk_menu.cpp menu_init).
+/// line still makes the game's first start a first start (gpu/vk/settings/ settings_init).
 pub fn write_compile_shaders(out: &Path, level: CompileShaders) -> Result<()> {
     let path = options_path(out);
     let old = std::fs::read_to_string(&path).unwrap_or_default();

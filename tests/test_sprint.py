@@ -1,4 +1,4 @@
-"""Sprint (host/nn_hid.c, the Controls page's line, the sprint-walk system mod's Sprint setting, gpu/vk/menu/sprint.cpp): a
+"""Sprint (host/nn_hid.c, the Controls page's line, the sprint-walk system mod's Sprint setting, gpu/vk/settings/sprint.cpp): a
 control past the Switch's buttons with keys and gamepad inputs that sets the game's dash input in Link's flags, the game's own
 run after a roll, while held or from a press to the next with its Toggle. Off by default.
 

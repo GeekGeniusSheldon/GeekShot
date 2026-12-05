@@ -1082,7 +1082,7 @@ export default {
 
   "DLSS 5: its settings link shows while DLSS 5 is shown and On, and opens its page, the preset at the top": async (
     game: Game, assert: Assert) => {
-    // (main's gpu/vk/menu/dlss5.cpp rows, the graphics mod's settings now: DLSS 5 on the Graphics tab after Sharpness,
+    // (main's gpu/vk/settings/dlss5.cpp rows, the graphics mod's settings now: DLSS 5 on the Graphics tab after Sharpness,
     // the rest on the DLSS 5 settings page; settings_host hides them where DLSS 5 cannot run, and locks the preset
     // while there is no Custom set and the strengths away from Applied)
     const decls = [

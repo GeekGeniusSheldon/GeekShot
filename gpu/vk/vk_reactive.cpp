@@ -14,7 +14,7 @@
 #include "vk_draw.h"   // (descriptors_disturbed)
 #include "vk_texture.h"
 #include "vk_temporal.h"
-#include "menu/settings_apply.h"   // (settings_start: the reactive mask's scale and limit)
+#include "settings/settings.h"   // (settings_start: the reactive mask's scale and limit)
 
 #include "vk_builtin_spv.h"   // (RX_VK_SHADER_DIR)
 #include "shaders/reactive_mask_comp_spv.h"

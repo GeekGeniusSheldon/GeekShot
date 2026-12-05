@@ -478,6 +478,9 @@ impl Default for LsRendererStatus {
 pub fn apply(now: &'static LsSettings, at_start: &'static LsSettings) -> bool {
     #[cfg(not(feature = "fake"))]
     {
+        if let Some(part) = GAME_PART.get() {
+            (part.applied)(now, at_start);
+        }
         // SAFETY: both point at whole snapshots kept for the run (`'static`): the renderer keeps the pointers and reads
         // their fields per use.
         unsafe { crate::ffi::rx_settings_apply(now, at_start) == 1 }
@@ -498,7 +501,12 @@ pub fn capabilities() -> Option<LsCapabilities> {
         let mut out = LsCapabilities::default();
         // SAFETY: out is a whole LsCapabilities the renderer fills.
         let ok = unsafe { crate::ffi::rx_capabilities(&raw mut out) } == 1;
-        (ok && out.layout == CAPS_LAYOUT).then_some(out)
+        (ok && out.layout == CAPS_LAYOUT).then(|| {
+            if let Some(part) = GAME_PART.get() {
+                (part.capabilities)(&mut out);
+            }
+            out
+        })
     }
     #[cfg(feature = "fake")]
     {
@@ -568,7 +576,12 @@ pub fn status() -> Option<LsRendererStatus> {
         let mut out = LsRendererStatus::default();
         // SAFETY: out is a whole LsRendererStatus the renderer fills.
         let ok = unsafe { crate::ffi::rx_renderer_status(&raw mut out) } == 1;
-        let s = (ok && out.layout == CAPS_LAYOUT).then_some(out);
+        let s = (ok && out.layout == CAPS_LAYOUT).then(|| {
+            if let Some(part) = GAME_PART.get() {
+                (part.status)(&mut out);
+            }
+            out
+        });
         KEPT.with(|k| *k.borrow_mut() = Some((present, now, s.clone())));
         s
     }
@@ -645,6 +658,70 @@ pub fn startup_view() -> Option<LsStartupView> {
 #[cfg(feature = "fake")]
 pub fn fake_startup(v: Option<LsStartupView>) {
     *fake::lock(&fake::STARTUP) = v;
+}
+
+/// `LsPipelineList` (`game/settings_caps.h`): Save my pipeline list's facts, as the renderer gives them.
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct LsPipelineList {
+    /// `sizeof(LsPipelineList)`.
+    pub size: u32,
+    /// [`CAPS_LAYOUT`].
+    pub layout: u32,
+    /// `longshot_pipeline_states.bin`, written out.
+    pub path: [u8; 1024],
+    /// The renderer's version.
+    pub version: [u8; 64],
+    /// The GPU and its driver.
+    pub device: [u8; 320],
+    /// The upscaler that runs.
+    pub upscaler: i32,
+    /// The Render resolution's value.
+    pub resolution: i32,
+    /// The 3D's size at it, 0 x 0 dynamic.
+    pub render: [u32; 2],
+    /// The picture's size.
+    pub output: [u32; 2],
+    /// 0 off, 1 Auto, else Fixed.
+    pub framegen: i32,
+    /// 0 off, 1 Expanded, 2 Native.
+    pub hdr: i32,
+}
+
+impl Default for LsPipelineList {
+    fn default() -> Self {
+        // SAFETY: integers and byte arrays: all zeros is a value of each.
+        unsafe { std::mem::zeroed() }
+    }
+}
+
+/// Save my pipeline list's facts, the list written out first; `None` with no renderer that gives them.
+#[must_use]
+pub fn pipeline_list() -> Option<LsPipelineList> {
+    #[cfg(not(feature = "fake"))]
+    {
+        let mut out = LsPipelineList::default();
+        // SAFETY: out is a whole LsPipelineList the renderer fills.
+        let ok = unsafe { crate::ffi::rx_pipeline_list(&raw mut out) } == 1;
+        (ok && out.layout == CAPS_LAYOUT).then_some(out)
+    }
+    #[cfg(feature = "fake")]
+    {
+        None
+    }
+}
+
+/// `text` put on the system's clipboard by the window's thread.
+pub fn clipboard_put(text: &str) {
+    #[cfg(not(feature = "fake"))]
+    {
+        // SAFETY: len bytes that live for the call; the host copies them.
+        unsafe { crate::ffi::rx_clipboard_put(text.as_ptr().cast(), text.len()) }
+    }
+    #[cfg(feature = "fake")]
+    {
+        let _ = text;
+    }
 }
 
 /// `LS_STATS_*` (`game/settings_caps.h`): how much [`frame_stats`] measures, each level holding the ones before it.
@@ -911,10 +988,44 @@ impl LsEffectStatus {
     }
 }
 
-/// The renderer's answer to an [`Action`]: 1 done, 0 no such button, mod or question, -2 refused (also a key with a
-/// NUL in it); 0 with no renderer or one before version 74.
+/// The game's part of what the renderer's link says and does (`api::services::devices`): the capabilities' device
+/// lists and the status's device facts, which the game fills, and the actions it takes itself (its devices' buttons,
+/// Restart and Quit), which never reach the renderer.
+#[derive(Clone, Copy)]
+pub struct GamePart {
+    /// A snapshot handed to the renderer, with the run's start's ([`apply`]).
+    pub applied: fn(&LsSettings, &LsSettings),
+    /// The device lists put into the renderer's capabilities.
+    pub capabilities: fn(&mut LsCapabilities),
+    /// The device facts put into the renderer's status.
+    pub status: fn(&mut LsRendererStatus),
+    /// An action looked at first: `Some` is its answer, the game's own.
+    pub action: fn(&Action<'_>) -> Option<i32>,
+}
+
+#[cfg(not(feature = "fake"))]
+static GAME_PART: std::sync::OnceLock<GamePart> = std::sync::OnceLock::new();
+
+/// The game's part, set once at the start (the stand-in renderer says what a test gives it, and takes none).
+pub fn set_game_part(part: GamePart) {
+    #[cfg(not(feature = "fake"))]
+    {
+        let _ = GAME_PART.set(part);
+    }
+    #[cfg(feature = "fake")]
+    {
+        let _ = part;
+    }
+}
+
+/// The answer to an [`Action`], the game's own first ([`GamePart`]), else the renderer's: 1 done, 0 no such button,
+/// mod or question, -2 refused (also a key with a NUL in it); 0 with no renderer or one before version 74.
 #[must_use]
 pub fn action(a: Action<'_>) -> i32 {
+    #[cfg(not(feature = "fake"))]
+    if let Some(answer) = GAME_PART.get().and_then(|p| (p.action)(&a)) {
+        return answer;
+    }
     let (kind, key, value, on) = match a {
         Action::Press(k) => (1, k, 0, false),
         Action::Answer(v) => (2, "", v, false),

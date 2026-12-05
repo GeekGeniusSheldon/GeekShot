@@ -10,7 +10,7 @@ permissions = []
 sites = ["fog.paletteLinked"]
 system = { enabled = "always", required = true }
 
-# Volumetric Fog. The game chooses a global or area profile; menu/fog.cpp takes the active values.
+# Volumetric Fog. The game chooses a global or area profile; settings/fog.cpp takes the active values.
 [[settings]]
 id = "fog_volumetric_off"
 type = "toggle"

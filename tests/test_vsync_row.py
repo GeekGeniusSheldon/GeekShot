@@ -1,7 +1,7 @@
 """The V-Sync row chooses the swapchain's present mode, at once (a run sets it with LONGSHOT_SET=system/graphics:vsync=...).
 
 Auto is what the renderer chose before the row (mailbox where the driver has it; on Windows immediate when it has no
-mailbox), On is FIFO and Off immediate. The row is saved as vsync= and no Quality preset sets it. Compile menu_vsync with
+mailbox), On is FIFO and Off immediate. The row is saved as vsync= and no Quality preset sets it. Compile vsync_row with
 the menu's Options, run create_swapchain's own choice of mode over the lists drivers give (as on Windows and on Linux),
 and check the swapchain and present code by their text. No game or GPU is needed.
 
@@ -60,9 +60,9 @@ int main() {
     CHECK(opts.vsync == 0);   // (Auto: the renderer's choice before the row)
     for (int v = 0; v <= 2; v++) {
         opts.vsync = v;
-        CHECK(menu_vsync() == v && opts.vsync == v);
+        CHECK(vsync_row() == v && opts.vsync == v);
         headset::is = true;   // (the window must not pace the headset's frames: Auto is Off, the player's On stays)
-        CHECK(menu_vsync() == (v ? v : 2) && opts.vsync == v);
+        CHECK(vsync_row() == (v ? v : 2) && opts.vsync == v);
         headset::is = false;
     }
     std::puts("PASS: V-Sync: the row's choice");
@@ -86,7 +86,7 @@ DlssWhy why = DLSS_OK;      // (whether DLSS runs on this device)
 // NGX has answered, 0 before)
 struct Fg { std::atomic<bool> start_failed{false}; std::atomic<unsigned> most_known{0}; };
 Fg& fgs() { static Fg f; return f; }
-int menu_vsync() { return row; }
+int vsync_row() { return row; }
 // (NVIDIA Streamline making DLSS FG's frames, vk_dlssg.cpp: NGX's DLSS-G is not asked then, and no set is the renderer's)
 bool streamline = false;
 bool dlssg_active() { return streamline; }
@@ -261,7 +261,7 @@ def main():
     parser.add_argument("--cxx", default="g++")
     args = parser.parse_args()
     menu = menu_sources()   # (vk_menu.cpp and its modules' rows, #1633)
-    header = (ROOT / "gpu" / "vk" / "vk_menu.h").read_text(encoding="utf-8")
+    header = (ROOT / "gpu" / "vk" / "settings/options.h").read_text(encoding="utf-8")
     main_cpp = (ROOT / "gpu" / "vk" / "vk_main.cpp").read_text(encoding="utf-8")
     replay = (ROOT / "gpu" / "vk" / "vk_replay.cpp").read_text(encoding="utf-8")
 
@@ -272,7 +272,7 @@ def main():
         raise SystemExit("FAIL: no V-Sync row on the Graphics tab (Auto, On, Off; applied at once; saved as vsync=; leaves "
                          "the Quality preset alone)")
     swap = block(main_cpp, "bool create_swapchain(")
-    need(swap, r"menu_vsync\(\)", "create_swapchain does not ask the V-Sync row")
+    need(swap, r"vsync_row\(\)", "create_swapchain does not ask the V-Sync row")
     need(swap, r"if \(vsync != 1\)", "V-Sync On does not keep FIFO")
     need(swap, r"want_immediate = vsync == 2", "V-Sync Off does not ask for immediate")
     present = block(replay, "void present_image_with_trial(VkImage src, uint32_t sw, uint32_t sh, const int crop[4], VkImageView view,\n                              bool source_srgb, bool allow_scale, OutputTrialSource trial, VkFormat framegen_format) {")
@@ -319,9 +319,9 @@ def main():
             subprocess.run([str(exe)], check=True)
 
     options = re.search(r"struct Options \{.*?\n\};", header, re.S)
-    vsync = re.search(r"int menu_vsync\(\) \{[^\n]*\}", menu)
+    vsync = re.search(r"int vsync_row\(\) \{[^\n]*\}", menu)
     if not options or not vsync:
-        raise SystemExit("FAIL: the menu's Options or menu_vsync is missing")
+        raise SystemExit("FAIL: the menu's Options or vsync_row is missing")
     with tempfile.TemporaryDirectory(prefix="vsync-row-") as tmp:
         src = Path(tmp) / "vsync.cpp"
         exe = Path(tmp) / ("vsync.exe" if os.name == "nt" else "vsync")

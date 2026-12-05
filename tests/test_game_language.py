@@ -8,9 +8,8 @@ the one chosen in the game's menu.
 - host/nn_applet.c desired_language (what the game shows): HOS_LANGUAGE, else the settings' game_language (the game's
   snapshot as the run started, HOS_SETTING_START: the code's place in the game's languages), else language.txt, else English (US); a code any case, one the game does not
   have passed over;
-- gpu/vk/vk_menu_i18n.cpp (the Insert menu's Game language): the language the game started in by the same rule, the
-  settings' value in the game's snapshot as the run started (settings_start()); a choice (set_game_language, the game's setting taken
-  from its snapshot: gpu/vk/menu/language.cpp) is the row's, and language.txt is left as the build wrote it;
+- gpu/vk/vk_lang.cpp (the language the renderer words its few texts in): the language the game started in by the same
+  rule, the settings' value in the game's snapshot as the run started (settings_start());
 - a profile's older settings file that holds only game_language= (a build's or the launcher's, written before the game
   ever started with that profile) is not yet the player's settings: the game folder's file from before is still copied in
   once, and the choice is kept in it. The builder does that copy before the start (build_core::settings_folder::carry,
@@ -172,21 +171,8 @@ const LsSettings& mkwvk::settings_start() {
     return s;
 }
 using namespace mkwvk::i18n;
-int main(int argc, char** argv) {
+int main() {
     printf("started: %s\n", game_language().c_str());
-    printf("index: %s\n", game_lang_code(game_lang_index()));
-    if (argc > 1 && !strcmp(argv[1], "--reread")) {   // (language.txt changed after the start: the row's fallback is read once)
-        if (FILE* f = fopen(language_txt().c_str(), "w")) fputs("fr\n", f), fclose(f);
-        printf("reread: %s\n", game_lang_code(game_lang_index()));
-        return 0;
-    }
-    if (argc > 1) {
-        int want = -1;
-        for (int i = 0; i < game_lang_count(); i++)
-            if (!strcmp(game_lang_code(i), argv[1])) want = i;
-        printf("set: %d\n", set_game_language(want) ? 1 : 0);
-        printf("index: %s\n", game_lang_code(game_lang_index()));
-    }
     return 0;
 }
 '''
@@ -199,7 +185,7 @@ def host_program():
 
 
 def menu_program():
-    src = (ROOT / "gpu" / "vk" / "vk_menu_i18n.cpp").read_text(encoding="utf-8")
+    src = (ROOT / "gpu" / "vk" / "vk_lang.cpp").read_text(encoding="utf-8")
     cut = between(src, "namespace {\nstruct GameLang {", "\nint lang_now() {")
     return MENU.replace("@CUT@", cut).replace("@SETTINGS@", SETTINGS_ABI)
 
@@ -282,7 +268,7 @@ def main():
         expect((got, line(out, "id")), ("en-GB", "sv"), "HOS_LANGUAGE naming a mod's language")
         expect(line(shown("game_language=ja\n")[1], "id"), "ja", "the game's own language: its id is its code")
 
-        # ---- gpu/vk/vk_menu_i18n.cpp: the Insert menu's Game language row
+        # ---- gpu/vk/vk_lang.cpp: the language the renderer words its texts in
         (tmp / "menu.cpp").write_text(menu_program(), encoding="utf-8")
         menu = tmp / ("menu" + (".exe" if WINDOWS else ""))
         subprocess.run(cxx + ["-std=c++20", "-Wall", "-Wextra", "-Wno-unused-function", str(tmp / "menu.cpp"), "-o", str(menu)],
@@ -298,7 +284,6 @@ def main():
 
         out = menu_run("game_language=zh-Hans\n")
         expect(line(out, "started"), "zh-Hans", "the menu: the language the game started in, the settings' over language.txt's")
-        expect(line(out, "index"), "zh-Hans", "the menu: the Game language row starts on the settings' language")
         expect(line(menu_run("fps=60\n", "fr"), "started"), "fr", "the menu: no game_language, language.txt's")
         expect(line(menu_run("game_language=zh-Hans\n", "en-US", HOS_LANGUAGE="ko"), "started"), "ko", "the menu: HOS_LANGUAGE first")
         expect(line(menu_run("game_language=ja\n", "en-US", HOS_LANGUAGE="fr-x-retold"), "started"), "fr",
@@ -307,13 +292,8 @@ def main():
                "the menu: a mod's game language, in the language the host plays it in (its Auto's language)")
         expect(line(menu_run("game_language=ja\n", "de", T_PLAYED="en-GB"), "started"), "en-GB",
                "the menu: the host's language over the renderer's own rule")
-        out = menu_run("fps=60\n", "en-US", "zh-Hans")
-        expect(line(out, "set"), "1", "the menu: the row's choice is taken")
-        expect(out.splitlines()[-1], "index: zh-Hans", "the menu: the row shows the choice after it")
-        expect(txt.read_text(encoding="utf-8"), TEMPLATE % "en-US", "the menu: language.txt stays as the build wrote it")
-        expect(line(menu_run("game_language=ja\n", "fr"), "index"), "ja", "the menu: the settings' choice over language.txt's")
-        expect(line(menu_run("fps=60\n", "en-US", "--reread"), "reread"), "en-US", "the menu: with no choice, the row's "
-               "language.txt fallback is read once, not at each change")
+        # (the Game language row's choice and what it starts on are the game's: options_store.rs Codec::Language,
+        # longshot-game game_language.rs, run by their Rust tests)
 
         # ---- the carry of a game folder's settings into a profile (#2794's game_language= line kept) is the builder's
         opts = (ROOT / "host" / "options_path.c").read_text(encoding="utf-8")

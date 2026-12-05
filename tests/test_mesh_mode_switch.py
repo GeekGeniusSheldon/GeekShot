@@ -24,6 +24,8 @@ RUN_ALL_ARGS = ["--cxx", "{cxx}"]
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, os.path.join(ROOT, "scripts"))   # (devtools.mod_manifest: a mod's mod.toml)
 from devtools import mod_manifest  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from menu_model_fixture import renderer_text   # noqa: E402
 
 RULE = r'''#include "mesh_mode.h"
 #include <cstdio>
@@ -114,7 +116,7 @@ def check_source():
     if "mesh_mode_used = 2" in device[device.index(rule) + len(rule):device.index("if (mesh_mode_used == 2) dev.mesh_shader = false;")]:
         raise SystemExit("FAIL: Automatic picks Compute for an unmeasured configuration")
 
-    menu = (vk / "vk_menu.cpp").read_text(encoding="utf-8")
+    menu = renderer_text()
     if "opts.mesh_mode" in menu or "mesh_shaders" in menu:
         raise SystemExit("FAIL: the menu still has a Mesh shaders row or reads its line")
     # (an old mesh_shaders= line is one of Longshot's own: no mod's setting takes it, nothing reads it)
@@ -126,7 +128,7 @@ def check_source():
     for mod in mod_manifest.folders(ROOT / "game" / "mods"):
         if {s.get("id") for s in mod_manifest.read(mod).get("settings", [])} & {"mesh_shaders", "mesh_mode"}:
             raise SystemExit("FAIL: %s declares a Mesh shaders setting" % Path(mod).relative_to(ROOT).as_posix())
-    if "mesh_mode" in (vk / "vk_menu.h").read_text(encoding="utf-8"):
+    if "mesh_mode" in (vk / "settings/options.h").read_text(encoding="utf-8"):
         raise SystemExit("FAIL: the options still have a mesh_mode field")
 
 

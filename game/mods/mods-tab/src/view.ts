@@ -1,6 +1,6 @@
 // The Mods tab's texts and rules, apart from the drawing: a mod's name, its switch's words, its help on the list and
 // its page, the list's own lines (Restart now, Safe start), About, the HUD page's places. Pure,
-// so the drawing (main.tsx) and the tests read the same. The texts are the old drawing's (gpu/vk/vk_menu.cpp draw_mods)
+// so the drawing (main.tsx) and the tests read the same. The texts are the old drawing's (the renderer menu's draw_mods)
 // and the loader's (a row's detail, note, state, warning and changes). The tab's own words are in the menu's language
 // (longshot/i18n: strings/<lang>.json, keyed by the English, `{name}` a part filled in); the loader's are as it says them.
 

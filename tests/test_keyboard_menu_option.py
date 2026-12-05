@@ -1,26 +1,25 @@
-"""Run the actual menu keyboard poll against the host's actual keyboard policy.
-Regression: Deck B arrives as a native confirm plus Steam's injected Escape.
-The menu must not accept Escape when Keyboard Auto suppresses gameplay keys.
-The press is judged where it happens (host/display.c at the window event, the SDL poll on Linux):
-a controller hot-plugged or unplugged between the press and the menu's next frame must not lose a
-press the player was allowed, nor replay one that was refused. No game, controller or desktop.
+"""A key the keyboard row refuses stays refused: judged where it happens, recorded only if it counts then.
 
-The same poll also carries #3129: while a UI text field has the keyboard (ui_owns_text), the keyboard's Insert is the
-field's (with Shift too: Shift+Insert pastes), so the menu stays open, while F1, the Controller menu button and
-Select+Start still close it (the gamepads' presses are the poll's too).
+Regression: Deck B arrives as a native confirm plus Steam's injected Escape. Nothing must accept it when Keyboard Auto
+suppresses gameplay keys, and a controller hot-plugged or unplugged between the press and the next present must neither
+lose a press the player was allowed nor replay one that was refused. A held arrow repeats only if its press was taken
+(#1563).
+
+The host's keyboard_counts() (host/nn_hid.c), the window's recording rule (host/display.c WM_KEYDOWN) and the UI's
+repeats (gpu/vk/vk_ui_keys.h HeldRepeats) are compiled as they are against stand-ins. What the Insert menu does with a
+taken press is the game's (cargo test -p api menu_input). No game, controller or desktop.
+
+    python -I -B tests/test_keyboard_menu_option.py [--cxx g++]
 """
 import argparse
 import os
 from pathlib import Path
 import subprocess
-import sys
 import tempfile
 
 RUN_ALL_ARGS = ["--cxx", "{cxx}"]
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "tests"))   # (python -I leaves the check's own folder off the path)
-from vk_host_members import host_table  # noqa: E402
 
 
 def block(text, marker):
@@ -37,270 +36,77 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--cxx", default="g++")
     a = p.parse_args()
-    menu = (ROOT / 'gpu/vk/vk_menu.cpp').read_text()
-    tick = menu[menu.index('void menu_tick() {'):]
-    repeat = tick[tick.index('    {   // holding an arrow or the D-pad repeats it'):tick.index('    if (open_now.load()) {\n        press[1] |= pad(')]
-    # (the keyboard poll and the gamepads: the presses the menu's close reads, press[0] Insert and press[6] F1)
-    poll = tick[tick.index('    enum { K_N ='):tick.index('    bool repeated[5] = {};')]
-    disp = (ROOT / 'host/display.c').read_text()
     hid = (ROOT / 'host/nn_hid.c').read_text()
+    display = (ROOT / 'host/display.c').read_text()
     policy = block(hid, 'static int keyboard_counts(')
-    api = (ROOT / 'gpu/vk/vk_api.h').read_text()
-    backend = (ROOT / 'host/rx_backend.c').read_text()
-    assert 'int (*keyboard_counts)(int key);' in api
     assert 'int hos_keyboard_counts(int vk) { return keyboard_counts(vk); }' in hid
-    assert host_table(backend).get('keyboard_counts') == 'hos_keyboard_counts', 'the host table must wire the policy'
-    assert '(keyboard_enabled[i] && held[i] && held_ok[i])' in tick, 'suppressed arrows must not repeat'
-    # the window records a press only when the row allowed it at that moment (the race fix this test runs)
-    win = disp[disp.index('case WM_KEYDOWN: {'):disp.index('case WM_SYSKEYDOWN:')]
-    assert 'if (first && (counts || way_out)) hos_vk_note_key_press((unsigned)wp);' in win, \
-        'the window must record presses under the policy of their own moment'
+    down = display[display.index('case WM_KEYDOWN: {'):display.index('case WM_SYSKEYDOWN:')]
+    record = down[down.index('const int first ='):down.index('if (first && !counts && !way_out)')]
     source = r'''
 #include <cstdio>
-#include <cstdint>
-#include <atomic>
 #include <cstdlib>
-#include <cstring>
+#include <cstdint>
 #include <initializer_list>
-#include "gpu/vk/vk_menu_keys.h"
-namespace menu_keys = mkwvk::menu_keys;
+#include "gpu/vk/vk_ui_keys.h"
 using LONG = int;
-using HWND = int;
-using DWORD = unsigned;
-enum { VK_INSERT=45, VK_UP=38, VK_DOWN=40, VK_LEFT=37, VK_RIGHT=39,
-       VK_ESCAPE=27, VK_F1=112, VK_RETURN=13, VK_DELETE=46, VK_BACK=8,
-       VK_TAB=9, VK_PRIOR=33, VK_NEXT=34, VK_HOME=36, VK_END=35, VK_F10=121 };
+using WPARAM = uintptr_t;
+using LPARAM = intptr_t;
+enum { VK_INSERT = 45, VK_UP = 38, VK_ESCAPE = 27, VK_F1 = 112, VK_RETURN = 13, VK_TAB = 9 };
 static LONG pad_count_now;
-enum { HOS_PAD_SOUTH, HOS_PAD_EAST, HOS_PAD_WEST, HOS_PAD_NORTH, HOS_PAD_BACK, HOS_PAD_GUIDE, HOS_PAD_START,
-       HOS_PAD_LSTICK, HOS_PAD_RSTICK, HOS_PAD_LSHOULDER, HOS_PAD_RSHOULDER, HOS_PAD_UP, HOS_PAD_DOWN, HOS_PAD_LEFT,
-       HOS_PAD_RIGHT, HOS_PAD_LTRIGGER, HOS_PAD_RTRIGGER, HOS_PAD_RPADDLE1, HOS_PAD_LPADDLE1, HOS_PAD_TOUCHPAD = 31 };
-enum { HOS_SW_A, HOS_SW_B, HOS_BIND_PAD };
-static int pad_confirm = 0, pad_back = 1;
-[[maybe_unused]] static int pad_paste = 3;
-static uint32_t pad_bits;
-static uint32_t pad_raw(void) { return pad_bits; }
-static int binding(int set, int button, int slot) {
-    (void)set, (void)slot;
-    return button == HOS_SW_A ? HOS_PAD_EAST : HOS_PAD_SOUTH;
-}
-
-static int mode, current_key, pending_key, want_key;
-static bool focused=true;
-[[maybe_unused]] static bool pad_last;
-static bool repeated[5];
-static std::atomic<bool> open_now{true};
-static bool owns_text;   // (gpu/vk/vk_ui.cpp: a UI text field has the keyboard)
-[[maybe_unused]] static bool ui_owns_text() { return owns_text; }   // (main's menu_tick never asks: unused there)
-static bool menu_open;   // (the Insert menu's state, as menu_tick's close leaves it)
-static int64_t fake_t=1000000000LL; static int64_t prof_now() { return fake_t; }   // (never 0: held_since's sentinel)
-// (host/game_settings.h: the game's snapshot's keyboard row; the menu holds the input while it is open)
-static int row_mode() { return mode; }
-#define HOS_SETTING(field, otherwise) ((void)sizeof #field, (void)(otherwise), row_mode())
-static int hos_input_held() { return 0; }   // (as main's fixture: the policy sees no menu holding the input)
-// (gpu/vk/vk_api.h: a queued press counts while the window has the focus, the control bridge's always)
-static int mkw_vk_key_press_counts(int taken, int focused) { return taken == 2 || (taken != 0 && focused); }
+static int row_mode, pending_key;
+#define HOS_SETTING(field, otherwise) ((void)sizeof #field, (void)(otherwise), row_mode)
+static int hos_input_held() { return 0; }
 // POLICY
-static void mic_test_tick(bool) {}   // (menu_tick's MicTick guard)
-static int GetForegroundWindow() { return 1; }
-static DWORD GetCurrentProcessId() { return 1; }
-static void GetWindowThreadProcessId(HWND, DWORD *pid) { *pid=focused ? 1 : 2; }
-static DWORD GetAsyncKeyState(int key) { return current_key==key ? 0x8000 : 0; }
-static int take_key_press(int key) {
-    if (pending_key!=key) return 0;
-    pending_key=0;
-    return 1;
-}
-struct LsSettings { int menu_shortcut=2; int controller_menu_button=0; } now_settings;   // (the game's snapshot)
-static const LsSettings& settings_now() { return now_settings; }
-static struct Host { uint32_t version=81; int (*take_key_press)(int); int (*keyboard_counts)(int);
-                     uint32_t (*pad_raw)(void); int (*binding)(int,int,int); } h, *host=&h;
-// the pressed-key slot of want_key in the poll's press[], as the poll's key order has it
-#define ACCEPTED() (want_key==VK_ESCAPE ? press[5] : want_key==VK_RETURN ? press[7] \
-    : want_key==VK_TAB ? press[12] : want_key==VK_UP ? press[1] : want_key==VK_F1 ? press[6] : press[0])
-// host/display.c WM_KEYDOWN's recording rule, as the window applies it: judged at the event, and
-// only a press the row allowed there enters the queue at all. F1 and Insert are the ways out.
+static int hos_keyboard_counts(int vk) { return keyboard_counts(vk); }
+static void hos_vk_note_key_press(unsigned key) { pending_key = (int)key; }
 static void win_keydown(int key) {
-    if (keyboard_counts(key) || key==VK_F1 || key==VK_INSERT) pending_key=key;
+    const WPARAM wp = (WPARAM)key;
+    const LPARAM lp = 0;
+    // RECORD
 }
-// The poll's no-queue fallback: both hosts queue each press now (host/rx_backend.c's take_key_press, SDL's key events
-// too), so here the poll is the event and reads the row itself.
-static bool polled(int key) {
-    current_key=key; pending_key=0;
-    h.take_key_press=nullptr; h.keyboard_counts=keyboard_counts;
-    // POLL
-    // REPEAT
-    return ACCEPTED();
+static int take() { const int key = pending_key; pending_key = 0; return key; }
+static void check(bool ok, const char* what, int key) {
+    if (!ok) { std::fprintf(stderr, "FAIL: %s (%d)\n", what, key); std::exit(1); }
 }
-// The Windows path: the press was recorded at its own moment; this is the menu's next frame,
-// whatever the row and the controllers say by then. A press it declines must still be consumed.
-static bool drained(int key=0) {
-    current_key=key;
-    h.take_key_press=take_key_press; h.keyboard_counts=keyboard_counts;
-    // POLL
-    // REPEAT
-    if (pending_key) { std::fputs("FAIL: a queued press the menu declined was not consumed\n",stderr); std::exit(1); }
-    return ACCEPTED();
-}
-// (menu_tick's close: press[0] (Insert, the controller's menu button, Select+Start) or press[6] (F1) toggles the menu)
-static bool menu_after(int key, bool editing) {
-    owns_text = editing, want_key = key;
-    if (polled(key)) menu_open = !menu_open;
-    return menu_open;
-}
-// (the queued path both hosts live: the window recorded the press at its own moment, the menu's next frame drains it.
-// The gamepads' presses are that frame's too)
-static bool menu_after_queued(int key, bool editing) {
-    owns_text = editing, want_key = key;
-    if (key) win_keydown(key);
-    if (drained(key)) menu_open = !menu_open;
-    return menu_open;
-}
-static void fail(const char*msg,int key){ std::fprintf(stderr,"FAIL: %s (%d)\n",msg,key); std::exit(1); }
 int main() {
-    h.pad_raw=pad_raw, h.binding=binding;   // (the gamepads: no controller pressed until a case sets pad_bits)
-    for (int key : {VK_ESCAPE,VK_RETURN,VK_TAB,VK_UP}) {
-        want_key=key;
-        mode=0; pad_count_now=1;
-        if (polled(key)) fail("Auto with controller accepted menu key",key);
-        polled(0); mode=1;
-        if (!polled(key)) fail("On did not restore menu keyboard input",key);
-        polled(0); mode=2; pad_count_now=0;
-        if (polled(key)) fail("Off accepted menu keyboard input",key);
-        polled(0); mode=0;
-        if (!polled(key)) fail("Auto without controller rejected keyboard",key);
-        polled(0);
+    for (int key : {VK_ESCAPE, VK_RETURN, VK_TAB, VK_UP}) {
+        row_mode = 0, pad_count_now = 1, win_keydown(key);
+        pad_count_now = 0;
+        check(take() == 0, "a press Auto refused beside a pad was delivered once the pad went away", key);
+        row_mode = 1, pad_count_now = 1, win_keydown(key);
+        row_mode = 0;
+        check(take() == key, "a pad arriving before the present lost an allowed press", key);
+        row_mode = 2, pad_count_now = 1, win_keydown(key);
+        row_mode = 0, pad_count_now = 0;
+        check(take() == 0, "a press Off refused was replayed", key);
+        row_mode = 0, pad_count_now = 0, win_keydown(key);
+        check(take() == key, "Auto without a pad refused the keyboard", key);
     }
-    mode=2; pad_count_now=1;
-    for (int key : {VK_F1,VK_INSERT}) { want_key=key; if (!polled(key)) fail("emergency menu shortcut blocked",key); polled(0); }
-    want_key=VK_F1; focused=false;
-    if (polled(VK_F1)) fail("unfocused window accepted shortcut",VK_F1);
-    focused=true;
-    for (int key : {VK_ESCAPE,VK_RETURN,VK_TAB,VK_UP}) {
-        want_key=key;
-        // the Deck's symptom: Steam injects this key while Auto and a pad: refused at the event, never queued
-        mode=0; pad_count_now=1; win_keydown(key);
-        if (drained()) fail("Auto with controller delivered menu key",key);
-        // allowed at the event (On); a pad connects before the menu's frame: the press the player was allowed lands
-        mode=1; win_keydown(key); mode=0; pad_count_now=1;
-        if (!drained()) fail("pad hot-plugged before the drain lost an allowed press",key);
-        // refused at the event (Off); the pad goes away before the drain: nothing is replayed
-        mode=2; pad_count_now=1; win_keydown(key); mode=0; pad_count_now=0;
-        if (drained()) fail("a refused press was replayed after the pad went away",key);
-        // refused at the event (Auto with the pad); Auto without one by the drain: still nothing
-        mode=0; pad_count_now=1; win_keydown(key); pad_count_now=0;
-        if (drained()) fail("Auto replayed a suppressed press after the pad went away",key);
+    row_mode = 2, pad_count_now = 1;
+    for (int key : {VK_F1, VK_INSERT}) {
+        win_keydown(key);
+        check(take() == key, "a way out was not recorded", key);
     }
-    // the ways out: recorded whatever the row says, and the menu takes them
-    mode=2; pad_count_now=1;
-    for (int key : {VK_F1,VK_INSERT}) {
-        want_key=key; win_keydown(key);
-        if (!drained()) fail("emergency menu shortcut blocked (queued)",key);
-    }
-    // Insert with its shortcut row off: the window records it, the menu declines it, consumed either way
-    now_settings.menu_shortcut=1; want_key=VK_INSERT; mode=2; pad_count_now=1; win_keydown(VK_INSERT);
-    if (drained()) fail("Insert accepted with its shortcut row off",VK_INSERT);
-    now_settings.menu_shortcut=2;
-    // (issue #1563) an arrow held while Auto refused it must not start repeating when the controller goes away
-    want_key=VK_UP; fake_t=1000000000LL; mode=0; pad_count_now=1; current_key=VK_UP;
-    polled(VK_UP);                                  // refused: the pad is there
-    fake_t += 400000000LL; pad_count_now=0;          // 0.4 s on, the pad goes away, the key is still held
-    if (polled(VK_UP)) fail("a refused hold repeated after the controller left",VK_UP);
-    fake_t += 800000000LL;                           // and 0.8 s after the flip
-    if (polled(VK_UP)) fail("a refused hold repeated once the repeat delay passed",VK_UP);
-    // ...and an accepted hold still repeats
-    current_key=0; polled(0);                        // released
-    fake_t=1000000000LL; mode=1; pad_count_now=1; current_key=VK_UP;
-    if (!polled(VK_UP)) fail("On refused the arrow",VK_UP);
-    fake_t += 400000000LL;
-    if (!polled(VK_UP)) fail("an accepted hold did not repeat",VK_UP);
-    // Windows: the first menu frame sees the arrow still down after the refused event and unplug.
-    want_key=VK_UP; fake_t=1000000000LL; mode=0; pad_count_now=1;
-    win_keydown(VK_UP); pad_count_now=0;
-    if (drained(VK_UP)) fail("queued refused hold was accepted after unplug",VK_UP);
-    fake_t += 400000000LL;
-    if (drained(VK_UP)) fail("queued refused hold repeated after unplug",VK_UP);
-    fake_t += 800000000LL;
-    if (drained(VK_UP)) fail("queued refused hold repeated after its delay",VK_UP);
-    drained();                                       // released
-    fake_t=1000000000LL; mode=1; pad_count_now=1; win_keydown(VK_UP);
-    if (!drained(VK_UP)) fail("queued accepted hold was refused",VK_UP);
-    fake_t += 400000000LL;
-    if (!drained(VK_UP)) fail("queued accepted hold did not repeat",VK_UP);
-    drained();
-    // Windows may observe the down state one frame before WM_KEYDOWN records its accepted press.
-    fake_t=1000000000LL; mode=1; pad_count_now=1;
-    if (drained(VK_UP)) fail("down state without a queued press was accepted",VK_UP);
-    win_keydown(VK_UP);
-    if (!drained(VK_UP)) fail("late queued press was refused",VK_UP);
-    fake_t += 400000000LL;
-    if (!drained(VK_UP)) fail("late queued press did not permit repeat",VK_UP);
-    drained();
-    want_key=VK_F1; focused=false; win_keydown(VK_F1);
-    if (drained()) fail("unfocused window accepted shortcut (queued)",VK_F1);
-    focused=true;
-    // (#3129) a UI text field has the keyboard (ui_owns_text): the keyboard's Insert is the field's, with Shift too
-    // (Shift+Insert pastes), not the menu's. F1, the Controller menu button and Select+Start still close it (#3028).
-    // (menu_after runs the real poll and the close menu_tick makes on the press the poll returns.)
-    now_settings.menu_shortcut=2; now_settings.controller_menu_button=0;
-    mode=1; pad_count_now=0; pad_bits=0; focused=true;
-    menu_open=true;
-    if (!menu_after(VK_INSERT, true)) fail("the keyboard's Insert closed the menu while a text field had the keyboard",VK_INSERT);
-    polled(0);
-    // (Shift+Insert is the same Insert press here; the paste is the window's, tests/test_menu_text_field.py)
-    menu_open=true;
-    if (!menu_after(VK_INSERT, true)) fail("Shift+Insert closed the menu while a text field had the keyboard",VK_INSERT);
-    polled(0);
-    menu_open=true;
-    if (menu_after(VK_F1, true)) fail("F1 did not close the menu while a text field had the keyboard",VK_F1);
-    polled(0);
-    // (the Controller menu button row: Home, GL and GR still close it, so a controller is never stuck in a field)
-    for (int row : {1,2,3}) {
-        const int button = row==1 ? HOS_PAD_GUIDE : row==2 ? HOS_PAD_LPADDLE1 : HOS_PAD_RPADDLE1;
-        now_settings.controller_menu_button=row; pad_bits=1u<<button; menu_open=true;
-        if (menu_after(0, true)) fail("the Controller menu button did not close the menu while a text field had the keyboard",button);
-        pad_bits=0; polled(0);
-    }
-    now_settings.controller_menu_button=0;
-    // (Select+Start, as Insert)
-    pad_bits=(1u<<HOS_PAD_BACK)|(1u<<HOS_PAD_START); menu_open=true;
-    if (menu_after(0, true)) fail("Select+Start did not close the menu while a text field had the keyboard",0);
-    pad_bits=0; polled(0);
-    // (the same on the queued path both hosts live: the window recorded each press, the menu's next frame drains it)
-    menu_open=true;
-    if (!menu_after_queued(VK_INSERT, true)) fail("a queued Insert closed the menu while a text field had the keyboard",VK_INSERT);
-    drained(0);
-    // (Shift+Insert is the same Insert press here; the paste is the window's, tests/test_menu_text_field.py)
-    menu_open=true;
-    if (!menu_after_queued(VK_INSERT, true)) fail("queued Shift+Insert closed the menu while a text field had the keyboard",VK_INSERT);
-    drained(0);
-    menu_open=true;
-    if (menu_after_queued(VK_F1, true)) fail("queued F1 did not close the menu while a text field had the keyboard",VK_F1);
-    drained(0);
-    // (the Controller menu button row: Home, GL and GR still close the queued frame too)
-    for (int row : {1,2,3}) {
-        const int button = row==1 ? HOS_PAD_GUIDE : row==2 ? HOS_PAD_LPADDLE1 : HOS_PAD_RPADDLE1;
-        now_settings.controller_menu_button=row; pad_bits=1u<<button; menu_open=true;
-        if (menu_after_queued(0, true)) fail("the queued Controller menu button did not close the menu while a text field had the keyboard",button);
-        pad_bits=0; drained(0);
-    }
-    now_settings.controller_menu_button=0;
-    // (Select+Start, as Insert)
-    pad_bits=(1u<<HOS_PAD_BACK)|(1u<<HOS_PAD_START); menu_open=true;
-    if (menu_after_queued(0, true)) fail("queued Select+Start did not close the menu while a text field had the keyboard",0);
-    pad_bits=0; drained(0);
-    // (no text field: Insert still opens and closes the menu)
-    menu_open=false;
-    if (!menu_after(VK_INSERT, false)) fail("Insert did not open the menu with no text field",VK_INSERT);
-    polled(0);
-    menu_open=true;
-    if (menu_after(VK_INSERT, false)) fail("Insert did not close the menu with no text field",VK_INSERT);
-    polled(0);
-    std::puts("PASS: the keyboard policy is judged at the event; a hot-plug or unplug before the menu's frame "
-              "neither loses an allowed press nor replays a refused one; queued declines are consumed; "
-              "emergency shortcuts remain; a text field keeps the keyboard's Insert, with F1 and the "
-              "controller's menu buttons still closing the menu");
+    // a refused hold never repeats, not even once the row would allow the key
+    mkwvk::ui_keys::HeldRepeats refused;
+    int64_t t = 1000000000LL;
+    row_mode = 0, pad_count_now = 1, win_keydown(VK_UP);
+    check(!refused.tick(take() == VK_UP, true, t), "a refused press repeated at once", VK_UP);
+    pad_count_now = 0;
+    for (int64_t later : {400000000LL, 1200000000LL})
+        check(!refused.tick(take() == VK_UP, true, t + later), "a refused hold repeated after the pad went away", VK_UP);
+    // an accepted one does, and stops when let go
+    mkwvk::ui_keys::HeldRepeats accepted;
+    row_mode = 1, pad_count_now = 1, win_keydown(VK_UP);
+    check(!accepted.tick(take() == VK_UP, true, t), "the press itself counted as a repeat", VK_UP);
+    check(!accepted.tick(false, true, t + 300000000LL), "a repeat before 0.35 s", VK_UP);
+    check(accepted.tick(false, true, t + 400000000LL), "an accepted hold did not repeat", VK_UP);
+    check(!accepted.tick(false, false, t + 500000000LL), "a released key repeated", VK_UP);
+    check(!accepted.tick(false, true, t + 900000000LL), "a key down again without a press repeated", VK_UP);
+    std::puts("PASS: the keyboard row is judged at the key's event; a hot-plug neither loses an allowed press nor "
+              "replays a refused one; only a taken press repeats");
 }
-'''.replace('// POLICY', policy).replace('    // POLL', poll).replace('    // REPEAT', repeat)
+'''.replace('// POLICY', policy).replace('    // RECORD', record)
     with tempfile.TemporaryDirectory(prefix='keyboard-menu-', dir=os.environ.get('TMPDIR')) as folder:
         src = Path(folder) / 'fixture.cpp'
         exe = Path(folder) / 'fixture'

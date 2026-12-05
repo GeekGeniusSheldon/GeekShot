@@ -39,12 +39,12 @@
 #endif
 
 #include "fsr4_tune.h"
-#include "menu/output.h"
+#include "settings/output.h"
 #include "upscaler_rows.h"
 #include "spirv_unroll.h"
 #include "spirv_unroll_legacy.h"
 #include "vk_gprof.h"
-#include "vk_menu.h"
+#include "settings/options.h"
 #include "vk_paths.h"
 #include "vk_texture.h"
 

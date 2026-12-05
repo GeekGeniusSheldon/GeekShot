@@ -65,6 +65,13 @@ int hos_trust_set(const char *id, const char *key, const char *value) {
 int hos_bridge_key_held(void);   /* (posix/win32_posix.c: a key the control bridge pushed is held now) */
 #endif
 
+int hos_window_focused(void) {
+    HWND front = GetForegroundWindow();
+    DWORD owner = 0;
+    if (front) GetWindowThreadProcessId(front, &owner);
+    return front && owner == GetCurrentProcessId();
+}
+
 /* Whether the player's input is not the game's now: the Insert menu is open (its option 1), or another window is in front
    (as the Debug tools' free camera tested before it read a key). On Linux a key the control bridge holds counts as the
    game's window in front: a scripted run's window has no focus (headless, or unfocused), and its key (a mod's action

@@ -32,7 +32,7 @@
 #include <vector>
 
 #include "vk_new.h"   // (NewNothrow)
-#include "menu/sim_turf.h"
+#include "settings/sim_turf.h"
 #include "shader_recompiler/backend/spirv/mma_layout.h"
 #include "shader_recompiler/ir_opt/passes.h"
 #include "shader_recompiler/ir_opt/fragment_output_guard.h"
@@ -62,7 +62,7 @@
 #include "vk_jobs.h"
 #include "vk_draw.h"
 #include "vk_progcache.h"
-#include "vk_menu.h"
+#include "settings/options.h"
 #include "switches.h"   // (find_gone: a removed switch is none of the stamp's)
 
 // (EvilOOT, RX_VK_PTR_DIAG) the pointer pass's counts for this thread's translations

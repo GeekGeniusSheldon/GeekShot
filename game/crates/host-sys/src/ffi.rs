@@ -239,6 +239,10 @@ unsafe extern "C" {
     pub fn rx_renderer_status(out: *mut crate::settings_link::LsRendererStatus) -> c_int;
     /// The game's action, typed (version 74): 1 done, 0 none, -2 refused.
     pub fn rx_renderer_action(action: *const crate::settings_link::LsRendererAction) -> c_int;
+    /// Save my pipeline list's facts, the list written out first: 1 filled.
+    pub fn rx_pipeline_list(out: *mut crate::settings_link::LsPipelineList) -> c_int;
+    /// UTF-8 text put on the system's clipboard by the window's thread.
+    pub fn rx_clipboard_put(utf8: *const c_char, len: usize);
     /// The Output resolution's live preview, the game's op (version 76, `LS_PREVIEW_*`).
     pub fn rx_output_preview(op: c_int, width: u32, height: u32) -> c_int;
     /// The start-up screen as the renderer has it now (version 78): 1 filled.
@@ -251,7 +255,70 @@ unsafe extern "C" {
     /// A mod's screen effects (version 74): their count, `out` filled up to `cap` of them.
     pub fn rx_renderer_effects(mod_id: *const c_char, out: *mut crate::settings_link::LsEffectStatus, cap: c_int) -> c_int;
 
+    // ---- the devices the Insert menu's settings name and its buttons drive (the game side's, api services/devices.rs). Playback devices (host/audio_output_devices.c), microphones (host/nn_audio_in.c), monitors (host/fullscreen_monitor.c), NFC tags (host/nn_nfp.c), the controller's vibration (host/pad_sdl.c) and the window (host/game_host.c, display.c, posix/display_sdl.c). Any thread's. ----
+    /// The playback devices listed now.
+    pub fn hos_audio_output_count() -> c_int;
+    /// Playback device `index`: its endpoint ID and name, NUL-ended; 1, 0 past the last.
+    pub fn hos_audio_output_info(index: c_int, id: *mut c_char, id_capacity: c_int, name: *mut c_char, name_capacity: c_int) -> c_int;
+    /// The playback device chosen by its ID (`""` the system's default), taken by the audio thread.
+    pub fn hos_audio_output_select(id: *const c_char);
+    /// The microphones, listed again by this call.
+    pub fn hos_mic_count() -> c_int;
+    /// Microphone `index`'s name as last listed (`""` past the last); the pointer's text lasts until the next call.
+    pub fn hos_mic_name(index: c_int) -> *const c_char;
+    /// The microphone chosen: 0 off, 1 the default, 2 `name` (its place `index`, -1 while unplugged).
+    pub fn hos_mic_select(mode: c_int, name: *const c_char, index: c_int);
+    /// The microphone test on or off at `gain` percent: its state, `levels` (2) its incoming and adjusted levels, 0 to
+    /// 1000.
+    pub fn hos_mic_test(enabled: c_int, gain: c_int, levels: *mut c_int) -> c_int;
+    /// The monitors listed now.
+    pub fn hos_monitor_count() -> c_int;
+    /// Monitor `index`: its preference ID and name, NUL-ended, and its HOS_MONITOR_* flags; 1, 0 past the last.
+    pub fn hos_monitor_get(index: c_int, id: *mut c_char, id_capacity: c_int, name: *mut c_char, name_capacity: c_int, flags: *mut c_int) -> c_int;
+    /// The monitor the game's window is on, its size: 1, or 0 before the monitors are known (host/fullscreen_monitor.c).
+    pub fn hos_monitor_screen_size(width: *mut c_int, height: *mut c_int) -> c_int;
+    /// The main screen's size (Windows' primary; Linux: the window's monitor, else the desktop): 1, or 0 where not known.
+    pub fn hos_screen_primary(width: *mut c_int, height: *mut c_int) -> c_int;
+    /// Display mode `index` of the monitor the window is on (Windows; every refresh rate and depth is a mode of its own):
+    /// 1, or 0 past the last and where the modes are not known (Linux).
+    pub fn hos_screen_mode(index: c_int, width: *mut c_int, height: *mut c_int) -> c_int;
+    /// The fullscreen monitor chosen by its ID (`""` the window's own screen), taken by the window's thread.
+    pub fn hos_monitor_select(id: *const c_char);
+    /// The player's NFC tags, listed again by this call.
+    pub fn hos_nfc_count() -> c_int;
+    /// NFC tag `index`'s file name (`""` past the last); the pointer's text lasts until the next call.
+    pub fn hos_nfc_name(index: c_int) -> *const c_char;
+    /// Tag `index` held to the reader, -1 taken away: 1, 0 not an NFC tag's dump.
+    pub fn hos_nfc_tap(index: c_int) -> c_int;
+    /// A scan with a controller's reader asked for (`start` 1) and its state, host/nn_nfp.c SCAN_*.
+    pub fn hos_nfc_scan(start: c_int) -> c_int;
+    /// The scanned tag's file name; the pointer's text lasts until the next call.
+    pub fn hos_nfc_scan_name() -> *const c_char;
+    /// A short rumble on the controller used last (Test vibration).
+    pub fn hos_sdl_rumble_test();
+    /// What plays the controller used last: its VIB_PAD_* times 16 plus its VIB_SAY_* (host/vibration.h).
+    pub fn hos_vibration_status() -> c_int;
+    /// 1 while a window of the game's process is in front.
+    pub fn hos_window_focused() -> c_int;
+    /// The window closed as by the player and the game started again by the builder (Restart now).
+    pub fn hos_window_restart();
+    /// The window closed as by the player (Quit); nothing with no window.
+    pub fn hos_window_quit();
+    /// The window told to let the mouse go (`free`: the Insert menu open, or a mod's window with the focus; `esc_opened`:
+    /// the Esc that opened the menu had let a captured mouse go already) or to take it back. 0 with no window yet.
+    pub fn hos_window_menu_mouse(free: c_int, esc_opened: c_int) -> c_int;
+
     // ---- input (host/nn_hid.c, host/game_host.c) ----
+    /// One press of `key` (a Windows virtual key) taken from the window's queue of presses, as the UI takes them: 0 none,
+    /// MKW_VK_KEY_PRESS_OWN a press in the window, MKW_VK_KEY_PRESS_BRIDGE one the control bridge's key command sent (a
+    /// test's keyboard, taken whatever has the desktop's focus).
+    pub fn hos_vk_take_key_press(key: c_int) -> c_int;
+    /// The pads' and the controls' buttons now, by position (HOS_PAD_*).
+    pub fn hos_pad_raw() -> u32;
+    /// 1 when the Keyboard row (Auto, On, Off) lets this key count.
+    pub fn hos_keyboard_counts(vk: c_int) -> c_int;
+    /// The face of the prompts in use (HOS_PROMPT_*).
+    pub fn hos_prompts_face() -> c_int;
     /// Presses for the game, as the input movie's text writes them (`"0:A/200"`).
     pub fn hos_hid_tap(presses: *const c_char);
     /// 1 while the player's input is not the game's (the Insert menu is open, or another window is in front).

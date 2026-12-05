@@ -1,6 +1,6 @@
-// (longshot) Threaded rendering, the Insert menu's row (vk_menu.cpp, threaded_rendering= in longshot_options.ini): Auto, On or
-// Off, as one rule every reader shares: the menu (vk_menu.cpp threaded_choice resolves it once, at the start, and hands each
-// reader its half: menu_render_thread, menu_recorder_thread), the replay (vk_replay.cpp render_thread_mode), the recorder
+// (longshot) Threaded rendering, the Insert menu's row (settings/settings.cpp, threaded_rendering= in longshot_options.ini): Auto, On or
+// Off, as one rule every reader shares: the menu (settings/settings.cpp threaded_choice resolves it once, at the start, and hands each
+// reader its half: render_thread_wanted, recorder_thread_wanted), the replay (vk_replay.cpp render_thread_mode), the recorder
 // (vk_recorder.h mode_from_env), the host's present poll (LsRendererStatus.render_thread, host/nvn_native.c, through async_on) and the
 // checks (tests/test_threaded_rendering.py compiles this file alone).
 //
@@ -146,7 +146,7 @@ constexpr unsigned cores_of(const uint64_t* core_masks, unsigned n, uint64_t usa
     return cores;
 }
 
-/// (longshot) The start's line for the choice (vk_menu.cpp logs it once, after "vk: Threaded rendering: "): `cores` Auto's
+/// (longshot) The start's line for the choice (settings/settings.cpp logs it once, after "vk: Threaded rendering: "): `cores` Auto's
 /// count, `cpus` the logical processors the process may run on, `unsafe` what made Auto not safe (AutoUnsafe only)
 inline void describe(char* out, size_t size, const Choice& c, unsigned cores, unsigned cpus, const char* unsafe) {
     switch (c.why) {

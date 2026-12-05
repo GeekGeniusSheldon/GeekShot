@@ -26,6 +26,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # (python -I leaves the check's own folder off the path)
 from srccut import block  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from menu_model_fixture import renderer_text   # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 VK = ROOT / "gpu" / "vk"
@@ -112,10 +114,10 @@ def main():
          "dlssg_restart_needed: also says the restart the DLSS FG through row takes (two rows name it)")
     need("int dlssg_through_row() { return 0; }" in stubs and "int dlssg_through_restart() { return 0; }" in stubs,
          "vk_dlssg.cpp: a build without Streamline has no stubs for the row")
-    fg = read(VK / "menu" / "framegen.cpp")
+    fg = read(VK / "settings" / "framegen.cpp")
     need("dlssg_through_restart() ? LS_FG_THROUGH_RESTART" in block(fg, "unsigned framegen_status_bits() {"),
          "framegen_status_bits: no LS_FG_THROUGH_RESTART")
-    need("out->fg_through = (uint8_t)framegen_through_row();" in read(VK / "vk_menu.cpp"),
+    need("out->fg_through = (uint8_t)framegen_through_row();" in renderer_text(),
          "vk_menu.cpp: the status has no fg_through")
     dlss = read(VK / "vk_dlss.cpp")
     found = block(dlss, "bool dlss_fg_runtime_found() {", unique=False)   # (the first: the stub follows)

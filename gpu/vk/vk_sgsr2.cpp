@@ -15,7 +15,7 @@
 #include "vk_draw.h"       // (extern_guarded_compute, extern_guarded_shader_module)
 #include "vk_gprof.h"      // (RX_VK_PASS_TIMING: a span per pass)
 #include "vk_internal.h"
-#include "vk_menu.h"       // (scene_rgba16f)
+#include "settings/options.h"       // (scene_rgba16f)
 #include "vk_reactive.h"   // (where the transparent things are: the convert pass's alpha mask)
 #include "vk_temporal.h"
 

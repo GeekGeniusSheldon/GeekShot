@@ -1,4 +1,4 @@
-//! The simulated turf around Link's preset (#2772; main's `gpu/vk/menu/sim_turf.cpp` and `gpu/vk/sim_turf_population.h`,
+//! The simulated turf around Link's preset (#2772; main's `gpu/vk/settings/sim_turf.cpp` and `gpu/vk/sim_turf_population.h`,
 //! the game's since #2434): the rows the Turf preset sets (`game/mods/graphics/mod.toml`, on the Simulated turf page),
 //! each preset's values, and the rules (`longshot-game` `settings_now` `rules_after`, [`after`]): choosing a preset puts
 //! its values in (Off only Density, to zero), a row moved by hand makes the preset the one the rows now match, else

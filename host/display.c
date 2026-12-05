@@ -74,7 +74,7 @@ static HosPointer pointer = HOS_POINTER_INIT;
 static int menu_open, captured_before_menu;
 static int pointer_tracking;
 /* Esc let the captured mouse go just before it opened the Insert menu (WM_KEYDOWN; Menu shortcut "Insert,
-   F1 or Esc", gpu/vk/vk_menu.cpp): the capture that comes back when the menu closes. Spent by the next capture or menu */
+   F1 or Esc", gpu/vk/settings/): the capture that comes back when the menu closes. Spent by the next capture or menu */
 static int esc_had_capture;
 /* the game's own menus: open while one of their screens runs with the mouse (stamped each frame on the
    game's thread), their clicks */
@@ -683,6 +683,35 @@ static void set_window_icons(HWND w, UINT dpi) {
 
 static void popouts_sync(void);   /* (the pop-out windows, at the end of the file) */
 
+/* (host/game_host.h) the Insert menu's Restart now and Quit, to the window's thread */
+/* (game_host.h: the output sizes the game offers, api::services::output) */
+int hos_screen_primary(int *width, int *height) {
+    const int w = GetSystemMetrics(SM_CXSCREEN), h = GetSystemMetrics(SM_CYSCREEN);
+    if (w <= 0 || h <= 0) return hos_monitor_screen_size(width, height);
+    *width = w, *height = h;
+    return 1;
+}
+int hos_screen_mode(int index, int *width, int *height) {
+    MONITORINFOEXW mi;
+    memset(&mi, 0, sizeof mi);
+    mi.cbSize = sizeof mi;
+    /* (the primary's modes before there is a window) */
+    const int known = hwnd && GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), (MONITORINFO *)&mi);
+    DEVMODEW m;
+    memset(&m, 0, sizeof m);
+    m.dmSize = sizeof m;
+    if (index < 0 || !EnumDisplaySettingsW(known ? mi.szDevice : NULL, (DWORD)index, &m)) return 0;
+    *width = (int)m.dmPelsWidth, *height = (int)m.dmPelsHeight;
+    return 1;
+}
+int hos_window_menu_mouse(int free, int esc_opened) {
+    if (!hwnd) return 0;
+    PostMessageA(hwnd, WM_APP + 8, free != 0, free && esc_opened);
+    return 1;
+}
+void hos_window_restart(void) { if (hwnd) PostMessageA(hwnd, WM_APP + 9, 0, 0); }
+void hos_window_quit(void) { if (hwnd) PostMessageA(hwnd, WM_CLOSE, 0, 0); }
+
 static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
     case WM_APP + 17:   /* (longshot: the pop-out windows asked changed, MkwVkHost.popouts) */
@@ -721,7 +750,7 @@ static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         if (GetCapture() == w && !(wp & (MK_LBUTTON | MK_RBUTTON | MK_MBUTTON))) ReleaseCapture();
         pointer_update(w, 0, 0);
         return 0;
-    case WM_APP + 8:   /* (the Insert menu opened or closed: gpu/vk/vk_menu.cpp) */
+    case WM_APP + 8:   /* (the Insert menu opened or closed: hos_window_menu_mouse) */
         menu_mouse(w, (int)wp, wp && lp);
         return 0;
     case WM_APP + 10:   /* (a game menu opened: hos_mouse_game_menu) */

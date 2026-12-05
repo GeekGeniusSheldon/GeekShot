@@ -43,7 +43,7 @@
 
 #include "longshot_env.h"
 #include "vk_dlssg.h"   // (Streamline's Reflex while DLSS Frame Generation runs)
-#include "vk_menu.h"
+#include "settings/options.h"
 #include "vk_framegen.h"   // (framegen_on: the cap under FIFO, fifo_min_interval_us)
 #include "vk_work.h"   // (last: RX_VK_RECORDER=defer drains before the latency-sleep wait; =thread does not need to, the driver signals it)
 

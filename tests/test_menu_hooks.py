@@ -1,9 +1,8 @@
-"""The Insert menu's upscaler and Quality preset hooks, by behaviour (#2434): gpu/vk/menu/upscaler.cpp and preset.cpp built as
+"""The Insert menu's upscaler and Quality preset hooks, by behaviour (#2434): gpu/vk/settings/upscaler.cpp and preset.cpp built as
 the renderer builds them, over stand-ins for the renderer calls they make (dlss_why, fsr4_why, xess_why, upscaler(),
 device_vram_bytes, ...: tests/menu_hooks/menu_hooks_test.cpp) and a little <windows.h> of their own
-(tests/menu_hooks/windows.h). Checks the rows' help (hn_*: why DLSS, FSR 4 or XeSS is not offered, the Sharpness DLSS
-wants, the CNN model under 7 GB), their locks (lock_*, MENU_LOCK by key) and appliers (MENU_SETTINGS), and Auto (this
-PC)'s renderer part (auto_chosen). No game or GPU.
+(tests/menu_hooks/windows.h). Checks the locks (lock_*, RENDERER_LOCK by key) and their reason codes, why DLSS, FSR 4 or XeSS is not offered
+(caps_upscaler's codes), and the appliers (ON_SETTINGS). No game or GPU.
 
 python -I -B tests/test_menu_hooks.py [--cxx g++] --headers <Vulkan-Headers/include>
 """
@@ -28,7 +27,7 @@ def main():
         subprocess.run([args.cxx, "-std=c++20", "-O0", "-pthread", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function",
                         "-Wno-missing-field-initializers", "-DVK_NO_PROTOTYPES",
                         "-I", str(HOOKS), "-I", args.headers, "-I", str(ROOT / "gpu" / "vk"),
-                        str(HOOKS / "menu_hooks_test.cpp"), str(ROOT / "gpu" / "vk" / "menu" / "preset.cpp"),
+                        str(HOOKS / "menu_hooks_test.cpp"), str(ROOT / "gpu" / "vk" / "settings" / "preset.cpp"),
                         "-o", str(exe)], check=True)
         subprocess.run([str(exe)], check=True)
 

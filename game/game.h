@@ -692,15 +692,6 @@ int game_builder_said(const char *key, char *out, size_t cap);
 // 0 (why on stderr, by [`start`]'s log). The host refuses the start on 0.
 int game_builder_started(void);
 
-// The builder's `open` (a link under Longshot's pages, or a log or bug report's file or folder; the builder's rule,
-// build_driver::game_ops): 1 opened, 0 not (refused, busy or failed), -1 when the game has no channel to a builder.
-// The renderer's `MkwVkHost` (host/rx_backend.c) and the host's callers, any thread but a frame's (it waits for the answer).
-//
-// # Safety
-//
-// `what` is null or a NUL-terminated string.
-int game_builder_open(const char *what);
-
 // The builder's `message_box` (build_driver::channel: the game's warning shown by the builder, the sandboxed game
 // running no program for it): 1 shown, 0 not (refused, or none could be shown), -1 when the game has no channel to a
 // builder (the host shows it itself, host/posix/win32_posix.c MessageBoxA). Any thread but a frame's: it waits until
@@ -736,24 +727,6 @@ int game_builder_trust(const char *id, const char *key, const char *value);
 //
 // `path` is null or a NUL-terminated string.
 int game_builder_perf_send(const char *path);
-
-// The builder's `save_download` (build_driver::game_ops): `size` bytes at `data` saved as `name` (a name of Longshot's,
-// `longshot-<...>.zip`) in the player's Downloads folder, the folder opened when `show`. The bytes go as a file of the
-// game's own, never a path: Linux a memory file beside the request; Windows a temporary file the builder duplicates
-// the handle of. 1 saved (`where`: 0 Downloads, 1 the home folder; `dir`, `cap` bytes, the folder), 0 not, -1 no
-// channel to a builder. The renderer's `MkwVkHost`, any thread but a frame's.
-//
-// # Safety
-//
-// `name` is null or a NUL-terminated string; `data` points at `size` readable bytes (or `size` is 0); `dir` is null
-// or points at `cap` writable bytes; `where_` is null or points at a writable c_int.
-int game_builder_save_download(const char *name,
-                               const void *data,
-                               size_t size,
-                               int show,
-                               char *dir,
-                               size_t cap,
-                               int *where_);
 
 // The builder's `bug_report` (build_driver::game_ops, build_driver::bug_report): the Insert menu's Bug report written by
 // the builder from what only the game knows (`version`, `gpu`, `options`: NUL-terminated texts) and the picture
@@ -1196,6 +1169,23 @@ void game_setting_text(const char *key, int value, char *out, size_t cap);
 // `out` writable for `cap` bytes.
 void game_settings_changed(char *out, size_t cap);
 
+// A present's start, before the renderer takes the UI's keys: the menu's keys and buttons taken and acted on
+// (`flags`: `MKW_UI_BEGIN_*`). `MKW_UI_SHELL_*`; `reserved`: eight words, a bit a virtual-key code that is the game's
+// this present.
+//
+// # Safety
+//
+// `reserved` null or writable for eight words. The renderer's presents, one at a time.
+uint32_t game_ui_begin(uint32_t flags, uint32_t *reserved);
+
+// What is up, for the control bridge's status: a JSON object into `out` (`cap` bytes; `{}` when it does not fit), its
+// length. Any thread.
+//
+// # Safety
+//
+// `out` null or writable for `cap` bytes.
+int game_menu_control_state(char *out, int cap);
+
 // The start's own arguments (testing.c's `modrt_tests_args`, dev.c's `modrt_dev_args`): `--mod-dev` is dev mode;
 // `--mod-tests <folder>` (else `HOS_MOD_TESTS`) sets the test mode's switches ([`plan`]) and makes and empties the
 // results' folder. -1: the game starts; 2: a path too long (said on stderr), the run
@@ -1205,23 +1195,6 @@ void game_settings_changed(char *out, size_t cap);
 //
 // `argv` must be null or hold `argc` pointers, each null or a NUL-terminated string (UTF-8).
 int game_start_args(int argc, char *const *argv);
-
-// The serial of the permission prompt waiting for the player's answer (0 none: the renderer opens the menu for the Mods
-// tab system mod to show it) and a number for the mods' order and switches (0 while they are the start's: the restart
-// question names them). Any thread.
-//
-// # Safety
-//
-// Each pointer null or writable.
-void game_mods_state(uint32_t *prompt, uint64_t *changed);
-
-// [`mod_keys`] of the newest snapshot into `out` (`cap` bytes, cut at a line's end when it is too long): the bytes the
-// whole text takes, so a caller with too little room can ask again. The renderer's menu thread.
-//
-// # Safety
-//
-// `out` null or writable for `cap` bytes.
-size_t game_mod_keys(char *out, size_t cap);
 
 // `longshot --version [--json]`, `longshot --help` (and `longshot mod`, which points at the builder): the host's main
 // calls this first, with its own `argc` and `argv`. The command's exit code, or -1 when the command line is not the

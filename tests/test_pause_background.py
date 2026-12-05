@@ -34,6 +34,9 @@ import re
 import subprocess
 import tempfile
 from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from menu_model_fixture import renderer_text   # noqa: E402
 
 RUN_ALL_ARGS = ["--cc", "{cc}"]
 
@@ -268,8 +271,8 @@ def source_checks():
     if "!HOS_SETTING(pause_in_background, 0)" not in point:
         raise SystemExit("background_pause.c: the row off does not leave the frame alone")
 
-    menu = read("gpu", "vk", "vk_menu.cpp")
-    option_set = block(menu, menu.index("void menu_option_set(int id, int value) {"))
+    menu = renderer_text()
+    option_set = block(menu, menu.index("void renderer_option_set(int id, int value) {"))
     if not re.search(r"if \(id == HOS_OPT_BACKGROUND_PAUSED\) \{\s*(?://[^\n]*)?\s*fps_hold_gap\(\);\s*return;", option_set):
         raise SystemExit("vk_menu.cpp: the host's HOS_OPT_BACKGROUND_PAUSED does not reach fps_hold_gap")
     fps = read("gpu", "vk", "vk_fps.cpp")

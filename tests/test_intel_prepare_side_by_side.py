@@ -8,7 +8,7 @@ row's Auto is side by side only on the Arc B-series (intel_compiles.h). The faul
 pipeline cache's data fetched beside builds, which pcache_fetch_lock keeps apart by itself (#190).
 
 The real gate (vk_internal.h: intel_gate_on, IntelDriverGate and, where there, IntelPrepareLane and intel_prepare_open),
-the real row questions (gpu/vk/menu/intel.cpp) and the real cached_graphics and cached_compute (gpu/vk/vk_draw.cpp) are cut
+the real row questions (gpu/vk/settings/intel.cpp) and the real cached_graphics and cached_compute (gpu/vk/vk_draw.cpp) are cut
 out and compiled with stand-ins: a "driver" that counts the builds inside it at once. Four threads build, on a preparation
 thread (IntelPrepareLane) or not, a graphics or a compute pipeline, for an Intel GPU, driver and row value each run. And
 intel_prepare_workers (intel_compiles.h): the workers held to the free memory (#1717, a 16 GB A730M at its commit limit).
@@ -171,7 +171,7 @@ def gate_source():
 
 
 def menu_source():
-    intel = (VK / "menu" / "intel.cpp").read_text(encoding="utf-8")
+    intel = (VK / "settings" / "intel.cpp").read_text(encoding="utf-8")
     out = [block(intel, "bool intel_compiles_side_by_side() {")]
     if "bool intel_prepare_side_by_side() {" in intel:
         out.append(block(intel, "bool intel_prepare_side_by_side() {"))

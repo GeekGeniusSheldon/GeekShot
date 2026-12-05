@@ -19,6 +19,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # (tests/srccut.py: python -I leaves this folder off the path)
 from srccut import block   # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from menu_model_fixture import renderer_text   # noqa: E402
 
 RUN_ALL_ARGS = ["--cxx", "{cxx}"]
 
@@ -54,7 +56,7 @@ def check_source():
     replay = (VK / "vk_replay.cpp").read_text(encoding="utf-8")
     temporal = (VK / "vk_temporal.cpp").read_text(encoding="utf-8")
     dlss = (VK / "vk_dlss.cpp").read_text(encoding="utf-8")
-    menu = (VK / "vk_menu.cpp").read_text(encoding="utf-8")
+    menu = renderer_text()
     # made at a recording's start (its first command buffer), before the submission's commands
     submit = block(replay, "bool run_submit(")
     if "temporal_prewarm(first.cmd);" not in submit:

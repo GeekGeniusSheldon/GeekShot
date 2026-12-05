@@ -49,7 +49,7 @@ def check_source():
     for gone in ("hand_line(", "auto_chosen", "apply_auto", "apply_preset", "game_options_load"):
         if gone in menu:
             raise SystemExit("vk_menu.cpp: %s is back: the game makes Auto (this PC)'s rules and keeps its lines" % gone)
-    need("vk_menu.h", (ROOT / "gpu/vk/vk_menu.h").read_text(encoding="utf-8"), ["constexpr int kAutoPreset = 6;"])
+    need("settings/options.h", (ROOT / "gpu/vk/settings/options.h").read_text(encoding="utf-8"), ["constexpr int kAutoPreset = 6;"])
     if "constexpr int kAutoPreset" in menu:
         raise SystemExit("vk_menu.cpp defines kAutoPreset again: vk_menu.h has it")
     # (Auto never sets the Output resolution: host/hos_main.c reads it at boot, before the card is known, so a size chosen here
@@ -58,9 +58,9 @@ def check_source():
         raise SystemExit("auto_settings.h: Auto sets the Output resolution (a new install's first menu close asks to restart)")
     if "auto_output" in menu:
         raise SystemExit("auto_output= is written again (Auto sets no Output resolution)")
-    tune = body(menu, "void menu_auto_tune(double gpu_ms, double draws, double fps) {")
+    tune = body(menu, "void auto_tune_measure(double gpu_ms, double draws, double fps) {")
     # (measured only under Auto, Frame generation off: the windows gathered again when the picture changes)
-    need("menu_auto_tune", tune, ["s.quality_preset != kAutoPreset || framegen_running()", "auto_tuning = {}"])
+    need("auto_tune_measure", tune, ["s.quality_preset != kAutoPreset || framegen_running()", "auto_tuning = {}"])
     # (the tiers' own Render resolution in auto_settings.h is the game's presets': engine_rules PRESETS' first column)
     rules = (ROOT / "game/crates/longshot-game/src/engine_rules.rs").read_text(encoding="utf-8")
     table = rules[rules.index("pub const PRESETS"):]
@@ -70,13 +70,13 @@ def check_source():
     # (a preset chosen through the game, the bridge or a mod runs the game's copy of these rules: longshot-game
     # engine_rules.rs preset_lines, whose tests check the Upscaler comes first and the Output resolution never)
     main = (ROOT / "gpu/vk/vk_main.cpp").read_text(encoding="utf-8")
-    need("vk_main.cpp", main, ["auto_profile();   // (the Quality preset Auto (this PC)", "menu_auto_for_gpu(p, hw);",
+    need("vk_main.cpp", main, ["auto_profile();   // (the Quality preset Auto (this PC)", "auto_for_gpu(p, hw);",
                                "hw.mesh_native = dev.mesh_capable;", "hw.mesh_as_compute = dev.mesh_capable && !dev.mesh_shader;"])
     # (the card's mesh shaders from its feature query, before the Mesh shaders mode turns them off for this run)
     if not main.index("dev.mesh_capable = m.meshShader && m.taskShader;") < main.index(
             "if (mesh_mode_used == 2) dev.mesh_shader = false;"):
         raise SystemExit("vk_main.cpp: dev.mesh_capable must be read before the Mesh shaders mode is applied")
-    need("vk_replay.cpp", (ROOT / "gpu/vk/vk_replay.cpp").read_text(encoding="utf-8"), ["menu_auto_tune(gpu_ms, draws, 120.0 / secs);"])
+    need("vk_replay.cpp", (ROOT / "gpu/vk/vk_replay.cpp").read_text(encoding="utf-8"), ["auto_tune_measure(gpu_ms, draws, 120.0 / secs);"])
     api = (ROOT / "gpu/vk/vk_api.h").read_text(encoding="utf-8")
     need("vk_api.h", api, ["#define MKWVK_WINDOW_VERSION 3", "void (*desktop_size)(void *window, int *width, int *height);"])
     host = (ROOT / "host/posix/display_sdl.c").read_text(encoding="utf-8")

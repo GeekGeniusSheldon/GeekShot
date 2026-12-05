@@ -89,7 +89,7 @@ static inline int vibration_pick(int mode, int force, int kind, int wireless, in
     }
 }
 
-/* What the Controls page says, as one number (HOS_OPT_VIBRATION_STATUS): the pad's kind times 16, plus one of these. */
+/* What the Controls page says, as one number (hos_vibration_status): the pad's kind times 16, plus one of these. */
 enum {
     VIB_SAY_NO_PAD = 0,    /* no controller */
     VIB_SAY_OFF,           /* the Vibration row's Off */

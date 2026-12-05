@@ -385,8 +385,9 @@ the builder then trusts: each op holds what it is given to its own rule.
   directly in the game folder's `perf_pending/`, reads it without following a link and posts its own copy with the
   system's curl to the stamp's `perf_reports=` address (`crash::post`): https only, no redirect, at most 1 MiB, one at a
   time, 64 a run. The answer's status decides what the renderer keeps.
-- **Saving a file in Downloads** (the Insert menu's *Save my pipeline list*): the renderer hands the zip to the builder
-  (`MkwVkHost.builder_save_download`: the `save_download` op) as a file of the game's own, never a path: on Linux a memory
+- **Saving a file in Downloads** (the Insert menu's *Save my pipeline list*): the game (`longshot-game` `pipeline_share.rs`, from the
+  renderer's facts, `MkwVkRenderer.pipeline_list`) hands the zip to the builder (`builder_link::save_download`: the
+  `save_download` op) as a file of the game's own, never a path: on Linux a memory
   file beside the request's frame, on Windows a temporary file's handle the builder duplicates out of the game's
   process. The builder saves it in the Downloads folder your desktop names (`user-dirs.dirs`, else `~/Downloads`;
   Windows `%USERPROFILE%\Downloads`; else your home folder), under a name of Longshot's only (`longshot-<letters, digits,

@@ -22,7 +22,7 @@
 #include "vk_headset.h"
 #include "vk_dlssg.h"   // (dlssg_active: the renderer's own frame generation is off then)
 #include "vk_framegen.h"   // (frame generation as it runs: framegen_running)
-#include "vk_menu.h"    // (the Frame generation row)
+#include "settings/options.h"    // (the Frame generation row)
 #include "vk_gprof.h"   // (RX_VK_PASS_TIMING: a span per pass, so the report names them)
 #include "vk_texture.h"
 

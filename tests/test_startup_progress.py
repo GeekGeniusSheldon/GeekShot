@@ -9,6 +9,9 @@ import argparse
 import subprocess
 import tempfile
 from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from menu_model_fixture import renderer_text   # noqa: E402
 
 RUN_ALL_ARGS = ["--cxx", "g++"]
 
@@ -187,7 +190,7 @@ int main() {
 
 def no_parsing():
     """vk_menu.cpp's startup_text formats a ProgressText's key once: it reads no English back (sscanf, rfind of a unit)"""
-    menu = (ROOT / "gpu" / "vk" / "vk_menu.cpp").read_text(encoding="utf-8")
+    menu = renderer_text()
     at = menu.index("std::string startup_text(const ProgressText& t) {")
     body = menu[at:menu.index("\n}\n", at)]
     if "sscanf" in body or "rfind" in body or "fill_format(i18n::engine(t.key.c_str()), t.vars)" not in body:

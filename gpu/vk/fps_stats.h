@@ -1,4 +1,4 @@
-/* (longshot) The FPS counter's levels and its numbers (vk_fps.cpp measures, vk_menu.cpp draws): the row's values, the frames
+/* (longshot) The FPS counter's levels and its numbers (vk_fps.cpp measures, vk_stats.cpp draws): the row's values, the frames
    of the last seconds in a ring, their averages, the 1% low, the graph's columns and its scale. Plain functions:
    tests/test_fps_stats.cpp checks them. */
 #pragma once
@@ -20,7 +20,7 @@ inline const char* level_name(int v) {
     return t[level_of(v)];
 }
 
-/// The Dev level's lines, under the Breakdown's: their names, and their values from the renderer's counters (vk_menu.cpp
+/// The Dev level's lines, under the Breakdown's: their names, and their values from the renderer's counters (vk_stats.cpp
 /// fps_texts, every half second: the counts a frame over that half second, the uploads a second)
 /// (longshot) and the renderer's pressure: its waits for a recording slot (the GPU behind), its queue submits (the driver's
 /// and the kernel's time) and the GPU's results written back to the game's memory, a frame each

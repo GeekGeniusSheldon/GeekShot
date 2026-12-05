@@ -1,5 +1,5 @@
 // The FPS counter's drawing (main.tsx mounts it): up to three Canvases in a column, no plate, drawn as the renderer's
-// own counter drew them (gpu/vk/vk_menu.cpp draw_fps, before #2434 moved it here), from a frozen longshot/stats
+// own counter drew them (vk_stats.cpp draw_fps, before #2434 moved it here), from a frozen longshot/stats
 // FrameStats and the mod's settings. The head (the number, the frame generation line, the frame time) and the body
 // (the legend, Dev's numbers, the footer) are drawn four times a second; the graph (graph.ts) is
 // one strip Canvas drawn when a column comes (longshot/stats history), sliding left by one drift the game moves every
@@ -53,7 +53,7 @@ export interface Look {
 }
 
 /** Virtual px a point at each size (Auto is Medium). Small and Large are the Menu size's steps from Medium
- *  (vk_ui_theme.h `unit`: Small 0.78 / 0.9 of Medium, Large 1.2 / 0.9). */
+ *  (vk_paint.h `unit`: Small 0.78 / 0.9 of Medium, Large 1.2 / 0.9). */
 const SCALE = [1.5, 1.3, 1.5, 2.0];
 export const scaleOf = (size: number): number => SCALE[size] ?? SCALE[0];
 

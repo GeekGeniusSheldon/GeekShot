@@ -1,8 +1,8 @@
 """A button that is locked does nothing when pressed (#1633; #2434 f: the game's settings-host presses it).
 
 The menu system mod presses a row by its key (settingsHost.press, api services/settings_host.rs press). A row locked now
-(its mod's lock, or a renderer module's MENU_LOCK, which the capabilities' locked list gives) is refused before anything
-runs: not the recordings' press, not the renderer's typed press (LS_ACTION_PRESS, its MENU_PRESS table), not a mod's
+(its mod's lock, or a renderer module's RENDERER_LOCK, which the capabilities' locked list gives) is refused before anything
+runs: not the recordings' press, not the renderer's typed press (LS_ACTION_PRESS, its RENDERER_ACTION table), not a mod's
 button. A locked button must not run, nor fall through to another row's press.
 
     python -I -B tests/test_menu_locked_button.py

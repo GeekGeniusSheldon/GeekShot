@@ -15,6 +15,7 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # (python -I leaves the check's own folder off the path)
 from srccut import block  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 RUN_ALL_ARGS = ["--cxx", "{cxx}"]
 ROOT = Path(__file__).resolve().parents[1]
@@ -35,43 +36,38 @@ static int queue[256];   // (the window's latched key presses)
 static int take(int vk) { const int g = queue[vk]; queue[vk] = 0; return g; }
 static struct { int (*take_key_press)(int); } host_v{take}, *host = &host_v;
 static bool pad_last = true;
-static bool menu_open = true;
-static bool menu_is_open() { return menu_open; }
-std::atomic<bool> ui_debug_vk[256];
+static uint32_t reserved_keys[8];
+static void reserve(int vk, bool on) { reserved_keys[vk >> 5] = on ? reserved_keys[vk >> 5] | 1u << (vk & 31) : reserved_keys[vk >> 5] & ~(1u << (vk & 31)); }
 #define MKW_UI_OUT_LISTENS 2048u
 std::atomic<uint32_t> asked{0};
-static bool usable() { return true; }
 [[maybe_unused]] static bool keys_taken;   // (vk_ui.cpp's: whether this present's take_keys ran)
 '''
 
 FIXTURE = r'''
-/// One present, as menu_tick runs it: ui_tick (take_keys, while the keys are UI's), then the drop of what nobody took.
+/// One present, as ui_tick runs it: take_keys while the keys are UI's, then the drop of what nobody took.
 static std::vector<uint16_t> present(bool takes) {
     keys_taken = false;
     MkwUiInput in{};
     std::vector<uint16_t> keys;
-    if (takes) take_keys(in, keys, true);
-    ui_drop_untaken_keys();
+    if (takes) take_keys(in, keys);
+    drop_untaken_keys();
     return keys;
 }
 int main() {
     present(true);   // (the menu open)
-    menu_open = false;
-    ui_debug_vk['K'].store(true);   // (a mod's debug page key: mods_debug_keys', not the drop's)
+    reserve('K', true), reserve(0x70, true);   // (the game's own this present: a debug page's key and F1)
     for (int i = 0; i < 100; i++) {   // (in play: walking, jumping)
         queue['W'] = queue['A'] = queue['S'] = queue['D'] = queue[' '] = 1;
         queue['K'] = queue[0x70] = 1;
         present(false);
-        CHECK(queue['K'] == 1 && queue[0x70] == 1);   // (left for their own readers: the debug page, menu_tick)
+        CHECK(queue['K'] == 1 && queue[0x70] == 1);   // (left for the game)
     }
-    menu_open = true;
+    reserve('K', false);
     queue['K'] = 0;
     CHECK(present(true).empty());   // (nothing pressed in play reaches the page)
     // (the menu opened again, a key pressed between its last present without the keyboard and its first with it)
-    menu_open = false;
     queue['W'] = 1;
     present(false);
-    menu_open = true;
     queue['D'] = 1;
     const std::vector<uint16_t> keys = present(true);
     CHECK(keys.size() == 1 && keys[0] == 'D');   // (the fresh press kept, the one from play gone)
@@ -85,24 +81,16 @@ def main():
     p.add_argument("--cxx", default="g++")
     args = p.parse_args()
     src_ui = (ROOT / "gpu/vk/vk_ui.cpp").read_text(encoding="utf-8")
-    fn = block(src_ui, "static void take_keys(MkwUiInput& in, std::vector<uint16_t>& keys, bool hosting)")
-    nav = block(src_ui, "static uint32_t nav_of(int vk)")
-    # (what take_keys calls: the keys UI hears, and a key with its moves, when vk_ui.cpp has them)
-    for sig in ("static bool ui_hears(int vk, bool listens)",
-                "static void put_key(MkwUiInput& in, std::vector<uint16_t>& keys, int vk)"):
-        if sig in src_ui:
-            nav += "\n" + block(src_ui, sig)
-    # (without the drop, as before the fix, the check runs and fails on what reaches the page)
-    sig = "void ui_drop_untaken_keys()"
-    drop = "static void ui_drop_untaken_keys() {}"
-    if sig in src_ui:
-        drop = block(src_ui, sig)
-        tick = block((ROOT / "gpu/vk/vk_menu.cpp").read_text(encoding="utf-8"), "void menu_tick()")
-        assert "ui_drop_untaken_keys()" in tick, "menu_tick drops the keys nobody took"
+    # (take_keys and what it calls: the keys UI hears, and a key with its moves; the drop at ui_tick's end)
+    fn = "".join(block(src_ui, sig) + "\n" for sig in (
+        "static uint32_t nav_of(int vk)", "static bool reserved(int vk)", "static bool ui_hears(int vk, bool listens)",
+        "static void put_key(MkwUiInput& in, std::vector<uint16_t>& keys, int vk)",
+        "static void take_keys(MkwUiInput& in, std::vector<uint16_t>& keys)", "static void drop_untaken_keys()"))
+    assert "~DropUntaken() { drop_untaken_keys(); }" in block(src_ui, "void ui_tick()"), "ui_tick drops the keys nobody took"
     with tempfile.TemporaryDirectory(prefix="ui-stale-keys-") as tmp:
         src = Path(tmp) / "fixture.cpp"
         exe = Path(tmp) / ("fixture.exe" if sys.platform == "win32" else "fixture")
-        src.write_text(PREFIX + nav + "\n" + fn + "\n" + drop + "\n" + FIXTURE, encoding="utf-8")
+        src.write_text(PREFIX + fn + "\n" + FIXTURE, encoding="utf-8")
         subprocess.run([args.cxx, "-std=c++17", "-Wall", "-Wextra", str(src), "-o", str(exe)], check=True)
         subprocess.run([str(exe)], check=True)
     print("PASS: the menu opens without the keys pressed in play")

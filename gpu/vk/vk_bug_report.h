@@ -1,4 +1,4 @@
-// The Insert menu's Bug report (vk_menu.cpp, the Gameplay tab): one press asks the builder to write what an issue needs
+// The Insert menu's Bug report (settings/bug_report.cpp, the Gameplay tab): one press asks the builder to write what an issue needs
 // into a folder of its own, bug-reports/<date>_<time> in the game folder, and to open it (the channel's bug_report op:
 // build_driver::bug_report). The game sends only what it alone knows: its version, the GPU and its driver, the settings not
 // at their defaults, and a picture of the game's frame without the menu (vk_replay.cpp's shot_ask takes it at its next
@@ -22,7 +22,7 @@ struct Inputs {
     int picture_wait_ms = 3000;   // how long the report waits for its picture before it goes without one
     void (*log)(const char* line) = nullptr;
     /// Asks the renderer for a PNG of its next frame without the menu at path, answered by picture_written(ticket, ...) once it
-    /// is written (vk_menu.cpp: vk_replay.cpp's shot_ask). False, or none: the report goes without a picture
+    /// is written (settings/bug_report.cpp: vk_replay.cpp's shot_ask). False, or none: the report goes without a picture
     bool (*ask_picture)(const char* path, uint64_t ticket) = nullptr;
     /// The builder's bug_report (MkwVkHost.builder_bug_report): 1 written, the folder in dir; 0 not, why in dir; -1 no builder
     int (*send)(const char* version, const char* gpu, const char* options, const void* picture, size_t size, char* dir,

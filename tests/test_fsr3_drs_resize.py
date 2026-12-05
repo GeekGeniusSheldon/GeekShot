@@ -61,7 +61,7 @@ static int checks = 0, failures = 0;
 namespace mkwvk {
 struct Options { int resolution = 0; };   // (vk_menu.h: 0 is Render resolution = Auto, else a fixed share of the output)
 static Options opts;
-static bool menu_render_resolution_auto() { return opts.resolution == 0; }
+static bool render_resolution_auto() { return opts.resolution == 0; }
 
 namespace fsr3 {
 

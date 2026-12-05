@@ -14,6 +14,8 @@ RUN_ALL_ARGS = ["--cc", "gcc"]
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
 from area_settings import HOS_SETTING_C, setting  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from menu_model_fixture import renderer_text   # noqa: E402
 
 
 def read(path):
@@ -82,8 +84,8 @@ int main(void) {
     assert "t.option = " not in read("gpu/vk/vk_replay.cpp")   # (#2434 f: the host reads the game's snapshot, not the renderer)
     # (the Speaker layout row: system/audio's, on the Audio tab, its channel layout taking a restart)
     assert layout.get("label") == "Speaker layout" and layout.get("restart") is True and layout["place"]["tab"] == "audio", layout
-    assert "mono_audio" not in read("gpu/vk/vk_menu.h")
-    assert '"Mono audio"' not in read("gpu/vk/vk_menu.cpp")
+    assert "mono_audio" not in read("gpu/vk/settings/options.h")
+    assert '"Mono audio"' not in renderer_text()
     assert "HOS_OPT_MONO_AUDIO" not in read("gpu/vk/vk_api.h")
     with tempfile.TemporaryDirectory() as directory:
         c = Path(directory) / "mono.c"

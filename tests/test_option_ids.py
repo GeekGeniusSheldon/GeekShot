@@ -84,8 +84,7 @@ def main():
     names = re.findall(r"\bHOS_OPT_\w+\b", "\n".join(declarations))
     assert names, "No option declarations found"
     assert len(names) == len(set(names)), "Repeated option declaration"
-    for name in ("HOS_OPT_DLSS_JITTER_PHASES", "HOS_OPT_BACKGROUND_PAUSED", "HOS_OPT_VIBRATION_STATUS",
-                 "HOS_OPT_RESHADE_SPLIT"):
+    for name in ("HOS_OPT_DLSS_JITTER_PHASES", "HOS_OPT_BACKGROUND_PAUSED", "HOS_OPT_RESHADE_SPLIT"):
         assert name in names, "%s is not declared in gpu/vk/vk_api.h" % name
     source = "\n".join(declarations) + "\nint option_id(int id) { switch (id) {\n"
     source += "\n".join(f"case {name}: return 0;" for name in names)
@@ -103,7 +102,7 @@ def main():
         # (the guard catches a collision with an explicit value and with an implicit one: DLSS's jitter's H and PHASES
         # follow W, 24)
         for collision in (24, 25, 26, 171):
-            broken = source.replace("HOS_OPT_VIBRATION_STATUS = 64", f"HOS_OPT_VIBRATION_STATUS = {collision}")
+            broken = source.replace("HOS_OPT_RESHADE_SPLIT = 3996", f"HOS_OPT_RESHADE_SPLIT = {collision}")
             assert broken != source
             assert compile(broken).returncode != 0, f"Missed ID collision at {collision}"
     print(f"PASS: {len(names)} option ids and {len(ids)} legacy ids are each their own; explicit, implicit and legacy "

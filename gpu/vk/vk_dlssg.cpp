@@ -62,7 +62,8 @@
 #include "edid_vrr.h"
 #include "vk_dlss.h"
 #include "vk_dlssg_layer.h"
-#include "vk_menu.h"
+#include "settings/options.h"
+#include "vk_ui.h"   // (ui_modal)
 #include "vk_paths.h"
 #include "vk_temporal.h"
 
@@ -330,7 +331,7 @@ sl::FrameToken* token() {
 /// at 27 ms, where main's FIFO queue reached 133 ms
 uint32_t frame_limit_us(bool on) {
     const double hz = display_refresh_mhz() / 1000.0;
-    if (!on || hz < 30 || menu_vsync() == 2) return 0;
+    if (!on || hz < 30 || vsync_row() == 2) return 0;
     const double out = hz - hz * hz / 3600.0;
     return (uint32_t)(1000000.0 / out + 0.5);
 }
@@ -902,7 +903,7 @@ void dlssg_before_present(bool game_frame) {
     if (inputs) s.missing = 0;
     else if (game_frame) s.missing++;
     const uint32_t want = (uint32_t)dlssg_rules::frames(rows_now(s), s.frames_max.load(std::memory_order_relaxed));
-    const bool menu = menu_is_open();
+    const bool menu = ui_modal();
     // (the rows ask DLSS FG for frames from a temporal Upscaler whose engine does not run here: its runtime or DLL missing,
     // NGX's answer, FSR 3.1 off the chain. DLSS-G would have no inputs for the session; given up, the renderer's own frame
     // generation makes them, as without Streamline. On a game frame with the menu closed: under it the row may be changing)
@@ -929,7 +930,7 @@ void dlssg_before_present(bool game_frame) {
         if (SL_SUCCEEDED(r, s.dlssg_get_state(sl::ViewportHandle(0), state, nullptr))) {
             s.presented += state.numFramesActuallyPresented, s.own++;
             const int64_t extra = s.presented - s.own - s.noted;
-            if (extra > 0) menu_note_frame(false, (int)extra), s.noted += extra;
+            if (extra > 0) note_shown_frame(false, (int)extra), s.noted += extra;
             else if (extra < 0) s.own += extra;   // (fewer than its own presented, a frame it dropped: no debt carried on)
             if ((uint32_t)state.status != s.status && s.status_told < 16) {   // (DLSS-G's own word on why it makes none)
                 s.status = (uint32_t)state.status, s.status_told++;

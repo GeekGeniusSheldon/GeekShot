@@ -54,7 +54,7 @@ pub const MAX_HERO_BYTES: usize = 8 << 20;
 
 /// The glyph master, from the repository's own assets (the picture the start-up screen renders).
 const GLYPH_PNG: &str = "assets/longshot.png";
-/// The face the start-up screen sets its fallback word in (`gpu/vk/vk_menu.cpp`), from `third_party/`.
+/// The face the start-up screen sets its fallback word in (`vk_startup.cpp`), from `third_party/`.
 const WORD_FONT: &str = "third_party/fonts/libertinus/LibertinusSerif-Semibold.ttf";
 /// The word under the glyph.
 const WORD: &str = "LONGSHOT";

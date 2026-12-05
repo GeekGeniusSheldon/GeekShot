@@ -18,6 +18,8 @@ import tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from srccut import between, block  # noqa: E402
 from area_settings import HOS_SETTING_C  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from menu_model_fixture import renderer_text   # noqa: E402
 
 RUN_ALL_ARGS = ["--cxx", "{cxx}"]
 ROOT = Path(__file__).resolve().parents[1]
@@ -258,7 +260,7 @@ def source_cuts():
         return (ROOT / path).read_text(encoding="utf-8")
 
     host = read("host/nn_vi.c")
-    menu = read("gpu/vk/vk_menu.cpp")
+    menu = renderer_text()
     main = read("gpu/vk/vk_main.cpp")
     fg = read("gpu/vk/vk_framegen.cpp")
     replay = read("gpu/vk/vk_replay.cpp")
@@ -277,7 +279,7 @@ def source_cuts():
         "}",
         block(host, "static void realtime_step("),
         block(host, "HLE(_ZN2nn2vi24QueryDisplayVrrSupported"),
-        block(menu, "int menu_vsync() {"),
+        block(menu, "int vsync_row() {"),
         block(menu, "int fps_cap_now() {"),
         block(menu, "double fps_target_ms() {"),
         block(fg, "int framegen_capped("),

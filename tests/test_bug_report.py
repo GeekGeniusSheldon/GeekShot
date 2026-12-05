@@ -26,6 +26,8 @@ RUN_ALL_ARGS = ["--cxx", "{cxx}"]
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
 from area_settings import setting  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from menu_model_fixture import renderer_text   # noqa: E402
 
 DRIVER = r'''#include "vk_bug_report.h"
 #include <atomic>
@@ -121,7 +123,7 @@ def check(ok, why):
 
 
 def wiring():
-    menu = (ROOT / "gpu" / "vk" / "vk_menu.cpp").read_text(encoding="utf-8")
+    menu = renderer_text()
     # (#2434 f: the row is system/gameplay's declaration, Restart and Quit after it; its press is bug_report.cpp's)
     row = setting("bug_report")
     check(row is not None and row.get("type") == "button" and row.get("verb") == "Save", "no Bug report button that says Save")
@@ -130,8 +132,8 @@ def wiring():
     after = [setting(k) for k in ("restart", "quit")]
     check(all(d and d["place"].get("after") == "bug_report" for d in after) and
           after[0]["place"]["order"] < after[1]["place"]["order"], "the row is not the one before Restart")
-    module = (ROOT / "gpu" / "vk" / "menu" / "bug_report.cpp").read_text(encoding="utf-8")
-    check('MENU_PRESS(bug_report, "bug_report", false) { bug_report_save(); }' in module,
+    module = (ROOT / "gpu" / "vk" / "settings" / "bug_report.cpp").read_text(encoding="utf-8")
+    check('RENDERER_ACTION(bug_report, "bug_report", false) { bug_report_save(); }' in module,
           "a press of the row (the game's typed press, by key) does not save the report")
     save = menu[menu.index("void bug_report_save() {"):]
     save = save[:save.index("\n}\n")]

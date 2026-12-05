@@ -70,7 +70,7 @@ UNWRAPPED_OK = {
     "vk_coopmat.cpp": "the cooperative-matrix probe at start: its own command pool, buffer, submit and fence wait",
     "vk_headset.cpp": "the headset's thread: its own command buffer, which no pass of the replay's is in",
     "vk_paint.cpp": "the painter's overlays and its texture uploads, recorded last into the frame's command buffer (vk_menu.cpp "
-                    "menu_record): no pass of the game's after them",
+                     "record_overlays): no pass of the game's after them",
     "vk_pcie_link.cpp": "the PCIe link probe at start: its own command pool, buffer, submit and fence wait",
 }
 

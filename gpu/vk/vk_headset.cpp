@@ -7,7 +7,7 @@
 // The session is on the replay's own queue: the runtime may use it inside the calls held() makes (XR_KHR_vulkan_enable), each
 // under dev.present_mu as the replay's submits are and none of them with a wait inside (vk_headset_picture.h queue_hold).
 #include "vk_headset.h"
-#include "menu/settings_apply.h"   // (settings_start: the Headset row as the run started)
+#include "settings/settings.h"   // (settings_start: the Headset row as the run started)
 
 #include <algorithm>
 #include <chrono>
