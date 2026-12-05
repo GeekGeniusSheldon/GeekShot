@@ -11027,10 +11027,12 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
         (getenv("RX_VK_FSR") && atoi(getenv("RX_VK_FSR")) > 0) ||
         (getenv("RX_VK_FSR_FG") && atoi(getenv("RX_VK_FSR_FG")) > 0) ||
         dlssg_loaded();
+    // (the Upscaler row as it runs, vk_temporal.h: with Streamline's loader the row can wait for a restart)
+    const int upscaler_row = temporal_row();
     const bool temporal_scene_on = draw_overhead_lean::temporal_note_scene_needed(
-        kEnvTemporalOrFg, opts.dlss, opts.framegen, reshade::depth_requested.load(std::memory_order_relaxed));
+        kEnvTemporalOrFg, upscaler_row, opts.framegen, reshade::depth_requested.load(std::memory_order_relaxed));
     const bool fsr3_scene_on = draw_overhead_lean::fsr3_note_scene_needed(
-        kEnvFsr3Inputs, opts.dlss, opts.framegen, upscaler_rows::FSR3);
+        kEnvFsr3Inputs, upscaler_row, opts.framegen, upscaler_rows::FSR3);
     if (at.n && at.color[0] && at.depth) {
         if (lean_mode == 1) {
             if (draw_overhead_lean::scene_draw_ubo_ready(s.ubo[0][0].addr, s.ubo[0][0].size)) {
@@ -11047,13 +11049,13 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
                 const bool leg = ubo_ok && (temporal_wanted() || temporal_off() || temporal_fg_inputs() ||
                                             reshade::depth_requested.load(std::memory_order_relaxed));
                 const bool after = draw_overhead_lean::temporal_note_scene_needed(
-                    kEnvTemporalOrFg, opts.dlss, opts.framegen, reshade::depth_requested.load(std::memory_order_relaxed));
+                    kEnvTemporalOrFg, upscaler_row, opts.framegen, reshade::depth_requested.load(std::memory_order_relaxed));
                 draw_lean_note_check("temporal_note_scene", !leg || (ubo_ok && after), true, 0, leg);
             }
             if (!ubo_ok || !fsr3_scene_on) {
                 const bool leg = ubo_ok && fsr3_inputs::wanted();
                 const bool after = draw_overhead_lean::fsr3_note_scene_needed(
-                    kEnvFsr3Inputs, opts.dlss, opts.framegen, upscaler_rows::FSR3);
+                    kEnvFsr3Inputs, upscaler_row, opts.framegen, upscaler_rows::FSR3);
                 draw_lean_note_check("fsr3_note_scene", !leg || (ubo_ok && after), true, 0, leg);
             }
             const bool route_fast_0 = upscale_route::wanted_fast();
@@ -11329,7 +11331,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
     SkinnedDraw skinned;
     static const int kHiddenMeshMode = temporal_hidden_mesh_mode();
     const bool skin_on = draw_overhead_lean::skin_check_needed(
-        kEnvTemporalOrFg, opts.dlss, opts.framegen, upscaler_rows::OFF);
+        kEnvTemporalOrFg, upscaler_row, opts.framegen, upscaler_rows::OFF);
     if (lean_mode == 1) {
         if (skin_on) [[unlikely]] skin_check(s, p, d, at, skinned);
         // (longshot) a hidden mesh's depth draw is left out here: before actor motion takes it, before its descriptors
@@ -11341,7 +11343,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
         skin_check(s, p, d, at, skinned);
         if (lean_mode == 2 && !skin_on) [[unlikely]] {
             const bool after = draw_overhead_lean::skin_check_needed(
-                kEnvTemporalOrFg, opts.dlss, opts.framegen, upscaler_rows::OFF);
+                kEnvTemporalOrFg, upscaler_row, opts.framegen, upscaler_rows::OFF);
             draw_lean_note_check("skin_check", skinned.depth == nullptr || after, true, 0, skinned.depth != nullptr);
         }
         const bool hidden_need = draw_overhead_lean::hidden_depth_draw_needed(
@@ -11514,7 +11516,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
     const bool pre_recorded = (lean_mode != 1 || skin_on) && temporal_pre_bloom(cmd, p.key, gfx_sampled(), at.color, at.n);
     if (lean_mode == 2 && !skin_on) [[unlikely]] {
         const bool after = draw_overhead_lean::skin_check_needed(
-            kEnvTemporalOrFg, opts.dlss, opts.framegen, upscaler_rows::OFF);
+            kEnvTemporalOrFg, upscaler_row, opts.framegen, upscaler_rows::OFF);
         draw_lean_note_check("temporal_pre_bloom", !pre_recorded || after, true, 0, pre_recorded);
     }
     if (pre_recorded) cb.reset();
