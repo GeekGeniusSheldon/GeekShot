@@ -92,6 +92,7 @@ using VkBuffer = uint64_t;
 using VkBufferView = uint64_t;
 using VkDeviceAddress = uint64_t;
 using VmaAllocation = void*;
+struct VkMemoryRequirements { uint64_t size, alignment; uint32_t memoryTypeBits; };   // (Pool::shadow_req)
 using VkDeviceMemory = uint64_t;
 constexpr uint64_t VK_NULL_HANDLE = 0;
 constexpr uint64_t VK_WHOLE_SIZE = ~0ull;

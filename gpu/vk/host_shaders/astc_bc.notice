@@ -1,0 +1,6 @@
+// SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: Copyright 2021 yuzu Emulator Project
+// SPDX-License-Identifier: GPL-2.0-or-later
+// This header: astc_decoder.comp built with -DASTC_TO_BC, which #includes Longshot's
+// bc3_encode.glsl (not a Nintendo file; nothing in it comes from the game).

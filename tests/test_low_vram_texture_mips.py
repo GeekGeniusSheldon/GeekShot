@@ -91,6 +91,7 @@ extern "C" VKAPI_ATTR void VKAPI_CALL vkGetPhysicalDeviceSparseImageFormatProper
 void trim(Texture& x, const nvn_tex* t, bool astc = true, bool depth = false,
           int bpb = 4, int bw = 1, int bh = 1) {
     const nvn_texdesc& d = t->d;
+    const bool as_target = false;   // (texture_get's: sampled, not a render target or a copy's destination)
     @MIP@
 }
 void check_image(const Texture& x, int skip, int width, int levels) {

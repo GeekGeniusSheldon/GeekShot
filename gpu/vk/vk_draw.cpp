@@ -791,12 +791,16 @@ struct RecordingRes {
     uint32_t* sim_turf_readback_map = nullptr;
     std::vector<SimTurfSample> sim_turf_samples;
 };
-// (a recording's first stream: one for each of the kRecordings slots. RX_VK_STREAM_MB=<n>: that size, 1 by default; a recording
-// that needs more is given a bigger stream for the rest of it; the most a recording used is logged: "the recording streams".
-// (longshot) 1 MB, not 2: the most a recording held was 339-381 KB in Castle Town and Hyrule Field at 1080p and 1440p, and the
-// 48 streams are host-visible VRAM where the card has resizable BAR (a stream's uniforms, vertices and indices): 48 MB given
-// back to the textures)
-const uint64_t kStream = (getenv("RX_VK_STREAM_MB") ? (uint64_t)std::max(1, atoi(getenv("RX_VK_STREAM_MB"))) : 1u) << 20;
+// (a recording's first stream: one for each of the kRecordings slots. RX_VK_STREAM_KB=<n>: that size, 512 by default (or
+// RX_VK_STREAM_MB=<n> in MB); a recording that needs more is given a bigger stream for the rest of it; the most a recording used
+// is logged: "the recording streams".
+// (longshot) 512 KB, not 1 MB: the most a recording held was 339-381 KB in Castle Town and Hyrule Field at 1080p and 1440p, and
+// 418-433 KB in every zone of the five-zone tours (thousands of lines, none made on demand); the 48 streams are host-visible VRAM
+// where the card has resizable BAR (a stream's uniforms, vertices and indices), the machine's RAM on an integrated GPU: 24 MB
+// given back to the textures)
+const uint64_t kStream = getenv("RX_VK_STREAM_KB") ? (uint64_t)std::max(64, atoi(getenv("RX_VK_STREAM_KB"))) << 10
+                         : getenv("RX_VK_STREAM_MB") ? (uint64_t)std::max(1, atoi(getenv("RX_VK_STREAM_MB"))) << 20
+                                                     : 512ull << 10;
 std::atomic<uint64_t> stream_peak{0}, stream_extra{0}, stream_grown{0};
 std::atomic<uint64_t> pools_extra{0};   // (descriptor pools made because a recording's own ran out: make_pool)
 std::atomic<uint64_t> pools_grown{0};   // (slots whose pool was made whole after one ran out: pool_shift_first)
@@ -870,8 +874,8 @@ bool stream_next(uint64_t need) {
         stream_extra += bytes, stream_grown++;
         static int logged;
         if (logged++ < 8)
-            logf("vk: a recording needed more than its %llu MB stream: one of %llu MB made (%llu MB of them in all)",
-                 (unsigned long long)(r.size >> 20), (unsigned long long)(bytes >> 20), (unsigned long long)(stream_extra.load() >> 20));
+            logf("vk: a recording needed more than its %llu KB stream: one of %llu MB made (%llu MB of them in all)",
+                 (unsigned long long)(r.size >> 10), (unsigned long long)(bytes >> 20), (unsigned long long)(stream_extra.load() >> 20));
     }
     r.before += r.used;
     r.stream = r.streams[r.si].buffer, r.stream_alloc = r.streams[r.si].alloc, r.mapped = r.streams[r.si].mapped;
@@ -8368,10 +8372,10 @@ void draw_begin_recording(int slot, VkCommandBuffer cmd, uint64_t value) {
     r.pool_sets = 0;
     for (uint32_t& n : r.pool_descs) n = 0;
     if (++begun % 3000 == 0)
-        logf("vk: the recording streams: %zu of %llu MB, the most one held %llu KB; %llu made on demand (%llu MB kept now); "
+        logf("vk: the recording streams: %zu of %llu KB, the most one held %llu KB; %llu made on demand (%llu MB kept now); "
              "c1 stages: at most %zu a recording; %llu descriptor pools made when a recording's own ran out (%llu slots' pools made "
              "whole); a recording's pool took at most %u sets (ub %u, sb %u, cis %u, si %u, utb %u, stb %u)", res.size(),
-             (unsigned long long)(kStream >> 20), (unsigned long long)(stream_peak.load(std::memory_order_relaxed) >> 10),
+             (unsigned long long)(kStream >> 10), (unsigned long long)(stream_peak.load(std::memory_order_relaxed) >> 10),
              (unsigned long long)stream_grown.load(), (unsigned long long)(stream_extra.load() >> 20),
              c1_peak.load(std::memory_order_relaxed), (unsigned long long)pools_extra.load(std::memory_order_relaxed),
              (unsigned long long)pools_grown.load(std::memory_order_relaxed), sets_peak.load(), descs_peak[0].load(), descs_peak[1].load(), descs_peak[2].load(), descs_peak[3].load(),

@@ -7,6 +7,7 @@
 host = [
     { name = "astc_decoder" },
     { name = "astc_texels", source = "astc_decoder", defines = ["ASTC_TO_TEXELS"] },
+    { name = "astc_bc", source = "astc_decoder", defines = ["ASTC_TO_BC"] },
     { name = "bc3_from_texels" },
     { name = "bc7_encoder" },
     { name = "bc_encoder" },

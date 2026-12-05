@@ -81,6 +81,9 @@ struct VkBufferDeviceAddressInfo {
     int sType;
     VkBuffer buffer = 0;
 };
+struct VkMemoryRequirements {
+    uint64_t size = 0, alignment = 0;
+};
 // (vk_memory.cpp's Pool, the fields these functions read; shadow_wanted is the source's own, checked above)
 struct Pool {
     uint64_t lo = 0, hi = 0;
@@ -91,11 +94,17 @@ struct Pool {
     uint64_t shadow_address = 0;
     std::vector<uint64_t> shadow_known;
     bool shadow_wanted = false;
+    bool shadow_sparse = false;   // (a sparse shadow: none here)
+    VkMemoryRequirements shadow_req{};
+    std::vector<VmaAllocation> shadow_blocks;
+    uint64_t shadow_held = 0;
 };
 struct DeadShadow {
     VkBuffer buffer;
     VmaAllocation alloc;
     uint64_t value;
+    std::vector<VmaAllocation> blocks;
+    bool sparse = false;
 };
 std::deque<DeadShadow> dead_shadows;
 uint64_t shadow_bytes = 0, mem_rec_value = 0, mem_completed = 0;
@@ -105,6 +114,10 @@ struct Retired {
     Pool& mapped() { return p; }
 };
 std::deque<Retired> retired_pools;
+// (RX_VK_SHADOW_SPARSE off here: the whole-buffer path is the one under test)
+bool shadow_sparse_on() { return false; }
+bool create_sparse_buffer(uint64_t, VkBufferUsageFlags, VkBuffer&, VkMemoryRequirements&) { return false; }
+void destroy_sparse_buffer(VkBuffer) {}
 struct VkPhysicalDeviceProperties {
     int deviceType = 0;
 };

@@ -11,7 +11,9 @@
 //      two weight planes, a weight grid as big as the footprint, LDR colour modes 0, 4, 6, 8, 10, 12, 13).
 //   4. the texel route of the BC3 re-encode (vk_texture.cpp, RX_VK_ASTC_BC_TEXELS): the decoder built with ASTC_TO_TEXELS stores the
 //      same texels in a buffer, and bc3_from_texels.comp's BC3 blocks, decoded on the CPU, are within 0.1 dB of Eden's encoder's
-//      PSNR (bc_encoder.comp, the image route's) or better, colour and alpha, each footprint.
+//      PSNR (bc_encoder.comp, the image route's) or better, colour and alpha, each footprint; and the one pass (the decoder
+//      built with ASTC_TO_BC: a workgroup's tile decoded into shared memory and encoded there, RX_VK_ASTC_BC_FUSED) makes the
+//      same bytes as the two passes, in BC3, BC1 and BC5, with workgroups of 8 x 8 blocks (where the renderer takes them) and of 4 x 4.
 // An illegal block, and an HDR void extent, decode to transparent black, the renderer's colour (upload_inner's texdecode call);
 // a partition with an HDR endpoint mode to magenta, as texdecode and astcenc do.
 #define VK_NO_PROTOTYPES
@@ -43,6 +45,7 @@
 #include "astc_hand_blocks.h"
 #include "host_shaders/astc_decoder_comp_spv.h"
 #include "host_shaders/astc_texels_comp_spv.h"
+#include "host_shaders/astc_bc_comp_spv.h"
 #include "host_shaders/bc3_from_texels_comp_spv.h"
 #include "host_shaders/bc_encoder_comp_spv.h"
 #include "texdecode/texdecode.h"
@@ -989,7 +992,7 @@ struct Err {
 bool make_bc3_pipes(Gpu& gpu, Bc3Pipes& p) {
     struct Spec { const uint32_t* code; size_t bytes; VkDescriptorType b0; uint32_t push; };
     const Spec specs[3] = {{ASTC_TEXELS_COMP_SPV, sizeof ASTC_TEXELS_COMP_SPV, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, sizeof(AstcPush) + 12},
-                           {BC3_FROM_TEXELS_COMP_SPV, sizeof BC3_FROM_TEXELS_COMP_SPV, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 16},
+                           {BC3_FROM_TEXELS_COMP_SPV, sizeof BC3_FROM_TEXELS_COMP_SPV, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 20},
                            {BC_ENCODER_COMP_SPV, sizeof BC_ENCODER_COMP_SPV, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 24}};
     const VkDescriptorPoolSize sizes[2] = {{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 5}, {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1}};
     VkDescriptorPoolCreateInfo dpci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
@@ -1064,7 +1067,7 @@ void compute_barrier(VkCommandBuffer cmd, VkPipelineStageFlags src, VkPipelineSt
 }
 
 /// The texel route on one level: the texels (decoded on the GPU into a buffer) and the BC3 blocks it makes of them
-std::pair<std::vector<uint8_t>, std::vector<uint8_t>> texel_route(Gpu& gpu, Bc3Pipes& p, const Level& l) {
+std::pair<std::vector<uint8_t>, std::vector<uint8_t>> texel_route(Gpu& gpu, Bc3Pipes& p, const Level& l, uint32_t mode = 0) {
     const uint32_t cols = (l.w + 3) / 4, rows = (l.h + 3) / 4;
     const size_t texel_bytes = (size_t)l.w * l.h * l.layers * 4, block_bytes = (size_t)cols * rows * l.layers * 16;
     Buf in = gpu.make_buf(l.swz.size(), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
@@ -1076,7 +1079,7 @@ std::pair<std::vector<uint8_t>, std::vector<uint8_t>> texel_route(Gpu& gpu, Bc3P
     bind_buffers(gpu, p.ds[1], tex.buffer, out.buffer);
     // (the texels from word 4, the blocks from block 2: the offsets the renderer's shared buffers use)
     struct { AstcPush a; uint32_t w, h, at; } dp{l.push, l.w, l.h, 4};
-    const uint32_t ep[4] = {4, l.w, l.h, 2};
+    const uint32_t ep[5] = {4, l.w, l.h, 2, mode};
     submit(gpu, [&](VkCommandBuffer cmd) {
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p.pipe[0]);
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p.layout[0], 0, 1, &p.ds[0], 0, nullptr);
@@ -1095,6 +1098,77 @@ std::pair<std::vector<uint8_t>, std::vector<uint8_t>> texel_route(Gpu& gpu, Bc3P
     CHECK(((uint8_t*)tex.ptr)[0] == 0x5A && ((uint8_t*)out.ptr)[0] == 0x5A);   // (nothing before the offsets written)
     gpu.free_buf(in), gpu.free_buf(tex), gpu.free_buf(out);
     return {texels, blocks};
+}
+
+/// The one pass (ASTC_TO_BC, workgroups of side x side blocks) on one level: its blocks, from block 2 as the texel route's
+std::vector<uint8_t> one_pass(Gpu& gpu, const Level& l, uint32_t mode, uint32_t side) {
+    const uint32_t cols = (l.w + 3) / 4, rows = (l.h + 3) / 4;
+    const size_t block_bytes = (size_t)cols * rows * l.layers * 16;
+    VkDescriptorSetLayout set{};
+    VkPipelineLayout layout{};
+    VkPipeline pipe{};
+    VkDescriptorPool pool{};
+    VkDescriptorSet ds{};
+    const VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2};
+    VkDescriptorPoolCreateInfo dpci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+    dpci.maxSets = 1, dpci.poolSizeCount = 1, dpci.pPoolSizes = &size;
+    CHECK(vkCreateDescriptorPool(gpu.device, &dpci, nullptr, &pool) == VK_SUCCESS);
+    const VkDescriptorSetLayoutBinding b[2] = {{0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+                                               {1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr}};
+    VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+    li.bindingCount = 2, li.pBindings = b;
+    CHECK(vkCreateDescriptorSetLayout(gpu.device, &li, nullptr, &set) == VK_SUCCESS);
+    const VkPushConstantRange pr{VK_SHADER_STAGE_COMPUTE_BIT, 0, (uint32_t)sizeof(AstcPush) + 16};
+    VkPipelineLayoutCreateInfo pli{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+    pli.setLayoutCount = 1, pli.pSetLayouts = &set, pli.pushConstantRangeCount = 1, pli.pPushConstantRanges = &pr;
+    CHECK(vkCreatePipelineLayout(gpu.device, &pli, nullptr, &layout) == VK_SUCCESS);
+    VkShaderModuleCreateInfo smci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+    smci.codeSize = sizeof ASTC_BC_COMP_SPV, smci.pCode = ASTC_BC_COMP_SPV;
+    VkShaderModule m{};
+    CHECK(vkCreateShaderModule(gpu.device, &smci, nullptr, &m) == VK_SUCCESS);
+    const uint32_t c[5] = {l.bw, l.bh, side, side, side * side * l.bw * l.bh};
+    const VkSpecializationMapEntry entries[5] = {{1, 0, 4}, {2, 4, 4}, {4, 8, 4}, {5, 12, 4}, {6, 16, 4}};
+    const VkSpecializationInfo si{5, entries, sizeof c, c};
+    VkComputePipelineCreateInfo cpci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+    cpci.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    cpci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT, cpci.stage.module = m, cpci.stage.pName = "main";
+    cpci.stage.pSpecializationInfo = &si;
+    cpci.layout = layout;
+    CHECK(vkCreateComputePipelines(gpu.device, VK_NULL_HANDLE, 1, &cpci, nullptr, &pipe) == VK_SUCCESS);
+    vkDestroyShaderModule(gpu.device, m, nullptr);
+    VkDescriptorSetAllocateInfo dsai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+    dsai.descriptorPool = pool, dsai.descriptorSetCount = 1, dsai.pSetLayouts = &set;
+    CHECK(vkAllocateDescriptorSets(gpu.device, &dsai, &ds) == VK_SUCCESS);
+    Buf in = gpu.make_buf(l.swz.size(), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    std::memcpy(in.ptr, l.swz.data(), l.swz.size());
+    Buf out = gpu.make_buf(block_bytes + 64, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+    std::memset(out.ptr, 0x5A, block_bytes + 64);
+    bind_buffers(gpu, ds, in.buffer, out.buffer);
+    struct { AstcPush a; uint32_t w, h, at, mode; } dp{l.push, l.w, l.h, 2, mode};
+    dp.a.block_dims[0] = l.bw, dp.a.block_dims[1] = l.bh;
+    submit(gpu, [&](VkCommandBuffer cmd) {
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipe);
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, 1, &ds, 0, nullptr);
+        vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof dp, &dp);
+        vkCmdDispatch(cmd, (l.bx + side - 1) / side, (l.by + side - 1) / side, l.layers);
+        compute_barrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_HOST_BIT);
+    });
+    std::vector<uint8_t> blocks(block_bytes + 64);
+    std::memcpy(blocks.data(), out.ptr, block_bytes + 64);
+    gpu.free_buf(in), gpu.free_buf(out);
+    vkDestroyPipeline(gpu.device, pipe, nullptr);
+    vkDestroyPipelineLayout(gpu.device, layout, nullptr);
+    vkDestroyDescriptorSetLayout(gpu.device, set, nullptr);
+    vkDestroyDescriptorPool(gpu.device, pool, nullptr);
+    return blocks;
+}
+
+/// The two passes' blocks with the guards around them, as one_pass returns them
+std::vector<uint8_t> two_pass_framed(Gpu& gpu, Bc3Pipes& p, const Level& l, uint32_t mode) {
+    std::vector<uint8_t> framed(32, 0x5A), blocks = texel_route(gpu, p, l, mode).second;
+    framed.insert(framed.end(), blocks.begin(), blocks.end());
+    framed.resize(framed.size() + 32, 0x5A);
+    return framed;
 }
 
 /// Eden's encoder (the image route's) on the same texels, in an RGBA8 image: its BC3 blocks
@@ -1162,7 +1236,7 @@ bool check_texel_route(Gpu& gpu, const std::vector<Vector>& vectors) {
     Bc3Pipes p;
     make_bc3_pipes(gpu, p);
     bool failed = false;
-    uint64_t texels = 0;
+    uint64_t texels = 0, one_passes = 0;
     std::printf("BC3 PSNR by footprint (texel route / Eden's encoder), colour and alpha, dB:\n");
     for (const auto& fp : kFootprints) {
         const uint32_t bw = fp[0], bh = fp[1];
@@ -1189,6 +1263,18 @@ bool check_texel_route(Gpu& gpu, const std::vector<Vector>& vectors) {
                 mine.add(bc3_decode(blocks.data(), l->w, l->h, l->layers), want);
                 const std::vector<uint8_t> theirs = eden_route(gpu, p, want, l->w, l->h, l->layers);
                 eden.add(bc3_decode(theirs.data(), l->w, l->h, l->layers), want);
+                for (uint32_t bc = 0; bc < 3; bc++) {   // (BC3, BC1, BC5: the one pass's bytes, the two passes')
+                    const std::vector<uint8_t> two = two_pass_framed(gpu, p, *l, bc);
+                    for (uint32_t side : {8u, 4u}) {
+                        if (side == 8 && 64 * bw * bh > 4096) continue;   // (the renderer's rule: 4 past a 16 KB tile)
+                        if (one_pass(gpu, *l, bc, side) != two) {
+                            std::printf("FAIL: the one pass's blocks differ from the two passes', %ux%u %s, %ux%u x%u, mode %u, side %u\n",
+                                        bw, bh, mode ? "sRGB" : "linear", l->w, l->h, l->layers, bc, side);
+                            failed = true;
+                        }
+                        one_passes++;
+                    }
+                }
             }
         }
         const bool worse = mine.psnr_rgb() < eden.psnr_rgb() - 0.1 || mine.psnr_a() < eden.psnr_a() - 0.1;
@@ -1196,10 +1282,30 @@ bool check_texel_route(Gpu& gpu, const std::vector<Vector>& vectors) {
                     eden.psnr_a(), worse ? "   WORSE" : "");
         failed |= worse;
     }
+    {   // (RX_VK_ASTC_BC1: a texture of opaque blocks with an error block, here all zero, keeps it transparent black in BC1,
+        // BC1's three-colour form with code 3 for every texel; the opaque block beside it stays opaque)
+        std::vector<uint8_t> two(32);
+        const hand::Block red = hand::make_void_extent(0xFFFF, 0, 0, 0xFFFF), zero = hand::make_error_block(0);
+        std::memcpy(two.data(), red.b, 16), std::memcpy(two.data() + 16, zero.b, 16);
+        const Level l = make_level(4, 4, 8, 4, 1, 0, true, false, two);
+        const std::vector<uint8_t> blocks = texel_route(gpu, p, l, 1).second;
+        uint16_t c[4];
+        uint32_t index[2];
+        for (int b = 0; b < 2; b++) {
+            std::memcpy(&c[2 * b], &blocks[8 * b], 4);
+            std::memcpy(&index[b], &blocks[8 * b + 4], 4);
+        }
+        if (c[0] != 0xF800 || index[0] != 0 || c[2] > c[3] || index[1] != 0xFFFFFFFFu) {
+            std::printf("FAIL: BC1 of an opaque block and an error block: %04x %04x %08x, %04x %04x %08x\n", c[0], c[1], index[0],
+                        c[2], c[3], index[1]);
+            failed = true;
+        }
+    }
     free_bc3_pipes(gpu, p);
     if (!failed)
-        std::printf("PASS: %llu texels through the texel route: bit-exact texels, BC3 within 0.1 dB of Eden's encoder or better, 14 footprints\n",
-                    (unsigned long long)texels);
+        std::printf("PASS: %llu texels through the texel route: bit-exact texels, BC3 within 0.1 dB of Eden's encoder or better, 14 footprints; "
+                    "%llu one-pass levels byte for byte the two passes' (BC3, BC1, BC5)\n",
+                    (unsigned long long)texels, (unsigned long long)one_passes);
     return !failed;
 }
 

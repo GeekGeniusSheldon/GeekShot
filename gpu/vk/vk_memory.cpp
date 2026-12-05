@@ -142,6 +142,12 @@ struct Pool {
     VmaAllocation shadow_alloc = nullptr;
     VkDeviceAddress shadow_address = 0;
     std::vector<uint64_t> shadow_known;   // (a bit a page)
+    // (longshot, RX_VK_SHADOW_SPARSE: shadow_bind) a sparse shadow: memory only in the blocks a page was copied into, bound as
+    // they are first needed and kept until the shadow goes (a known page is always in a block with memory)
+    bool shadow_sparse = false;
+    VkMemoryRequirements shadow_req{};          // (its block: alignment; the memory types)
+    std::vector<VmaAllocation> shadow_blocks;   // (a block's memory; nullptr: none, it reads 0)
+    uint64_t shadow_held = 0;                   // (its bytes in VRAM: the whole pool, or its blocks with memory)
     // (longshot, RX_VK_MIRROR_SPARSE: sparse_mirror.h) a sparse mirror: memory only in the blocks a game pool is in
     bool sparse = false;
     bool any_wanted = false;              // (in sparse_wanted: a binding reached a block with none)
@@ -3217,8 +3223,28 @@ void shadow_sync_copy(VkCommandBuffer up, VkBuffer src, Pool& p, const std::vect
         shadow_synced.clear();
         return;
     }
-    vkCmdCopyBuffer(up, src, p.shadow, (uint32_t)rs.size(), rs.data());
-    for (const VkBufferCopy& r : rs)
+    // (a sparse shadow: only into its blocks with memory, RX_VK_SHADOW_SPARSE. The pages of the others stay unknown, read from
+    // guest memory at the next write-back that writes them back, as with no sync)
+    std::vector<VkBufferCopy> in;
+    const std::vector<VkBufferCopy>* use = &rs;
+    if (p.shadow_sparse) {
+        const uint64_t b = p.shadow_req.alignment;
+        for (const VkBufferCopy& r : rs)
+            for (uint64_t at = r.dstOffset; at < r.dstOffset + r.size;) {
+                const uint64_t end = std::min(r.dstOffset + r.size, (at / b + 1) * b);
+                if (at / b < p.shadow_blocks.size() && p.shadow_blocks[at / b]) {   // (the piece is in that one block)
+                    if (!in.empty() && in.back().dstOffset + in.back().size == at && in.back().srcOffset + in.back().size == r.srcOffset + (at - r.dstOffset))
+                        in.back().size += end - at;
+                    else
+                        in.push_back({r.srcOffset + (at - r.dstOffset), at, end - at});
+                }
+                at = end;
+            }
+        if (in.empty()) return;
+        use = &in;
+    }
+    vkCmdCopyBuffer(up, src, p.shadow, (uint32_t)use->size(), use->data());
+    for (const VkBufferCopy& r : *use)
         for (uint64_t pg = r.dstOffset >> kPageShift; r.size && pg <= (r.dstOffset + r.size - 1) >> kPageShift; pg++)
             shadow_synced.push_back({p.lo, pg, p.shadow}), st_lfx.sync_pages++;
 }
@@ -3544,6 +3570,10 @@ bool late_fix_build(Capture& c) {
             }
             if (diffed) {
                 if (!p->shadow || !p->shadow_address) { fail(3); continue; }
+                if (p->shadow_sparse) {   // (a page of a block with no memory reads 0: RX_VK_SHADOW_SPARSE. Never one diffed)
+                    const uint64_t blk = (a - p->lo) / p->shadow_req.alignment;
+                    if (blk >= p->shadow_blocks.size() || !p->shadow_blocks[blk]) { fail(3); continue; }
+                }
                 const auto it = stamp_blocks.find(a >> kStampShift);
                 if (it == stamp_blocks.end()) {
                     stamp_block_make(*p, a);
@@ -7593,6 +7623,8 @@ struct DeadShadow {
     VkBuffer buffer;
     VmaAllocation alloc;
     uint64_t value;
+    std::vector<VmaAllocation> blocks;   // (a sparse shadow's: freed once its buffer is destroyed)
+    bool sparse = false;
 };
 std::deque<DeadShadow> dead_shadows;
 uint64_t shadow_bytes = 0;
@@ -7607,14 +7639,21 @@ bool wb_diff_on() {
 }
 void shadow_free(Pool& p) {   // (pools_mu held: destroyed once the submissions so far are done)
     if (!p.shadow) return;
-    dead_shadows.push_back({p.shadow, p.shadow_alloc, std::max(mem_rec_value, p.last_value)});
-    shadow_bytes -= p.hi - p.lo;
+    dead_shadows.push_back({p.shadow, p.shadow_alloc, std::max(mem_rec_value, p.last_value), std::move(p.shadow_blocks), p.shadow_sparse});
+    shadow_bytes -= p.shadow_held;
     p.shadow = VK_NULL_HANDLE, p.shadow_alloc = nullptr, p.shadow_address = 0;
     p.shadow_known.clear();
+    p.shadow_blocks.clear(), p.shadow_sparse = false, p.shadow_held = 0;
 }
 void shadows_reap() {
     while (!dead_shadows.empty() && dead_shadows.front().value <= mem_completed) {
-        destroy_buffer(dead_shadows.front().buffer, dead_shadows.front().alloc);
+        DeadShadow& d = dead_shadows.front();
+        if (d.sparse) {
+            destroy_sparse_buffer(d.buffer);
+            for (VmaAllocation b : d.blocks) free_sparse_block(b);
+        } else {
+            destroy_buffer(d.buffer, d.alloc);
+        }
         dead_shadows.pop_front();
     }
 }
@@ -7638,17 +7677,99 @@ bool shadow_room(uint64_t n) {   // (the shadows' budget, and room in VRAM: the 
     if (!vram_usage(&used, &allowed, &block_free) || !allowed) return true;
     return vram_pressure::shadow_fits(n, used, allowed, block_free);
 }
+/// (longshot) A shadow is a sparse buffer whose blocks get memory as pages are first copied into them (shadow_bind), not the
+/// whole pool at once: in a five-zone tour on a 16 GB card the shadows held 107 MB on average against 307, frames as smooth
+/// or smoother, the frames the same to the eye; but on a 6 GB laptop card (Linux) 2 fps fewer, its 1% low 1.3 fps lower, and one
+/// device loss on the PC in its first runs with grains: off unless RX_VK_SHADOW_SPARSE=1 until that is understood. Where buffers
+/// cannot be strictly sparse (an unbound block must read 0), whole shadows as before
+bool shadow_sparse_on() {
+    static const bool on = [] {
+        const char* v = getenv("RX_VK_SHADOW_SPARSE");
+        return v && !env_value_off(v) && dev.sparse_buffers && dev.features.sparseResidencyBuffer &&
+               dev.props.sparseProperties.residencyNonResidentStrict;
+    }();
+    return on;
+}
+/// (pools_mu held) Whether every block of the sparse shadow that [off, off + len) reaches has memory (always, for a whole one)
+bool shadow_covers(const Pool& p, uint64_t off, uint64_t len) {
+    if (!p.shadow_sparse || !len) return true;
+    const uint64_t b = p.shadow_req.alignment;
+    for (uint64_t i = off / b; i <= (off + len - 1) / b; i++)
+        if (i >= p.shadow_blocks.size() || !p.shadow_blocks[i]) return false;
+    return true;
+}
+/// (pools_mu held) Memory for the blocks of a sparse shadow that the ranges (dstOffset, size) reach and have none, bound in one
+/// call: the submissions after it wait for the binds (memory_sparse_wait). A block past the shadows' room or the memory stays
+/// without: shadow_covers says so, and the caller copies those ranges whole, as with no shadow
+int64_t st_shadow_bind_calls = 0, st_shadow_bind_blocks = 0;
+double st_shadow_bind_ms = 0;
+/// RX_VK_SHADOW_GRAIN_KB: a sparse shadow's blocks are given memory a grain at a time (1024 KB unless set; at least a block): each
+/// call binds on the queue, and a write-back that reaches new blocks waits for it
+uint64_t shadow_grain() {
+    static const uint64_t g = [] {
+        const char* e = getenv("RX_VK_SHADOW_GRAIN_KB");
+        return (uint64_t)(e && atoi(e) > 0 ? atoi(e) : 1024) << 10;
+    }();
+    return g;
+}
+void shadow_bind(Pool& p, const std::vector<VkBufferCopy>& ranges) {
+    if (!p.shadow_sparse) return;
+    const uint64_t b = p.shadow_req.alignment;
+    const uint64_t per = std::max<uint64_t>(1, shadow_grain() / b);   // (blocks a grain)
+    std::vector<VkSparseMemoryBind> binds;
+    std::vector<size_t> got;
+    for (const VkBufferCopy& r : ranges) {
+        if (!r.size) continue;
+        const uint64_t first = r.dstOffset / b / per * per, last = ((r.dstOffset + r.size - 1) / b / per + 1) * per - 1;
+        for (uint64_t i = first; i <= last && i < p.shadow_blocks.size(); i++) {
+            if (p.shadow_blocks[i] || !shadow_room(b)) continue;
+            VkDeviceMemory m = VK_NULL_HANDLE;
+            uint64_t off = 0;
+            if (!alloc_sparse_block(p.shadow_req, p.shadow_blocks[i], m, off)) {
+                p.shadow_blocks[i] = nullptr;
+                break;
+            }
+            const uint64_t at = i * b;
+            binds.push_back({at, std::min(b, p.shadow_req.size - at), m, off, 0});
+            got.push_back(i);
+            p.shadow_held += b, shadow_bytes += b;
+        }
+    }
+    if (binds.empty()) return;
+    const auto t0 = std::chrono::steady_clock::now();
+    std::vector<VkSparseBufferMemoryBindInfo> infos{{p.shadow, (uint32_t)binds.size(), binds.data()}};
+    const bool bound = sparse_bind_infos(std::move(infos));
+    st_shadow_bind_calls++, st_shadow_bind_blocks += (int64_t)binds.size();
+    st_shadow_bind_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    if (!bound) {   // (none bound: their memory back, those blocks left without)
+        for (size_t i : got) {
+            free_sparse_block(p.shadow_blocks[i]);
+            p.shadow_blocks[i] = nullptr;
+            p.shadow_held -= b, shadow_bytes -= b;
+        }
+    }
+}
 bool shadow_make(Pool& p) {
     const uint64_t n = p.hi - p.lo;
-    if (!p.mirror || !shadow_room(n)) return false;
-    if (!create_device_buffer(n, VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
-                                     VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, p.shadow, p.shadow_alloc))
-        return false;
+    if (!p.mirror) return false;
+    const VkBufferUsageFlags usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+                                     VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+    VkMemoryRequirements req{};
+    if (shadow_sparse_on() && n <= (1ull << 30) && create_sparse_buffer(n, usage, p.shadow, req) && req.alignment) {
+        p.shadow_sparse = true, p.shadow_req = req;
+        p.shadow_blocks.assign((size_t)((req.size + req.alignment - 1) / req.alignment), nullptr);
+        p.shadow_held = 0;
+    } else {
+        if (p.shadow) destroy_sparse_buffer(p.shadow), p.shadow = VK_NULL_HANDLE;   // (no block size: refused)
+        if (!shadow_room(n)) return false;
+        if (!create_device_buffer(n, usage, p.shadow, p.shadow_alloc)) return false;
+        p.shadow_held = n;
+        shadow_bytes += n;
+    }
     VkBufferDeviceAddressInfo da{VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO};
     da.buffer = p.shadow;
     p.shadow_address = vkGetBufferDeviceAddress(dev.device, &da);
     p.shadow_known.assign((size_t)((n >> kPageShift) + 63) / 64, 0);
-    shadow_bytes += n;
     static int logged;
     if (logged++ < 16)
         logf("vk: write-back diff: a shadow for pool %#llx (%llu MB; %llu MB of shadows)", (unsigned long long)p.lo,
@@ -7673,7 +7794,7 @@ void shadows_check_room() {
         for (auto& [lo, p] : imported) {
             if (!p.mirror || p.shadow || !p.shadow_wanted) continue;   // (mirror_free'd: cannot be made again, not a try)
             const uint64_t n = p.hi - p.lo;
-            if (!shadow_room(n)) continue;   // (too big to fit now, or past the budget: no attempt, a later check has room)
+            if (!shadow_room(shadow_sparse_on() ? (64u << 10) : n)) continue;   // (too big to fit now, or past the budget: no attempt, a later check has room)
             if (tries++ == 8) break;         // (hard cap on attempts per check: each is an allocation of the pool's whole size)
             if (shadow_make(p)) made++, made_bytes += n;
         }
@@ -8062,10 +8183,11 @@ void memory_end_submission(VkCommandBuffer cmd, uint64_t part) {
                 }
                 logf("vk: write-back diff (600 submits): %lld runs, %.1f MB compared; %lld pages read into the shadows; %llu MB of shadows "
                      "(%llu MB of pages known, in %llu MB of 1 MB parts); pages the shadows knew that the CPU wrote: %lld in captures, %lld "
-                     "only in the collection, %lld only by the replay itself",
+                     "only in the collection, %lld only by the replay itself; sparse shadows' binds %lld (%lld blocks, %.1f ms)",
                      (long long)st_wbd_runs, st_wbd_bytes / 1048576.0, (long long)st_wbd_fill_pages, (unsigned long long)(shadow_bytes >> 20),
                      (unsigned long long)(known_pages * 4096 >> 20), (unsigned long long)parts,
-                     (long long)st_wbd_known_game, (long long)st_wbd_known_collected, (long long)st_wbd_known_replay);
+                     (long long)st_wbd_known_game, (long long)st_wbd_known_collected, (long long)st_wbd_known_replay,
+                     (long long)st_shadow_bind_calls, (long long)st_shadow_bind_blocks, st_shadow_bind_ms);
             }
             st_wbd_runs = st_wbd_bytes = st_wbd_fill_pages = 0;
             st_wbd_known_game = st_wbd_known_collected = st_wbd_known_replay = 0;
@@ -8239,15 +8361,20 @@ void memory_end_submission(VkCommandBuffer cmd, uint64_t part) {
                     mda.buffer = p->mirror;
                     mirror_address = vkGetBufferDeviceAddress(dev.device, &mda);
                 }
-                // (a run not in whole words, as a copy of the game's may be: copied whole, its pages then unknown to the shadow)
+                // (a run not in whole words, as a copy of the game's may be: copied whole, its pages then unknown to the shadow. And a
+                // run a sparse shadow has no memory for all of, past its room: RX_VK_SHADOW_SPARSE, shadow_bind)
+                shadow_bind(*p, runs);
+                const auto whole_run = [&](const VkBufferCopy& r) {
+                    return ((r.dstOffset | r.size) & 3) || !shadow_covers(*p, r.dstOffset, r.size);
+                };
                 odd.clear();
                 for (const VkBufferCopy& r : runs)
-                    if ((r.dstOffset | r.size) & 3) odd.push_back(r);
+                    if (whole_run(r)) odd.push_back(r);
                 // the pages of the runs the shadow does not know: from guest memory, whole, first
                 fills.clear();
                 const uint64_t pool_n = p->hi - p->lo;
                 for (const VkBufferCopy& r : runs)
-                    for (uint64_t pg = r.dstOffset >> kPageShift; !((r.dstOffset | r.size) & 3) && pg <= (r.dstOffset + r.size - 1) >> kPageShift; pg++) {
+                    for (uint64_t pg = r.dstOffset >> kPageShift; !whole_run(r) && pg <= (r.dstOffset + r.size - 1) >> kPageShift; pg++) {
                         uint64_t& bits = p->shadow_known[pg >> 6];
                         if (bits & (1ull << (pg & 63))) continue;
                         bits |= 1ull << (pg & 63);
@@ -8268,7 +8395,7 @@ void memory_end_submission(VkCommandBuffer cmd, uint64_t part) {
                 }
                 const bool stamped = stamps_in(*p);   // (the late pages' fix: chunks cut at its 64 KB stamp blocks)
                 for (const VkBufferCopy& r : runs) {
-                    if ((r.dstOffset | r.size) & 3) {
+                    if (whole_run(r)) {
                         wb_kind_note(WB_WHOLE, p->lo + r.dstOffset, p->lo + r.dstOffset + r.size, mem_rec_value);
                         late_snap_whole(cmd, *p, r.dstOffset, r.size);   // (copied whole above, with the odd ones)
                         continue;

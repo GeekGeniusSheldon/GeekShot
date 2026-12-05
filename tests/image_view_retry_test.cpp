@@ -53,6 +53,7 @@ Format vk_format(int) { return {VK_FORMAT_R8G8B8A8_UNORM}; }
 VkFormat linear_twin(VkFormat f) { return f; }
 VkFormatProperties format_props(VkFormat) { VkFormatProperties p{}; p.optimalTilingFeatures=VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT; return p; }
 bool is_bc(VkFormat f) { return f == VK_FORMAT_BC3_UNORM_BLOCK || f == VK_FORMAT_BC3_SRGB_BLOCK; }
+bool is_bc5(const Texture&) { return false; }   // (RX_VK_ASTC_BC5: no BC5 texture here)
 bool is_depth_format(VkFormat f) { return f == VK_FORMAT_D32_SFLOAT; }
 bool is_astc(VkFormat f) { return f >= VK_FORMAT_ASTC_4x4_UNORM_BLOCK && f <= VK_FORMAT_ASTC_12x12_SRGB_BLOCK; }
 void logf(const char*, ...) {}

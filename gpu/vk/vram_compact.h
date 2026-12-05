@@ -1,7 +1,7 @@
 // (longshot) The compaction's rules (on unless RX_VK_COMPACT=0; vk_texture.cpp's compact_step and the texture budget), apart from Vulkan so
 // that tests/test_vram_compact.py can run them.
 //
-// The driver counts VMA's blocks whole. An evicted texture's memory stays inside its 128 MB block, so the count keeps what the
+// The driver counts VMA's blocks whole. An evicted texture's memory stays inside its block (32 MB: vk_vma.cpp's image_block), so the count keeps what the
 // cache gave up: at DLAA 2560 x 1440 on a 12 GB card the count sat at 10.0 of the 10.9 GB the driver allows with 1.4-1.7 GB of it
 // free inside the blocks. There the GPU's frame went from ~10 ms to 13-20 ms (the driver itself short, and the write-back
 // shadows given back at 95%): 34-49 frames over 33 ms in a five-minute walk across Hyrule Field, a 1% low of 26-29 fps.
@@ -25,10 +25,12 @@ inline bool enabled(const char* env) { return !env || atoi(env) != 0; }
 /// The driver's count over 90% of what it allows: a run starts for less free space, and the next one sooner
 inline bool pressed(uint64_t used, uint64_t allowed) { return allowed && used > allowed / 10 * 9; }
 
-/// The free space in the textures' pool from which a run starts: proportional to `allowed` (allowed / 16, clamped to 64-512 MB)
-/// unless overridden by RX_VK_COMPACT_MB, and 192 MB while pressed.
+/// The free space in the textures' pool from which a run starts: proportional to `allowed` (allowed / 64, clamped to 64-128 MB)
+/// unless overridden by RX_VK_COMPACT_MB, and 192 MB while pressed. It was allowed / 16 up to 512 MB, set for blocks of 128 MB
+/// (4 of them); they are 32 MB now, and at 512 MB on a 16 GB card no run started in a five-zone tour while 600-1000 MB sat
+/// free in the blocks. At 128 MB: 30-38 runs a tour, the driver's count 320 MB lower on average, frames as smooth or smoother
 inline uint64_t default_min_free(uint64_t allowed) {
-    return allowed ? std::clamp<uint64_t>(allowed / 16, 64ull << 20, 512ull << 20) : (512ull << 20);}
+    return allowed ? std::clamp<uint64_t>(allowed / 64, 64ull << 20, 128ull << 20) : (128ull << 20);}
 inline uint64_t run_from(uint64_t min_free, bool is_pressed) { return is_pressed ? std::min<uint64_t>(min_free, 192ull << 20) : min_free; }
 
 /// The blocks a pool starts with (each block made in play is a vkAllocateMemory on the replay thread, ~170 ms on AMD's

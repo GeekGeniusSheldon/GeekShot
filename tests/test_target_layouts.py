@@ -645,6 +645,7 @@ struct Texture {
     int nvn_format = 0;
     uint32_t id = 1;
     bool astc = false, bc = false, bc_resized = false, gpu_written = false, uploaded = false, released = false, only_cleared = false;
+    bool image_empty = false;
 };
 static inline bool is_depth_texture(const Texture* t) {
     return t && (t->aspect & (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT)) != 0;
@@ -682,6 +683,7 @@ static void texture_written(Texture*, const char* = "?") {}
 static void memory_stamp_gpu(uint64_t, uint64_t) {}
 static void texture_gpu_wrote(uint64_t, uint64_t) {}
 static void copy_block_attachment(VkCommandBuffer, const Texture&, VkImage, uint32_t, uint32_t, bool) {}
+static bool texture_for_copy(Texture*) { return true; }
 static bool texture_copy_into_bc(VkCommandBuffer, Texture*, uint32_t, uint32_t, int, int, Texture*, uint32_t, uint32_t, int, int, uint32_t, uint32_t, uint32_t) { return false; }
 static bool texels_fit(const nvn_tex*, const NVNcopyRegion*, uint64_t, uint64_t) { return false; }
 static void texture_read_texels(const nvn_tex*, unsigned, unsigned, const NVNcopyRegion*, uint8_t*, uint64_t, uint64_t, bool) {}

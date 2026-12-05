@@ -161,10 +161,13 @@ VmaPool images_pool() {
     if (vmaFindMemoryTypeIndexForImageInfo(vma, &rep, &ai, &type) != VK_SUCCESS) return VK_NULL_HANDLE;
     VmaPoolCreateInfo pi{};
     pi.memoryTypeIndex = type;
-    pi.blockSize = image_block();
+    // (longshot) Compacted, the textures have a pool of their own and this one holds the scratch images and DLSS's and the frame
+    // interpolation's: 3 to 5 images of 6 MB all play long, in one 32 MB block (26 MB of it free: VRAM, or the machine's RAM on
+    // an integrated GPU). Blocks of 8 MB there; an image bigger than that is a memory object of its own (create_image)
+    pi.blockSize = vram_compact::enabled(getenv("RX_VK_COMPACT")) ? std::min<uint64_t>(image_block(), 8ull << 20) : image_block();
     pi.priority = memory_tiers().rest;   // (the textures' too when they are made here: RX_VK_COMPACT=0)
     const size_t n = make_pool(pi, blocks_at_start(!vram_compact::enabled(getenv("RX_VK_COMPACT"))), image_pool);
-    logf("vk: images from a pool of %llu MB blocks (memory type %u), %zu made at the start%s", (unsigned long long)(image_block() >> 20), type,
+    logf("vk: images from a pool of %llu MB blocks (memory type %u), %zu made at the start%s", (unsigned long long)(pi.blockSize >> 20), type,
          n, image_pool ? "" : ": not made");
     return image_pool;
 }
@@ -208,12 +211,23 @@ VmaPool textures_pool() {
          (unsigned long long)(vram_size_class::kSmallBlockBytes >> 20), texture_pool ? "" : ": not made");
     return texture_pool;
 }
-VmaPool textures_pool_for(const VkImageCreateInfo& ci) {
+// (longshot, RX_VK_SIZE_CLASS_REAL=1) The pool picked by the size the driver gives the image, not by 4 bytes a texel whatever its
+// format: a BC1 texture went to the small textures' pool only up to 64 KB of its own, a BC3 one up to 128 KB, and those of
+// 64-512 KB (most of the game's materials) into the large one's blocks, beside the 4-16 MB ones the small pool keeps them from.
+// Neutral to slightly better measured (PC 16 GB, laptop 6 GB: the same free space in the blocks, frame times within noise).
+// On unless =0
+bool size_class_real_on() {
+    static const bool on = [] { const char* e = getenv("RX_VK_SIZE_CLASS_REAL"); return !e || atoi(e) != 0; }();
+    return on;
+}
+VmaPool textures_pool_for(const VkImageCreateInfo& ci, ImageNeed* need) {
     VmaPool large = textures_pool();
     if (!large) return VK_NULL_HANDLE;
     if (texture_small_pool) {
-        const uint64_t est = vram_size_class::estimate_bytes(ci.extent.width, ci.extent.height, ci.extent.depth,
-                                                             ci.arrayLayers, ci.mipLevels, 4);
+        const VkMemoryRequirements* mr = size_class_real_on() && need ? need->get() : nullptr;
+        const uint64_t est = mr ? mr->size
+                                : vram_size_class::estimate_bytes(ci.extent.width, ci.extent.height, ci.extent.depth,
+                                                                  ci.arrayLayers, ci.mipLevels, 4);
         if (vram_size_class::is_small(est)) return texture_small_pool;
     }
     return large;
@@ -344,7 +358,8 @@ bool create_image(const VkImageCreateInfo& ci, VkImage& image, VmaAllocation& al
         dai.flags |= VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
         if (vmaCreateImage(vma, &ci, &dai, &image, &allocation, nullptr) == VK_SUCCESS) return made();
     }
-    if (VmaPool pool = textures && textures_pool() ? textures_pool_for(ci)
+    ImageNeed own_need{&ci};   // (the size class's, where the caller asked nothing)
+    if (VmaPool pool = textures && textures_pool() ? textures_pool_for(ci, need ? need : &own_need)
                        : target && target_images_pool() ? target_images_pool() : images_pool()) {
         VmaAllocationCreateInfo pai = ai;
         pai.pool = pool;
@@ -353,6 +368,11 @@ bool create_image(const VkImageCreateInfo& ci, VkImage& image, VmaAllocation& al
         if ((pool != target_image_pool || target_pool_takes(ci, need)) && vmaCreateImage(vma, &ci, &pai, &image, &allocation,
                                                                                      nullptr) == VK_SUCCESS)
             return made();
+        if (pool == image_pool && !dedicated) {   // (bigger than its 8 MB blocks: one of its own, not in a 64 MB block of VMA's)
+            VmaAllocationCreateInfo dai = ai;
+            dai.flags |= VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
+            if (vmaCreateImage(vma, &ci, &dai, &image, &allocation, nullptr) == VK_SUCCESS) return made();
+        }
     }
     if (vmaCreateImage(vma, &ci, &ai, &image, &allocation, nullptr) == VK_SUCCESS) return made();
     if (ai.flags & VMA_ALLOCATION_CREATE_WITHIN_BUDGET_BIT) {

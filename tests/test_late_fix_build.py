@@ -135,6 +135,9 @@ struct Pool {
     VmaAllocation shadow_alloc = nullptr;
     VkDeviceAddress shadow_address = 0;
     std::vector<uint64_t> shadow_known;
+    bool shadow_sparse = false;   // (whole shadows here: RX_VK_SHADOW_SPARSE's are a device's)
+    struct { uint64_t size = 0, alignment = 0; uint32_t memoryTypeBits = 0; } shadow_req;
+    std::vector<VmaAllocation> shadow_blocks;
 };
 std::map<uint64_t, Pool> imported;
 uint64_t mem_rec_value = 0, mem_completed = 0;

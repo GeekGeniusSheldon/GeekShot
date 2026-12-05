@@ -1,9 +1,9 @@
 // (longshot) STWeaver-inspired (EuroSys 2025/2026) size-class VRAM pool segregation for sampled textures.
 // Pure logic, no Vulkan, tested by tests/test_sieve_and_size_class.cpp.
 //
-// Mixing 16-256 KB UI/material textures and 4-16 MB terrain ASTC arrays inside one 128 MB VMA block pool causes Swiss-cheese
-// fragmentation where tiny long-lived textures pin 128 MB blocks after large neighbors are evicted. Segregating small/medium
-// textures (<= 512 KB) into a dedicated 32 MB-block pool keeps large 128 MB blocks clean and reclaimable without compaction stalls.
+// Mixing 16-256 KB UI/material textures and 4-16 MB terrain ASTC arrays inside one VMA block pool causes Swiss-cheese
+// fragmentation where tiny long-lived textures pin whole blocks after large neighbors are evicted. Segregating small/medium
+// textures (<= 512 KB) into a pool of their own keeps the large textures' blocks clean and reclaimable without compaction stalls.
 #pragma once
 
 #include <cstdint>
@@ -13,7 +13,7 @@ namespace vram_size_class {
 /// Upper bound (bytes) for the small/medium sampled texture pool.
 inline constexpr uint64_t kSmallMaxBytes = 512ull << 10;   // 512 KB
 
-/// VMA block size for the small/medium texture pool (32 MB vs 128 MB for large textures).
+/// VMA block size for the small/medium texture pool (32 MB, as the large textures' since image_block went from 128 to 32 MB).
 inline constexpr uint64_t kSmallBlockBytes = 32ull << 20;   // 32 MB
 
 /// Whether an image of `estimated_bytes` belongs to the small/medium texture pool.

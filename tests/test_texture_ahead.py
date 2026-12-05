@@ -54,10 +54,10 @@ def check_source():
         fail.append("vk_replay.cpp: status_tick does not call texture_ahead_frame")
     elif "draw_stats(" not in tick[:tick.index("texture_ahead_frame(")]:
         fail.append("vk_replay.cpp: status_tick does not give texture_ahead_frame the frame's draws (draw_stats)")
-    # off unless asked for, block formats in the game's own memory only, and through the same path as a draw's first use
+    # on unless =0, block formats in the game's own memory only, and through the same path as a draw's first use
     on = block(tex, "bool ahead_on()")
-    if 'getenv("RX_VK_TEX_AHEAD")' not in on or "atoi(e) != 0" not in on:
-        fail.append("ahead_on: RX_VK_TEX_AHEAD no longer turns it on, or it is no longer off without it")
+    if 'getenv("RX_VK_TEX_AHEAD")' not in on or "!e || atoi(e) != 0" not in on:
+        fail.append("ahead_on: RX_VK_TEX_AHEAD=0 no longer turns it off, or it is no longer on without it")
     wanted = block(tex, "bool ahead_wanted(const nvn_texdesc& d, uint64_t gpu, uint64_t size)")
     for needle in ("nvn_block_size(", "1ull << 39", "bw > 1 || bh > 1"):
         if needle not in wanted:

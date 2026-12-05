@@ -352,6 +352,8 @@ fn jobs(root: &Path, sets: &[Set], scratch: &Path) -> Result<(Vec<Job>, BTreeSet
                         (format!("gpu/vk/host_shaders/{source}.comp"), format!("gpu/vk/host_shaders/{name}.notice"));
                     let mut args: Vec<OsString> = vec!["--target-env".into(), "vulkan1.1".into()];
                     args.extend(defines.iter().map(|d| format!("-D{d}").into()));
+                    // (the folder's .glsl files are what its shaders #include: GL_GOOGLE_include_directive)
+                    args.push(joined("-I", &at(root, "gpu/vk/host_shaders")));
                     args.push(at(root, &comp).into());
                     jobs.push(Job {
                         set: *set,
@@ -363,6 +365,9 @@ fn jobs(root: &Path, sets: &[Set], scratch: &Path) -> Result<(Vec<Job>, BTreeSet
                         out: format!("gpu/vk/host_shaders/{name}_comp_spv.h"),
                     });
                     inputs.extend([comp, notice]);
+                }
+                for file in files_under(&at(root, "gpu/vk/host_shaders"), |_| false)?.into_iter().filter(|f| f.extension().is_some_and(|e| e == "glsl")) {
+                    inputs.insert(rel_of(root, &file)?);
                 }
             }
             Set::Builtin => {

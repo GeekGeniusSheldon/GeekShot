@@ -147,8 +147,8 @@ def main():
     if "destroy_later(*tex, completed);" not in frame:
         raise SystemExit("texture_frame's eviction no longer tells destroy_later what the GPU has finished")
     # (gone_note, which destroy_later calls since the handle tables' stale log: the real one, with its log)
-    gone = source[source.index("constexpr uint32_t kGoneLog"):source.index("void gone_note(uint32_t id)")] + \
-        block(source, "void gone_note(uint32_t id)")
+    gone = source[source.index("constexpr uint32_t kGoneLog"):source.index("void gone_note(uint32_t id) {")] + \
+        block(source, "void gone_note(uint32_t id) {")
     fixture = (FIXTURE.replace("/* GONE */", gone).replace("/* DEAD */", block(source, "struct Dead {") + ";")
                .replace("/* DESTROY_LATER */", block(source, "void destroy_later(Texture& tex, uint64_t completed)"))
                .replace("/* DEAD_LOOP */", block(frame, "    for (auto it = dead.begin(); it != dead.end();)")))

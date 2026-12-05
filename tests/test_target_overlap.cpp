@@ -19,10 +19,15 @@ struct Texture {   // (the real one is larger; drawn_over_shifted reads these)
 
 struct Span { uint64_t lo, hi, written; };
 
+static bool layers_over = false;   // (RX_VK_TARGET_LAYERS_OVER)
+static bool target_layers_over_on() { return layers_over; }
+static uint32_t layers_of_first = 1;   // (the layers of the target dead() asks about)
+
 /// Whether the target [lo, hi), last used at frame 100, is let go as drawn over, with the newer targets `newer` beside it
 static bool dead(uint64_t lo, uint64_t hi, const std::vector<Span>& newer) {
     std::vector<Texture> all(1);
     all[0].gpu = lo, all[0].guest_size = hi - lo, all[0].last_frame = all[0].last_written = 100;
+    all[0].layers = layers_of_first;
     for (const Span& s : newer) {
         Texture t;
         t.gpu = s.lo, t.guest_size = s.hi - s.lo, t.last_frame = t.last_written = s.written;
@@ -69,6 +74,19 @@ int main() {
           dead(a, e, {{a - s16, a + s16, 101}, {a + 4096, a + size / 2, 101}, {e - s16, e + s16, 101}}));
     // (two over its head that overlap: 5 KB of 64 KB covered, not 9)
     CHECK("parts that overlap count once", !dead(a, a + 64 * 1024, {{a - 5 * 1024, a + 5 * 1024, 101}, {a - 2 * 1024, a + 4 * 1024, 101}}));
+
+    // (RX_VK_TARGET_LAYERS_OVER: the 3072 x 3072 x 3 D16 shadow cascades, 54 MB, made again 0x2600 along)
+    const uint64_t c = 3072ull * 3072 * 2 * 3, c0 = 0x1000093c200, c1 = c0 - 0x2600;
+    mkwvk::layers_of_first = 3;
+    CHECK("off: one of several layers drawn over whole stays", !dead(c0, c0 + c, {{c1, c1 + c, 101}}));
+    mkwvk::layers_over = true;
+    CHECK("on: one of several layers drawn over whole goes", dead(c0, c0 + c, {{c1, c1 + c, 101}}));
+    CHECK("on: seven eighths of it is enough", dead(c0, c0 + 8 * 4096, {{c0 - 4096, c0 + 7 * 4096, 101}}));
+    CHECK("on: less than seven eighths is not", !dead(c0, c0 + 8 * 4096, {{c0 - 4096, c0 + 7 * 4096 - 1, 101}}));
+    CHECK("on: one layer's third drawn over is not", !dead(c0, c0 + c, {{c0 - 4096, c0 + c / 3, 101}}));
+    CHECK("on: not when written before its last use", !dead(c0, c0 + c, {{c1, c1 + c, 100}}));
+    mkwvk::layers_of_first = 1;
+    CHECK("on: one of one layer still goes at an eighth", dead(a, a + 8 * 4096, {{a + 7 * 4096, a + 20 * 4096, 101}}));
     if (failed) return 1;
     std::puts("target overlap: all checks passed");
 }

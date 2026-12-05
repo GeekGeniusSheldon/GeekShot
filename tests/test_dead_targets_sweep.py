@@ -98,7 +98,7 @@ def wiring():
         need(frame.index("pool_trim();") < gate, "the pool is trimmed before the gate, every present")
     sweep = block(tex, "void dead_targets_sweep(uint64_t completed)")
     for part in ("dead_min_unused_presents()", "dead_targets::candidate(frame_no, tex->last_frame, need, tex->last_value, completed,",
-                 "tex->levels == 1 && tex->layers == 1 && tex->depth <= 1", "target_overlap::ShiftedOver over{lo, hi, tex->last_frame};",
+                 "tex->levels == 1 && (tex->layers == 1 || target_layers_over_on()) &&", "target_overlap::ShiftedOver over{lo, hi, tex->last_frame};",
                  "(*it)->last_written", "destroy_later(*tex, completed);", "forget_gpu(tex);", "remade.erase(tex);", "textures.erase(it)"):
         need(part in sweep, "the sweep: " + part)
     # (the sweep runs at every present: it walks the rendered textures' list, not the whole table, and every texture that

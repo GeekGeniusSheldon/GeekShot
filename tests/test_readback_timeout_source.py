@@ -193,8 +193,8 @@ def main():
     wait = block(source, "bool readback_submit_wait()")
     frame = block(source, "void texture_frame(uint64_t completed)")
     # (gone_note, which destroy_later calls since the handle tables' stale log: the real one, with its log)
-    gone = source[source.index("constexpr uint32_t kGoneLog"):source.index("void gone_note(uint32_t id)")] + \
-        block(source, "void gone_note(uint32_t id)")
+    gone = source[source.index("constexpr uint32_t kGoneLog"):source.index("void gone_note(uint32_t id) {")] + \
+        block(source, "void gone_note(uint32_t id) {")
     fixture = (FIXTURE.replace("/* GONE */", gone).replace("/* DEAD */", block(source, "struct Dead {") + ";")
                .replace("/* READBACK */", between(source, "// (a command buffer of its own for the read-backs", wait) + wait)
                .replace("/* FLUSH */", block(source, "struct Flush {") + ";")

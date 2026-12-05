@@ -268,6 +268,7 @@ static void flush_mapped_range(VmaAllocation, uint64_t, uint64_t) {}
 static bool astc_ready() { return true; }
 static VkPipeline astc_pipe_for(uint32_t, uint32_t) { return astc_pipe; }   // (the decoder a footprint: one pipeline here)
 static bool bc3t_ready() { return false; }   // (the texel route: off here, the image route's chunks are what is checked)
+static bool is_bc5(const Texture&) { return false; }   // (BC5 goes by the texel route only)
 template<class... A> static bool upload_texel_route(A&&...) { return false; }
 void bc3_group_flush() {}
 static bool bc_scratch_layout(VkCommandBuffer cmd, bool) {

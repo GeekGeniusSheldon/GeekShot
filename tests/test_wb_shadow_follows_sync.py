@@ -63,6 +63,10 @@ struct Pool {
     uint64_t lo = 0, hi = 0;
     VkBuffer shadow = VK_NULL_HANDLE;
     std::vector<uint64_t> shadow_known;
+    // (a sparse shadow: none here, its pages are all in the one block of memory)
+    bool shadow_sparse = false;
+    struct { uint64_t alignment = 1; } shadow_req;
+    std::vector<void*> shadow_blocks;
 };
 std::map<uint64_t, Pool> imported;
 struct DeadShadow {

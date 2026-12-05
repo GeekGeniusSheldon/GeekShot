@@ -54,6 +54,16 @@ inline constexpr Rgba8 kErrorMagenta{0xFF, 0x00, 0xFF, 0xFF};
 bool astc_decode_block(const uint8_t block[16], uint32_t bw, uint32_t bh, bool srgb, uint8_t* out,
                        Rgba8 error_color = kErrorMagenta);
 
+/// (longshot) Whether every texel of one block decodes to alpha 255, read from its endpoints alone (the weights are not decoded):
+/// an LDR void extent of alpha 255, or every partition's two endpoint alphas 255. false for an error block or an HDR mode
+bool astc_block_opaque(const uint8_t block[16], uint32_t bw, uint32_t bh);
+
+/// (longshot) What every texel of one block is, read from its endpoints alone, of the kinds in `want`: kAstcOpaque (alpha 255),
+/// kAstcGray (red, green and blue one value: luminance modes, or every partition's endpoints gray, the second plane if any
+/// weighing alpha). 0 for an error block or an HDR mode
+inline constexpr uint32_t kAstcOpaque = 1, kAstcGray = 2;
+uint32_t astc_block_kind(const uint8_t block[16], uint32_t bw, uint32_t bh, uint32_t want);
+
 /// A level: `blocks` is ceil(width / bw) * ceil(height / bh) * depth 16-byte blocks, row-major, slice after slice (the
 /// depth slices are separate 2D images, as in suyu's DecompressSerial); `rgba` is width * height * depth * 4 bytes, the
 /// edge blocks clipped. Returns the number of error blocks, or -1 and nothing written for a bad argument (footprint, span too

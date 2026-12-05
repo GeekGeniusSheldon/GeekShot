@@ -11,7 +11,10 @@
 
 typedef void* VkCommandBuffer;
 typedef void* VkImage;
-enum { VK_IMAGE_ASPECT_COLOR_BIT = 1, VK_IMAGE_LAYOUT_GENERAL = 1 };
+enum { VK_IMAGE_ASPECT_COLOR_BIT = 1, VK_IMAGE_LAYOUT_GENERAL = 1, VK_SAMPLE_COUNT_1_BIT = 1, VK_FILTER_NEAREST = 0 };
+typedef uint32_t VkFormatFeatureFlags;
+enum { VK_FORMAT_FEATURE_BLIT_SRC_BIT = 1, VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT = 2 };
+struct VkFormatProperties { VkFormatFeatureFlags optimalTilingFeatures; };
 struct VkImageSubresourceLayers { uint32_t aspectMask, mipLevel, baseArrayLayer, layerCount; };
 struct VkOffset3D { int32_t x, y, z; };
 struct VkExtent3D { uint32_t width, height, depth; };
@@ -22,18 +25,27 @@ struct VkImageCopy {
     VkOffset3D dstOffset;
     VkExtent3D extent;
 };
+struct VkImageBlit { VkImageSubresourceLayers srcSubresource; VkOffset3D srcOffsets[2]; VkImageSubresourceLayers dstSubresource; VkOffset3D dstOffsets[2]; };
 struct Texture {
     bool bc = false, astc = false, bc_resized = false;
-    uint32_t width = 0, height = 0, skip = 0;
+    int aspect = VK_IMAGE_ASPECT_COLOR_BIT, samples = VK_SAMPLE_COUNT_1_BIT, bpb = 4;
+    int format = 0;   // (its features, as format_props below gives them back)
+    uint32_t id = 0, width = 0, height = 0, skip = 0;
     uint64_t gpu = 0;
     VkImage image = nullptr;
     struct { uint32_t width = 0, height = 0; } d;
 };
 
+// (the BC1 and BC5 variants are not made here: this fixture only meets BC3 textures)
+bool is_bc1(const Texture&) { return false; }
+bool is_bc5(const Texture&) { return false; }
+
 constexpr uint32_t kBcDim = 2048;
 static uint32_t capacity = 1;
 uint32_t bc_layers() { return capacity; }
 static int dummy;
+VkFormatProperties format_props(int format) { return {(VkFormatFeatureFlags)format}; }
+static uint32_t blits;
 static VkImage bc_scratch = &dummy;
 bool bc_ready() { return true; }
 bool bc_scratch_layout(VkCommandBuffer, bool) { return true; }
@@ -45,6 +57,11 @@ static std::vector<Run> runs;
 void vkCmdCopyImage(VkCommandBuffer, VkImage, int, VkImage dst, int, uint32_t, const VkImageCopy* cp) {
     runs.push_back({cp->srcSubresource.baseArrayLayer, cp->srcSubresource.layerCount, 0, cp->dstSubresource.baseArrayLayer,
                     dst == bc_scratch && cp->dstSubresource.layerCount == cp->srcSubresource.layerCount, false, false});
+}
+void vkCmdBlitImage(VkCommandBuffer, VkImage, int, VkImage dst, int, uint32_t, const VkImageBlit* bl, int) {
+    blits++;
+    runs.push_back({bl->srcSubresource.baseArrayLayer, bl->srcSubresource.layerCount, 0, bl->dstSubresource.baseArrayLayer,
+                    dst == bc_scratch, false, false});
 }
 static void encoded(uint32_t n, uint32_t layer, bool resized) {
     if (runs.empty() || runs.back().encoded || runs.back().n != n) {
@@ -115,6 +132,19 @@ int main() {
         const bool odd = texture_copy_into_bc(nullptr, &src, 0, 0, 0, 0, &dst, 0, 0, 2, 0, 512, 256, 4);
         const bool wide = texture_copy_into_bc(nullptr, &src, 0, 0, 0, 0, &dst, 0, 0, 0, 0, kBcDim + 4, 256, 4);
         check(!odd && !wide && runs.empty(), "a copy the scratch cannot take (off the block grid, wider than it) writes nothing into it");
+    }
+    {   // (sources other than decoded ASTC: 4-byte texels bit for bit, others by a blit where the format filters linearly)
+        capacity = 1;
+        const auto copy = [](int bpb, int features) {
+            runs.clear(), blits = 0;
+            Texture src, dst;
+            src.bpb = bpb, src.format = features, src.image = &dummy;
+            dst.bc = true, dst.width = dst.d.width = 512, dst.height = dst.d.height = 256;
+            return texture_copy_into_bc(nullptr, &src, 0, 0, 0, 0, &dst, 0, 0, 0, 0, 512, 256, 1);
+        };
+        check(copy(4, 0) && runs.size() == 1 && runs[0].encoded && !blits, "an uncompressed 4-byte source is copied bit for bit and encoded");
+        check(copy(1, 3) && runs.size() == 1 && runs[0].encoded && blits == 1, "another colour source is blitted into the scratch and encoded");
+        check(!copy(1, 1) && runs.empty(), "one that cannot filter linearly (an integer format) writes nothing");
     }
     using Runs = std::vector<std::pair<size_t, uint32_t>>;
     const std::vector<uint32_t> dirty{0, 1, 2, 5, 6, 9};   // (an array's dirty layers: runs end at the gaps)
