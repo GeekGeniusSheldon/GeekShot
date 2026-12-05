@@ -105,6 +105,10 @@ uint64_t translator_stamp();   // (the translator and what it is told: LONGSHOT_
 // busy: on Windows Intel the compiler's gate is only tried (IntelDriverGate): while another thread holds it, *busy is set and
 // no module is made)
 VkShaderModule make_module(const std::vector<uint32_t>& spirv, uint64_t program = 0, bool* busy = nullptr);
+/// A graphics program's stage's SPIR-V again, as it was translated: from its place in the cache's file or the shader store, or
+/// (a program translated in this run) where it was saved. false: not to be had. The lit variants of the ray tracing rows
+/// are made from it (vk_rt_lit.cpp)
+bool program_cache_stage_code(const Program& prog, size_t stage, std::vector<uint32_t>& spirv);
 uint64_t answers_hash(const Program& p);
 bool answers_fit(const Program& p, const std::vector<Program::Answer>& answers);
 extern std::mutex shader_mu;

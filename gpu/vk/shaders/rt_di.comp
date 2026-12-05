@@ -1,0 +1,107 @@
+#version 460
+#extension GL_EXT_ray_query : require
+// The lantern lights as direct light in the picture, pass 1 of 2 (vk_rt_di.cpp, docs/dev/reference/ray-tracing.md, Lantern lights): for each texel of the pass (half the scene's size:
+// texel t is the scene's texel t * div) the diffuse irradiance of the lanterns' lights (the light grid, rt_lights.glsl rt_grid_*) at that pixel's place, each with one traced shadow
+// ray, in the units of the lit programs' added term (rt_di_policy.h kInjectScale). Place and normal come from the scene's depth as rt_ao_trace.comp makes them (no normal maps: the
+// surface's own shading normal is not known here). The sum is written to an image of the pass's size, with the pixel's normal and depth beside it for pass 2 (rt_di_up.comp).
+// The ray starts at a bias off the surface, stops short of the light by its radius and a margin (the light sits inside its own housing, which is opaque in the scene), and the first
+// hit blocks (rt_di_policy.h has the numbers).
+// Builds: as it is (the cut classes whole, Opaque rays), -DOMM (a device with opacity micromaps), -DALPHA (no micromaps: the cut-outs' baked bits are tested in the ray's loop,
+// rt_alpha.glsl).
+#extension GL_GOOGLE_include_directive : require
+#ifdef OMM
+#extension GL_EXT_opacity_micromap : require
+#define RAYS (gl_RayFlagsOpaqueEXT | gl_RayFlagsForceOpacityMicromap2StateEXT | gl_RayFlagsTerminateOnFirstHitEXT)
+#else
+#define RAYS RT_FLAGS(gl_RayFlagsOpaqueEXT | gl_RayFlagsTerminateOnFirstHitEXT)
+#endif
+
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 0) uniform accelerationStructureEXT tlas;
+layout(binding = 1) uniform sampler2D scene_depth;
+layout(binding = 2, rgba16f) uniform writeonly image2D term;       // (the pass's size: the irradiance over pi times kInjectScale; alpha 1)
+#define RT_LIGHTS_SET 0
+#define RT_GRID_BINDING 3
+#include "rt_lights.glsl"
+layout(binding = 4, rgba32f) uniform writeonly image2D gbuf;       // (the pass's size: the pixel's normal and its depth, 1 for the sky)
+#ifdef ALPHA
+layout(binding = 5, std430) readonly buffer AlphaTable { uvec4 rec[]; } rt_alpha_table;
+layout(binding = 6, std430) readonly buffer AlphaBits { uint w[]; } rt_alpha_bits;
+#include "rt_alpha.glsl"
+#else
+#define RT_FLAGS(flags) (flags)   // (rt_alpha.glsl is for the ALPHA build: the others are as they were)
+#define RT_PROCEED(q) while (rayQueryProceedEXT(q)) {}
+#endif
+
+layout(push_constant) uniform P {
+    layout(row_major) mat4 inv_vp;   // (clip to world, row major as rt::view() has it: world = M * clip)
+    vec4 eye;                        // (xyz: the camera's place)
+    vec4 bias;                       // (x metres, y per metre from the camera, z per metre of the ray, w the most)
+    vec4 stop;                       // (x: metres short of the light beyond its radius, y: the least stop, z: the longest ray, w: the scale, rt_di_policy.h kInjectScale)
+    ivec2 size;                      // (the scene's)
+    uint mask;                       // (the rays' instance mask)
+    int div;                         // (the scene's size over the pass's)
+} pc;
+
+float depth_at(ivec2 p) { return texelFetch(scene_depth, clamp(p, ivec2(0), pc.size - 1), 0).r; }
+/// A texel (its centre) and its depth, to the world (rt_ao_common.glsl world_of)
+vec3 world_of(vec2 texel, float depth) {
+    const vec2 uv = (texel + 0.5) / vec2(pc.size);
+    const vec4 w = pc.inv_vp * vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, depth * 2.0 - 1.0, 1.0);
+    return w.xyz / w.w;
+}
+
+/// 1 when nothing stands between the pixel's place and the light
+float light_visible(vec3 from, vec3 to, float stop_x, vec3 N) {
+    const vec3 d = to - from;
+    const float len = length(d);
+    if (!(len > 0.001) || !(len < 100000.0)) return 1.0;   // (not a number, or no distance)
+    const vec3 dir = d / len;
+    // (and further along a ray that leaves a curved ceiling at a slant: the depth's normal is faceted, and the ray met the next
+    // facet, drawn as arcs where the slant crosses a facet's edge: 0 head-on, 20 cm at the horizon)
+    const float slant = 1.0 - clamp(dot(N, dir), 0.0, 1.0);
+    const float start = min(pc.bias.x + pc.bias.y * distance(from, pc.eye.xyz) + pc.bias.z * len, pc.bias.w) + 0.2 * slant * slant;
+    const float end = min(len - stop_x, pc.stop.z);
+    if (!(end > start)) return 1.0;
+    rayQueryEXT q;
+    rayQueryInitializeEXT(q, tlas, RAYS, pc.mask, from, start, dir, end);
+    RT_PROCEED(q);
+    return rayQueryGetIntersectionTypeEXT(q, true) != gl_RayQueryCommittedIntersectionNoneEXT ? 0.0 : 1.0;
+}
+
+/// One light's direct light at the pixel P of normal N with its traced shadow (0 when no light reaches the pixel: no ray)
+vec3 light_at(RtLight l, vec3 P, vec3 N) {
+    const vec3 e = rt_light_radiance(l, P, N);
+    if (dot(e, e) <= 0.0) return vec3(0.0);   // (no light reaches the pixel: no ray)
+    const float stop_x = max(pc.stop.y, 1.0 / l.inv_radius + pc.stop.x);   // (rt_di_policy.h stop_of)
+    return e * light_visible(P, l.position, stop_x, N);
+}
+
+void main() {
+    const ivec2 t = ivec2(gl_GlobalInvocationID.xy);
+    const ivec2 pass_size = (pc.size + (pc.div - 1)) / pc.div;
+    if (any(greaterThanEqual(t, pass_size))) return;
+    const ivec2 g = min(t * pc.div, pc.size - 1);   // (the pass's texel i is the scene's texel div * i, as global illumination's half-size texels are)
+    const float d = depth_at(g);
+    vec3 total = vec3(0.0);
+    vec4 geometry = vec4(0.0, 0.0, 0.0, 1.0);   // (the sky: depth 1, which pass 2 takes no light from)
+    if (d < 1.0) {
+        const vec3 P = world_of(vec2(g), d);
+        // (the normal, as rt_ao_trace.comp has it: across each axis, the neighbour whose depth is nearer this texel's is on the same surface more often; turned towards the camera)
+        const float dl = depth_at(g - ivec2(1, 0)), dr = depth_at(g + ivec2(1, 0));
+        const float du = depth_at(g - ivec2(0, 1)), dd = depth_at(g + ivec2(0, 1));
+        const vec3 ex = abs(dl - d) < abs(dr - d) ? P - world_of(vec2(g - ivec2(1, 0)), dl) : world_of(vec2(g + ivec2(1, 0)), dr) - P;
+        const vec3 ey = abs(du - d) < abs(dd - d) ? P - world_of(vec2(g - ivec2(0, 1)), du) : world_of(vec2(g + ivec2(0, 1)), dd) - P;
+        vec3 N = cross(ey, ex);
+        const float nl = length(N);
+        const vec3 V = normalize(pc.eye.xyz - P);
+        N = nl > 1e-12 ? N / nl : V;
+        if (dot(N, V) < 0.0) N = -N;
+        geometry = vec4(N, d);
+        // (the lights of the cell the pixel's world position is in, whatever the camera does)
+        const uvec2 cell = rt_grid_cell(P);
+        for (uint j = 0u; j < cell.y; j++) total += light_at(rt_grid_light(rt_grid[cell.x + j]), P, N);
+    }
+    imageStore(term, t, vec4(total * pc.stop.w, 1.0));
+    imageStore(gbuf, t, geometry);
+}

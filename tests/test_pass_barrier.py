@@ -85,9 +85,12 @@ NGX_RECORD_CALL = re.compile(r"\bNGX_(?:VULKAN_\w+_EXT|VK_\w+_DLSSG)\s*\(")   # 
 FFX_RECORD_CALL = re.compile(r"\bl\s*\.\s*dispatch\s*\(")   # (AMD FidelityFX's ffxDispatch, through its loaded pointer)
 XESS_RECORD_CALL = re.compile(r"\bl\s*\.\s*execute\s*\(")   # (Intel XeSS's xessVKExecute, through its loaded pointer)
 NR_RECORD_CALL = re.compile(r"\bnr_(?:create|evaluate)_feature\s*\(")   # (DLSS 5's create/evaluate through NGX, vk_dlss.cpp)
+# (the ray tracing scene's acceleration structure and micromap builds, through their loaded pointers, vk_rt_scene.cpp: not a pass's)
+RT_BUILD_CALL = re.compile(r"(?<![\w.>:])(?:as_build|mm_build)\s*\(")
 LIBRARY_CALL = re.compile(NGX_RECORD_CALL.pattern + "|" + FFX_RECORD_CALL.pattern + "|" + XESS_RECORD_CALL.pattern + "|" +
-                          NR_RECORD_CALL.pattern)
-LIBRARY_FILES = {"vk_dlss.cpp": NGX_RECORD_CALL, "vk_fsr4.cpp": FFX_RECORD_CALL, "vk_xess.cpp": XESS_RECORD_CALL}
+                          NR_RECORD_CALL.pattern + "|" + RT_BUILD_CALL.pattern)
+LIBRARY_FILES = {"vk_dlss.cpp": NGX_RECORD_CALL, "vk_fsr4.cpp": FFX_RECORD_CALL, "vk_xess.cpp": XESS_RECORD_CALL,
+                 "vk_rt_scene.cpp": RT_BUILD_CALL}
 NOTE_OTHER = re.compile(r"(?<![\w:])(?:::\s*mkwvk\s*::\s*)?note_other_work\s*\(\s*\)\s*;")
 NOTE_WORK = re.compile(r"(?<![\w:])(?:::\s*mkwvk\s*::\s*)?note_work\s*\(\s*\)\s*;")
 NEAR = 600   # (characters: the few statements after a library's call, or before a hand-written count)

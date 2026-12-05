@@ -1,0 +1,291 @@
+#version 460
+// Global illumination, pass 1 of 4, at half the scene's size (vk_rt_gi.cpp): each pixel's place and normal from
+// the scene's depth, then count.x cosine-weighted rays over its hemisphere. What a ray brings back is the radiance of what it
+// hits: the frame before's lit scene colour (copied before the fog went over it, rt_gi_capture.comp) where the hit point is on
+// that frame's screen and at the depth it had there; else a blurred level of that picture at the nearest place on screen
+// (a guess that keeps the colour of the surroundings); nothing for a ray that hits nothing (the sky is in the game's own
+// baked ambient already) or hits past the ray's length, faded out over its last half.
+// Each ray is a ray query against the scene's top level, which sees what the screen does not (behind the camera, behind
+// other things), and is marched against the depth buffer too: the nearer of the two hits counts (vk_rt_gi.cpp runs no pass
+// in a frame without a top level): the top level does not hold everything the screen shows (the characters, the grass,
+// parts of the ground: docs/dev/reference/ray-tracing.md), so neither alone is the scene.
+// Out: gbuf (the normal, and the raw depth: 1 is the sky) and raw (the mean radiance of the rays: irradiance over pi; a: the
+// share of the hemisphere the rays found covered, each hit counted by the same fade as its light, and not at all when
+// it is nearer than depth_k.z: the share of the game's baked ambient that the rays' light stands in for
+// (rt_gi_upsample.comp).
+#extension GL_EXT_ray_query : require
+#ifdef FULL
+// (rt_gi_trace_full: where the device cuts the cards by their alpha and gives a hit's triangle, rt::scene_cuts() and
+// rt::scene_position_fetch(); a module that declares these is not made elsewhere)
+#define OMM
+#define FETCH
+#endif
+// (OMM: the device has opacity micromaps; FETCH: it gives a hit's triangle; ALPHA: no micromaps, and the cards' bits are tested in the
+// ray's loop, rt_alpha.glsl: rt::scene_alpha(). A module that declares an extension is not made where the device lacks it)
+#ifdef OMM
+#extension GL_EXT_opacity_micromap : require
+#endif
+#ifdef FETCH
+#extension GL_EXT_ray_tracing_position_fetch : require
+#endif
+#ifdef ALPHA
+#extension GL_GOOGLE_include_directive : require   // (rt_alpha.glsl)
+#endif
+layout(local_size_x = 8, local_size_y = 8) in;
+// ---- frame block: the same in every rt_gi_*.comp and vk_rt_gi.cpp's FrameBlock (std140) ----
+layout(binding = 0, std140, row_major) uniform Frame {
+    mat4 inv_view_proj;    // (this frame's clip space to the world, as drawn: its jitter in it)
+    mat4 view_proj;        // (the world to this frame's clip space)
+    mat4 prev_view_proj;   // (the world to the frame before's clip space)
+    vec4 eye;              // (xyz: the camera's place)
+    vec4 size;             // (the scene's size, and one over it)
+    vec4 half_size;        // (the passes' size, and one over it)
+    vec4 ray;              // (x: length, world units; y: how thick what the depth buffer shows is taken to be, as a share
+                           //  of its depth; z: the radiance's ceiling; w: the fallback's weight)
+    vec4 tune;             // (x: strength, of the scale; y: the history's longest, frames; z: 1 with a frame before to
+                           //  look at; w: how much of the added light's regional mean is taken off it)
+    vec4 depth_k;          // (x, y: the projection's [2][2], [2][3]: view depth = y / (2 d - 1 + x); z: hits nearer than
+                           //  this, world units, are not counted as covered; w: how much of the game's own ambient the
+                           //  covered share takes away)
+    vec4 more;             // (x: how much of the light is added on top; y: the regional mean's level; z: the mean's top level;
+                           //  w: a hit nearer than this, world units, counts for nothing: rt_gi_trace.comp)
+    vec4 sun;              // (xyz: towards the sun, world space; w: 1 when known)
+    ivec4 count;           // (x: rays a pixel; y: steps a ray; z: the frame's number)
+} fb;
+float view_depth(float d) { return fb.depth_k.y / (2.0 * d - 1.0 + fb.depth_k.x); }
+vec3 world_at(vec2 uv, float d) {
+    const vec4 h = fb.inv_view_proj * vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, d * 2.0 - 1.0, 1.0);
+    return h.xyz / h.w;
+}
+// ---- frame block end ----
+layout(binding = 1) uniform sampler2D scene_depth;      // (the scene's size, nearest)
+layout(binding = 2) uniform sampler2D radiance;         // (the frame before's lit colour at half size, with levels; linear)
+layout(binding = 3) uniform sampler2D gbuf_before;      // (the frame before's gbuf, nearest)
+layout(binding = 4, rgba32f) uniform writeonly image2D gbuf;
+layout(binding = 5, rgba16f) uniform writeonly image2D raw;
+layout(binding = 6) uniform accelerationStructureEXT tlas;
+// (rt::scene_materials: an instance's custom index is its record; rgb the mean albedo, 0.5 grey while not known)
+layout(binding = 7, std430) readonly buffer Materials { vec4 material[4096]; };
+// (rt_gi_cache.comp: what each place shone with when the camera last saw it, by its cell in the world)
+layout(binding = 8, std430) readonly buffer Cache { vec4 cell[]; };
+#ifdef ALPHA
+layout(binding = 9, std430) readonly buffer AlphaTable { uvec4 rec[]; } rt_alpha_table;
+layout(binding = 10, std430) readonly buffer AlphaBits { uint w[]; } rt_alpha_bits;
+#include "rt_alpha.glsl"
+#else
+#define RT_FLAGS(flags) (flags)   // (rt_alpha.glsl is for the ALPHA builds: the other builds are what they were)
+#define RT_PROCEED(q) while (rayQueryProceedEXT(q)) {}
+#endif
+vec4 remembered(vec3 at, vec3 n) {
+    const vec3 an = abs(n);
+    const uint f = an.x >= an.y && an.x >= an.z ? (n.x < 0.0 ? 0u : 1u) : an.y >= an.z ? (n.y < 0.0 ? 2u : 3u) : (n.z < 0.0 ? 4u : 5u);
+    const ivec3 c = ivec3(floor(at / 0.5));
+    const uint s = (f * 0x9e3779b9u ^ uint(c.x) * 73856093u ^ uint(c.y) * 19349663u ^ uint(c.z) * 83492791u) & uint(cell.length() - 1);
+    const float tag = uintBitsToFloat(((f * 0x85ebca6bu ^ uint(c.x) * 2654435761u ^ uint(c.y) * 805459861u ^ uint(c.z) * 3674653429u) & 0x007fffffu) | 0x3f800000u);
+    const vec4 v = cell[s];
+    return vec4(v.rgb, v.a == tag ? 1.0 : 0.0);
+}
+
+float ign(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
+
+vec3 place(ivec2 f, out float d) {
+    d = texelFetch(scene_depth, f, 0).r;
+    return world_at((vec2(f) + 0.5) * fb.size.zw, d);
+}
+
+/// The radiance of the world point hit, as the frame before showed it
+/// rgb: the picture's colour there, a: its share, 1 when that frame showed the point and 0 when it did not: not a switch, it
+/// falls from 1 to 0 as the depth there stops agreeing with the hit's, and over the picture's edge. `guess` is the colour for
+/// the rest (the light is mix(guess, rgb, a))
+vec4 radiance_of(vec3 hit, float lod, vec3 tint, out vec3 guess) {
+    const vec4 c = fb.prev_view_proj * vec4(hit, 1.0);
+    guess = textureLod(radiance, vec2(0.5), 6.0).rgb * fb.ray.w * tint;
+    if (c.w <= 1e-4) return vec4(0.0);
+    const vec2 uv = vec2(c.x / c.w * 0.5 + 0.5, 0.5 - c.y / c.w * 0.5);
+    const vec2 at = clamp(uv, vec2(0.0), vec2(1.0));
+    // (off that frame's screen, or behind something there: the picture's blurred colour nearest to it)
+    // (times tint: the hit thing's own albedo over the grey the guess stands for, where the top level knows it: a leaf the
+    // screen does not show still sends green)
+    guess = textureLod(radiance, at, 5.0).rgb * fb.ray.w * tint;
+    if (fb.tune.z > 0.5 && at == uv) {
+        const float seen = view_depth(textureLod(gbuf_before, uv, 0.0).w);
+        // (the hit is what that pixel showed: at its depth, within what the march itself takes a surface's thickness to be.
+        // A share and not a switch: 1 up to half that, 0 at it, and fading in over the picture's edge, so that where the
+        // screen's knowledge ends the light does not jump from the picture's to the guess: a hard line there was drawn on
+        // a curved cave ceiling as arcs)
+        const float tol = max(0.05, fb.ray.y * c.w * 2.0);
+        const float by_depth = 1.0 - smoothstep(0.5 * tol, tol, abs(seen - c.w));
+        const float edge = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
+        const float a = by_depth * smoothstep(0.0, 0.04, edge);
+        if (a > 0.0) return vec4(textureLod(radiance, uv, lod).rgb, a);
+    }
+    return vec4(0.0);
+}
+
+/// A ray marched against the depth buffer as far as reach: where it hit, or -1. The steps grow, so the first ones are
+/// short: contact comes first. A step is a hit where the ray is behind what the depth buffer shows there, by no more
+/// than that surface is taken to be thick
+float march(vec3 origin, vec3 dir, float reach, float jitter, out vec3 hit) {
+    const int steps = fb.count.y;
+    float before = 0.0;
+    for (int i = 0; i < steps; i++) {
+        const float s = (float(i) + jitter) / float(steps);
+        const float at = fb.ray.x * s * s;
+        if (at > reach) break;
+        const vec3 w = origin + dir * at;
+        const vec4 c = fb.view_proj * vec4(w, 1.0);
+        if (c.w <= 1e-3) break;
+        const vec2 uv = vec2(c.x / c.w * 0.5 + 0.5, 0.5 - c.y / c.w * 0.5);
+        if (any(lessThan(uv, vec2(0.0))) || any(greaterThanEqual(uv, vec2(1.0)))) break;
+        const float sd = texelFetch(scene_depth, ivec2(uv * fb.size.xy), 0).r;
+        if (sd < 1.0) {
+            const float behind = c.w - view_depth(sd);
+            const float thick = max(fb.ray.y * c.w, (at - before) * 1.5);
+            if (behind > 0.0 && behind < thick) {
+                hit = world_at(uv, sd);   // (the surface itself, not the ray's place behind it)
+                return at;
+            }
+        }
+        before = at;
+    }
+    return -1.0;
+}
+
+void main() {
+    const ivec2 g = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(g, ivec2(fb.half_size.xy)))) return;
+    const ivec2 top = ivec2(fb.size.xy) - 1;
+    const ivec2 f = min(g * 2, top);
+    float d;
+    const vec3 p = place(f, d);
+    if (d >= 1.0) {
+        imageStore(gbuf, g, vec4(0.0, 0.0, 0.0, 1.0));
+        imageStore(raw, g, vec4(0.0));
+        return;
+    }
+    // (the normal: across the neighbour on each axis whose depth is nearer this pixel's, so an edge takes the side the
+    // pixel is on; turned towards the camera)
+    float dl, dr, du, dd;
+    const vec3 pl = place(max(f - ivec2(1, 0), ivec2(0)), dl), pr = place(min(f + ivec2(1, 0), top), dr);
+    const vec3 pu = place(max(f - ivec2(0, 1), ivec2(0)), du), pd = place(min(f + ivec2(0, 1), top), dd);
+    const vec3 dx = abs(dl - d) < abs(dr - d) ? p - pl : pr - p;
+    const vec3 dy = abs(du - d) < abs(dd - d) ? p - pu : pd - p;
+    vec3 n = cross(dx, dy);
+    const float len = length(n);
+    const vec3 to_eye = fb.eye.xyz - p;
+    n = len > 1e-20 ? n / len : normalize(to_eye);
+    if (dot(n, to_eye) < 0.0) n = -n;
+    imageStore(gbuf, g, vec4(n, d));
+
+    const float vd = view_depth(d);
+    const vec3 t = normalize(abs(n.y) < 0.99 ? cross(n, vec3(0.0, 1.0, 0.0)) : cross(n, vec3(1.0, 0.0, 0.0)));
+    const vec3 b = cross(n, t);
+    const int rays = fb.count.x;
+    const float frame = float(fb.count.z & 63);
+    const float length_ = fb.ray.x;
+    // (off the surface by what a depth texel is wide there, so the ray does not start inside its own pixel's neighbours)
+    const vec3 origin = p + n * max(0.01, vd * 0.002);
+    vec3 sum = vec3(0.0);
+    float hits = 0.0;
+    for (int r = 0; r < rays; r++) {
+        // (two numbers a ray: interleaved gradient noise moved every frame, and the R2 sequence over the pixel's rays)
+        const vec2 u = fract(vec2(ign(vec2(g) + 5.588238 * frame), ign(vec2(g.yx) + vec2(31.7, 11.3) + 3.141593 * frame)) +
+                             vec2(0.7548777, 0.5698403) * float(r + 1));
+        const float phi = 6.2831853 * u.x, ct = sqrt(1.0 - u.y), st = sqrt(u.y);
+        const vec3 dir = normalize(t * (cos(phi) * st) + b * (sin(phi) * st) + n * ct);
+        const float jitter = ign(vec2(g) + vec2(17.0, 43.0) * float(r + 1) + 7.31 * frame);
+        vec3 hit = vec3(0.0);
+        float reach = length_;
+        // (the solid world, the characters and the foliage: rt::kOpaque | rt::kSkinned | rt::kFoliage and the alpha-tested models, rt::kCutout (0x17), whose cards are cut
+        // by opacity micromaps from the game's alpha (the flag: without it the driver takes the cards
+        // whole). Not the other alpha-tested cards (rt::kCutout), which are whole
+        // triangles in the structure (a leaf's quad would be a wall), nor what only the sun's cascades draw, the game's
+        // shadow blockers among it, which the camera never sees)
+        rayQueryEXT q;
+        #ifdef OMM
+        // (and rt::kCaster, 0x80: the world out of the camera's view, as the sun's cascades draw it: light from behind the camera)
+        rayQueryInitializeEXT(q, tlas, gl_RayFlagsOpaqueEXT | gl_RayFlagsForceOpacityMicromap2StateEXT, 0x97, origin, 0.0, dir, length_);
+#elif defined(ALPHA)
+        // (the same classes where the cards are cut by their baked bits in the ray's loop)
+        rayQueryInitializeEXT(q, tlas, RT_FLAGS(gl_RayFlagsOpaqueEXT), 0x97, origin, 0.0, dir, length_);
+#else
+        rayQueryInitializeEXT(q, tlas, gl_RayFlagsOpaqueEXT, 0x05, origin, 0.0, dir, length_);
+#endif
+        RT_PROCEED(q);
+        const bool traced = rayQueryGetIntersectionTypeEXT(q, true) != gl_RayQueryCommittedIntersectionNoneEXT;
+        if (traced) reach = rayQueryGetIntersectionTEXT(q, true);
+        float hit_t = march(origin, dir, reach, jitter, hit);
+        bool back = false;
+        vec3 tint = vec3(1.0);
+        vec3 looks = -dir;    // (the way the hit surface looks, for the remembered light: its face where it is known)
+        if (hit_t < 0.0 && traced) {
+            hit_t = reach, hit = origin + dir * reach;
+            // (a surface met from behind: it covers the ray, and the light the screen shows on its front is not this side's)
+            back = !rayQueryGetIntersectionFrontFaceEXT(q, true);
+            tint = clamp(material[rayQueryGetIntersectionInstanceCustomIndexEXT(q, true) & 4095].rgb * 2.0, vec3(0.0), vec3(2.0));
+#ifdef FETCH
+            // (the hit's own face: which way it looks, for the remembered light and for the sun below)
+            {
+                vec3 tri[3];
+                rayQueryGetIntersectionTriangleVertexPositionsEXT(q, true, tri);
+                const mat3 turn = mat3(rayQueryGetIntersectionObjectToWorldEXT(q, true));
+                vec3 face = normalize(cross(turn * (tri[1] - tri[0]), turn * (tri[2] - tri[0])));
+                if (dot(face, dir) > 0.0) face = -face;
+                looks = face;
+            }
+#endif
+        }
+        if (hit_t >= 0.0) {
+          // (a surface met from behind covers the ray and sends nothing: none of the work below)
+          vec3 light = vec3(0.0);
+          if (!back) {
+            // (a level up the picture: one texel of it is a ray's whole answer, and a bright one alone is a firefly)
+            vec3 guess;
+            const vec4 seen = radiance_of(hit, 1.0, tint, guess);
+            light = mix(guess, seen.rgb, seen.a);
+            // (a hit the frame before did not show: what that place shone with when the camera last saw it, if it ever did,
+            // in place of the guess. Asked a little in front of the surface, where rt_gi_cache.comp put it)
+            // (seen.a is the picture's share, 0 to 1 and not a switch: the memory and the sun's guess take the rest of it)
+            float known = seen.a;
+            if (known < 1.0 && fb.count.w != 0) {
+                const vec4 kept = remembered(hit + looks * 0.125, looks);
+                if (kept.a > 0.5) light = mix(kept.rgb, seen.rgb, seen.a), known = 1.0;
+            }
+#ifdef FETCH
+            // (and with neither, the guess weighed by whether the sun reaches the hit: the guess stands for a surface in
+            // middling light, so one facing the sun unshadowed sends up to twice that, one in shadow or turned away under
+            // half. Only here: the sun's ray is the costliest part of a ray, and a hit the screen or the memory knows has
+            // its own light already)
+            if (known < 1.0 && fb.sun.w > 0.5) {
+                float lit = max(dot(looks, fb.sun.xyz), 0.0);
+                if (lit > 0.0) {
+                    rayQueryEXT shade;
+#ifdef OMM
+                    rayQueryInitializeEXT(shade, tlas, gl_RayFlagsOpaqueEXT | gl_RayFlagsTerminateOnFirstHitEXT |
+                                          gl_RayFlagsForceOpacityMicromap2StateEXT, 0xdf, hit + looks * 0.03, 0.0, fb.sun.xyz, 300.0);
+#else
+                    rayQueryInitializeEXT(shade, tlas, RT_FLAGS(gl_RayFlagsOpaqueEXT | gl_RayFlagsTerminateOnFirstHitEXT), 0xdf,
+                                          hit + looks * 0.03, 0.0, fb.sun.xyz, 300.0);
+#endif
+                    RT_PROCEED(shade);
+                    if (rayQueryGetIntersectionTypeEXT(shade, true) != gl_RayQueryCommittedIntersectionNoneEXT) lit = 0.0;
+                }
+                light *= mix(0.4 + 1.6 * lit, 1.0, known);
+            }
+#endif
+          }
+            const vec3 l = min(light, vec3(fb.ray.z));
+            // (a hit within more.w of the ray's start is the surface's own clump: hair cards, a fern's fronds, the folds of a
+            // sleeve. It counts for nothing, neither light nor cover, fading in by twice that distance, so a pixel shut in by
+            // its own clump keeps the game's ambient. Counted, it brought back the clump's own sunlit colour against a dimmer
+            // region: Link's hair went bright orange in specks, worst close to the camera, where
+            // a blurred level of the picture round the hit is still all hair)
+            const float own = fb.more.w > 0.0 ? smoothstep(0.5 * fb.more.w, fb.more.w, hit_t) : 1.0;
+            // (smoothstep with both edges 0 is undefined (NaN on some drivers): an edge of 0 is a step at 0, as its limit)
+            const float near = (1.0 - (length_ > 0.0 ? smoothstep(0.5 * length_, length_, hit_t) : 1.0)) * own;
+            sum += l * near;
+            hits += near * (fb.depth_k.z > 0.0 ? smoothstep(0.5 * fb.depth_k.z, 1.5 * fb.depth_k.z, hit_t) : 1.0);
+        }
+    }
+    imageStore(raw, g, vec4(sum / float(rays), hits / float(rays)));
+}

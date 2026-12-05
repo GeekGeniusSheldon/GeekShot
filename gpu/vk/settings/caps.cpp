@@ -2,6 +2,8 @@
 // what the renderer does now (fill_renderer_status). Plain facts and reason codes: the words are the game's.
 #include "settings/internal.h"
 #include "settings/settings_apply.h"
+#include "vk_rt.h"   // (rt::scene_supported: whether the Ray tracing rows are offered)
+#include "rt_offered.h"
 
 namespace mkwvk {
 
@@ -55,6 +57,7 @@ int fill_capabilities(LsCapabilities* out) {
     if (dlss5_offered()) bits |= LS_CAP_DLSS5;   // (DLSS 5 and its rows: settings/dlss5.cpp)
     if (dlss5_offered() && dlss5_model_offered()) bits |= LS_CAP_DLSS5_MODEL;   // (the DLSS 5 model's choice)
     if (sim_turf_pools_available()) bits |= LS_CAP_SIM_TURF;   // (#2772: the simulated turf around Link, settings/sim_turf.cpp)
+    if (rt_rows_offered(rt::scene_supported(), dev.props.vendorID, dev.props.deviceName)) bits |= LS_CAP_RAY_TRACING;   // (the Ray tracing rows)
     out->has = bits;
     out->vendor = dev.props.vendorID;
     out->refresh_mhz = (uint32_t)std::max(0, display_refresh_mhz());

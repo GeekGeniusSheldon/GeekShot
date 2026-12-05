@@ -144,7 +144,11 @@ def check_drawn_only():
     users = [m.start() for m in re.finditer(r"(?<![\w:*])graphics_pipeline\(", draw)]
     users = [u for u in users if draw[max(0, u - 12):u] != "PipeEntry* " and not draw[max(0, u - 11):u].endswith("PipeEntry* ")]
     d = body_of(draw, "void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {")
-    assert len(users) == 1 and d.count("graphics_pipeline(") == 1, "graphics_pipeline() is reached from outside draw()"
+    # (and a Ray tracing row's lit variant's, in draw() too: its pipelines are noted in no list, vk_rt_lit.cpp)
+    lit = d.count("graphics_pipeline(*variant, ")
+    assert lit == 1 and "(p.rt_gi || p.rt_refl) ? false : pipeline_note(" in gp, \
+        "a lit variant's pipeline is not asked for in draw(), or would be noted in the state lists"
+    assert len(users) == 2 and d.count("graphics_pipeline(") == 2, "graphics_pipeline() is reached from outside draw()"
     for fn in ("void precompile_run(", "void state_list_prepare("):
         if fn in draw:
             b = body_of(draw, fn)

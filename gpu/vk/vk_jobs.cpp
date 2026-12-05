@@ -27,6 +27,7 @@ struct Entry {
     const std::atomic<bool>* flag;   // (what the job sets when done, for jobs_wait to find it while queued)
 };
 std::deque<Entry> queue;
+std::deque<Entry> late;   // (jobs_push_late: taken only when queue is empty)
 std::atomic<int> pending{0};
 bool started = false;
 
@@ -69,9 +70,10 @@ void worker() {
         std::function<void()> fn;
         {
             std::unique_lock lk(mu);
-            work_cv.wait(lk, [] { return !queue.empty(); });
-            fn = std::move(queue.front().fn);
-            queue.pop_front();
+            work_cv.wait(lk, [] { return !queue.empty() || !late.empty(); });
+            std::deque<Entry>& q = queue.empty() ? late : queue;
+            fn = std::move(q.front().fn);
+            q.pop_front();
         }
 #ifdef TRACY_ENABLE
         HT_SCOPE("worker job");   // (shader translation, a pipeline's build)
@@ -100,6 +102,14 @@ void jobs_push(std::function<void()> fn, bool urgent, const std::atomic<bool>* f
     pending++;
     if (urgent) queue.push_front({std::move(fn), flag});
     else queue.push_back({std::move(fn), flag});
+    work_cv.notify_one();
+}
+void jobs_push_late(std::function<void()> fn, const std::atomic<bool>* flag, std::function<void()> on_failure) {
+    fn = with_failure(std::move(fn), std::move(on_failure));
+    std::lock_guard lk(mu);
+    if (!started) start();
+    pending++;
+    late.push_back({std::move(fn), flag});
     work_cv.notify_one();
 }
 // Intel's Windows driver: four of the game's big compute pipelines built at once by Intel's compiler (up to 58 s each) can
@@ -156,11 +166,12 @@ bool jobs_wait(const std::atomic<bool>& flag) {
     // still in the queue; Mako's RX 6600 log, one draw 118 s behind 26 queued jobs. Taken out of the queue under the lock a
     // worker takes jobs under, so it runs once, here or on a worker, and nothing is left queued for it)
     bool ran = false;
-    if (!flag.load(std::memory_order_acquire))
-        for (auto it = queue.begin(); it != queue.end(); ++it)
+    for (std::deque<Entry>* q : {&queue, &late}) {   // (a late job a draw waits for after all: run here too)
+        if (ran || flag.load(std::memory_order_acquire)) break;
+        for (auto it = q->begin(); it != q->end(); ++it)
             if (it->flag == &flag) {
                 std::function<void()> fn = std::move(it->fn);
-                queue.erase(it);
+                q->erase(it);
                 lk.unlock();
                 run_guarded(fn);
                 pending--;
@@ -169,6 +180,7 @@ bool jobs_wait(const std::atomic<bool>& flag) {
                 ran = true;
                 break;
             }
+    }
     done_cv.wait(lk, [&] { return flag.load(std::memory_order_acquire); });
     return ran;
 }
@@ -182,6 +194,13 @@ bool jobs_hurry(const std::atomic<bool>& flag) {
                 queue.erase(it);
                 queue.push_front(std::move(e));
             }
+            return true;
+        }
+    for (auto it = late.begin(); it != late.end(); ++it)
+        if (it->flag == &flag) {
+            Entry e = std::move(*it);
+            late.erase(it);
+            queue.push_front(std::move(e));
             return true;
         }
     return false;

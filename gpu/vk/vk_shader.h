@@ -82,6 +82,11 @@ struct Program {
     bool uses_push = true;   // (a stage reads the push constants: render area or rescaling)
     bool mesh = false;              // task / mesh stages (VK_EXT_mesh_shader)
     std::shared_ptr<const program_hooks::Curve> curve;   // (longshot) a mod's CURVE hook it takes (vk_shader.cpp curve_for; in its key)
+    // its fragment module has global illumination's term (vk_rt.h gi_patch_fragment): its layout has a set 1
+    bool rt_gi = false;
+    uint8_t rt_refl = 0;   // (the descriptor set of the traced reflection lookup, 0 none; not written to the program cache)
+    // (its lit variants once made, by rows wanted (vk_rt_lit.cpp): a draw finds one without the variants' lock and table)
+    std::atomic<Program*> rt_lit[4]{};
     // (longshot) the GPU has no mesh shaders: the task and mesh stages are compute pipelines, and a generated vertex
     // stage reads the records they write. Its stages are (task,) mesh, vertex, fragment.
     bool fallback = false;

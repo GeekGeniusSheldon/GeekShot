@@ -137,6 +137,11 @@ void disk_init() {}
 void programs_load_wait(uint64_t) {}
 void module_id_learned(uint64_t, uint64_t, VkShaderModule) {}
 void descriptor_arrays_note(const Program&) {}   // (the census of indexed descriptor arrays, vk_programs.cpp: none here)
+// (ray tracing's hook in program_cache_save, vk_rt.h: ray tracing off here)
+namespace rt {
+inline bool on() { return false; }
+template <class P, class S> inline void scene_program_translated(const P&, const S&) {}
+}
 bool env_on(const char*) { return false; }
 #define PROF_EXACT() ((void)0)
 

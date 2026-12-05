@@ -1,0 +1,134 @@
+#version 460
+// Global illumination, pass 2 of 4 (vk_rt_gi.cpp): this frame's rays (raw) added to what the frames before
+// gathered for the same place in the world (history), at half the scene's size.
+// The place is found through the two cameras (the pixel's world point into the frame before's clip space): the camera's
+// motion alone, as the game has no motion vectors. What moves by itself is caught by the tests instead: each of the four
+// history texels around that place counts only if it showed the same surface then, by its depth (within 5 percent of the
+// depth the point had in that camera) and its normal. A character that walked away leaves texels whose history was the
+// character's, at another depth: rejected, the pixel starts again from this frame's rays. No trail of the character.
+// What still lags is the light a moving thing throws on what stands still. So the history is also held to what this
+// frame's rays say around the pixel: clamped to their mean, give or take two of their deviations (taken over 5 x 5 texels
+// two apart, of the same surface). Two rays a pixel are noisy, so that range is wide and still light is left alone; a
+// bounce that has gone leaves it within a few frames.
+// history's a is the covered share, gathered as the light is; frames_now holds how many frames a pixel has gathered, up to
+// tune.y.
+layout(local_size_x = 8, local_size_y = 8) in;
+// ---- frame block: the same in every rt_gi_*.comp and vk_rt_gi.cpp's FrameBlock (std140) ----
+layout(binding = 0, std140, row_major) uniform Frame {
+    mat4 inv_view_proj;
+    mat4 view_proj;
+    mat4 prev_view_proj;
+    vec4 eye;
+    vec4 size;
+    vec4 half_size;
+    vec4 ray;
+    vec4 tune;
+    vec4 depth_k;
+    vec4 more;
+    vec4 sun;              // (xyz: towards the sun, world space; w: 1 when known)
+    ivec4 count;
+} fb;
+float view_depth(float d) { return fb.depth_k.y / (2.0 * d - 1.0 + fb.depth_k.x); }
+vec3 world_at(vec2 uv, float d) {
+    const vec4 h = fb.inv_view_proj * vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, d * 2.0 - 1.0, 1.0);
+    return h.xyz / h.w;
+}
+// ---- frame block end ----
+layout(binding = 1) uniform sampler2D raw;
+layout(binding = 2) uniform sampler2D gbuf;
+layout(binding = 3) uniform sampler2D gbuf_before;
+layout(binding = 4) uniform sampler2D history_before;
+layout(binding = 5, rgba16f) uniform writeonly image2D history;
+layout(binding = 6) uniform sampler2D frames_before;
+layout(binding = 7, r16f) uniform writeonly image2D frames_now;
+
+void main() {
+    const ivec2 g = ivec2(gl_GlobalInvocationID.xy);
+    const ivec2 hs = ivec2(fb.half_size.xy);
+    if (any(greaterThanEqual(g, hs))) return;
+    const vec4 nd = texelFetch(gbuf, g, 0);
+    if (nd.w >= 1.0) {
+        imageStore(history, g, vec4(0.0));
+        imageStore(frames_now, g, vec4(0.0));
+        return;
+    }
+    // (a ray's sum that is not finite is no light: taken as none, so it never reaches the history nor the neighbours' clamp)
+    const vec4 now_raw = texelFetch(raw, g, 0);
+    const vec4 now = any(isnan(now_raw)) || any(isinf(now_raw)) ? vec4(0.0) : now_raw;
+    // (a half-size texel is the scene's texel 2g: its centre in the scene's uv)
+    const vec2 uv = (vec2(g * 2) + 0.5) * fb.size.zw;
+    const vec3 p = world_at(uv, nd.w);
+    const float vd = view_depth(nd.w);
+
+    vec4 kept = vec4(0.0);
+    float frames = 0.0, weight = 0.0;
+    const vec4 c = fb.prev_view_proj * vec4(p, 1.0);
+    if (fb.tune.z > 0.5 && c.w > 1e-4) {
+        const vec2 then = vec2(c.x / c.w * 0.5 + 0.5, 0.5 - c.y / c.w * 0.5);
+        // (that uv in half-size texels, texel i's centre being the scene's texel 2i's)
+        const vec2 at = (then * fb.size.xy - 0.5) * 0.5;
+        const ivec2 base = ivec2(floor(at));
+        const vec2 fr = at - vec2(base);
+        for (int i = 0; i < 4; i++) {
+            const ivec2 q = base + ivec2(i & 1, i >> 1);
+            if (any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, hs))) continue;
+            const vec4 nq = texelFetch(gbuf_before, q, 0);
+            if (nq.w >= 1.0) continue;
+            if (abs(view_depth(nq.w) - c.w) > 0.05 * c.w + 0.02 || dot(nq.xyz, nd.xyz) < 0.8) continue;
+            const float w = ((i & 1) != 0 ? fr.x : 1.0 - fr.x) * ((i >> 1) != 0 ? fr.y : 1.0 - fr.y) + 1e-3;
+            const vec4 hq = texelFetch(history_before, q, 0);
+            if (any(isnan(hq)) || any(isinf(hq))) continue;   // (a texel that went NaN once would be reprojected for ever)
+            kept += hq * w, frames += texelFetch(frames_before, q, 0).r * w, weight += w;
+        }
+    }
+    if (weight > 0.0) {
+        kept /= weight, frames /= weight;
+        // (what this frame's rays say around the pixel, on the same surface)
+        vec4 m1 = vec4(0.0), m2 = vec4(0.0);
+        float n = 0.0;
+        for (int y = -2; y <= 2; y++)
+            for (int x = -2; x <= 2; x++) {
+                const ivec2 q = clamp(g + ivec2(x, y) * 2, ivec2(0), hs - 1);
+                const vec4 nq = texelFetch(gbuf, q, 0);
+                if (nq.w >= 1.0 || abs(view_depth(nq.w) - vd) > 0.1 * vd + 0.05) continue;
+                const vec4 v = texelFetch(raw, q, 0);
+                if (any(isnan(v)) || any(isinf(v))) continue;
+                m1 += v, m2 += v * v, n += 1.0;
+            }
+        if (n > 3.0 && fb.eye.w > 0.0) {
+            m1 /= n;
+            const vec4 dev = sqrt(max(m2 / n - m1 * m1, vec4(0.0)));
+            // (a range never narrower than a share of the mean: a flat patch's own noise must not pull the history about)
+            const vec4 range = max(dev * 2.0, m1 * 0.25 + 1e-4) * fb.eye.w;   // (eye.w: kHold, 1)
+            kept = clamp(kept, m1 - range, m1 + range);
+        }
+    } else {
+        frames = 0.0;
+    }
+    // (no history, or one or two frames of it: a surface seen afresh, or one that moves by itself, a character's hair
+    // above all, whose cards fail the depth and normal tests every frame. Its one ray is then all it has, and among cards
+    // that send nothing (the rays that end on their own clump count for nothing: rt_gi_trace.comp) the one that escapes
+    // to the room was a bright speck on the hair, a new one each frame (Link's hair in Dodongo's Cavern by the fairy's
+    // light). So such a pixel takes the mean of this frame's rays round it on the same surface, its own among
+    // them, 5 x 5 texels two apart: a speck is spread over its neighbours, light they share stays. Frames: 0 without
+    // history; with one or two frames of it a speck still weighed a half or a third. A surface with history gathers its
+    // rays as before)
+    vec4 fresh = now;
+    if (frames < 3.0 && fb.eye.w > 0.0) {
+        vec4 m = vec4(0.0);
+        float n = 0.0;
+        for (int y = -2; y <= 2; y++)
+            for (int x = -2; x <= 2; x++) {
+                const ivec2 q = clamp(g + ivec2(x, y) * 2, ivec2(0), hs - 1);
+                const vec4 nq = texelFetch(gbuf, q, 0);
+                if (nq.w >= 1.0 || abs(view_depth(nq.w) - vd) > 0.1 * vd + 0.05) continue;
+                const vec4 v = texelFetch(raw, q, 0);
+                if (any(isnan(v)) || any(isinf(v))) continue;
+                m += v, n += 1.0;
+            }
+        if (n > 0.0) fresh = m / n;
+    }
+    const float count = min(frames + 1.0, max(fb.tune.y, 1.0));
+    imageStore(history, g, mix(kept, fresh, 1.0 / count));
+    imageStore(frames_now, g, vec4(count));
+}

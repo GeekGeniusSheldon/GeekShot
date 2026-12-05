@@ -1,0 +1,28 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require   // (rt_scene_format.glsl)
+// Ray-traced reflections (vk_rt_refl.cpp): RX_VK_RT_DEBUG's pictures, over the scene's colour once everything
+// is drawn into it. The traced lookup runs inside the game's lit programs (shaders/rt_refl_lookup.frag), which have no
+// target to show anything in: with a debug picture asked for, each lit pixel also stores what it found into an image of the
+// scene's size, and this puts that image over the scene (where no lit program drew, the scene, dimmed):
+//   refl   the traced radiance times its share (what took the cube's place, before the game's Fresnel and occlusion)
+//   reflr  the roughness the pixel's lookup was made with, black (a mirror) to white
+//   reflh  what the ray found: green the kept picture, orange an instance lit flat, yellow a march's hit off the picture,
+//          blue nothing (the game's cube), dark grey: too rough for a ray
+//   reflw  the traced answer's share against the game's cube
+//   reflt  the hit's distance over the ray's length
+//   refln  the surface's own normal as the lookup takes it from the pixel's neighbours, 0.5 + 0.5 n (up is green)
+//   reflv  the reflection vector the ray goes along, 0.5 + 0.5 r
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 0) uniform sampler2D found;
+#include "rt_scene_format.glsl"
+layout(binding = 1, RT_SCENE_FORMAT) uniform image2D scene;   // (B10G11R11, or RGBA16F with SCENE_RGBA16F: Native HDR)
+layout(push_constant) uniform P { ivec2 size; float gain, dim; } pc;
+
+void main() {
+    const ivec2 f = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(f, pc.size))) return;
+    const vec4 c = texelFetch(found, f, 0), was = imageLoad(scene, f);
+    // (never below zero, as B10G11R11 holds it; the scene's alpha kept)
+    if (c.a > 0.0) imageStore(scene, f, vec4(max(c.rgb * pc.gain, vec3(0.0)), was.a));
+    else imageStore(scene, f, vec4(max(was.rgb * pc.dim, vec3(0.0)), was.a));
+}

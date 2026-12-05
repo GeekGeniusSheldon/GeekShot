@@ -90,6 +90,9 @@ struct QueueMutex {
     }
 };
 
+/// (vk_draw.cpp) this thread is running a native mesh draw's compute fallback for the ray tracing scene's capture alone
+/// (vk_rt.h scene_mesh_capture_wanted): the program pick takes the fallback variant whatever the run's mode
+extern thread_local bool mesh_fallback_forced;
 struct Device {
     VkInstance instance = VK_NULL_HANDLE;
     VkPhysicalDevice physical = VK_NULL_HANDLE;
@@ -130,7 +133,7 @@ struct Device {
     bool mesh_capable = false;    // (longshot) the card has task and mesh shaders, whatever the Mesh shaders mode this run uses
                                   // (mesh_shader): the Quality preset Auto (this PC)'s tier, vk_main.cpp auto_profile
     bool uses_mesh_fallback(bool has_task) const {
-        return mesh_fallback || (task_mesh_fallback && (has_task || mesh_only_fallback));
+        return mesh_fallback || (task_mesh_fallback && (has_task || mesh_only_fallback)) || mesh_fallback_forced;
     }
     VkPhysicalDeviceVulkan12Features vk12{};
     VkPhysicalDeviceVulkan13Features vk13{};
@@ -495,6 +498,8 @@ bool memory_gpu_writes_any();
 bool uniform_snapshot_on();
 /// (vk_replay.cpp) The GPU's progress on the recordings' timeline, and a wait for it to reach v
 uint64_t vk_timeline_completed();
+/// The highest timeline value a submission already sent signals (what the GPU is, at most, to finish)
+uint64_t vk_timeline_sent();
 /// A future submission completion covering images retired during replay; zero: no safe value.
 uint64_t vk_retirement_value();
 void vk_timeline_wait(uint64_t v);

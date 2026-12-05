@@ -49,6 +49,10 @@ NOTED_BY = {
     "a buffer-to-texture copy": ("gpu/vk/vk_xfer.cpp", "copy_b2t: NOP_COPY_B2T and NOP_COPY_T2B (vk_replay.cpp)"),
     "a copy into a BC texture": ("gpu/vk/vk_xfer.cpp", "copy_t2t: NOP_COPY_T2T (vk_replay.cpp)"),
     "a texture-to-texture copy": ("gpu/vk/vk_xfer.cpp", "copy_t2t: NOP_COPY_T2T (vk_replay.cpp)"),
+    "rt mask: the AO into the game's SSAO image": ("gpu/vk/vk_rt_mask.cpp", "the AO's write in place of the game's SSAO: "
+                                                   "run by rt_ssao_stand_in on the recording thread (vk_draw.cpp)"),
+    "rt lamps": ("gpu/vk/vk_rt_lamps.cpp", "the lamp shadows' write over the lit colour: lamps_before_draw, called by draw() "
+                                           "on the recording thread (vk_draw.cpp)"),
 }
 
 FIXTURE = r'''#include <algorithm>

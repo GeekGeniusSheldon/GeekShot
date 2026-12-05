@@ -214,6 +214,15 @@ FROZEN = {   # (a key: the value its row saves, as players' files hold them)
     "rumble_strength": "&opts.rumble",
     "sampler_cache": "&opts.sampler_cache",
     "shadow_resolution": "&opts.shadow_res",
+    # (the Ray tracing rows, new with the ray tracing port, 2026-12-01: a setting of the graphics mod from the start, no legacy line)
+    "rt_ambient_occlusion": "&env:RX_VK_RT",
+    "rt_global_illumination": "&env:RX_VK_RT",
+    "rt_lantern_lights": "&env:RX_VK_RT",
+    "rt_reflections": "&env:RX_VK_RT",
+    "rt_reflections_roughness": "&env:RX_VK_RT",
+    "rt_sun_shadows": "&env:RX_VK_RT",
+    "rt_lamp_shadows": "&env:RX_VK_RT",
+    "ray_tracing_preset": "&env:RX_VK_RT",   # (the Ray tracing preset over those rows, 2026-12-03)
     "shadow_steady_fit": "game:SHADOWS",   # (new with the shadows system mod: Shadow resolution's steady fit)
     "sharpness": "&opts.sharpness",
     "skip_cinematics": "&opts.skip_cinematics",

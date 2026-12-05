@@ -1249,3 +1249,110 @@ restart = true
 presetExempt = true
 hidden = true
 abi = ["renderer"]
+
+# (the Ray tracing rows, gpu/vk/vk_rt*.cpp: shown where the device traces and is not an NVIDIA GTX card (rayTracing:
+# gpu/vk/rt_offered.h). The preset on the Graphics tab sets the seven rows of its page, ray_tracing_settings (its link,
+# game/mods/menu layout.ts; the levels, game/crates/api/src/settings/ray_tracing.rs). Each row is read every frame, so all
+# change at once. Global illumination and reflections draw the game's lit programs patched, made on a worker behind the
+# game's own builds the first time they are wanted: the game's own are drawn with until then)
+[[settings]]
+id = "ray_tracing_preset"
+valueFrom = "rayTracing.preset"
+textWhen = [
+  { when = "value == 0", text = "Off" },
+  { when = "value == 1", text = "Low" },
+  { when = "value == 2", text = "Medium" },
+  { when = "value == 3", text = "High" },
+  { text = "Custom" },
+]
+type = "choice"
+options = ["Off", "Low", "Medium", "High", "Custom"]
+default = 0
+notPickable = [4]
+label = "Ray tracing"
+help = "[EXPERIMENTAL] Sets the rows of the Ray tracing settings page: Low traces ambient occlusion and the sun's shadows, Medium adds bounced light and reflections, High every part, each for more GPU time. Custom: the rows were set by hand. Applies at once."
+store = "options"
+presetExempt = true
+needs = "rayTracing"
+place = { tab = "graphics", section = "detail", order = 1001 }
+
+[[settings]]
+id = "rt_ambient_occlusion"
+type = "choice"
+options = ["Off", "Low", "Medium", "High", "Ultra"]
+default = 0
+label = "Ray-traced ambient occlusion"
+help = "[EXPERIMENTAL] Contact shadows in corners, under characters and plants, traced against the scene in place of the game's screen-space occlusion. Ultra traces every pixel with all its rays; High halves the rays, Medium traces at half the resolution and Low does both, for less GPU time. Applies at once."
+store = "options"
+presetExempt = true
+needs = "rayTracing"
+abi = ["renderer"]
+place = { tab = "ray_tracing_settings", order = 0 }
+
+[[settings]]
+id = "rt_sun_shadows"
+type = "toggle"
+label = "Ray-traced sun shadows"
+help = "[EXPERIMENTAL] The sun's shadows traced in place of the game's, for the world, the characters, the leaves and the grass: sharp at their caster and softer further away. Applies at once."
+store = "options"
+presetExempt = true
+needs = "rayTracing"
+abi = ["renderer"]
+place = { tab = "ray_tracing_settings", order = 10 }
+
+[[settings]]
+id = "rt_lamp_shadows"
+type = "toggle"
+label = "Ray-traced lamp shadows"
+help = "[EXPERIMENTAL] The lamps nearby (lanterns, torches, the fairy) cast shadows, which the game lights without any; their darkness is an estimate. Applies at once."
+store = "options"
+presetExempt = true
+needs = "rayTracing"
+abi = ["renderer"]
+place = { tab = "ray_tracing_settings", order = 15 }
+
+[[settings]]
+id = "rt_global_illumination"
+type = "toggle"
+label = "Ray-traced global illumination"
+help = "[EXPERIMENTAL] Light bounced from lit surfaces into the shade, coloured by what it bounced off, on top of the game's baked light. Applies at once; the first time, the lighting is patched in the background and the game looks as before until it is ready."
+store = "options"
+presetExempt = true
+needs = "rayTracing"
+abi = ["renderer"]
+place = { tab = "ray_tracing_settings", order = 20 }
+
+[[settings]]
+id = "rt_lantern_lights"
+type = "toggle"
+label = "Ray-traced lantern lights"
+help = "[EXPERIMENTAL] Lanterns, glowing surfaces and windows light and shadow their surroundings, and with Ray-traced reflections on they give glossy surfaces a highlight. Needs Ray-traced global illumination on. Applies at once."
+store = "options"
+presetExempt = true
+needs = "rayTracing"
+abi = ["renderer"]
+place = { tab = "ray_tracing_settings", order = 25 }
+
+[[settings]]
+id = "rt_reflections"
+type = "toggle"
+label = "Ray-traced reflections"
+help = "[EXPERIMENTAL] Water, metal and polished floors reflect the scene itself where the game shows its environment map. Applies at once; the first time, the lighting is patched in the background and the game looks as before until it is ready."
+store = "options"
+presetExempt = true
+needs = "rayTracing"
+abi = ["renderer"]
+place = { tab = "ray_tracing_settings", order = 30 }
+
+[[settings]]
+id = "rt_reflections_roughness"
+type = "choice"
+options = ["Low", "Medium", "High", "Max"]
+default = 1
+label = "Reflections: max roughness"
+help = "[EXPERIMENTAL] With Ray-traced reflections on: the roughest surface that still reflects the scene itself; rougher ones keep the game's environment map. Higher reflects on more surfaces (duller metal, stone, wet ground) for more GPU time: High and Max also trace rough metal with several rays. Low keeps them to water, glass and polished metal. Applies at once."
+store = "options"
+presetExempt = true
+needs = "rayTracing"
+abi = ["renderer"]
+place = { tab = "ray_tracing_settings", order = 40 }

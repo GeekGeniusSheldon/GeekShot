@@ -1,0 +1,170 @@
+#version 460
+#extension GL_EXT_ray_query : require
+// (FULL: built a second time with -DFULL, for a device with opacity micromaps and position fetch. The first's capability:
+// without it the driver takes a cut triangle whole, micromap or not. The second: mode 6)
+// (ALPHA, FETCH: -DALPHA -DFETCH for a device with position fetch and no micromaps: the cards' bits are tested in the ray's loop,
+// rt_alpha.glsl; ALPHA alone where it has no position fetch either)
+#ifdef FULL
+#define OMM
+#define FETCH
+#endif
+#ifdef OMM
+#extension GL_EXT_opacity_micromap : require
+#define RAY_FLAGS (gl_RayFlagsOpaqueEXT | gl_RayFlagsForceOpacityMicromap2StateEXT)
+#else
+#define RAY_FLAGS RT_FLAGS(gl_RayFlagsOpaqueEXT)
+#endif
+#ifdef FETCH
+#extension GL_EXT_ray_tracing_position_fetch : require
+#endif
+#extension GL_GOOGLE_include_directive : require   // (rt_scene_format.glsl; rt_alpha.glsl for ALPHA)
+// RX_VK_RT_DEBUG=tlas (vk_rt_scene.cpp): the scene part's top level seen from the scene's camera, to check it
+// against what the game rasterized. A primary ray a pixel, from the camera's place through the pixel's centre as the
+// camera's inverse view-projection gives it (the game's clip space: y up, depth -1 to 1, the picture's rows top down), and
+// the distance the scene's depth has there. Written over the scene's colour after its opaque draws, so the game's own
+// exposure, tone map and upscale run over it.
+//   mode 0 (tlas):  agreement with the raster depth. Grey, lit by the hit's geometric normal: the ray's hit is where the
+//                   depth is (within tol of the distance, 2 cm at least). Red: the ray hit something nearer (geometry the
+//                   game did not draw there, or a cutout drawn whole). Yellow: it hit farther. Blue: it hit nothing where
+//                   the game drew (geometry missing from the structure). Magenta: a hit where the game drew sky.
+//                   Black: sky in both.
+//   mode 1 (tlasn): the geometric normal as a colour;  mode 2 (tlasd): the hit distance (white near, black at 100);
+//   mode 3 (tlasi): a colour an instance (its number hashed);  mode 4 (tlasf): green a front face, red a back face;
+//   mode 5 (tlasm): the instance's material (rt::scene_materials: its albedo texture's mean), lit by the normal
+//   mode 6 (tlasg): the hit triangle's own normal, from its corners in the bottom level (position fetch; FULL only)
+//   mode 7 (tlasu): what is over each point the game drew: a second ray from the raster surface straight up (the mask's
+//                   instances). White: open sky; grey to black: covered, the nearer the darker (black at 0, mid grey at
+//                   10 m); green tint: the cover is a front face, red: a back face. To find what would shadow a point.
+//   mode 8 (tlass): the same towards the sun (rt::view()'s direction; straight up while it is not known): the sun's
+//                   shadow as the mask's instances alone would cast it.
+// The geometric normal is from three rays (the pixel, its right and lower neighbours): no vertex data is read here.
+// counters: pixels by class since the start (0 all, 1 agree, 2 nearer, 3 farther, 4 missing, 5 extra, 6 sky in both), read
+// back by vk_rt_scene.cpp for the log.
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 0) uniform accelerationStructureEXT tlas;
+layout(binding = 1) uniform sampler2D depth;
+#include "rt_scene_format.glsl"
+layout(binding = 2, RT_SCENE_FORMAT) uniform writeonly image2D color;   // (B10G11R11, or RGBA16F with SCENE_RGBA16F: Native HDR)
+layout(binding = 3, std430) buffer Counters { uint n[8]; } counters;
+layout(binding = 4, std430) readonly buffer Materials { vec4 m[]; } materials;   // (rt::scene_materials)
+#ifdef ALPHA
+layout(binding = 5, std430) readonly buffer AlphaTable { uvec4 rec[]; } rt_alpha_table;
+layout(binding = 6, std430) readonly buffer AlphaBits { uint w[]; } rt_alpha_bits;
+#include "rt_alpha.glsl"
+#else
+#define RT_FLAGS(flags) (flags)   // (rt_alpha.glsl is for the ALPHA builds: the other builds are what they were)
+#define RT_PROCEED(q) while (rayQueryProceedEXT(q)) {}
+#endif
+layout(push_constant) uniform P {
+    layout(row_major) mat4 inv_vp;   // (clip to world, row major as the game keeps its matrices: world = M * clip)
+    vec4 eye;                        // (xyz: the camera's place)
+    ivec2 size;
+    int mode;
+    float t_max, gain, tol;
+    uint mask;                       // (the instances the rays take: vk_rt.h's kOpaque, kCutout, kSkinned)
+    uint point;                      // (a point of the picture, x in the low half and y in the high, of 65535: what is hit
+                                     // there, or what covers it in modes 7 and 8, is named in the log)
+    vec4 sun;                        // (xyz: towards the sun; w: 1 when known)
+} pc;
+
+vec3 unproject(vec2 ndc, float z) {
+    const vec4 p = pc.inv_vp * vec4(ndc, z, 1.0);
+    return p.xyz / p.w;
+}
+vec2 ndc_of(vec2 pixel) { return vec2(pixel.x / float(pc.size.x) * 2.0 - 1.0, 1.0 - pixel.y / float(pc.size.y) * 2.0); }
+vec3 dir_of(vec2 pixel) { return normalize(unproject(ndc_of(pixel), 0.0) - pc.eye.xyz); }
+
+bool front = true;   // (the last hit's face, and its instance's number in the top level)
+int number = 0;
+vec3 face = vec3(0.0);   // (the last hit's triangle's normal in the world, towards the ray's origin)
+float trace_from(vec3 origin, vec3 d, float t_min, out int instance);
+float trace(vec3 d, out int instance) { return trace_from(pc.eye.xyz, d, 0.05, instance); }
+float trace_from(vec3 origin, vec3 d, float t_min, out int instance) {
+    rayQueryEXT q;
+    rayQueryInitializeEXT(q, tlas, RAY_FLAGS, pc.mask, origin, t_min, d, pc.t_max);
+    RT_PROCEED(q);
+    instance = -1;
+    if (rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionNoneEXT) return -1.0;
+    instance = rayQueryGetIntersectionInstanceCustomIndexEXT(q, true);
+    front = rayQueryGetIntersectionFrontFaceEXT(q, true);
+    number = rayQueryGetIntersectionInstanceIdEXT(q, true);
+#ifdef FETCH
+    vec3 p[3];
+    rayQueryGetIntersectionTriangleVertexPositionsEXT(q, true, p);
+    const mat3 turn = mat3(rayQueryGetIntersectionObjectToWorldEXT(q, true));
+    face = normalize(cross(turn * (p[1] - p[0]), turn * (p[2] - p[0])));
+    if (dot(face, d) > 0.0) face = -face;
+#endif
+    return rayQueryGetIntersectionTEXT(q, true);
+}
+
+vec3 hash_color(int i) {
+    uint h = uint(i) * 2654435761u;
+    h ^= h >> 15; h *= 2246822519u; h ^= h >> 13;
+    return vec3(float(h & 255u), float((h >> 8) & 255u), float((h >> 16) & 255u)) / 255.0 * 0.8 + 0.2;
+}
+
+void main() {
+    const ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+    if (px.x >= pc.size.x || px.y >= pc.size.y) return;
+    const vec2 centre = vec2(px) + 0.5;
+    const float z = texelFetch(depth, px, 0).r;
+    const bool sky = z >= 1.0;
+    const float raster = length(unproject(ndc_of(centre), z * 2.0 - 1.0) - pc.eye.xyz);
+    const vec3 d = dir_of(centre);
+    int inst, other;
+    const float t = trace(d, inst);
+    const bool facing = front;
+    const ivec2 probe = ivec2(vec2(pc.size) * vec2(float(pc.point & 0xffffu), float(pc.point >> 16)) / 65535.0);
+    if (px == probe && pc.mode != 7 && pc.mode != 8) counters.n[7] = t < 0.0 ? 0u : uint(number) + 1u;
+    const vec3 own = face;
+    const int which = number;
+    vec3 n = vec3(0.0, 1.0, 0.0);
+    if (t > 0.0) {
+        const vec3 dx = dir_of(centre + vec2(1.0, 0.0)), dy = dir_of(centre + vec2(0.0, 1.0));
+        const float tx = trace(dx, other), ty = trace(dy, other);
+        if (tx > 0.0 && ty > 0.0) {
+            const vec3 c = cross(dx * tx - d * t, dy * ty - d * t);
+            if (dot(c, c) > 0.0) n = normalize(c);
+            if (dot(n, d) > 0.0) n = -n;
+        }
+    }
+    const float lit = 0.25 + 0.75 * abs(dot(n, normalize(vec3(0.4, 0.8, 0.45))));
+    int cls;
+    vec3 c;
+    if (t < 0.0) {
+        cls = sky ? 6 : 4;
+        c = sky ? vec3(0.0) : vec3(0.05, 0.15, 1.0);
+    } else if (sky) {
+        cls = 5, c = vec3(1.0, 0.0, 1.0) * lit;
+    } else if (abs(t - raster) <= max(0.02, pc.tol * raster)) {
+        cls = 1, c = vec3(lit);
+    } else if (t < raster) {
+        cls = 2, c = vec3(1.0, 0.05, 0.05) * lit;
+    } else {
+        cls = 3, c = vec3(1.0, 0.9, 0.0) * lit;
+    }
+    atomicAdd(counters.n[0], 1u);
+    atomicAdd(counters.n[cls], 1u);
+    if (pc.mode == 1) c = t > 0.0 ? n * 0.5 + 0.5 : vec3(0.0);
+    else if (pc.mode == 2) c = t > 0.0 ? vec3(clamp(1.0 - t / 100.0, 0.0, 1.0)) : vec3(0.0, 0.0, 0.3);
+    else if (pc.mode == 3) c = t > 0.0 ? hash_color(which) * lit : vec3(0.0);
+    else if (pc.mode == 4) c = t > 0.0 ? (facing ? vec3(0.1, 1.0, 0.1) : vec3(1.0, 0.1, 0.1)) * lit : vec3(0.0);
+    else if (pc.mode == 5) c = t > 0.0 ? materials.m[inst].rgb * lit : vec3(0.0);
+    // (mode 10, tlase: the hit's emission, rt::scene_materials' second block, over its material dimmed to a fifth)
+    else if (pc.mode == 10) c = t > 0.0 ? materials.m[4096u + min(inst, 4095u)].rgb + materials.m[inst].rgb * lit * 0.2 : vec3(0.0);
+    else if (pc.mode == 6) c = t > 0.0 ? own * 0.5 + 0.5 : vec3(0.0);
+    else if (pc.mode == 7 || pc.mode == 8) {
+        if (sky) {
+            c = vec3(0.0, 0.0, 0.2);
+        } else {
+            const vec3 to = pc.mode == 8 && pc.sun.w > 0.5 ? normalize(pc.sun.xyz) : vec3(0.0, 1.0, 0.0);
+            const float up = trace_from(pc.eye.xyz + d * raster + (n + to) * 0.02, to, 0.02, other);
+            // (the cover of one point, for the log: the instance's number + 1, 0 when open)
+            if (px == probe) counters.n[7] = up < 0.0 ? 0u : uint(number) + 1u;
+            const float v = up < 0.0 ? 1.0 : clamp(up / 20.0, 0.0, 0.8);
+            c = up < 0.0 ? vec3(1.0) : (front ? vec3(v * 0.6, v, v * 0.6) : vec3(v + 0.2, v * 0.5, v * 0.5));
+        }
+    }
+    imageStore(color, px, vec4(c * pc.gain, 1.0));
+}

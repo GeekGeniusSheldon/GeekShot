@@ -144,7 +144,7 @@ function wantKeys(page: string): string[] {
       const d = declOf(e);
       if (d)
         out.push(...keysOfRow(d));
-    } else if ("link" in e && !e.shownWith) {   // (a link shown with a row: its own test, DLSS 5's)
+    } else if ("link" in e && (!e.shownWith || e.whateverValue)) {   // (a link shown with a row on: its own test, DLSS 5's)
       out.push(e.link);
     }
   }
@@ -409,7 +409,8 @@ const PLACED: Record<string, readonly string[]> = {
   ],
   graphics_detail: [
     "anisotropic_filtering", "grass_distance", "shadow_resolution", "shadow_steady_fit", "tree_shadow_smoothing",
-    "tree_shadow_radius", "character_shadow_bias", "sun_shadow_bias", "> sim_turf_settings", "> fog_settings",
+    "tree_shadow_radius", "character_shadow_bias", "sun_shadow_bias", "> sim_turf_settings", "> fog_settings", "ray_tracing_preset",
+    "> ray_tracing_settings",
   ],
   graphics_accessibility: [
     "colour_vision",
@@ -519,6 +520,10 @@ const PLACED: Record<string, readonly string[]> = {
     "fog_ground_scattering_percent", "fog_ground_absorption", "fog_ground_emission_percent", "fog_reset_ground", "# fog_sky",
     "fog_sky_enabled", "fog_sky_near_density", "fog_sky_far_density", "fog_sky_noise",
     "fog_sky_scattering_percent", "fog_sky_absorption", "fog_sky_emission_percent", "fog_reset_sky",
+  ],
+  ray_tracing_settings: [
+    "rt_ambient_occlusion", "rt_sun_shadows", "rt_lamp_shadows", "rt_global_illumination", "rt_lantern_lights",
+    "rt_reflections", "rt_reflections_roughness",
   ],
   discord_settings: [
     "text", "image", "imageText", "appId", "modsMaySet",
@@ -1462,6 +1467,24 @@ export default {
     await type("paper white");
     assert.ok(results().includes("hdr_paper_white"), `${results()}`);
     assert.ok(!results().includes("@mods:setting:system/menu-test:hdr_paper_white"), `once: ${results()}`);
+  },
+
+  "Ray tracing settings shows with the Ray tracing row at Off too, and opens its page": async (game: Game,
+    assert: Assert) => {
+    const decls = [
+      { page: "graphics", section: "detail", kind: "choice", key: "ray_tracing_preset", label: "Ray tracing", opens: "",
+        lo: 0, hi: 4, step: 1, choices: ["Off", "Low", "Medium", "High", "Custom"] },
+      { page: "graphics", kind: "toggle", key: "vsync", label: "V-Sync", opens: "" },
+      { page: "ray_tracing_settings", kind: "toggle", key: "rt_sun_shadows", label: "Ray-traced sun shadows", opens: "" },
+    ];
+    await started(game, decls);
+    // (the Detail section is a page of its own, the Graphics tab's link to it)
+    await press(game, "graphics_detail");
+    assert.ok(inOrder(drawnKeys(game), ["ray_tracing_preset", "ray_tracing_settings"]),
+      `Off: its link after it all the same: ${drawnKeys(game)}`);
+    await press(game, "ray_tracing_settings");
+    assert.ok(shows(game, "Ray tracing settings"), "the page's title");
+    assert.ok(drawnKeys(game).includes("rt_sun_shadows"), "the page's rows");
   },
 
   "the Play recording page says none yet while there is none, and its press records one": async (game: Game,

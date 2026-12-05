@@ -81,6 +81,8 @@ struct Program {
     uint64_t key = 0;
     uint64_t variant = 0;
     bool fallback = false;
+    bool rt_gi = false;       // (a Ray tracing row's lit variant, vk_rt_lit.cpp: none here)
+    uint8_t rt_refl = 0;
     bool modules_dropped = false;
     bool mesh = false;
     struct StageStub {
@@ -314,6 +316,7 @@ inline VkPipeline build_graphics(const Program& p, const NvnState&, const Target
 inline void jobs_push(std::function<void()>, bool = false, std::atomic<bool>* = nullptr, std::function<void()> = {}) {
     ++stub_jobs_pushed;
 }
+inline void jobs_push_late(std::function<void()>, std::atomic<bool>* = nullptr, std::function<void()> = {}) { std::abort(); }
 
 // ---- Production blocks cut from gpu/vk/vk_draw.cpp ----
 #include "graphics_pipeline.inc"

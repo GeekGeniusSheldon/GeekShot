@@ -1,0 +1,26 @@
+#version 460
+// rt_scene_mean.comp for an array texture: the material record of the mesh draws' cards (grass, ferns, leaves),
+// whose programs sample one array of all their plants. The mean over every layer's last level, weighted by alpha: what a
+// card shows of its texture is where it is opaque, and the texels a card cuts away are often black. rgb: that mean (0.5 grey
+// when nothing is opaque); a: the mean alpha.
+layout(local_size_x = 1) in;
+layout(binding = 0) uniform sampler2DArray albedo;
+layout(binding = 1, std430) buffer Materials { vec4 m[]; } materials;
+layout(push_constant) uniform P { uint slot; } pc;
+
+void main() {
+    const int levels = textureQueryLevels(albedo);
+    const float lod = float(levels - 1);
+    const ivec3 size = textureSize(albedo, levels - 1);
+    const ivec2 grid = min(size.xy, ivec2(4));
+    const int layers = min(size.z, 512);
+    vec4 sum = vec4(0.0);
+    for (int l = 0; l < layers; l++)
+        for (int y = 0; y < grid.y; y++)
+            for (int x = 0; x < grid.x; x++) {
+                const vec4 t = textureLod(albedo, vec3((vec2(x, y) + 0.5) / vec2(grid), float(l)), lod);
+                sum += vec4(t.rgb * t.a, t.a);
+            }
+    const float n = float(grid.x * grid.y * layers);
+    materials.m[pc.slot] = vec4(sum.a > 0.0 ? sum.rgb / sum.a : vec3(0.5), sum.a / n);
+}

@@ -45,7 +45,7 @@ inline void pipeline_cache_between_builds() {}
 def check_source():
     """The pipeline and translation jobs a draw waits for are pushed with their flags, and jobs_wait still looks for them in the queue"""
     draw = (ROOT / "gpu/vk/vk_draw.cpp").read_text(encoding="utf-8")
-    if "}, false, &e->ready," not in draw:
+    if "jobs_push(std::move(build), false, &e->ready," not in draw or "jobs_push_late(std::move(build), &e->ready," not in draw:
         raise SystemExit("graphics_pipeline's build job is pushed without its ready flag")
     shader = (ROOT / "gpu/vk/vk_shader.cpp").read_text(encoding="utf-8")
     if shader.count("&raw->ready,") < 2:
@@ -55,7 +55,7 @@ def check_source():
     wait = wait[:wait.index("\n}\n")]
     if "it->flag == &flag" not in wait:
         raise SystemExit("jobs_wait no longer runs a queued job it waits for")
-    if "queue.erase(it)" not in wait:
+    if "q->erase(it)" not in wait or "{&queue, &late}" not in wait:
         raise SystemExit("jobs_wait runs a queued job without taking it out of the queue: a worker would run it again")
     block = draw[draw.index("void draw(VkCommandBuffer"):]
     block = block[:block.index("    dlss_trace_draw(s, p, d, at);")]
@@ -86,6 +86,7 @@ def main():
         env = dict(os.environ)
         env["RX_VK_WORKERS"] = "1"
         subprocess.run([str(exe), "hurry"], check=True, timeout=60, env=env)
+        subprocess.run([str(exe), "late"], check=True, timeout=60, env=env)
 
 
 if __name__ == "__main__":

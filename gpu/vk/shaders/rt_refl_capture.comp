@@ -1,0 +1,40 @@
+#version 460
+// Ray-traced reflections (vk_rt_refl.cpp): the lit scene kept for the next frame's reflection rays, its colour
+// and its depth, at the scene's size over pc.scale. Taken right after the fog's composite (1a7482c0ec9991ea) and before the
+// translucents: what a mirror shows of a far cliff is the cliff through the haze, and the water itself is not in it (a
+// reflection ray starts on the water: it must not find the water it left). The depth is kept as the distance along the
+// view (world units): a place of the world is on the kept picture when its own distance is the one kept there.
+// A NaN counts as black (it would spread through every level), a texel is held under pc.ceiling (a lamp's core would be a
+// firefly in every blurred level). The colour's levels above this one are blits (vk_rt_refl.cpp).
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 0) uniform sampler2D scene;
+layout(binding = 1) uniform sampler2D depth;
+layout(binding = 2, rgba16f) uniform writeonly image2D color_out;
+layout(binding = 3, r32f) uniform writeonly image2D depth_out;
+layout(push_constant) uniform P {
+    ivec2 size;      // (the kept picture's)
+    int scale;       // (scene texels a kept texel, each way)
+    float ceiling;
+    vec2 depth_k;    // (the projection's [2][2], [2][3]: distance = y / (2 d - 1 + x))
+} pc;
+
+vec3 texel(ivec2 f) {
+    const vec3 c = texelFetch(scene, min(f, textureSize(scene, 0) - 1), 0).rgb;
+    return clamp(mix(c, vec3(0.0), isnan(c)), vec3(0.0), vec3(pc.ceiling));
+}
+
+void main() {
+    const ivec2 g = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(g, pc.size))) return;
+    vec3 c = vec3(0.0);
+    float d = 1.0;   // (the nearest of the texels: a thin thing in front is what a ray meets first)
+    for (int y = 0; y < pc.scale; y++)
+        for (int x = 0; x < pc.scale; x++) {
+            const ivec2 f = g * pc.scale + ivec2(x, y);
+            c += texel(f);
+            d = min(d, texelFetch(depth, min(f, textureSize(depth, 0) - 1), 0).r);
+        }
+    imageStore(color_out, g, vec4(c / float(pc.scale * pc.scale), 1.0));
+    const float along = pc.depth_k.y / min(2.0 * d - 1.0 + pc.depth_k.x, -1e-7);
+    imageStore(depth_out, g, vec4(clamp(along, 0.0, 1e6)));
+}

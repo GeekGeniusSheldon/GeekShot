@@ -66,7 +66,7 @@ def check_source():
         raise SystemExit("vk_memory.cpp: sparse_buffer_unused() destroys a buffer itself: a spare's unbinding may still be on the queue")
     # (mirror_make: through those, and the size it made the buffer with recorded once the mirror has it)
     make = block(mem, "bool mirror_make(Pool& pool) {")
-    need(make, ["sparse_buffer_for(n, kUsage, sparse_buf, sparse_req, spare_after)", "sparse_buffer_unused(sparse_buf, n, sparse_req, spare_after);",
+    need(make, ["sparse_buffer_for(n, pool_usage(), sparse_buf, sparse_req, spare_after)", "sparse_buffer_unused(sparse_buf, n, sparse_req, spare_after);",
                 "sparse_buffer_doom(sparse_buf, spare_after);", "if (sparse_buf) p->sparse_made = n;"], "mirror_make()")
     if make.count("sparse_buffer_unused(sparse_buf, n, sparse_req, spare_after);") != 2:
         raise SystemExit("vk_memory.cpp: mirror_make() gives a buffer it bound nothing to back in two places (no live block, over the budget)")

@@ -1,0 +1,47 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require   // (rt_scene_format.glsl)
+// Global illumination (vk_rt_gi.cpp), over the scene's colour itself, once the opaque world is lit and before
+// the fog's composite. Not the way the light normally goes in (that is in the game's own lighting programs: rt_gi_spirv.h):
+//  pc.mode 1: the debug pictures (RX_VK_RT_DEBUG): the scene's colour replaced by
+//     pc.view 0 "gi"         the irradiance alone: the light the rays brought back, filtered (half size)
+//     pc.view 1 "gi_raw"     this frame's rays alone (before the history and the filter): the noise the rest works on
+//     pc.view 2 "gi_normal"  the normals rebuilt from the depth, 0.5 + 0.5 n
+//     pc.view 3 "gi_frames"  how many frames each pixel has gathered, black (none) to white (the longest history)
+//     pc.view 4 "gi_hits"    the share of the hemisphere the rays found covered within the ray's length
+//     pc.view 5 "gi_scale"   what the lighting programs multiply the game's ambient by, as a grey of pc.grey per 1
+//     pc.view 6 "gi_added"   what they add on top, where it is above zero
+//  pc.mode 2: the composite, no longer asked for by vk_rt_gi.cpp: the light added to the finished colour times an albedo guessed
+//     from that colour itself (its chroma at a middle grey's brightness: the game has no albedo target).
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 0) uniform sampler2D light;              // (the scene's size: rt_gi_upsample.comp's scale, or its added)
+layout(binding = 1) uniform sampler2D half_light;         // (half size: raw, or the history, for the debug pictures)
+layout(binding = 2) uniform sampler2D gbuf;
+#include "rt_scene_format.glsl"
+layout(binding = 3, RT_SCENE_FORMAT) uniform image2D scene;   // (B10G11R11, or RGBA16F with SCENE_RGBA16F: Native HDR)
+layout(push_constant) uniform P { ivec2 size; int mode, view; float gain, grey; } pc;
+// (what is written is never below zero, as B10G11R11 holds it; RGBA16F would keep a negative, and its alpha is kept)
+
+void main() {
+    const ivec2 f = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(f, pc.size))) return;
+    const ivec2 h = min(f >> 1, textureSize(gbuf, 0) - 1);
+    const vec4 nd = texelFetch(gbuf, h, 0);
+    if (nd.w >= 1.0) return;   // (the sky stays the sky)
+    const vec3 gi = texelFetch(light, f, 0).rgb;
+    if (pc.mode == 1) {
+        vec3 c = texelFetch(half_light, h, 0).rgb * pc.gain;
+        if (pc.view == 5) c = gi * pc.grey;
+        if (pc.view == 6) c = max(gi, vec3(0.0)) * pc.gain;
+        if (pc.view == 2) c = (nd.xyz * 0.5 + 0.5) * 0.5;
+        if (pc.view == 3) c = vec3(texelFetch(half_light, h, 0).r / max(pc.grey, 1.0)) * 0.5;
+        if (pc.view == 4) c = vec3(texelFetch(half_light, h, 0).a) * 0.5;
+        imageStore(scene, f, vec4(max(c, vec3(0.0)), imageLoad(scene, f).a));
+        return;
+    }
+    // (the composite: the light the rays brought back, at half size, times the guessed albedo, over the lit colour)
+    const vec4 was = imageLoad(scene, f);
+    const vec3 lit = max(was.rgb, vec3(0.0));
+    const float luma = dot(lit, vec3(0.2126, 0.7152, 0.0722));
+    const vec3 albedo = clamp(lit / max(luma, 1e-4) * pc.grey, vec3(0.0), vec3(1.0));
+    imageStore(scene, f, vec4(max(lit + texelFetch(half_light, h, 0).rgb * albedo * pc.gain, vec3(0.0)), was.a));
+}

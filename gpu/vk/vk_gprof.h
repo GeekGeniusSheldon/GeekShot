@@ -34,18 +34,26 @@ void gprof_collect(int slot);
 /// Every 120 presents (frames of them): every 600, the report
 void gprof_report(int frames);
 
+namespace rt::gpu_time {   // (vk_rt_gpu_time.h: RX_VK_RT_LOG's timing of the ray tracing passes; every span labelled "rt ..." is in it)
+bool on();
+void begin(VkCommandBuffer cmd, const char* name);
+void end(VkCommandBuffer cmd, const char* name);
+}  // namespace rt::gpu_time
+
 /// A span of a scope: closed by the destructor with its label (items and bytes set while it is open)
 struct GprofSpan {
     VkCommandBuffer cmd;
     const char* label;
     int items = 1;
     uint64_t bytes = 0;
-    bool on = false;
+    bool on = false, rt_on = false;
     GprofSpan(VkCommandBuffer c, const char* l) : cmd(c), label(l) {
         if (gprof_on()) on = gprof_begin(c);
+        if (l[0] == 'r' && l[1] == 't' && l[2] == ' ' && rt::gpu_time::on()) rt_on = true, rt::gpu_time::begin(c, l);
     }
     ~GprofSpan() {
         if (on) gprof_end(cmd, label, items, bytes);
+        if (rt_on) rt::gpu_time::end(cmd, label);
     }
     GprofSpan(const GprofSpan&) = delete;
     GprofSpan& operator=(const GprofSpan&) = delete;

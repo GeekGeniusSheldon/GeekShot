@@ -119,7 +119,7 @@ elements retain their usual placement, including the width limit on very wide sc
 | | Window scaling filter | Off, Catmull-Rom, Lanczos (shows "Not needed (window = output)" while the window is the Output resolution's size) | Off; a quality preset sets it |
 | | HDR | Opens the HDR page; the link shows what HDR is set to | — |
 | | Post-processing | Opens the Post-processing page; the link shows the ReShade preset | — |
-| | Detail | Opens the Detail page: texture filtering, grass, shadows and the simulated turf | — |
+| | Detail | Opens the Detail page: texture filtering, grass, shadows, the simulated turf and ray tracing | — |
 | | Accessibility | Opens the Accessibility page; the link shows the colour vision correction | — |
 | | GPU and memory | Opens the GPU and memory page: the graphics card and the headset | — |
 | | HDR | Off, Expanded, Native (the game's) | Off |
@@ -139,6 +139,8 @@ elements retain their usual placement, including the width limit on very wide sc
 | | Character shadow bias | A depth bias `<units>,<slope>` on the characters' own shadow maps, so Link and the ferns do not shadow themselves black in the shade; units 0 or less: the game's own (for this run only) | `250000,0` |
 | | Sun shadow bias | A depth bias `<units>,<slope>` on the sun's shadow cascades; empty: 3,4 past 4096 texels, none below; `0,0`: the game's own (for this run only) | Empty |
 | | Simulated turf | Game's uses the original simulated turf. Select Longshot to show its presets and live controls. Renderer changes apply live. | Game's |
+| | Ray tracing | Off, Low, Medium, High: sets the rows of the Ray tracing settings page (at once; Custom when they were set by hand). Shown only on a GPU with ray tracing, from NVIDIA an RTX card | Off |
+| | Ray tracing settings | A page of its own: Ray-traced ambient occlusion (Off, Low, Medium, High, Ultra), Ray-traced sun shadows, lamp shadows, global illumination, lantern lights (needs global illumination) and reflections (each Off, On), Reflections: max roughness (Low, Medium, High, Max; Medium by default); all at once | Off |
 | | Volumetric Fog | Opens volumetric-fog presets: Game's; Less close Fog; Clear Ground; Clear Sky; Fully clear; Custom. Custom reveals the Ground and Sky controls and can use one global profile or separate profiles for each area. | Game's |
 | | Colour vision | Off, Protan (red-green), Deutan (red-green), Tritan (blue-yellow). Changes apply immediately. | Off |
 | | GPU device | Auto, or each graphics card by name (after a restart) | Auto |
@@ -414,6 +416,23 @@ helper asks you to.
   **Off** for complete removal of one layer. The master switch takes precedence and can remove gameplay fog such as the
   Lost Woods' black exits. Placed mist effects and local fog volumes are separate from these Ground and Sky controls.
   After starting the game, resource discovery can take a little while before Custom values first apply.
+- **Ray tracing** (experimental; Graphics tab, Detail): ambient occlusion and sun shadows traced in place of the game's own, shadows
+  from the lamps nearby (lanterns, torches, the fairy), which the game lights without any (their darkness is an estimate), light
+  bounced into the shade on top of its baked light, and reflections of the scene where the game shows its environment map.
+  The row shows only on a GPU with Vulkan ray queries (the graphics card's driver must offer them), and from NVIDIA only on
+  an RTX card: on the others the driver traces in software. It sets the rows of the **Ray tracing settings** page at
+  once: Low the ambient occlusion (Low) and the sun shadows, Medium adds global illumination and reflections, High every
+  part; these levels are provisional until measured. It costs a lot of GPU time: ambient occlusion (Ultra), sun shadows,
+  global illumination and reflections (Max roughness) together took the GPU from 9 ms to 17.4 ms a frame, about 8.5 ms more,
+  at 4K with DLAA on an RTX 5090. All are Off by default and change at once. The first time global
+  illumination or reflections are switched on, the game's lighting is patched in the background: it looks as before until
+  that is done, a minute or so. **Ray-traced lantern lights** makes the lanterns' glowing bulbs, and flat surfaces the game draws
+  glowing (windows, signs, panes), real lights that light and shadow their surroundings, on top of the game's baked glow; it goes
+  through global illumination's light, so it needs that row on, and shows at night (by day the bulbs are out). With Ray-traced
+  reflections on as well, the lights also give glossy surfaces (water, metal, polished floors) a highlight (`RX_VK_RT_LANTERN_SPEC=0`
+  turns the highlight off). Torches and campfires are not lights of this row yet. Saved as `rt_ambient_occlusion`,
+  `rt_sun_shadows`, `rt_lamp_shadows`, `rt_global_illumination`, `rt_lantern_lights`, `rt_reflections` and `rt_reflections_roughness`; for a run,
+  `RX_VK_RT=<bits>` sets them (1 AO, 2 sun shadows, 4 GI, 8 reflections, 16 lamp shadows, 32 lantern lights, which needs 4). [How it works](../dev/reference/ray-tracing.md).
 - **GPU device** matters on a PC with more than one graphics card: Auto prefers a dedicated one. The card you choose is
   remembered as that card, not its place in the list.
 - **Threaded rendering:** On draws the picture on threads of its own (a render thread and a recorder thread) while the

@@ -29,6 +29,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
+#include "vk_rt.h"
 #include "vk_temporal.h"
 #include "vk_effects.h"   // (longshot: fx_poll, once a present)
 #include "vk_world_layer.h"   // (longshot: world_layer_poll, once a present)
@@ -518,6 +519,7 @@ void wait_lost(const char* what, uint64_t v) {
 }
 } // namespace
 uint64_t vk_timeline_completed() { return timeline ? completed() : 0; }
+uint64_t vk_timeline_sent() { return timeline_sent.load(std::memory_order_relaxed); }
 void vk_timeline_wait(uint64_t v) {   // (at most 250 ms: a submission held back behind the caller's thread goes on without it)
     if (!timeline || completed() >= v) return;
     // (a burst recording whose write-back stamped wb_pages with burst_value does not advance `timeline` while an older queue
@@ -5837,6 +5839,9 @@ void do_present(const nvn_tex* t, const int crop[4], uint64_t native_generation 
     program_hooks_poll();   // (longshot: the mods' program hooks, the game side's newest list, and the watched programs told)
     world_layer_poll();   // (longshot: script mods' world layer, the game side's newest list; one generation compared with none)
     sharpen_poll();   // (longshot: the Sharpness row's copy, let go while unused)
+    if (rt::on()) rt::scene_present(), rt::mask_present();   // (vk_rt.h)
+    else rt::scene_idle();   // (the structures of rows long off let go)
+    rt::latch_mode();   // (the rows as the next frame takes them)
     status_tick();   // (the status line, and the video-memory warning)
     reflex_present_begins();
     struct ReflexSleep { ~ReflexSleep() { FpsWait fw(fps_stats::kPace); reflex_sleep(); antilag_input(); } } reflex_sleep_after;

@@ -1,0 +1,34 @@
+#version 460
+// The traced AO (rt_ao_apply.comp's filtered result, the scene's size) written into the game's own SSAO image, half the
+// scene's size each way (vk_rt_mask.cpp): the game's SSAO compute programs are left out, and its
+// mask combine upsamples and blends this as it did its own. A texel of the game's image is the mean of the 2 x 2 scene
+// texels it stands for that are not sky (each as the lighting takes it: strength scales the occlusion, deep occlusion is
+// deepened as o + extra3.z o^2 and power bends it, as rt_ao_apply.comp writes it into the mask); open (1) where all four
+// are sky.
+#extension GL_GOOGLE_include_directive : require
+#include "rt_ao_common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 1) uniform sampler2D src;           // (the filtered AO in r, the view depth in b, 0 for the sky)
+layout(binding = 2, r8) uniform writeonly image2D ssao;
+
+void main() {
+    const ivec2 g = ivec2(gl_GlobalInvocationID.xy);
+    const ivec2 out_size = imageSize(ssao);
+    if (any(greaterThanEqual(g, out_size))) return;
+    const ivec2 size = u.size_frame.xy;
+    // (the scene texels this one stands for: 2 x 2, or what the sizes' ratio says when the game's image is not half)
+    const vec2 ratio = vec2(size) / vec2(out_size);
+    const ivec2 lo = ivec2(floor(vec2(g) * ratio)), hi = max(ivec2(ceil(vec2(g + 1) * ratio)), lo + 1);
+    float sum = 0.0, n = 0.0;
+    for (int y = lo.y; y < hi.y; y++)
+        for (int x = lo.x; x < hi.x; x++) {
+            const ivec2 q = min(ivec2(x, y), size - 1);
+            const vec4 c = texelFetch(src, q, 0);
+            if (c.b <= 0.0) continue;
+            const float occ = 1.0 - c.r;
+            sum += pow(clamp(1.0 - u.ao.y * (occ + u.extra3.z * occ * occ), 0.0, 1.0), u.ao.z);
+            n += 1.0;
+        }
+    imageStore(ssao, g, vec4(n > 0.0 ? sum / n : 1.0));
+}

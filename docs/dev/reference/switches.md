@@ -544,6 +544,12 @@ Whether the driver offers mesh shaders is a separate question from whether this 
 above): the device line (`vk: <GPU>, Vulkan ...; mesh shaders ...`) says `used`, `offered by the driver but not used`
 (a Steam Deck by default, with the reason) or `not offered by the driver`.
 
+### Ray tracing
+
+`RX_VK_RT=<bits>` sets the seven Ray tracing rows' parts for one run, over the settings: 1 ambient occlusion, 2 sun shadows,
+4 global illumination, 8 reflections, 16 lamp shadows, 32 lantern lights (which needs 4; `0`: all off). The other `RX_VK_RT_*` switches (the kill switches of the
+scene's parts, the two memory budgets, the debug pictures and the log) are listed with what they do in [ray tracing](ray-tracing.md).
+
 ### Memory
 
 | Switch | What it does |

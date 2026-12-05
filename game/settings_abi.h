@@ -3,7 +3,7 @@
 #pragma once
 #include <stdint.h>
 
-#define LS_SETTINGS_LAYOUT 0x1d332fab14bd8237ull   /* the fields' hash: a snapshot of another is refused */
+#define LS_SETTINGS_LAYOUT 0xbe0ddb7f6ade5e47ull   /* the fields' hash: a snapshot of another is refused */
 #define LS_SETTINGS_ID_BYTES 512
 
 /* The game's settings a native side reads, as the game holds them now: the renderer gets one at its start and at
@@ -174,6 +174,13 @@ typedef struct LsSettings {
     int32_t capture_min_mb;                  /* capture_min_mb (graphics: renderer, at the next start) */
     int32_t astc_bc_all;                     /* astc_bc_all (graphics: renderer, at the next start) */
     int32_t mirror_heat;                     /* mirror_heat (graphics: renderer, at the next start) */
+    int32_t rt_ambient_occlusion;            /* rt_ambient_occlusion (graphics: renderer) */
+    int32_t rt_sun_shadows;                  /* rt_sun_shadows (graphics: renderer) */
+    int32_t rt_lamp_shadows;                 /* rt_lamp_shadows (graphics: renderer) */
+    int32_t rt_global_illumination;          /* rt_global_illumination (graphics: renderer) */
+    int32_t rt_lantern_lights;               /* rt_lantern_lights (graphics: renderer) */
+    int32_t rt_reflections;                  /* rt_reflections (graphics: renderer) */
+    int32_t rt_reflections_roughness;        /* rt_reflections_roughness (graphics: renderer) */
     int32_t game_language;                   /* game_language (interface: renderer, host, at the next start) */
     int32_t menu_language;                   /* menu_language (interface: renderer) */
     int32_t menu_size;                       /* menu_size (interface: renderer) */
@@ -460,6 +467,13 @@ typedef struct LsSettings {
     X(capture_min_mb, "capture_min_mb") \
     X(astc_bc_all, "astc_bc_all") \
     X(mirror_heat, "mirror_heat") \
+    X(rt_ambient_occlusion, "rt_ambient_occlusion") \
+    X(rt_sun_shadows, "rt_sun_shadows") \
+    X(rt_lamp_shadows, "rt_lamp_shadows") \
+    X(rt_global_illumination, "rt_global_illumination") \
+    X(rt_lantern_lights, "rt_lantern_lights") \
+    X(rt_reflections, "rt_reflections") \
+    X(rt_reflections_roughness, "rt_reflections_roughness") \
     X(menu_language, "menu_language") \
     X(menu_size, "menu_size") \
     X(compact_menu, "compact_menu") \

@@ -58,6 +58,7 @@
 #include "upscaler_rows.h"    // (upscale_lod_bias: which upscalers draw the 3D smaller)
 #include "dlss_actor.h"
 #include "hidden_mesh.h"      // (longshot: a hidden mesh's depth draws left out, hidden_depth_draw)
+#include "vk_rt.h"
 #include "vk_temporal.h"
 #include "upscale_route.h"   // (the FPS counter footer's record of the gameplay upscale as drawn)
 #include "vk_framegen.h"   // (framegen_hud_before: a gameplay upscale's picture, for FSR 3.1 frame interpolation's HUD mark)
@@ -1046,6 +1047,18 @@ void ensure_layout(Program& p) {
     VkPipelineLayoutCreateInfo pi{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
     pi.setLayoutCount = 1;
     pi.pSetLayouts = &p.set_layout;
+    // a lit program with global illumination's term samples one more texture, in a set 1 of its own (vk_rt.h)
+    // (and one with the traced reflection lookup the set after: 2 with both, else 1; vk_rt.h)
+    VkDescriptorSetLayout rt_sets[3] = {p.set_layout, p.rt_gi ? rt::gi_set_layout() : VK_NULL_HANDLE, VK_NULL_HANDLE};
+    uint32_t rt_set_count = p.rt_gi ? 2 : 1;
+    if (p.rt_refl) rt_sets[rt_set_count++] = rt::refl_set_layout();
+    if (rt_set_count > 1 && rt_sets[1] && rt_sets[rt_set_count - 1]) {
+        pi.setLayoutCount = rt_set_count, pi.pSetLayouts = rt_sets;
+    } else if (rt_set_count > 1) {   // (rt::gi_patch_fragment / refl_patch_fragment patch no module without their layout: not reached)
+        static std::atomic<bool> told{false};
+        if (!told.exchange(true)) logf("vk: a lit program's ray tracing set layout is missing: its variant is not drawn with");
+        p.failed = true;   // (its module names sets this layout lacks: the draw keeps the program's own, vk_rt_lit.cpp)
+    }
     pi.pushConstantRangeCount = 1;
     pi.pPushConstantRanges = &range;
     VkPipelineLayout layout = VK_NULL_HANDLE;
@@ -3807,7 +3820,8 @@ PipeEntry* graphics_pipeline(const Program& p, const NvnState& s, const Targets&
     }
     use_counters.pipes_new++, census.play_pipes_new++;
     // (new to the notes and one the preparation predicted: only the prediction put it in a cache. Counted once made, by how)
-    const bool fresh = pipeline_note(key, p, s, at, topo, color_types);
+    // (a lit variant's pipelines are not in the state lists: the lists are the game's own, vk_rt_lit.cpp)
+    const bool fresh = (p.rt_gi || p.rt_refl) ? false : pipeline_note(key, p, s, at, topo, color_types);
     const bool predicted = fresh && predicted_key(key);
     static const bool sync = env_on("RX_VK_SYNC_PIPELINES");
     if (sync) {
@@ -3844,7 +3858,7 @@ PipeEntry* graphics_pipeline(const Program& p, const NvnState& s, const Targets&
     auto job = std::make_shared<Job>();
     job->e = e, job->p = &p, job->s = s, job->at = at, job->topo = topo, job->cold[0] = cold[0], job->cold[1] = cold[1];
     job->predicted = predicted;
-    jobs_push([job] {
+    auto build = [job] {
         // (over a linked one or a quick one, which are left alone: draws recorded with them may still be on their way. Neither is
         // destroyed: nothing here knows when the recordings that read the handle are done on the GPU, so a replaced quick
         // pipeline stays for the session, one more per entry that got one, counted in quick_pipeline's log line)
@@ -3876,16 +3890,24 @@ PipeEntry* graphics_pipeline(const Program& p, const NvnState& s, const Targets&
         for (int i = 0; i < 2; i++)
             if (job->cold[i])
                 jobs_push([job, i] { gpl_build_cold(*job->p, job->s, job->at, job->topo, i + 1, job->cold[i]); });
-    }, false, &e->ready, [job]() noexcept {
+    };
+    auto failed = [job]() noexcept {
         // Keep a linked pipeline if one was already usable; otherwise null means the completed build failed.
         job->e->ready.store(true, std::memory_order_release);
-    });   // (a draw that waits for it runs it at once if it is still queued: jobs_wait)
+    };
+    // (a draw that waits for it runs it at once if it is still queued: jobs_wait. A lit variant's, which no draw waits for, behind
+    // every build of the game's own: vk_rt_lit.cpp)
+    if (p.rt_gi || p.rt_refl) jobs_push_late(std::move(build), &e->ready, std::move(failed));
+    else jobs_push(std::move(build), false, &e->ready, std::move(failed));
     return remember(e);
 }
 
 /// part: -1 the whole pipeline, or the graphics pipeline library it stands for: 0 vertex input, 1 pre-rasterization, 2 fragment
 /// shader, 3 fragment output
 /// cold: made only if the driver has it compiled already; set, and nothing made, when it would have had to compile
+/// (vk_rt.h scene_xfb_module) Set while rt_xfb_pipeline builds: the vertex module the pipeline takes in its vertex stage's place
+thread_local VkShaderModule rt_xfb_vertex = VK_NULL_HANDLE;
+
 VkPipeline build_graphics(const Program& p, const NvnState& s, const Targets& at, VkPrimitiveTopology topo, int part, bool* cold) {
 #ifdef TRACY_ENABLE
     HT_SCOPE("build_graphics (pipeline)");
@@ -3903,6 +3925,7 @@ VkPipeline build_graphics(const Program& p, const NvnState& s, const Targets& at
         VkPipelineShaderStageCreateInfo si{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
         si.stage = st.vk_stage;
         si.module = st.module;
+        if (rt_xfb_vertex && st.vk_stage == VK_SHADER_STAGE_VERTEX_BIT) si.module = rt_xfb_vertex;   // (rt_xfb_pipeline)
         si.pName = "main";
         pin_subgroup(si);
         stages.push_back(si);
@@ -7445,6 +7468,11 @@ void push_constants(VkCommandBuffer cmd, const Program& p, const Targets* at, ui
     }
 }
 }  // namespace
+
+/// (vk_rt_scene.cpp) The mesh fallback's records buffer as the last fallback draw on this thread left it: its
+/// device address (the header, then a record a primitive corner), 0 before any
+uint64_t fallback_records_now() { return fallback_records_address; }
+
 void draw_state_disturbed() {
     descriptors_disturbed();
     bound().reset();
@@ -9783,6 +9811,13 @@ struct OccGuard {
         occ_not_begun[why].fetch_add(1, std::memory_order_relaxed);
         pool = VK_NULL_HANDLE;
     }
+    /// the draw command is recorded and more follows that is not the game's (rt_xfb_capture, which ends the pass): its query
+    /// ends here, inside the pass it began in, and counts the game's draw alone
+    void end() {
+        if (!begun) return;
+        vkCmdEndQuery(cmd, pool, q);
+        begun = false, pool = VK_NULL_HANDLE;
+    }
     ~OccGuard() {
         if (begun) vkCmdEndQuery(cmd, pool, q);
         else drop(kOccReturned);
@@ -10400,6 +10435,29 @@ bool fallback_pipelines_ready(Program& p) {
     return !p.fallback_compute.empty();
 }
 
+/// (vk_rt_lit.cpp) A lit variant's fallback compute pipelines: their build started on a worker behind the game's own builds
+/// (jobs_push_late) and never waited for; whether they are made. Until then the draw keeps the program's own, whose are made:
+/// swapped to the variant with its graphics pipeline alone, the draw waited 50 ms in fallback_pipelines_ready, and was then left
+/// out while they compiled (RADV: plants went missing and the frame hitched)
+bool fallback_pipelines_made_late(Program& p) {
+    const int state = p.compute_state.load(std::memory_order_acquire);
+    if (state == 2) return !p.fallback_compute.empty();
+    int none = 0;
+    if (state == 0 && p.compute_state.compare_exchange_strong(none, 1)) {
+        pcache_init();
+        Program* job = &p;
+        auto build = [job] {
+            fallback_compute_pipelines(*job);
+            job->compute_state.store(2, std::memory_order_release);
+        };
+        auto failed = [job]() noexcept { job->compute_state.store(2, std::memory_order_release); };
+        static const bool serial = serial_builds_on();   // (Intel: one at a time, as fallback_pipelines_ready's)
+        if (serial) jobs_push_serial(std::move(build), failed);
+        else jobs_push_late(std::move(build), nullptr, failed);
+    }
+    return false;
+}
+
 /// (longshot, mma_layout.h mesh_fallback_shared_warp) The shared warp's counters, the words past the records (emit_spirv.h
 /// WARP_COUNTER_*): the waits for other lanes that gave up, after which a ballot or a shuffle may have had a wrong answer, and
 /// with RX_VK_MESH_SHARED_WARP_CHECK the answers compared with the subgroup's and those that differed, and the attribute pool's
@@ -10536,6 +10594,7 @@ bool fallback_record(VkCommandBuffer cmd, Program& p, const DrawArgs& d) {
     }
     full_barrier(cmd);   // (the records and the draw's command, which the draw reads as indirect arguments)
     fallback_warp_counters(cmd, *f);
+    if (rt::on()) rt::scene_fallback_recorded(cmd, p);   // (the ray tracing scene's capture of these records, if asked: outside the pass)
     return true;
 }
 } // namespace
@@ -10926,6 +10985,92 @@ void history_blend(VkCommandBuffer cmd, Texture* tex, uint32_t level, uint32_t l
              (unsigned long long)hk.program, tex->id, w, h, hk.weight, hk.radius, hk.channels);
 }
 
+/// A native mesh draw's capture for the ray tracing scene (vk_rt.h scene_mesh_capture_wanted): draw() again with the program's
+/// compute fallback variant (vk_internal.h mesh_fallback_forced: the program pick takes it), its task and mesh stages run into
+/// the fallback's records and nothing drawn
+thread_local bool mesh_fallback_forced = false;
+thread_local bool rt_capture_only = false;
+/// The capture pass's program is not ready, failed, or has no fallback variant: the scene part drops this capture
+static bool rt_capture_unready(const Program& p) {
+    return rt_capture_only && (!p.ready.load(std::memory_order_acquire) || p.failed || !p.fallback);
+}
+static void rt_capture_drop() { rt::scene_mesh_drop(); }
+/// The capture pass itself: no pipeline, no pass, the fallback's dispatches into its records, then the scene part reads them
+static void rt_capture_draw(VkCommandBuffer cmd, NvnState& s, Program& p, const DrawArgs& d, const Targets& at) {
+    if (!p.layout) ensure_layout(p);
+    build_descriptors(s, p);
+    bound().desc.valid = false;   // (dw() is this program's now: the next draw builds its own)
+    rt::DrawTargets ra;
+    for (int i = 0; i < 8; i++)
+        ra.color[i] = at.color[i], ra.color_format[i] = at.color_format[i], ra.color_level[i] = at.color_level[i],
+        ra.color_layer[i] = at.color_layer[i];
+    ra.depth = at.depth, ra.depth_view = at.depth_view, ra.depth_format = at.depth_format;
+    ra.depth_level = at.depth_level, ra.depth_layer = at.depth_layer, ra.n = at.n, ra.width = at.width, ra.height = at.height;
+    rt::scene_note_draw(s, p, d, ra);
+    if (fallback_record(cmd, p, d)) rt::scene_after_draw(cmd, s, p, d, ra);
+    else rt::scene_mesh_drop();
+}
+
+/// A draw captured by transform feedback for the ray tracing scene (vk_rt.h scene_xfb_wanted): the draw's own pipeline with
+/// the vertex module the scene part made of its vertex stage (build_graphics takes rt_xfb_vertex in its place), a state each
+static VkPipeline rt_xfb_pipeline(const Program& p, const NvnState& s, const Targets& at, VkPrimitiveTopology topo, VkShaderModule m) {
+    struct Made {
+        VkPipeline pipeline = VK_NULL_HANDLE;   // (null: it could not be made, not tried again while it is kept)
+        uint64_t used = 0;
+    };
+    static std::mutex mu;
+    static std::unordered_map<uint64_t, Made> made;
+    static uint64_t swept = 0;
+    static int timed = 0;
+    // (a pipeline no capture asked for in kIdle frames goes, its frames long done. The scene part keeps a capture's vertex
+    // module twice as long (scene_present), so a module's handle is never made again while a pipeline keyed by it is here)
+    constexpr uint64_t kIdle = 900;
+    const uint64_t key = pipeline_key(p, s, at, topo) ^ ((uint64_t)(uintptr_t)m * 0x9e3779b97f4a7c15ull), frame = texture_frame_no();
+    std::lock_guard lk(mu);
+    if (frame >= swept + 64) {
+        swept = frame;
+        for (auto it = made.begin(); it != made.end();) {
+            if (frame - it->second.used <= kIdle) {
+                ++it;
+                continue;
+            }
+            if (it->second.pipeline) vkDestroyPipeline(dev.device, it->second.pipeline, nullptr);
+            it = made.erase(it);
+        }
+    }
+    if (const auto it = made.find(key); it != made.end()) return it->second.used = frame, it->second.pipeline;
+    // (the program's modules let go after the precompile are made again first, as graphics_pipeline's build does: without them
+    // build_graphics made nothing, and the null was kept for good. Not had now: not kept, asked again by the next capture)
+    if (!program_cache_complete_graphics(p)) return VK_NULL_HANDLE;
+    // (made here, on the recording thread, the first time a capture's state is seen: the first few say how long it took)
+    const auto t0 = std::chrono::steady_clock::now();
+    rt_xfb_vertex = m;
+    const VkPipeline pl = build_graphics(p, s, at, topo);
+    rt_xfb_vertex = VK_NULL_HANDLE;
+    if (timed < 8) {
+        timed++;
+        logf("vk: rt scene: a capture's pipeline %s in %.2f ms (program %016llx)", pl ? "made" : "not made",
+             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(), (unsigned long long)p.key);
+    }
+    made[key] = {pl, frame};
+    return pl;
+}
+/// The same indexed draw once more, nothing rasterized, its positions into the scene part's buffer
+static void rt_xfb_capture(VkCommandBuffer cmd, const Program& p, const NvnState& s, const Targets& at, VkPrimitiveTopology topo,
+                           const DrawArgs& d, uint32_t first_index) {
+    const VkShaderModule m = rt::scene_xfb_module(p);
+    const VkPipeline pl = m ? rt_xfb_pipeline(p, s, at, topo, m) : VK_NULL_HANDLE;
+    if (!pl) return rt::scene_xfb_drop();
+    CmdBound& cb = bound();
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pl), cb.pipeline = pl;
+    vkCmdSetRasterizerDiscardEnable(cmd, VK_TRUE);
+    cb.dyn_valid = false;   // (the rasterizer's state is not the draws' any more: the next one sets its own)
+    if (!rt::scene_xfb_begin(cmd)) return rt::scene_xfb_drop();
+    // (the index buffer is bound at offset 0 and the draw's range starts at first_index: the game's draw's own rebase)
+    vkCmdDrawIndexed(cmd, (uint32_t)d.count, (uint32_t)std::max(1, d.instances), first_index, d.base_vertex, (uint32_t)d.base_instance);
+    rt::scene_xfb_end(cmd);
+}
+
 static bool writes_memory(const Program& p) {
     for (const Stage& st : p.stages) {
         const auto& info = st.info;
@@ -11227,6 +11372,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
             logf("vk: shaders still translating are waited out (RX_VK_TRANSLATE_WAIT_MS off)");
         return ms;
     }();
+    if (rt_capture_unready(*cp)) return rt_capture_drop();
     if (!cp->ready.load(std::memory_order_acquire)) {
         if (!actor_turf && legacy_translation_skip && targets_persistent(at)) return use.skipped(), void(st_pending_skips++);
         if (!actor_turf && !always_wait && translate_wait_ms >= 0 && targets_persistent(at)) {
@@ -11262,6 +11408,19 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
         if (exp_on && cp) exposure_note(s, *cp);
     }
     if (cp->failed) SKIP_HERE();
+    // (the Ray tracing rows that change the game's own lighting, global illumination and reflections: a lit program's variant,
+    // vk_rt_lit.cpp, drawn with once everything it needs is made on a worker, its full pipeline and, for the mesh fallback, its
+    // compute pipelines; the program's own until then, so a row switched on shows no gap and the draw never waits for it)
+    if (rt::on() && (rt::mode() & (rt::kGI | rt::kRefl)) && !rt_capture_only && !cp->compute) {
+        if (Program* variant = rt::lit_variant(*cp)) {
+            if (!variant->layout) ensure_layout(*variant);
+            // (failed: no layout for its sets, ensure_layout; the program's own is drawn with)
+            PipeEntry* variant_pipe = variant->failed ? nullptr : graphics_pipeline(*variant, s, at, pipeline_topology(*variant, topo), types);
+            if (variant_pipe && variant_pipe->ready.load(std::memory_order_acquire) && variant_pipe->pipeline.load(std::memory_order_acquire) &&
+                (!variant->fallback || fallback_pipelines_made_late(*variant)))
+                cp = variant;
+        }
+    }
     Program& p = const_cast<Program&>(*cp);
     if (p.fallback_task && !d.indirect) {
         const int batch_size = (int)fallback_task_groups(p);
@@ -11279,6 +11438,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
             return;
         }
     }
+    if (rt_capture_only) return rt_capture_draw(cmd, s, p, d, at);   // (no pipeline, no pass)
     topo = pipeline_topology(p, topo);   // (the mesh fallback's: its mesh program's points, lines or triangles)
     PipeEntry* pe;
     {
@@ -11357,6 +11517,46 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
         if (hid) SKIP_HERE();
     }
     if (skinned.depth) temporal_note_skinned_draw(skinned);
+    // (a native mesh draw the scene part wants the triangles of: its fallback run for them once it is recorded, after the hooks
+    // below, which are destroyed first)
+    struct CaptureGuard {
+        VkCommandBuffer cmd = VK_NULL_HANDLE;
+        NvnState* s = nullptr;
+        const DrawArgs* d = nullptr;
+        ~CaptureGuard() {
+            if (!cmd || !rt::scene_mesh_capture_wanted()) return;
+            if (!dev.vk12.bufferDeviceAddress) return;   // (the fallback's records and payloads are pushed as addresses)
+            rt_capture_only = mesh_fallback_forced = true;
+            draw(cmd, *s, *d);
+            rt_capture_only = mesh_fallback_forced = false;
+        }
+    } capture_guard;
+    if (rt::on() && d.mesh && !p.fallback) capture_guard.cmd = cmd, capture_guard.s = &s, capture_guard.d = &d;
+    // Ray tracing (vk_rt.h, RX_VK_RT): each part is told of the draw before it is recorded and after it
+    struct RtGuard {
+        VkCommandBuffer cmd = VK_NULL_HANDLE;
+        const NvnState* s = nullptr;
+        const Program* p = nullptr;
+        const DrawArgs* d = nullptr;
+        rt::DrawTargets at;
+        ~RtGuard() {
+            if (!cmd) return;
+            rt::scene_after_draw(cmd, *s, *p, *d, at);   // (the scene part's debug picture, RX_VK_RT_DEBUG=tlas)
+            rt::mask_after_draw(cmd, *s, *p, *d, at);
+        }
+    } rt_guard;
+    if (rt::on()) {
+        rt::DrawTargets& ra = rt_guard.at;
+        for (int i = 0; i < 8; i++)
+            ra.color[i] = at.color[i], ra.color_format[i] = at.color_format[i], ra.color_level[i] = at.color_level[i],
+            ra.color_layer[i] = at.color_layer[i];
+        ra.depth = at.depth, ra.depth_view = at.depth_view, ra.depth_format = at.depth_format;
+        ra.depth_level = at.depth_level, ra.depth_layer = at.depth_layer, ra.n = at.n, ra.width = at.width, ra.height = at.height;
+        rt::scene_note_draw(s, p, d, ra);
+        rt::mask_note_draw(s, p, d, ra);
+        rt::mask_before_draw(cmd, s, p, d, ra);   // (the traced AO into the game's SSAO image, before the combine samples it)
+        rt_guard.cmd = cmd, rt_guard.s = &s, rt_guard.p = &p, rt_guard.d = &d;
+    }
     // (longshot) a mod's history blend after this program's draws (gfx.programs.blendHistory: history_blend), on its first
     // colour target, at this draw's end
     struct HistoryGuard {
@@ -11532,6 +11732,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
         }
         reactive_scene_draw(cmd, p, s, at);
     }
+    if (rt::on()) rt::gi_before_draw(cmd, s, p, d, rt_guard.at), rt::refl_before_draw(cmd, s, p, d, rt_guard.at), rt::lamps_before_draw(cmd, s, p, d, rt_guard.at);   // (vk_rt.h: they may end the pass)
     uint16_t writes, samples;
     {
         FINE_SCOPE(FT_HAZARD);
@@ -11692,6 +11893,8 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
     } else {
         st_desc_reused++;
     }
+    if (p.rt_gi) rt::gi_bind_set(cmd, p, rt_guard.at, (s.color.blend_en & 1) != 0);   // (vk_rt.h: its set 1, once its own set is bound; blended: the water takes none of the surface behind it)
+    if (p.rt_refl) rt::refl_bind_set(cmd, p, rt_guard.at);   // (and the traced reflection lookup's set)
     {
         FINE_SCOPE(FT_PUSHC);
         push_constants(cmd, p, &at);
@@ -12028,6 +12231,13 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
         occ.issue();
         vkCmdDrawIndexed(cmd, (uint32_t)d.count, (uint32_t)std::max(1, d.instances), first_index, d.base_vertex,
                          (uint32_t)d.base_instance);
+        if (rt::on() && rt::scene_xfb_wanted(p)) {
+            // (the capture ends the pass: a query begun in it for the game's draw ends first, never across vkCmdEndRendering.
+            // RX_VK_DRAW_STATS's own query would straddle it the same way: no capture while it runs)
+            occ.end();
+            if (stats_query.cmd) rt::scene_xfb_drop();
+            else rt_xfb_capture(cmd, p, s, at, topo, d, first_index);
+        }
     } else {
         FINE_SCOPE(FT_DRAWCALL);
         occ.issue();
@@ -12649,6 +12859,20 @@ static void world_depth_at(VkCommandBuffer cmd, const NvnState& s, const Program
 }
 /// (longshot) A temporal upscaler (NVIDIA DLSS, AMD FSR 4: vk_temporal.cpp) in place of the gameplay upscale network, when
 /// one is on and its inputs are as expected: the network's input as it samples it, its output's storage view
+/// (longshot-rt) A compute program writing one storage image and no more: the game's SSAO is such a one, left out when the traced
+/// AO stands in for it (rt::mask_ssao_stand_in says which, by the image it writes)
+static bool rt_ssao_stand_in(const NvnState& s, const Program& p) {
+    if (!(rt::mode() & rt::kAO) || p.stages.empty()) return false;   // (only the AO takes the game's SSAO dispatch's place)
+    const Stage& st = p.stages[0];
+    if (st.info.image_descriptors.size() != 1 || st.info.image_descriptors[0].count != 1) return false;
+    const auto& od = st.info.image_descriptors[0];
+    const uint32_t handle = handle_of(s, st, od, 0);
+    if (!handle) return false;
+    Texture* out = nullptr;
+    uint32_t level = 0;
+    texture_view_of(handle, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Storage, image_format(od.format), &out, &level);
+    return out && rt::mask_ssao_stand_in(p.key, out, level, 0);
+}
 bool temporal_stand_in(VkCommandBuffer cmd, const NvnState& s, const Program& p) {
     // (the 4/3 network and the full-size pass by their keys; the game's other gameplay upscales, one network for each fixed
     // share of the Render resolution row (67%: 6676619641320ba7, 58% f10782f9e58b6a7c, 50% 72ba090c70fe2614, 33%
@@ -15166,6 +15390,7 @@ void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t
             logf("%s", line);
         }
     }
+    if (rt_ssao_stand_in(s, p)) return void(st_dispatches++);   // (the traced AO is written in the game's SSAO dispatch's place: vk_rt_mask.cpp)
     // (a gameplay upscale's picture, copied for frame generation's HUD mark once it is written, whoever writes it; and the
     // mods' screen effects on its input before any upscaler takes it, and on the picture after: vk_effects.h)
     uint32_t picture_level = 0;
@@ -15278,6 +15503,7 @@ void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t
     if (turf_pool) turf_note_pool_writer(s, *turf_pool, actor_pool);
     route_network_drawn(s, p);
     if (dump_on() && dump_ssbo_wanted(p.key)) dump_ssbos(cmd, p, "after");
+    if (rt::on()) rt::refl_after_dispatch(cmd, s, p);   // (vk_rt.h)
     if (gprof_on()) {
         char label[96];
         snprintf(label, sizeof label, "dispatch %s prog %016llx", indirect ? "indirect" : "", (unsigned long long)p.key);

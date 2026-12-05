@@ -56,7 +56,7 @@ struct Stages {
 };
 struct Program {
     std::atomic<bool> ready{false};
-    bool failed = false, fallback = false, fallback_task = false;
+    bool failed = false, fallback = false, fallback_task = false, compute = false;
     int layout = 1, fallback_topology = 0;
     Stages stages{&ready, {}};
 };
@@ -76,6 +76,19 @@ enum OccNotBegun { kOccTaskBatches };   // (vk_draw.cpp's occlusion query guard:
 struct OccGuard { OccGuard(int, const DrawArgs&) {} void drop(OccNotBegun) {} };
 int fallback_task_groups(const Program&) { std::abort(); }
 void draw(int, NvnState&, const DrawArgs&) { std::abort(); }
+// (the ray tracing scene's capture pass of a native mesh draw, vk_draw.cpp rt_capture_*: never taken here)
+bool rt_capture_only = false;
+bool rt_capture_unready(const Program&) { return false; }
+void rt_capture_drop() { std::abort(); }
+void rt_capture_draw(int, NvnState&, const Program&, const DrawArgs&, const Targets&) { std::abort(); }
+// (the Ray tracing rows' lit variants, vk_rt_lit.cpp: no row on here)
+namespace rt {
+enum : int { kGI = 4, kRefl = 8 };
+inline bool on() { return false; }
+inline int mode() { return 0; }
+inline Program* lit_variant(const Program&) { std::abort(); }
+}
+bool fallback_pipelines_made_late(Program&) { std::abort(); }
 Program* current;
 PipeEntry pipe_entry;
 int effect;

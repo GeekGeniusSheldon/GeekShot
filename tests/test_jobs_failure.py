@@ -29,7 +29,7 @@ def resource_fixture():
     """Execute the production cleanup lambdas against small resource stand-ins."""
     shaders = recoveries("gpu/vk/vk_shader.cpp")
     draw = recoveries("gpu/vk/vk_draw.cpp")
-    if len(shaders) != 2 or len(draw) != 3:
+    if len(shaders) != 2 or len(draw) != 4:
         raise SystemExit("a shader or pipeline resource recovery callback is missing")
     cases = []
     for callback in shaders:
@@ -41,10 +41,12 @@ def resource_fixture():
                      "auto recover = " + draw[0] + "; recover(); "
                      "check(e.ready.load(std::memory_order_acquire) && e.pipeline == " + str(pipeline) + "); }")
     # These two callbacks capture Program* directly rather than the translation/graphics Job.
-    cases.append("{ Program p; p.compute_state = 1; auto* job = &p; auto recover = " + draw[1] + "; recover(); "
-                 "check(p.compute_state.load(std::memory_order_acquire) == 2 && p.fallback_compute.empty()); }")
+    # (draw[1] fallback_pipelines_ready's, draw[2] fallback_pipelines_made_late's: a lit variant's, vk_rt_lit.cpp)
+    for fallback in (draw[1], draw[2]):
+        cases.append("{ Program p; p.compute_state = 1; auto* job = &p; auto recover = " + fallback + "; recover(); "
+                     "check(p.compute_state.load(std::memory_order_acquire) == 2 && p.fallback_compute.empty()); }")
     cases.append("{ Program p; p.compute_state = 1; p.compute_pipeline = 123; const auto* job = &p; "
-                 "auto recover = " + draw[2] + "; recover(); "
+                 "auto recover = " + draw[3] + "; recover(); "
                  "check(p.compute_state.load(std::memory_order_acquire) == 2 && p.failed && !p.compute_pipeline); }")
     return """#include <atomic>
 #include <cstdint>

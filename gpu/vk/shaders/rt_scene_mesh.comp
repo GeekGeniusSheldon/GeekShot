@@ -1,0 +1,117 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+// A mesh-shader draw's triangles in world space, for its bottom level (vk_rt_scene.cpp). A task/mesh program
+// has no vertex buffer; run through the renderer's compute fallback (RX_VK_MESH_SHADERS=compute) its mesh stage writes a
+// record a primitive corner into the fallback's records buffer: a validity word, then the stage's output lines, the clip
+// position first (emit_spirv_mesh.cpp), and the records taken in the buffer's first word. Right after such a draw this
+// turns the records into positions: world = inverse(view-projection) * clip (the game's clip space, before the depth is
+// halved). cap corners are written, three a triangle: those past the draw's count, not valid, or with a corner at w = 0
+// become NaN, which a bottom level leaves out. The count goes to a word the CPU reads a few frames on, to size cap.
+layout(local_size_x = 64) in;
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer Words { uint w[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4) writeonly buffer Floats { float f[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer Count { uint w[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer Pool { uint w[]; };
+layout(push_constant) uniform P {
+    layout(row_major) mat4 inv_vp;   // (clip to world)
+    uint64_t records;                // (the records buffer: its header, then the records)
+    uint64_t result;                 // (three floats a corner)
+    uint64_t count;                  // (where the draw's count goes)
+    uint words;                      // (a record's words)
+    uint cap;                        // (corners written)
+    uint pos;                        // (the clip position's first word in a record)
+    // (bit 30 of header: a draw of the static shadow map, captured once when its area loads. Its triangles go to a pool that
+    // lasts the area (`pool` its address, `pool_bytes` its bytes; its first word the bytes used), at a place this shader takes
+    // itself, the draw's count not being known to the CPU: with bit 29 too, one invocation reserves it (`cap`: the bytes of
+    // opacity states a triangle, kept after the vertices) and writes into the draw's count slot, words 124 to 126, the
+    // vertices' offset, the states' and the triangles taken (0: no room); without, the corners are written there)
+    uint header;                     // (the header's words; bit 31: positions captured by transform feedback: no validity
+                                     // word, and the depth already Vulkan's, (z + w) / 2, turned back to the game's)
+    uint64_t pool;                   // (bit 30: the area's pool)
+    uint pool_bytes;
+    float most_edge;                 // (vk_rt_scene.cpp mesh_edge: the longest edge kept, 2 m a falling leaf's; 0: no check)
+} pc;
+// (the compute fallback's records: record after record, word l of record k at H + k * W + l; or, with the top bit of
+// pc.words set, line after line (upstream #906's soa, the default since): word l of record k at H + l * fit + k, the area
+// cut into W lines of fit = (32 << 20) / W words (emit_spirv.h's MESH_FALLBACK_RECORD_WORDS / MeshFallbackFit))
+uint record_word(uint h, uint k, uint l) {
+    const uint w = pc.words & 0xffffu;
+    return (pc.words & 0x80000000u) != 0u ? h + l * ((32u << 20) / max(w, 1u)) + k : h + k * w + l;
+}
+
+void main() {
+    const uint v = gl_GlobalInvocationID.x;
+    // (the reservation's `cap` is not a count of corners)
+    if (v >= pc.cap && (pc.header & 0x20000000u) == 0u) return;
+    Words r = Words(pc.records);
+    const uint header = pc.header & 0xffffu;
+    const bool captured = (pc.header & 0x80000000u) != 0u;
+    const uint n = min(r.w[0], (32u << 20) / max(pc.words & 0xffffu, 1u));   // (the records taken, past the area's end too: those that fit)
+    const bool pooled = (pc.header & 0x40000000u) != 0u;
+    if (pooled && (pc.header & 0x20000000u) != 0u) {   // (the reservation: one invocation)
+        if (v != 0u) return;
+        Count k = Count(pc.count);
+        Pool pool = Pool(pc.pool);
+        uint tris = n / 3u;
+        // (with opacity states (pc.cap: a triangle's state bytes and 8 of its VkMicromapTriangleEXT) they start at a multiple
+        // of 256 bytes, and so does their triangle array after them (VUID-vkCmdBuildMicromapsEXT-pInfos-07515): the sums of
+        // vk_rt_scene.cpp's omm_states_bytes and omm_bytes, which tests/test_rt_omm_layout.py holds to these)
+        const uint vbytes = tris * 36u;
+        const uint base = pool.w[0];
+        const bool cards = pc.cap >= 8u;
+        const uint states = cards ? (base + vbytes + 255u) & ~255u : base + vbytes;
+        const uint sbytes = cards ? (tris * (pc.cap - 8u) + 255u) & ~255u : 0u;
+        const uint end = cards ? (states + sbytes + tris * 8u + 255u) & ~255u : (states + 15u) & ~15u;
+        if (tris > 0x1000000u || end > pc.pool_bytes || end < base) tris = 0u;
+        else pool.w[0] = end;
+        k.w[0] = n, k.w[123] = base;   // (the count and the pool's fill as found: what a draw not taken says of itself)
+        k.w[124] = base, k.w[125] = states, k.w[126] = tris;
+        return;
+    }
+    uint64_t result = pc.result;
+    if (pooled) {
+        Count k = Count(pc.count);
+        if (v >= k.w[126] * 3u) return;
+        result = pc.pool + uint64_t(k.w[124]);
+    }
+    if (v == 0u) {   // (the count, and the first triangle's records as they are: a diagnostic's, 40 words a corner)
+        Count k = Count(pc.count);
+        k.w[0] = n;
+        for (uint c = 0u; c < 3u; c++)
+            for (uint i = 0u; i < min(pc.words & 0xffffu, 40u); i++) k.w[1u + c * 40u + i] = r.w[record_word(header, c, i)];
+    }
+    const uint tri = v - v % 3u;
+    bool ok = tri + 2u < n;
+    vec3 world = vec3(0.0);
+    if (ok) {
+        for (uint c = 0u; c < 3u; c++) {   // (the triangle whole, or not at all)
+            ok = ok && (captured || r.w[record_word(header, tri + c, 0u)] != 0u) &&
+                 uintBitsToFloat(r.w[record_word(header, tri + c, pc.pos + 3u)]) != 0.0;
+        }
+        // (each corner of the triangle to the world, this invocation's own kept, and the triangle checked whole: one corner a stage
+        //  parks off the view (a dead particle, a mesh-shader foliage instance faded out at its distance, a corner past the far
+        //  plane) unprojects to a finite place hundreds of metres away, and its triangle then spans the area: every ray of the frame
+        //  walks it and the sun's rays draw it as a huge shadow that comes and goes. In Kokiri Forest with PR 227's Foliage distance
+        //  at 125% (the falling leaves' area and the mesh-shader foliage's reach grow) the AO and sun rays went 0.45 -> 7.8 ms. An edge
+        //  over kMostEdge metres (2 m for a falling leaf's draw): not a triangle of this geometry, left out. Meshlets and particles
+        //  have no triangle that long; the world's large surfaces are the notes' static draws, not built here.)
+        const float kMostEdge = (pc.header & 0x10000000u) != 0u ? min(pc.most_edge, 2.0) : pc.most_edge;   // (bit 28: a falling leaf's draw, small cards)
+        vec3 corner[3];
+        for (uint c = 0u; c < 3u; c++) {
+            vec4 clip = vec4(uintBitsToFloat(r.w[record_word(header, tri + c, pc.pos)]), uintBitsToFloat(r.w[record_word(header, tri + c, pc.pos + 1u)]),
+                             uintBitsToFloat(r.w[record_word(header, tri + c, pc.pos + 2u)]), uintBitsToFloat(r.w[record_word(header, tri + c, pc.pos + 3u)]));
+            if (captured) clip.z = 2.0 * clip.z - clip.w;
+            const vec4 p = pc.inv_vp * clip;
+            corner[c] = p.xyz / p.w;
+            ok = ok && p.w != 0.0 && !any(isinf(corner[c])) && !any(isnan(corner[c]));
+        }
+        world = corner[v - tri];
+        if (ok && !pooled && kMostEdge > 0.0)   // (the static shadow map's pool is the world's own geometry: left as it is)
+            ok = distance(corner[0], corner[1]) <= kMostEdge && distance(corner[1], corner[2]) <= kMostEdge &&
+                 distance(corner[2], corner[0]) <= kMostEdge;
+    }
+    if (!ok) world = vec3(uintBitsToFloat(0x7fc00000u));
+    Floats o = Floats(result);
+    o.f[v * 3u] = world.x, o.f[v * 3u + 1u] = world.y, o.f[v * 3u + 2u] = world.z;
+}

@@ -91,6 +91,7 @@ struct {
 } dev;
 void logf(const char*, ...) {}
 void pin_subgroup(VkPipelineShaderStageCreateInfo&) {}
+thread_local VkShaderModule rt_xfb_vertex = VK_NULL_HANDLE;   // (the ray tracing's transform feedback capture: unset here)
 VkFormat vertex_format(int fmt) { return fmt == 1 ? VK_FORMAT_R32_SFLOAT : VK_FORMAT_UNDEFINED; }
 VkFormat supported_vertex_format(VkFormat fmt) { return fmt; }
 VkBlendFactor blend_factor(int) { return VK_BLEND_FACTOR_ONE; }

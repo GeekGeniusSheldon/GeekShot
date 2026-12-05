@@ -1,0 +1,27 @@
+#version 460
+// A material's emission record (vk_rt_scene.cpp emission_note, rt::scene_materials' second block): the light a glowing
+// material gives off, for a ray that hits it off the screen. The game's glow (the lanterns' program family) is a light inside
+// the object, a colour from the material's constants times a mask texture's channel; the CPU gives that colour, its intensity
+// and falloff folded in (scale), and here the mask's mean (its red channel, the smallest level's up to 8 x 8 samples) is
+// multiplied in. rgb: linear emission in the albedo's scale; a: 1, a glowing material. scale.w 2: a tinted program's own light
+// (vk_rt_scene.cpp tinted_sheen): the texture's mean colour, all three channels, times scale.rgb, and a 2, the mark
+// rt_scene_mean.comp gives such a record.
+layout(local_size_x = 1) in;
+layout(binding = 0) uniform sampler2D mask;
+layout(binding = 1, std430) buffer Materials { vec4 m[]; } materials;
+layout(push_constant) uniform P { uint slot; uint pad0, pad1, pad2; vec4 scale; } pc;
+
+void main() {
+    const int levels = textureQueryLevels(mask);
+    const float lod = float(levels - 1);
+    const ivec2 grid = min(textureSize(mask, levels - 1), ivec2(8));
+    const bool colour = pc.scale.w > 1.5;
+    vec3 sum = vec3(0.0);
+    for (int y = 0; y < grid.y; y++)
+        for (int x = 0; x < grid.x; x++) {
+            const vec3 t = textureLod(mask, (vec2(x, y) + 0.5) / vec2(grid), lod).rgb;
+            sum += colour ? t : t.xxx;
+        }
+    const vec3 e = max(pc.scale.rgb * (sum / float(grid.x * grid.y)), vec3(0.0));
+    materials.m[4096u + min(pc.slot, 4095u)] = vec4(any(isnan(e)) || any(isinf(e)) ? vec3(0.0) : e, colour ? 2.0 : 1.0);
+}

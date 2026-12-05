@@ -1,0 +1,119 @@
+#version 460
+// The accumulated AO and sun shadow (rt_ao_temporal.comp) smoothed along the surface and written into the
+// game's light mask (vk_rt_mask.cpp), which the forward lighting draws sample next.
+// Each dispatch is one step of an a-trous filter (3 x 3 taps, `step` texels apart: 1, 2, 4), a tap counted by how near it lies
+// to this texel's tangent plane and how alike their normals are, so the blur follows a surface and stops at its edges.
+// The last step (pc.last) writes the mask instead of `dst`: each of its channels as u.chan says (rt_ao_common.glsl kChan*),
+// the sky left alone (the game's combine discards it too). The mask's channels in the game: r the SSAO, g the cascades' and the
+// characters' shadow (both darken the ambient light: min(r, g)), b the characters' shadow and a the static world's shadow
+// map (both on the sun's direct light: b * a).
+// u.mode.x: a debug picture into the mask's r, g, b instead (RX_VK_RT_DEBUG; a frame dump shows it).
+#extension GL_GOOGLE_include_directive : require
+#include "rt_ao_common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 1) uniform sampler2D src;     // (the accumulated values, or the step before's)
+layout(binding = 2) uniform sampler2D nrm;
+layout(binding = 3, rgba16f) uniform writeonly image2D dst;
+layout(binding = 4, rgba8) uniform image2D mask;
+layout(binding = 5) uniform sampler2D cur;     // (this frame's alone, for the debug pictures)
+// (the frame's sunlight as the game's mask has it and as it is with the traced shadow, summed over every 8th texel each way:
+// vk_rt_mask.cpp reads them a frame later and lets the traced shadow in only where it keeps the game's sunlight, u.mode.w)
+layout(binding = 6, std430) buffer Sums { uint game; uint traced; uint texels; uint pad; } sums;
+layout(push_constant) uniform P { int step; int last; } pc;
+
+vec3 world_at(ivec2 q, float z) { return world_of(vec2(q), buffer_depth(z)); }
+
+void main() {
+    const ivec2 g = ivec2(gl_GlobalInvocationID.xy);
+    const ivec2 size = u.size_frame.xy;
+    if (any(greaterThanEqual(g, size))) return;
+    const vec4 c = texelFetch(src, g, 0);
+    vec2 value = c.rg;
+    const bool sky = c.b <= 0.0;
+    vec3 Pc = vec3(0.0), Nc = vec3(0.0, 1.0, 0.0);
+    if (!sky) {
+        Nc = oct_decode(texelFetch(nrm, g, 0).rg);
+        Pc = world_at(g, c.b);
+    }
+    if (!sky && pc.step > 0) {
+        // (how far off the plane a tap may lie: a few texels' footprint at this depth)
+        const float sigma = max(0.004, c.b * 0.003) * float(pc.step);
+        vec2 sum = value * 4.0;
+        float wsum = 4.0;
+        for (int dy = -1; dy <= 1; dy++)
+            for (int dx = -1; dx <= 1; dx++) {
+                if (dx == 0 && dy == 0) continue;
+                const ivec2 q = g + ivec2(dx, dy) * pc.step;
+                if (any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, size))) continue;
+                const vec4 t = texelFetch(src, q, 0);
+                if (t.b <= 0.0) continue;
+                const vec3 Nq = oct_decode(texelFetch(nrm, q, 0).rg);
+                const float off = abs(dot(Nc, world_at(q, t.b) - Pc));
+                const float nn = max(dot(Nc, Nq), 0.0);
+                const float w = (dx == 0 || dy == 0 ? 2.0 : 1.0) * exp(-off / sigma) * nn * nn * nn * nn;
+                sum += t.rg * w;
+                wsum += w;
+            }
+        value = sum / wsum;
+    }
+    if (pc.last == 0) {
+        imageStore(dst, g, vec4(value, c.b, c.a));
+        return;
+    }
+    vec4 m = imageLoad(mask, g);
+    const int debug = u.mode.x;
+    if (debug != kDebugNone) {
+        vec3 show = vec3(0.0);
+        if (debug == kDebugR) show = vec3(m.r);
+        else if (debug == kDebugG) show = vec3(m.g);
+        else if (debug == kDebugB) show = vec3(m.b);
+        else if (debug == kDebugA) show = vec3(m.a);
+        else if (sky && debug < kDebugSunCmp) show = debug == kDebugAO || debug == kDebugShadow ? vec3(1.0) : vec3(0.0, 0.0, 0.25);   // (the sky: lit and open)
+        else if (debug == kDebugWorld) show = fract(Pc * 0.25);   // (a 4 m lattice: straight on what is straight in the world)
+        else if (debug == kDebugNormal) show = Nc * 0.5 + 0.5;
+        else if (debug == kDebugAO) show = vec3(value.r);
+        else if (debug == kDebugShadow) show = vec3(value.g);
+        else if (debug == kDebugDepth) show = vec3(fract(c.b), clamp(c.b / 20.0, 0.0, 1.0), clamp(c.b / 200.0, 0.0, 1.0));
+        else if (debug == kDebugCount) show = vec3(c.a / max(u.temporal.x, 1.0));
+        else if (debug == kDebugAORaw) show = vec3(texelFetch(cur, g, 0).r);
+        else if (debug == kDebugShadowRaw) show = vec3(texelFetch(cur, g, 0).g);
+        // (one frame's comparison: the game's sun (g times a), the traced, the view depth / 200 m; and the characters' own
+        // shadow (b), the sun's cosine on the depth-derived normal, the view depth / 20 m)
+        else if (debug == kDebugSunCmp) show = vec3(m.g * m.b * m.a, value.g, clamp(c.b / 200.0, 0.0, 1.0));
+        else if (debug == kDebugSunCmp2) show = vec3(m.b, max(dot(Nc, u.sun.xyz), 0.0), clamp(c.b / 20.0, 0.0, 1.0));
+        imageStore(mask, g, vec4(show, m.a));
+        return;
+    }
+    if (!sky) {
+        // (the AO as the lighting takes it: strength scales the occlusion, power bends it)
+        // (and deep occlusion deepened, o + k o^2: a crease or the floor under a table reads 0.49 traced where the game's SSAO
+        // has 0.30-0.38, while open walls and lightly covered ground already match; strength alone darkens those too)
+        const float occ = 1.0 - value.r;
+        const float ao = pow(clamp(1.0 - u.ao.y * (occ + u.extra3.z * occ * occ), 0.0, 1.0), u.ao.z);
+        const float lit = clamp(value.g, 0.0, 1.0);
+        const float gate = float(u.mode.w) / 256.0;
+        // (the mask as written, at a gate: 1 the pass's own, 0 the game's)
+        vec4 w0 = m, w1 = m;
+        for (int i = 0; i < 4; i++) {
+            const int op = u.chan[i];
+            float v = m[i];
+            bool gated = false;
+            if (op == kChanAO) v = ao;
+            else if (op == kChanShadow) v = lit, gated = true;
+            else if (op == kChanMinShadow) v = min(m[i], lit), gated = true;   // (a traced shadow too: under the sun gate as kChanShadow)
+            else if (op == kChanOneGated) v = 1.0, gated = true;
+            w1[i] = v;
+            w0[i] = gated ? mix(m[i], v, gate) : v;
+        }
+        // (the sun gate's sums, like with like: only nearer than u.extra2.z. The sun is times g, b and a: the game's, and
+        // what this pass would write with the gate open)
+        if ((u.size_frame.w & kFlagShadow) != 0 && (g & 7) == ivec2(0) && c.b < u.extra2.z) {
+            atomicAdd(sums.game, uint(m.g * m.b * m.a * 255.0 + 0.5));
+            atomicAdd(sums.traced, uint(w1.g * w1.b * w1.a * 255.0 + 0.5));
+            atomicAdd(sums.texels, 1u);
+        }
+        m = w0;
+    }
+    imageStore(mask, g, m);
+}

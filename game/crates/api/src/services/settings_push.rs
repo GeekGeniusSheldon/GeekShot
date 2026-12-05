@@ -642,6 +642,7 @@ mod tests {
         assert!(d("dlss5_preset").keys.contains(&"dlss5_detail".to_owned()), "dlss5.preset by its rows");
         assert!(d("dlss5_preset").keys.contains(&"dlss5_custom".to_owned()));
         assert_eq!(d("sim_turf_actor_preset").keys, crate::settings::sim_turf::ROWS);
+        assert_eq!(d("ray_tracing_preset").keys, crate::settings::ray_tracing::ROWS);
         assert_eq!(d("motion_controls").facts, [Fact::Gyro]);
         assert_eq!(d("dynamic_resolution").facts, [Fact::DynamicResolution]);
         assert!(d("threaded_rendering").keys.is_empty(), "env. is no setting");

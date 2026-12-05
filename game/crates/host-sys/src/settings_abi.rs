@@ -5,7 +5,7 @@
 //! hands to the renderer and the host.
 
 /// The fields' hash (`LS_SETTINGS_LAYOUT`): a snapshot of another layout is refused.
-pub const LAYOUT: u64 = 0x1d332fab14bd8237;
+pub const LAYOUT: u64 = 0xbe0ddb7f6ade5e47;
 /// The bytes of a device's id field, its NUL included.
 pub const ID_BYTES: usize = 512;
 
@@ -178,6 +178,13 @@ pub struct LsSettings {
     pub capture_min_mb: i32,
     pub astc_bc_all: i32,
     pub mirror_heat: i32,
+    pub rt_ambient_occlusion: i32,
+    pub rt_sun_shadows: i32,
+    pub rt_lamp_shadows: i32,
+    pub rt_global_illumination: i32,
+    pub rt_lantern_lights: i32,
+    pub rt_reflections: i32,
+    pub rt_reflections_roughness: i32,
     pub game_language: i32,
     pub menu_language: i32,
     pub menu_size: i32,
@@ -328,7 +335,7 @@ pub struct LsSettings {
 }
 
 /// Each setting the snapshot holds: (its key, its codec, its readers, restart).
-pub static SETTINGS: [(&str, &str, &[&str], bool); 302] = [
+pub static SETTINGS: [(&str, &str, &[&str], bool); 309] = [
     ("output_device", "device", &["host"], false),
     ("audio_output", "int", &["host"], true),
     ("microphone", "mic", &["host"], false),
@@ -484,6 +491,13 @@ pub static SETTINGS: [(&str, &str, &[&str], bool); 302] = [
     ("capture_min_mb", "int", &["renderer"], true),
     ("astc_bc_all", "int", &["renderer"], true),
     ("mirror_heat", "int", &["renderer"], true),
+    ("rt_ambient_occlusion", "int", &["renderer"], false),
+    ("rt_sun_shadows", "int", &["renderer"], false),
+    ("rt_lamp_shadows", "int", &["renderer"], false),
+    ("rt_global_illumination", "int", &["renderer"], false),
+    ("rt_lantern_lights", "int", &["renderer"], false),
+    ("rt_reflections", "int", &["renderer"], false),
+    ("rt_reflections_roughness", "int", &["renderer"], false),
     ("game_language", "language", &["renderer", "host"], true),
     ("menu_language", "int", &["renderer"], false),
     ("menu_size", "int", &["renderer"], false),
@@ -802,6 +816,13 @@ impl LsSettings {
             capture_min_mb: 0,
             astc_bc_all: 0,
             mirror_heat: 0,
+            rt_ambient_occlusion: 0,
+            rt_sun_shadows: 0,
+            rt_lamp_shadows: 0,
+            rt_global_illumination: 0,
+            rt_lantern_lights: 0,
+            rt_reflections: 0,
+            rt_reflections_roughness: 0,
             game_language: 0,
             menu_language: 0,
             menu_size: 0,
@@ -1110,6 +1131,13 @@ impl LsSettings {
             "capture_min_mb" => self.capture_min_mb = v,
             "astc_bc_all" => self.astc_bc_all = v,
             "mirror_heat" => self.mirror_heat = v,
+            "rt_ambient_occlusion" => self.rt_ambient_occlusion = v,
+            "rt_sun_shadows" => self.rt_sun_shadows = v,
+            "rt_lamp_shadows" => self.rt_lamp_shadows = v,
+            "rt_global_illumination" => self.rt_global_illumination = v,
+            "rt_lantern_lights" => self.rt_lantern_lights = v,
+            "rt_reflections" => self.rt_reflections = v,
+            "rt_reflections_roughness" => self.rt_reflections_roughness = v,
             "game_language" => self.game_language = v,
             "menu_language" => self.menu_language = v,
             "menu_size" => self.menu_size = v,
@@ -1420,6 +1448,13 @@ impl LsSettings {
             "capture_min_mb" => self.capture_min_mb,
             "astc_bc_all" => self.astc_bc_all,
             "mirror_heat" => self.mirror_heat,
+            "rt_ambient_occlusion" => self.rt_ambient_occlusion,
+            "rt_sun_shadows" => self.rt_sun_shadows,
+            "rt_lamp_shadows" => self.rt_lamp_shadows,
+            "rt_global_illumination" => self.rt_global_illumination,
+            "rt_lantern_lights" => self.rt_lantern_lights,
+            "rt_reflections" => self.rt_reflections,
+            "rt_reflections_roughness" => self.rt_reflections_roughness,
             "game_language" => self.game_language,
             "menu_language" => self.menu_language,
             "menu_size" => self.menu_size,

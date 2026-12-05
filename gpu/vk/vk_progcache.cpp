@@ -55,6 +55,7 @@
 #include "prepare_workers.h"
 #include "threaded_rendering.h"   // (longshot: usable_cores counts by threaded::cores_of)
 #include "vk_programs.h"
+#include "vk_rt.h"   // (gi_patch_fragment)
 
 namespace mkwvk {
 
@@ -887,6 +888,14 @@ bool read_code(FILE* in, std::mutex* mu, int64_t code_at, const Stage& st, std::
 /// The bytes of a stage's code the record itself holds: none when they are in the store
 uint64_t program_cache_code_in_record(int64_t code_at, uint64_t words) { return (code_at & kInStore) ? 0 : words * 4; }
 
+namespace {
+/// A stage of a program translated in this run, where its SPIR-V is in the shader store (the cache keeps what it saves there)
+struct SavedCode { int64_t at; uint64_t ha, hb, words; };
+std::mutex saved_code_mu;
+std::unordered_map<uint64_t, SavedCode> saved_code;   // (by key, variant and stage number)
+uint64_t saved_key(uint64_t key, uint64_t variant, uint64_t stage) { return ((key * 0x9e3779b97f4a7c15ull ^ variant) * 0xff51afd7ed558ccdull) ^ (stage + 1); }
+}   // namespace
+
 void program_cache_save(const Program& p, const std::vector<std::vector<uint32_t>>& spirv) {
     // (each stage's phis, for fallback_compute_pipelines: the SPIR-V is not kept after this. Before the program is published)
     if (spirv.size() == p.stages.size())
@@ -896,6 +905,7 @@ void program_cache_save(const Program& p, const std::vector<std::vector<uint32_t
             p.stages[k].lane_free = fallback_lanes::spirv_lane_free(spirv[k].data(), spirv[k].size());
         }
     descriptor_arrays_note(p);   // (its indexed descriptor arrays counted: every translated program passes here, vk_programs.cpp)
+    if (rt::on()) rt::scene_program_translated(p, spirv);
     disk_init();
     if (!disk_on || spirv.size() != p.stages.size()) return;
     std::vector<uint8_t> o;
@@ -909,6 +919,10 @@ void program_cache_save(const Program& p, const std::vector<std::vector<uint32_t
         // (in the store, once for every game folder; where it can't be written, in the record as before)
         const spirv_pack::Hash h = store_on && !spirv[k].empty() ? spirv_pack::hash_words(spirv[k].data(), spirv[k].size()) : spirv_pack::Hash{};
         const int64_t at = store_on && !spirv[k].empty() ? store->put(spirv[k].data(), spirv[k].size(), h) : -1;
+        if (at > 0) {   // (where a stage of this run's translation can be read again: program_cache_stage_code)
+            std::lock_guard sk(saved_code_mu);
+            saved_code[saved_key(p.key, p.variant, (uint64_t)k)] = {at, h.a, h.b, (uint64_t)spirv[k].size()};
+        }
         if (at > 0) put(o, (uint64_t)spirv[k].size() | kStoreWords), put(o, at), put(o, h.a), put(o, h.b);
         else put_list(o, spirv[k]);
         put_list(o, st.c1);
@@ -955,6 +969,30 @@ void program_cache_save(const Program& p, const std::vector<std::vector<uint32_t
     }
     // (the precompile's: nothing holds them but the file, and the game starts on them at once)
     if (disk_listing) disk_records[p.key].push_back({at + (int64_t)head_size, (size_t)stored, kind});
+}
+
+bool program_cache_stage_code(const Program& prog, size_t stage, std::vector<uint32_t>& spirv) {
+    if (stage >= prog.stages.size()) return false;
+    const Stage& st = prog.stages[stage];
+    if (st.code_words && st.code_at) {   // (a program read from the cache: its stage's place in the file or the store)
+        spirv.resize((size_t)st.code_words);
+        if (st.code_at & kInStore) return read_code(nullptr, nullptr, st.code_at, st, spirv);
+        FILE* in = !disk_path.empty() ? fopen(disk_path.c_str(), "rb") : nullptr;
+        const bool ok = in && _fseeki64(in, st.code_at, SEEK_SET) == 0 && fread(spirv.data(), 4, spirv.size(), in) == spirv.size();
+        if (in) fclose(in);
+        return ok;
+    }
+    SavedCode saved{};
+    {
+        std::lock_guard sk(saved_code_mu);
+        const auto it = saved_code.find(saved_key(prog.key, prog.variant, (uint64_t)stage));
+        if (it == saved_code.end()) return false;
+        saved = it->second;
+    }
+    Stage where;   // (read_code takes the hash of the words from the stage)
+    where.code_hash_a = saved.ha, where.code_hash_b = saved.hb;
+    spirv.resize((size_t)saved.words);
+    return read_code(nullptr, nullptr, saved.at | kInStore, where, spirv);
 }
 
 bool program_cache_payload(const uint8_t* stored, size_t stored_size, uint32_t kind, std::vector<uint8_t>& plain,

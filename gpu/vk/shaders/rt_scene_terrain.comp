@@ -1,0 +1,45 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+// A terrain patch's vertices in world space, for its bottom level (vk_rt_scene.cpp). The game's ground where it is a
+// height field is drawn as triangle strips over one shared grid of 2D vertices (RG32F, 0..1 over the patch), the base instance
+// naming the patch's level of detail; its vertex stage (4e0e6f527e808105 and its relatives, read from their SPIR-V) does, with
+// T the terrain's block and Q the patch's block (the two uniform buffers after the material's):
+//   estimate = bilinear(Q[12..15], x, y)                      the patch's corner heights
+//   d        = (x * Q[0] + Q[2], estimate, y * Q[1] + Q[3]) - T[8..10]       from the camera
+//   m        = clamp(|d| * Q[6] - Q[7], 0, 1) * T[step of the level]         the morph towards the coarser level
+//   x', y'   = x - fract(x * T[grid of the level]) * m, the same for y
+//   world    = (x' * Q[0] + Q[2], height(uv) * T[1] + T[5], y' * Q[1] + Q[3]),   uv = Q[16] / 2 + (x', y') * Q[24] + Q[26..27]
+// The CPU reads those words (as the draw has them) into the push constants; the height texture is the vertex stage's.
+layout(local_size_x = 64) in;
+layout(binding = 0) uniform sampler2D heights;
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer In { float f[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4) writeonly buffer Out { float f[]; };
+layout(push_constant) uniform P {
+    uint64_t vertices;   // (the grid's vertex stream, at the draw's base vertex)
+    uint64_t result;     // (where the positions go, three floats a vertex)
+    vec4 place;          // (Q[0..3]: the patch's size in x and z, its corner's x and z)
+    vec4 corners;        // (Q[12..15])
+    vec4 uv;             // (Q[24], Q[26], Q[27], Q[16] / 2)
+    vec4 eye;            // (T[8..10]; w: a height added, the variant's own)
+    vec4 morph;          // (Q[6], Q[7], the level's grid, the level's step)
+    vec2 height;         // (T[1], T[5])
+    uint stride;         // (in words)
+    uint count;
+} pc;
+
+void main() {
+    const uint v = gl_GlobalInvocationID.x;
+    if (v >= pc.count) return;
+    In vb = In(pc.vertices);
+    const float x = vb.f[v * pc.stride], y = vb.f[v * pc.stride + 1u];
+    const float h0 = pc.corners.x + (pc.corners.y - pc.corners.x) * x, h1 = pc.corners.z + (pc.corners.w - pc.corners.z) * x;
+    const vec3 d = vec3(x * pc.place.x + pc.place.z, h0 + (h1 - h0) * y, y * pc.place.y + pc.place.w) - pc.eye.xyz;
+    const float m = clamp(length(d) * pc.morph.x - pc.morph.y, 0.0, 1.0) * pc.morph.w;
+    const float mx = x - fract(x * pc.morph.z) * m, my = y - fract(y * pc.morph.z) * m;
+    const float h = textureLod(heights, vec2(pc.uv.w + mx * pc.uv.x + pc.uv.y, pc.uv.w + my * pc.uv.x + pc.uv.z), 0.0).x;
+    Out o = Out(pc.result);
+    o.f[v * 3u] = mx * pc.place.x + pc.place.z;
+    o.f[v * 3u + 1u] = h * pc.height.x + pc.height.y + pc.eye.w;
+    o.f[v * 3u + 2u] = my * pc.place.y + pc.place.w;
+}

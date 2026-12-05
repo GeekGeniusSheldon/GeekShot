@@ -8,7 +8,7 @@
 #pragma once
 #include <stdint.h>
 
-#define LS_CAPS_LAYOUT 23u   /* moves on with any change below: a mirror of another is refused */
+#define LS_CAPS_LAYOUT 24u   /* moves on with any change below: a mirror of another is refused */
 
 /* (each a bit of LsCapabilities.has, in api::settings::decl::CAPABILITIES' order) */
 enum {
@@ -42,6 +42,9 @@ enum {
     LS_CAP_SIM_TURF = 1u << 23,
     /* (Snapdragon GSR 2 runs here: gpu/vk/vk_sgsr2.h) */
     LS_CAP_SGSR2 = 1u << 24,
+    /* (the Ray tracing rows are offered: the device traces (acceleration structures and ray queries enabled), and it is not an
+       NVIDIA GTX card, whose driver traces in software: gpu/vk/rt_offered.h) */
+    LS_CAP_RAY_TRACING = 1u << 25,
 };
 
 #define LS_CAPS_SIZES 64     /* output sizes, at most */

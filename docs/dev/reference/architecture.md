@@ -898,7 +898,8 @@ The game side keeps the hooks (`api::services::gfx_programs`) and publishes them
 5. **The scene buffer's format is the host's.** A mod asks for the RGBA16F scene (`game_core::render::want_scene_rgba16f`);
    the host takes it with Native HDR alone (`hos_scene_rgba16f`, the site `render.sceneFormat`), and the renderer asks
    the host (`MkwVkHost.scene_rgba16f`, version 73) where the upscalers decide which scene they take
-   (`settings/options.h scene_rgba16f`).
+   (`settings/options.h scene_rgba16f`), and where the ray tracing parts do (`rt::scene_format`,
+   [ray tracing](ray-tracing.md#hdr)).
 
 ## The world layer
 

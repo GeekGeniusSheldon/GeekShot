@@ -1,6 +1,6 @@
 // jobs_wait (gpu/vk/vk_jobs.cpp): a waited-for job still in the queue runs on the waiting thread at once, instead of after
 // every job queued before it, and only once. Built against stand-ins for the renderer's headers
-// (tests/test_jobs_wait_runs_queued.py). argv[1]: "steal" (the default), "race", or "hurry" (run with RX_VK_WORKERS=1).
+// (tests/test_jobs_wait_runs_queued.py). argv[1]: "steal" (the default), "race", "hurry" or "late" (these two with RX_VK_WORKERS=1).
 #include "vk_jobs.h"
 
 #include <atomic>
@@ -123,12 +123,33 @@ void hurry() {
     expect(drained(), "nothing is left in the queue");
 }
 
+// (run with RX_VK_WORKERS=1) jobs_push_late: a late job runs after a job pushed after it the usual way; a draw that waits for
+// one runs it on its own thread
+void late() {
+    hold_every_worker(1);
+    std::atomic<int> order{0};
+    std::atomic<bool> late_done{false}, game_done{false}, waited_done{false};
+    std::atomic<int> late_at{-1}, game_at{-1};
+    std::thread::id waited_on{};
+    jobs_push_late([&] { late_at = order++; late_done.store(true); jobs_notify(); }, &late_done);
+    jobs_push_late([&] { waited_on = std::this_thread::get_id(); waited_done.store(true); jobs_notify(); }, &waited_done);
+    jobs_push([&] { game_at = order++; game_done.store(true); jobs_notify(); }, false, &game_done);
+    expect(jobs_wait(waited_done), "a waited-for late job runs on the waiting thread");
+    expect(waited_on == std::this_thread::get_id(), "it ran here");
+    release();   // (waited for without running them here: the worker's order is what is checked)
+    expect(jobs_wait_for(late_done, 5000) && jobs_wait_for(game_done, 5000), "the worker ran both");
+    expect(game_at.load() < late_at.load(), "the late job ran after the job pushed after it the usual way");
+    for (unsigned i = 0; i < kHolds; i++) jobs_wait(holds_done[i]);
+    expect(drained(), "nothing is left in the queue");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
     const char* mode = argc > 1 ? argv[1] : "steal";
     if (!std::strcmp(mode, "race")) race();
     else if (!std::strcmp(mode, "hurry")) hurry();
+    else if (!std::strcmp(mode, "late")) late();
     else steal();
 
     if (failures) return EXIT_FAILURE;

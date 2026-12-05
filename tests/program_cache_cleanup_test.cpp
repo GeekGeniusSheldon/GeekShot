@@ -95,6 +95,15 @@ void vkDestroyShaderModule(uintptr_t device, VkShaderModule module, const void* 
 void disk_init() {}
 void logf(const char*, ...) {}
 bool env_on(const char*) { return false; }   // (RX_VK_LOAD_ALL_VARIANTS: program_cache_load)
+// (ray tracing's hook in vk_progcache.cpp, rt::scene_program_translated (vk_rt.h): ray tracing off here, so it is never called)
+namespace rt {
+enum : int { kAO = 1, kShadow = 2, kGI = 4, kRefl = 8 };
+inline int mode() { return 0; }
+inline bool on() { return false; }
+template <class P, class S> inline void scene_program_translated(const P&, const S&) {}   // (the ray tracing scene's capture: off here)
+inline bool gi_patch_fragment(std::vector<uint32_t>&) { return false; }
+inline uint32_t refl_patch_fragment(std::vector<uint32_t>&, bool) { return 0; }
+}
 bool disk_on = true, disk_listing = true;
 bool disk_zstd = false;   // (vk_progcache.cpp's RX_VK_PROGRAM_CACHE_ZSTD; the tests below use the uncompressed records)
 constexpr size_t kZstdHead = 20;

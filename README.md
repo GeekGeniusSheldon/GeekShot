@@ -78,6 +78,7 @@ The player guide, also at [longshot.magicbean.dev](https://longshot.magicbean.de
   upscaling and frame generation with NVIDIA DLSS, AMD FSR 3.1 and FSR 4, and Intel XeSS.
 - **Controllers, keyboard and mouse:** any controller SDL supports, rumble and DualSense haptics, motion, a mouse
   camera, and figure tags read from files or a Switch 2 Pro Controller.
+- **Ray tracing (experimental):** ray-traced ambient occlusion, sun shadows, global illumination and reflections on GPUs with Vulkan ray queries.
 - **Mods:** file mods, ExeFS patches and cheats, ordered and switched on a Mods tab in the in-game menu.
 - **An in-game menu** for graphics, audio, gameplay and controls ([settings](docs/user/graphics-and-controls.md)), and
   crash and bug reports you can send in one press.

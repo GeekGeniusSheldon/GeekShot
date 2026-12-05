@@ -1,0 +1,82 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+// Whether a mesh draw's cards are the cards its bits were baked from (vk_rt_hit.cpp, mesh_bake). The bake (rt_scene_omm.comp, #727's) reads, for each
+// triangle of the draw's records, the three corners' texture coordinates and the card's layer, and tests the texture at 4^level points of each: the
+// costly part. Its input is those words alone (the card's position does not enter: the wind moves cards, not their coordinates), so here they are
+// hashed, in the order of the records (the bits are by triangle number): a sum and an exclusive-or of a hash of every triangle's words and number,
+// and the count of corners. The last workgroup to finish compares them with the ones of the bake the bits stand from and writes the groups the
+// bake is to dispatch (vkCmdDispatchIndirect): none when they are the same, all when they differ (or `force`: the texture, the threshold, the
+// level or the range changed, or the periodic check). One draw's 16 words of state:
+//   0 1 2 3   the hashes, the corner count and "set" of the bake the bits stand from
+//   4 5       the hashes of this run, being summed (the decision resets them)
+//   6 7       statistics: bakes ordered, runs; 13 the triangles of the bakes (the corners in the records / 3)
+//   8 9 10    the groups of the bake (VkDispatchIndirectCommand); 11 whether it was ordered; 12 the workgroups done
+layout(local_size_x = 64) in;
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer Words { uint w[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4) coherent buffer State { uint w[]; };
+layout(push_constant) uniform P {
+    uint64_t records;   // (the draw's records: the header, then a record a corner)
+    uint64_t state;     // (this draw's 16 words)
+    uint words;         // (a record's words)
+    uint count;         // (triangles the bits are made for)
+    uint uv;            // (the coordinates' first word in a record; the layer is the third)
+    uint header;        // (the header's words)
+    uint force;         // (bake whatever the hashes say)
+    uint pad;
+} pc;
+// (the compute fallback's records: record after record, word l of record k at H + k * W + l; or, with the top bit of
+// pc.words set, line after line (upstream #906's soa, the default since): word l of record k at H + l * fit + k, the area
+// cut into W lines of fit = (32 << 20) / W words (emit_spirv.h's MESH_FALLBACK_RECORD_WORDS / MeshFallbackFit))
+uint record_word(uint h, uint k, uint l) {
+    const uint w = pc.words & 0xffffu;
+    return (pc.words & 0x80000000u) != 0u ? h + l * ((32u << 20) / max(w, 1u)) + k : h + k * w + l;
+}
+
+uint mix(uint h, uint v) {
+    h ^= v + 0x9e3779b9u + (h << 6) + (h >> 2);
+    return h * 0x85ebca6bu;
+}
+
+void main() {
+    State s = State(pc.state);
+    Words r = Words(pc.records);
+    const uint t = gl_GlobalInvocationID.x;
+    const uint n = min(r.w[0], (32u << 20) / max(pc.words & 0xffffu, 1u));   // (the records taken, past the area's end too: those that fit)
+    if (t < pc.count) {
+        uint h = mix(0x1234567u, t);
+        const bool ok = t * 3u + 2u < n;
+        h = mix(h, ok ? 1u : 0u);
+        if (ok) {
+            for (uint c = 0u; c < 3u; c++) {
+                h = mix(h, r.w[record_word(pc.header, t * 3u + c, 0u)] != 0u ? 1u : 0u);
+                h = mix(h, r.w[record_word(pc.header, t * 3u + c, pc.uv)]);
+                h = mix(h, r.w[record_word(pc.header, t * 3u + c, pc.uv + 1u)]);
+            }
+            h = mix(h, floatBitsToUint(floor(uintBitsToFloat(r.w[record_word(pc.header, t * 3u, pc.uv + 2u)]))));
+        }
+        atomicAdd(s.w[4], h);
+        atomicXor(s.w[5], (h * 0x27d4eb2fu) ^ (h >> 15));
+    }
+    memoryBarrierBuffer();
+    barrier();
+    if (gl_LocalInvocationIndex != 0u) return;
+    memoryBarrierBuffer();
+    const uint groups = (pc.count + 63u) / 64u;
+    if (atomicAdd(s.w[12], 1u) + 1u != groups) return;   // (the last workgroup decides)
+    memoryBarrierBuffer();
+    const uint sum = atomicAdd(s.w[4], 0u), x = atomicXor(s.w[5], 0u);
+    const bool same = pc.force == 0u && s.w[3] == 1u && s.w[0] == sum && s.w[1] == x && s.w[2] == n;
+    s.w[7] += 1u;
+    if (same) {
+        s.w[8] = 0u, s.w[9] = 1u, s.w[10] = 1u, s.w[11] = 0u;
+    } else {
+        s.w[8] = groups, s.w[9] = 1u, s.w[10] = 1u, s.w[11] = 1u;
+        s.w[6] += 1u;
+        s.w[13] += min(n / 3u, pc.count);
+        s.w[0] = sum, s.w[1] = x, s.w[2] = n, s.w[3] = 1u;
+    }
+    s.w[4] = 0u, s.w[5] = 0u;
+    atomicExchange(s.w[12], 0u);
+    memoryBarrierBuffer();
+}

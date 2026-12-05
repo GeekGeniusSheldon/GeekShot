@@ -1,0 +1,140 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+// The opacity of an alpha-tested model's triangles, for an opacity micromap over its bottom level
+// (vk_rt_scene.cpp): what rt_scene_omm.comp is to the mesh draws' cards, for the models with vertex buffers (fences, plant
+// cards, the mushrooms' rims). The game's programs for them are one family (read from their SPIR-V): the texture coordinate
+// is vertex attribute 8 (two 16-bit or 32-bit components), passed as it is or through the 2 x 3 matrix at the head of the
+// vertex stage's uniform buffer 5, and the fragment stage discards where the alpha of its first 2D texture is under a
+// threshold of its material block. Per triangle: 4^level micro-triangles (two states, a bit each, set = opaque), each
+// tested at its centre in the micromap's own order (the "bird curve"), and its VkMicromapTriangleEXT. A triangle whose
+// vertices do not read is opaque whole: as it was.
+// HOLES (built a second time with -DHOLES): a terrain patch. Its vertices are positions of ours (three floats, the world's),
+// its coordinate their x and z through m, its texture the patch's map of holes (an array, its first layer, the nearest
+// texel): opaque where neither red nor green is over the threshold (vk_rt_scene.cpp holes_note).
+layout(local_size_x = 64) in;
+#ifdef HOLES
+layout(binding = 0) uniform sampler2DArray alpha;
+#else
+layout(binding = 0) uniform sampler2D alpha;
+#endif
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer Words { uint w[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4) writeonly buffer Out { uint w[]; };
+layout(push_constant) uniform P {
+    uint64_t vertices;   // (the stream of the texture coordinates, down to a multiple of 4)
+    uint64_t indices;    // (the draw's first index, down to a multiple of 4)
+    uint64_t data;       // (4^level / 32 words a triangle: its states)
+    uint64_t triangles;  // (two words a triangle: VkMicromapTriangleEXT)
+    vec4 m0;             // (u' = u m0.x + v m0.z + m1.x; v' = u m0.y + v m0.w + m1.y)
+    vec2 m1;
+    float threshold;     // (alpha at or over it is opaque)
+    uint vskew;          // (the bytes `vertices` was moved down by, and the coordinate's place in a vertex)
+    uint iskew;
+    uint stride;
+    uint vbytes;         // (the stream's bytes from `vertices`)
+    uint base_vertex;
+    uint count;          // (triangles)
+    uint format;         // (NVN's: 0x11 RG16F, 0x12 RG16, 0x13 RG16SN, 0x16 RG32F, 0xd RG8)
+    uint level;          // (3 to 5)
+    uint wide;           // (32-bit indices)
+} pc;
+
+uint extract_even_bits(uint x) {
+    x &= 0x55555555u;
+    x = (x | (x >> 1)) & 0x33333333u;
+    x = (x | (x >> 2)) & 0x0f0f0f0fu;
+    x = (x | (x >> 4)) & 0x00ff00ffu;
+    x = (x | (x >> 8)) & 0x0000ffffu;
+    return x;
+}
+uint prefix_eor(uint x) {
+    x ^= x >> 1;
+    x ^= x >> 2;
+    x ^= x >> 4;
+    x ^= x >> 8;
+    return x;
+}
+/// The centre of micro-triangle `index` at subdivision `level`, as barycentrics (u, v): the point is v0 + u (v1 - v0) + v (v2 - v0)
+vec2 centre_of(uint index, uint level) {
+    const uint b0 = extract_even_bits(index), b1 = extract_even_bits(index >> 1);
+    const uint fx = prefix_eor(b0), fy = prefix_eor(b0 & ~b1);
+    const uint t = fy ^ b1;
+    const uint m = (1u << level) - 1u;
+    uint iu = ((fx & ~t) | (b0 & ~t) | (~b0 & ~fx & t)) & m;
+    uint iv = (fy ^ b0) & m;
+    const uint iw = ((~fx & ~t) | (b0 & ~t) | (~b0 & fx & t)) & m;
+    const bool upright = (((iu & 1u) ^ (iv & 1u) ^ (iw & 1u)) != 0u);
+    if (!upright) iu++, iv++;
+    const float s = 1.0 / float(1u << level);
+    const float d = upright ? s : -s;
+    const vec2 a = vec2(float(iu), float(iv)) * s;
+    return (a + (a + vec2(d, 0.0)) + (a + vec2(0.0, d))) / 3.0;
+}
+
+/// Four bytes at any byte of a buffer, little endian
+uint word_at(Words b, uint byte) {
+    const uint i = byte >> 2, s = (byte & 3u) * 8u;
+    const uint lo = b.w[i];
+    if (s == 0u) return lo;
+    return (lo >> s) | (b.w[i + 1u] << (32u - s));
+}
+
+bool coordinate(uint index, out vec2 uv) {
+    uv = vec2(0.0);
+    const uint wide = pc.format == 0x100u ? 12u : pc.format == 0x16u ? 8u : 4u;
+    // (in 32 bits without a wrap: a vertex past the stream is refused before its byte is formed, and word_at's last word,
+    // the one after an unaligned coordinate, is inside the stream too)
+    const uint vertex = pc.base_vertex + index;
+    if (vertex < index || pc.vbytes < wide) return false;
+    const uint room = pc.vbytes - wide;
+    if (pc.vskew > room || (pc.stride != 0u && vertex > (room - pc.vskew) / pc.stride)) return false;
+    const uint byte = pc.vskew + vertex * pc.stride;
+    if ((byte & 3u) != 0u && ((byte + wide) | 3u) >= pc.vbytes) return false;
+    Words v = Words(pc.vertices);
+    const uint a = word_at(v, byte);
+    if (pc.format == 0x11u) uv = unpackHalf2x16(a);
+    else if (pc.format == 0x12u) uv = unpackUnorm2x16(a);
+    else if (pc.format == 0x13u) uv = unpackSnorm2x16(a);
+    else if (pc.format == 0x16u) uv = vec2(uintBitsToFloat(a), uintBitsToFloat(word_at(v, byte + 4u)));
+    else if (pc.format == 0x100u) uv = vec2(uintBitsToFloat(a), uintBitsToFloat(word_at(v, byte + 8u)));
+    else uv = vec2(float(a & 0xffu), float((a >> 8) & 0xffu)) / 255.0;
+    uv = vec2(uv.x * pc.m0.x + uv.y * pc.m0.z + pc.m1.x, uv.x * pc.m0.y + uv.y * pc.m0.w + pc.m1.y);
+    return !any(isnan(uv)) && !any(isinf(uv));
+}
+
+void main() {
+    const uint t = gl_GlobalInvocationID.x;
+    if (t >= pc.count) return;
+    const uint words = (1u << (2u * pc.level)) / 32u;
+    Words ix = Words(pc.indices);
+    vec2 uv[3];
+    bool ok = true;
+    for (uint c = 0u; c < 3u; c++) {
+        const uint at = t * 3u + c;
+        uint index;
+        if (pc.wide != 0u) index = word_at(ix, pc.iskew + at * 4u);
+        else index = word_at(ix, pc.iskew + at * 2u) & 0xffffu;
+        ok = coordinate(index, uv[c]) && ok;
+    }
+    Out d = Out(pc.data);
+    for (uint w = 0u; w < words; w++) {
+        uint bits = 0xffffffffu;
+        if (ok) {
+            bits = 0u;
+            for (uint i = 0u; i < 32u; i++) {
+                const vec2 b = centre_of(w * 32u + i, pc.level);
+                const vec2 at = uv[0] + b.x * (uv[1] - uv[0]) + b.y * (uv[2] - uv[0]);
+#ifdef HOLES
+                const vec4 map = textureLod(alpha, vec3(at, 0.0), 0.0);
+                if (max(map.r, map.g) <= pc.threshold) bits |= 1u << i;
+#else
+                if (textureLod(alpha, at, 0.0).a >= pc.threshold) bits |= 1u << i;
+#endif
+            }
+        }
+        d.w[t * words + w] = bits;
+    }
+    Out k = Out(pc.triangles);
+    k.w[t * 2u] = t * words * 4u;                // (dataOffset)
+    k.w[t * 2u + 1u] = pc.level | (1u << 16);    // (subdivisionLevel, format: two states)
+}

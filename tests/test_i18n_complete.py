@@ -72,6 +72,7 @@ SAME_WORD = {
     "Transformer (K)": {"de", "es-419", "es", "fr", "it", "ja", "nl", "pl", "pt-BR", "zh-Hans", "zh-Hant"},
     "Transformer 2 (L)": {"de", "es-419", "es", "fr", "it", "ja", "nl", "pl", "pt-BR", "zh-Hans", "zh-Hant"},
     "Transformer 2 (M)": {"de", "es-419", "es", "fr", "it", "ja", "nl", "pl", "pt-BR", "zh-Hans", "zh-Hant"},
+    "Ultra": {"de", "es-419", "es", "fr", "it", "nl", "pl", "pt-BR"},
     "Ultra (16GB+)": {"de", "es-419", "es", "it", "nl", "pl", "pt-BR"},
     "Volume": {"fr", "it", "nl", "pt-BR"},
     "Xbox / PC": {"de", "es-419", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt-BR", "zh-Hans", "zh-Hant"},

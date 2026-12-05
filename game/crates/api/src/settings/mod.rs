@@ -7,6 +7,7 @@ pub mod dlss5;
 pub mod facts;
 #[cfg(feature = "runtime")]
 pub mod options;
+pub mod ray_tracing;
 #[cfg(feature = "runtime")]
 pub mod service;
 pub mod sim_turf;

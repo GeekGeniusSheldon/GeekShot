@@ -24,6 +24,9 @@ HARNESS = r'''
 #include <cstdlib>
 #include <cstring>
 
+// (vk_draw.cpp: set only while the ray tracing scene captures a native mesh draw through its compute fallback; never here)
+thread_local bool mesh_fallback_forced = false;
+
 struct Device {
     struct { unsigned vendorID, deviceID; } props;
     bool mesh_shader = true;

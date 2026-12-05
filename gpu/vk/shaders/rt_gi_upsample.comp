@@ -1,0 +1,102 @@
+#version 460
+// Global illumination, pass 4 of 4 (vk_rt_gi.cpp): the filtered light, gathered at half the scene's size, taken
+// up to the scene's size, where the game's lighting programs sample it (rt_gi_spirv.h): for each of the scene's pixels the four
+// half-size texels around it, each by its bilinear share and by how near the pixel's own world point lies to that texel's
+// plane. A pixel on the near side of an edge takes its light from the near side's texels only: no halo of the background's
+// light round a character. Where none of the four is of its surface it takes the one whose plane is nearest.
+// Out, what the lighting programs sample (rt_gi_spirv.h, vk_rt_gi.cpp's ENERGY comment):
+//  scale: what the game's ambient is multiplied by, per channel. The game's baked probe, one an object, holds the level of
+//     the light that reaches the object from its surroundings, the bounce the bake saw and the lights it was baked with;
+//     it cannot hold how that light is spread from pixel to pixel, nor its colour there. The rays can. B is the light
+//     they brought back and a the share of the hemisphere they found covered, so B / a is what the things round this
+//     pixel shine with; the same over a region of the picture (the high levels of `mean`: the filtered B and a, blitted
+//     down) is what the things of the region shine with, L. Over its covered share the ambient takes their ratio:
+//         scale = 1 + strength * (B / L - a) - occlude * a
+//     (a * (B / a) / L - a: the covered share's light as the rays have it, less that share as the probe had it.) Summed
+//     over the region that is zero: the ambient keeps the game's level there, and is only moved to where the light is
+//     and coloured by it. A ratio, so it does not matter how bright the place is or what the bake held.
+//  added: light put on top, more.x * (B - tune.w * its regional mean), (written only when asked for).
+// Nothing on the sky.
+layout(local_size_x = 8, local_size_y = 8) in;
+// ---- frame block: the same in every rt_gi_*.comp and vk_rt_gi.cpp's FrameBlock (std140) ----
+layout(binding = 0, std140, row_major) uniform Frame {
+    mat4 inv_view_proj;
+    mat4 view_proj;
+    mat4 prev_view_proj;
+    vec4 eye;
+    vec4 size;
+    vec4 half_size;
+    vec4 ray;
+    vec4 tune;
+    vec4 depth_k;
+    vec4 more;
+    vec4 sun;              // (xyz: towards the sun, world space; w: 1 when known)
+    ivec4 count;
+} fb;
+float view_depth(float d) { return fb.depth_k.y / (2.0 * d - 1.0 + fb.depth_k.x); }
+vec3 world_at(vec2 uv, float d) {
+    const vec4 h = fb.inv_view_proj * vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, d * 2.0 - 1.0, 1.0);
+    return h.xyz / h.w;
+}
+// ---- frame block end ----
+layout(binding = 1) uniform sampler2D light;
+layout(binding = 2) uniform sampler2D gbuf;
+layout(binding = 3) uniform sampler2D scene_depth;
+layout(binding = 4, rgba16f) uniform writeonly image2D scale;
+layout(binding = 5) uniform sampler2D mean;   // (the filtered light and covered share, with their levels; linear)
+layout(binding = 6, rgba16f) uniform writeonly image2D added;
+
+void main() {
+    const ivec2 f = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(f, ivec2(fb.size.xy)))) return;
+    const float d = texelFetch(scene_depth, f, 0).r;
+    if (d >= 1.0) {
+        imageStore(scale, f, vec4(1.0));
+        if (fb.more.x > 0.0) imageStore(added, f, vec4(0.0));
+        return;
+    }
+    const vec3 p = world_at((vec2(f) + 0.5) * fb.size.zw, d);
+    const float reach = view_depth(d) * fb.size.w * 2.0 + 0.005;
+    const ivec2 hs = ivec2(fb.half_size.xy);
+    // (half-size texel i is the scene's texel 2i)
+    const ivec2 base = f >> 1;
+    const vec2 fr = vec2(f & 1) * 0.5;
+    vec4 sum = vec4(0.0), nearest = vec4(0.0);
+    float weight = 0.0, nearest_off = 1e30;
+    for (int i = 0; i < 4; i++) {
+        const ivec2 q = min(base + ivec2(i & 1, i >> 1), hs - 1);
+        const vec4 nq = texelFetch(gbuf, q, 0);
+        if (nq.w >= 1.0) continue;
+        const vec3 pq = world_at((vec2(q * 2) + 0.5) * fb.size.zw, nq.w);
+        const float off = abs(dot(nq.xyz, p - pq)) / reach;
+        const vec4 v = texelFetch(light, q, 0);
+        if (off < nearest_off) nearest_off = off, nearest = v;
+        // (each by a floor of 0.02 besides its plane's nearness: where none of the four is of the pixel's surface, a
+        // character's hair above all, whose cards' normals from the depth point every way, the shares were each next to
+        // nothing and, divided by their sum, picked one texel at random, the hair's dark or the face's or the wall's light
+        // behind it: specks on the hair a scene pixel wide (Link's hair by the fairy's light in Dodongo's
+        // Cavern). With the floor they blend. At a character's edge against the far background the background's
+        // texels weigh the floor alone, 2 % of a texel of the pixel's own surface: no halo to see)
+        const float w = ((i & 1) != 0 ? fr.x : 1.0 - fr.x) * ((i >> 1) != 0 ? fr.y : 1.0 - fr.y) * (exp(-off * off) + 0.02);
+        sum += v * w, weight += w;
+    }
+    const vec4 light_here = weight > 1e-4 ? sum / weight : nearest;
+    // (the region's light and covered share: sky texels are zeros in both, so they weigh nothing. What its things shine
+    // with, and under it a floor, a fifth of what the whole picture's things shine with: where a region has next to no
+    // bounce at all, the ratio of two near-zero numbers is noise, and the ambient is left nearly as it is)
+    const vec4 m = textureLod(mean, (vec2(f) + 0.5) * fb.size.zw, fb.more.y);
+    const vec4 all = textureLod(mean, vec2(0.5), fb.more.z);
+    const float least = 0.2 * max(dot(all.rgb, vec3(0.2126, 0.7152, 0.0722)) / max(all.a, 1e-4), 1e-6);
+    const vec3 shine = m.rgb / max(m.a, 1e-4) + least;
+    const float cover = clamp(light_here.a, 0.0, 1.0);
+    const vec3 change = fb.tune.x * (light_here.rgb / shine - cover * (1.0 - least / shine)) - fb.depth_k.w * cover;
+    // (never under 1: the scale took light away where what stands near is darker than round about, 4 to 18 % off Kokiri's
+    // shaded meadow and the ground at its spawn, and the bounce is meant to add light, never take it. Was 0.3.)
+    // (held under 2.5: Inside the Deku Tree, leaves beside a shaft of light had their ambient times 4 in green
+    // alone, a neon patch; and a corner whose every ray ends on something dark is not black in the game's own picture)
+    imageStore(scale, f, vec4(clamp(vec3(1.0) + change, vec3(1.0), vec3(2.5)), 1.0));
+    if (fb.more.x > 0.0) {
+        // (less the light's own mean over the region, the sky's texels in it as dark)
+        imageStore(added, f, vec4(fb.more.x * (light_here.rgb - m.rgb * fb.tune.w), 1.0));
+    }
+}

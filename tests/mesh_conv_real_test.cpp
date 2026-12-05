@@ -80,6 +80,10 @@ bool gprof_on() { return false; }
 bool bind_descriptors(VkCommandBuffer, int, Program&) { return true; }
 void push_constants(VkCommandBuffer, Program&, void*, uint32_t) {}
 void fallback_warp_counters(VkCommandBuffer, const FallbackBuffers&) {}
+namespace rt {   // (vk_rt.h: ray tracing off here)
+bool on() { return false; }
+void scene_fallback_recorded(VkCommandBuffer, const Program&) {}
+}
 template<class... T> void logf(const char*, T...) {}
 enum LogLevel : int { log_error, log_warn, log_info, log_debug, log_trace };   // (vk_internal.h's)
 template<class... T> void logf_at(int, const char*, T...) {}

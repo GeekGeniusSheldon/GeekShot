@@ -108,8 +108,11 @@ NGX_RECORD_CALL = re.compile(r"\b(?:NGX_(?:VULKAN_\w+_EXT|VK_\w+_DLSSG)|NVSDK_NG
                              r"|\bd\s*\.\s*(?:create|evaluate)\s*\(\s*d\s*\.\s*model_(?:create|evaluate)\b")
 FFX_RECORD_CALL = re.compile(r"\bl\s*\.\s*dispatch\s*\(")   # (AMD FidelityFX's ffxDispatch, through its loaded pointer: its own commands into cmd)
 XESS_RECORD_CALL = re.compile(r"\bl\s*\.\s*execute\s*\(")   # (Intel XeSS's xessVKExecute, through its loaded pointer: its own commands into cmd)
+# (vk_rt_scene.cpp: vkCmdBuildAccelerationStructuresKHR, vkCmdBuildMicromapsEXT and the transform feedback calls through the
+# pointers it loads itself (RT_LOAD: as_build, mm_build, xfb_bind, xfb_begin, xfb_end), not vk_work.h: straight into cmd)
+RT_RECORD_CALL = re.compile(r"(?<![\w.>:])(?:as_build|mm_build|xfb_bind|xfb_begin|xfb_end)\s*\(")
 OPAQUE_RECORD_CALL = re.compile(UI_RECORD_CALL.pattern + "|" + NGX_RECORD_CALL.pattern + "|" + FFX_RECORD_CALL.pattern + "|" +
-                                XESS_RECORD_CALL.pattern + r"|\bnr_(?:create|evaluate)_feature\s*\(")
+                                XESS_RECORD_CALL.pattern + "|" + RT_RECORD_CALL.pattern + r"|\bnr_(?:create|evaluate)_feature\s*\(")
 B_DIRECT_BEFORE = re.compile(r"::\s*mkwvk\s*::\s*rec\s*::\s*boundary\s*\(\s*::\s*mkwvk\s*::\s*rec\s*::\s*B_DIRECT\s*\)\s*;\Z")
 
 
@@ -267,6 +270,15 @@ def check_sources():
         problems.append("vk_xess.cpp: no xessVKExecute call (l.execute) found: update XESS_RECORD_CALL")
     elif not direct_unbounded(xess.replace(B_DIRECT_STMT, "", 1), "vk_xess.cpp", XESS_RECORD_CALL):
         problems.append("the B_DIRECT check missed an xessVKExecute recording without its boundary")
+    # (the ray tracing scene part builds its acceleration structures and micromaps into cmd through its own pointers: each
+    # build after a B_DIRECT boundary, so the barriers, dispatches and instance writes recorded before it through vk_work.h
+    # reach cmd first; control: one boundary removed)
+    scene = (VK / "vk_rt_scene.cpp").read_text(encoding="utf-8")
+    problems += direct_unbounded(scene, "vk_rt_scene.cpp", RT_RECORD_CALL)
+    if not RT_RECORD_CALL.search(blank_comments(scene)):
+        problems.append("vk_rt_scene.cpp: no as_build / mm_build call found: update RT_RECORD_CALL")
+    elif not direct_unbounded(scene.replace(B_DIRECT_STMT, "", 1), "vk_rt_scene.cpp", RT_RECORD_CALL):
+        problems.append("the B_DIRECT check missed an acceleration structure build without its boundary")
     # (and any other recording vk_work.h does not see must be registered: every hand-written note_work() follows a known one)
     for path in sorted(VK.glob("*.cpp")):
         problems += opaque_unregistered(path.read_text(encoding="utf-8"), path.name)

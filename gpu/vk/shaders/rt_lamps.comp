@@ -1,0 +1,242 @@
+#version 460
+// (Ported from #2755's lamp loop, GPL.)
+// Lamp shadows (vk_rt_lamps.cpp, RX_VK_RT bit 16): the game lights the lamps nearby (a village's lanterns are spot lights, a torch
+// and the fairy point lights) with no shadow at all. Two builds of this file:
+//  trace (the default, with OMM or ALPHA for the cut-outs, as rt_ao_trace.comp): for each pixel of the scene, one ray from its
+//     surface to each of the lamps whose light reaches it, aimed somewhere across the lamp's size, another place each frame. Where
+//     a ray is stopped, what that lamp gave the pixel is taken back out: the lamp's colour by the game's own falloff and the
+//     cosine, through the pixel's albedo (R). The result joins the frames before's through the frame before's view-projection
+//     (history in, history out: rgb the light to take out, a the view depth, 0 for a pixel with none to give)
+//  APPLY: R over the scene's lit colour, smoothed over the pixel's neighbours at its depth, never more than nine tenths of what is
+//     there
+// The albedo is a guess, as the game has no G-buffer: the lit colour's hue at the level of the surface's own material (its
+// texture's mean, from a ray straight down), so the shadow's darkness is an estimate.
+#ifndef APPLY
+#extension GL_EXT_ray_query : require
+#ifdef OMM
+// (the cut cards' alpha is in the structure as opacity micromaps, which the driver honours only for a shader that declares it
+// and a ray that says so: docs/dev/reference/ray-tracing.md)
+#extension GL_EXT_opacity_micromap : require
+#define RQ_OPAQUE (gl_RayFlagsOpaqueEXT | gl_RayFlagsForceOpacityMicromap2StateEXT)
+#else
+#define RQ_OPAQUE RT_FLAGS(gl_RayFlagsOpaqueEXT)   // (rt_alpha.glsl: with ALPHA, no Opaque flag: the cut-outs are tested in the ray's loop)
+#endif
+#endif
+#extension GL_GOOGLE_include_directive : require
+
+struct Lamp {
+    vec4 v[5];   // [0] place, one over its reach; [1] colour (the game's exposure in), near distance; [2] spot direction, 1 for a spot;
+                 // [3] cone's inner and outer cosines, power; [4] the falloff's constant, linear and square terms
+};
+layout(binding = 0, std140, row_major) uniform Params {
+    mat4 inv_view_proj;    // (clip to world, this frame as drawn)
+    mat4 view_proj;        // (world to clip)
+    mat4 prev_view_proj;   // (world to the frame before's clip, as that frame was drawn)
+    vec4 eye;              // (xyz: the camera)
+    ivec4 size_frame;      // (x, y: the scene's size; z: the frame's number; w: lamps)
+    vec4 tune;             // (x: a character's own skin nearer than this does not shadow it, m; y: how much of this frame joins the
+                           // history; z: 1 when there is a history)
+    Lamp lamps[8];
+} u;
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+#ifndef APPLY
+layout(binding = 1) uniform sampler2D scene_depth;
+#include "rt_scene_format.glsl"
+layout(binding = 2, RT_SCENE_FORMAT) uniform readonly image2D lit;   // (B10G11R11, or RGBA16F with SCENE_RGBA16F: Native HDR)
+layout(binding = 3) uniform sampler2D history_in;
+layout(binding = 4, rgba16f) uniform writeonly image2D history_out;
+layout(binding = 5) uniform accelerationStructureEXT scene;
+layout(binding = 6, std430) readonly buffer Materials { vec4 m[]; } materials;   // (rt::scene_materials: rgb the mean albedo)
+#ifdef ALPHA
+layout(binding = 7, std430) readonly buffer AlphaTable { uvec4 rec[]; } rt_alpha_table;
+layout(binding = 8, std430) readonly buffer AlphaBits { uint w[]; } rt_alpha_bits;
+#include "rt_alpha.glsl"
+#else
+#define RT_FLAGS(flags) (flags)   // (rt_alpha.glsl is for the ALPHA build)
+#define RT_PROCEED(q) while (rayQueryProceedEXT(q)) {}
+#endif
+
+// (vk_rt.h's instance masks. What stops a lamp's light, solid: the world, the characters, what stands out of the camera's view
+// (kOpaque | kSkinned | kCaster); and the cards and the foliage, two-sided, cut by their alpha (kCutout | kFoliage), asked apart
+// because the back-face rule that keeps a surface from shadowing itself would take a leaf seen from behind away)
+const uint kSolidMask = 0x85u, kCardMask = 0x12u, kSkinnedMask = 0x04u, kOwnMask = 0x97u;
+
+float ign(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
+/// The i-th point of the R2 sequence (Roberts 2018): each frame's rays fall between the frames before's
+vec2 r2(uint i) { return fract(vec2(i) * vec2(0.7548776662466927, 0.5698402909980532)); }
+
+float depth_at(ivec2 p) { return texelFetch(scene_depth, clamp(p, ivec2(0), textureSize(scene_depth, 0) - 1), 0).r; }
+vec3 world_of(ivec2 texel, float depth) {
+    const vec2 uv = (vec2(texel) + 0.5) / vec2(u.size_frame.xy);
+    const vec4 w = u.inv_view_proj * vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, depth * 2.0 - 1.0, 1.0);
+    return w.xyz / w.w;
+}
+
+/// What of a lamp's light reaches a surface at p facing n, the cosine in: the game's own falloff, as its lighting shader has it.
+/// Faded to nothing at its reach, (1 - (d / reach)^4)^2; a spot over its quadratic in the distance, inside its cone
+/// ((cos - outer) / (inner - outer))^power, and faded in over its near distance (x^6 (7 - 6x)); a point light over 1 + the square
+/// of the distance past its radius. to, d: the way to it and how far
+float light_fall(Lamp l, vec3 p, vec3 n, out vec3 to, out float d) {
+    to = l.v[0].xyz - p, d = length(to);
+    const float near = l.v[1].w;
+    const float x = d * l.v[0].w, nl = dot(n, to) / max(d, 1e-4);
+    if (!(nl > 0.0 && x < 1.0 && d > 0.08)) return 0.0;
+    const float x2 = x * x, reach = clamp(1.0 - x2 * x2, 0.0, 1.0);
+    if (l.v[2].w > 0.5) {
+        const float inner = l.v[3].x, outer = l.v[3].y, c = dot(l.v[2].xyz, -to) / d;
+        const float cone = c > inner ? 1.0 : pow(clamp((c - outer) / max(inner - outer, 1e-4), 0.0, 1.0), l.v[3].z);
+        const float nx = near > 0.0 ? clamp(d / near, 0.0, 1.0) : 1.0, nx2 = nx * nx;
+        return nl * cone * reach * reach * (near > 0.0 ? nx2 * nx2 * nx2 * (7.0 - 6.0 * nx) : 1.0) /
+               max(l.v[4].z * d * d + l.v[4].y * d + l.v[4].x, 1e-3);
+    }
+    const float past = max(d - near, 0.001);
+    return nl * reach / (past * past + 1.0);
+}
+
+/// Whether anything stands between `from` and the lamp's end of a ray; `skip`: a character's own skin
+bool stopped(vec3 from, vec3 dir, float len, float skip) {
+    if (len <= skip) return false;
+    {
+        rayQueryEXT q;
+        rayQueryInitializeEXT(q, scene, RQ_OPAQUE | gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsCullBackFacingTrianglesEXT, kSolidMask, from,
+                              skip, dir, len);
+        RT_PROCEED(q);
+        if (rayQueryGetIntersectionTypeEXT(q, true) != gl_RayQueryCommittedIntersectionNoneEXT) return true;
+    }
+    rayQueryEXT q;
+    rayQueryInitializeEXT(q, scene, RQ_OPAQUE | gl_RayFlagsTerminateOnFirstHitEXT, kCardMask, from, 0.03, dir, len);
+    RT_PROCEED(q);
+    return rayQueryGetIntersectionTypeEXT(q, true) != gl_RayQueryCommittedIntersectionNoneEXT;
+}
+
+/// The light to take out of the lit colour at texel g (surface p facing n): albedo * what the stopped lamps gave
+vec3 taken_out(ivec2 g, vec3 p, vec3 n) {
+    float fall[8];
+    vec3 to[8];
+    float away[8];
+    bool any_light = false;
+    for (int k = 0; k < u.size_frame.w; k++) {
+        fall[k] = light_fall(u.lamps[k], p, n, to[k], away[k]);
+        any_light = any_light || fall[k] > 1e-4;
+    }
+    if (!any_light) return vec3(0.0);
+    const float dist = distance(u.eye.xyz, p);
+    const vec3 from = p + n * (0.004 * dist + 0.01);
+    // (a character's skin, whose layers (eyes, lashes, hair, clothes) lie a hair above each other and must not shadow it)
+    float skip = 0.0;
+    {
+        rayQueryEXT q;
+        rayQueryInitializeEXT(q, scene, RQ_OPAQUE | gl_RayFlagsTerminateOnFirstHitEXT, kSkinnedMask, p + n * 0.03, 0.0, -n, 0.08);
+        RT_PROCEED(q);
+        if (rayQueryGetIntersectionTypeEXT(q, true) != gl_RayQueryCommittedIntersectionNoneEXT) skip = u.tune.x;
+    }
+    const vec2 noise = vec2(ign(vec2(g)), ign(vec2(g.yx) + vec2(31.7, 11.3)));
+    vec3 taken = vec3(0.0);
+    for (int k = 0; k < u.size_frame.w; k++) {
+        if (!(fall[k] > 1e-4)) continue;
+        const Lamp l = u.lamps[k];
+        const bool spot = l.v[2].w > 0.5;
+        // (a point light has a size, its radius in the game's own falloff: a fairy's is 2 units, about her whole reach. As a point
+        // she cast hard black shapes, a cave wall's own bumps and a large shadow of Link high on the wall behind him, and from
+        // inside his hat, where she rests, a shadow over all she lit. So the ray aims somewhere within half her radius of her,
+        // and stops that far short: a wide soft shadow, and none from what is right beside her. A spot is a small lamp: a soft
+        // edge)
+        const float size = spot ? 0.04 : max(0.5 * l.v[1].w, 0.04);
+        const vec2 xi = fract(noise + r2(uint(u.size_frame.z) * 8u + uint(k) + 5000u));
+        const float a = 6.2831853 * xi.x, rr = size * sqrt(xi.y);
+        const vec3 toward = to[k] / away[k];
+        const vec3 su = normalize(abs(toward.y) < 0.99 ? cross(toward, vec3(0.0, 1.0, 0.0)) : cross(toward, vec3(1.0, 0.0, 0.0)));
+        const vec3 dir = normalize(to[k] + (su * cos(a) + cross(toward, su) * sin(a)) * rr);
+        // (not up to the lamp itself: a lantern's light sits inside its housing, and stopped there the whole glow on the wall
+        // beside it went. Half a unit short for a spot)
+        const float len = max(away[k] - (spot ? 0.5 : max(size, 0.1)), 0.01);
+        // (a ray that leaves the surface at a slant, on a curved ceiling above the lamp, meets the surface's next facet, the normal
+        // being the depth's and faceted: its own acne, drawn as arcs where the slant crosses a facet's edge. The ray starts further
+        // along itself the more it slants: 2 cm head-on, 22 cm at the horizon)
+        const float slant = 1.0 - clamp(dot(n, dir), 0.0, 1.0);
+        if (stopped(from, dir, len, max(skip, 0.02 + 0.2 * slant * slant))) taken += l.v[1].xyz * fall[k];
+    }
+    if (taken == vec3(0.0)) return taken;
+    // (this pixel's own surface: a ray straight down into it, for its material's level. Only where a lamp was stopped: the
+    // level weighs nothing else, and most pixels have no lamp stopped)
+    float level = 0.5;
+    {
+        rayQueryEXT q;
+        rayQueryInitializeEXT(q, scene, RQ_OPAQUE, kOwnMask, p + n * 0.03, 0.0, -n, 0.08);
+        RT_PROCEED(q);
+        if (rayQueryGetIntersectionTypeEXT(q, true) != gl_RayQueryCommittedIntersectionNoneEXT) {
+            const vec3 a = materials.m[uint(rayQueryGetIntersectionInstanceCustomIndexEXT(q, true)) & 4095u].rgb;
+            level = clamp(max(a.r, max(a.g, a.b)), 0.04, 0.9);
+        }
+    }
+    // (the albedo: the lit colour's hue at the material's level)
+    const vec3 seen = max(imageLoad(lit, g).rgb, vec3(0.0));
+    const float top = max(max(seen.r, max(seen.g, seen.b)), 1e-4);
+    return seen / top * level * taken;
+}
+
+void main() {
+    const ivec2 g = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(g, u.size_frame.xy))) return;
+    const float d = depth_at(g);
+    if (d >= 1.0 || d <= 0.0) {   // (the sky)
+        imageStore(history_out, g, vec4(0.0));
+        return;
+    }
+    const vec3 p = world_of(g, d);
+    const float z = (u.view_proj * vec4(p, 1.0)).w;
+    // (the normal: across each axis, the neighbour whose depth is nearer this texel's is on the same surface more often; the game
+    // has no normals, it is a forward renderer)
+    const float dl = depth_at(g - ivec2(1, 0)), dr = depth_at(g + ivec2(1, 0)), du = depth_at(g - ivec2(0, 1)), dd = depth_at(g + ivec2(0, 1));
+    const vec3 ex = abs(dl - d) < abs(dr - d) ? p - world_of(g - ivec2(1, 0), dl) : world_of(g + ivec2(1, 0), dr) - p;
+    const vec3 ey = abs(du - d) < abs(dd - d) ? p - world_of(g - ivec2(0, 1), du) : world_of(g + ivec2(0, 1), dd) - p;
+    vec3 n = cross(ey, ex);
+    const float nl = length(n);
+    const vec3 v = normalize(u.eye.xyz - p);
+    n = nl > 1e-12 ? n / nl : v;
+    if (dot(n, v) < 0.0) n = -n;
+
+    const vec3 now = taken_out(g, p, n);
+    vec3 result = now;
+    if (u.tune.z > 0.5) {   // (the frame before's, found through its camera, kept where it saw the same surface)
+        const vec4 c = u.prev_view_proj * vec4(p, 1.0);
+        if (c.w > 1e-3) {
+            const ivec2 at = ivec2(floor(vec2(c.x / c.w * 0.5 + 0.5, 0.5 - c.y / c.w * 0.5) * vec2(u.size_frame.xy)));
+            if (all(greaterThanEqual(at, ivec2(0))) && all(lessThan(at, u.size_frame.xy))) {
+                const vec4 h = texelFetch(history_in, at, 0);
+                if (h.a > 0.0 && abs(h.a - c.w) < 0.04 * c.w + 0.05) result = mix(h.rgb, now, u.tune.y);
+            }
+        }
+    }
+    imageStore(history_out, g, vec4(result, z));
+}
+
+#else   // APPLY
+
+layout(binding = 1) uniform sampler2D history;
+#include "rt_scene_format.glsl"
+layout(binding = 2, RT_SCENE_FORMAT) uniform image2D lit;   // (B10G11R11, or RGBA16F with SCENE_RGBA16F: Native HDR)
+
+void main() {
+    const ivec2 g = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(g, u.size_frame.xy))) return;
+    const vec4 c = texelFetch(history, g, 0);
+    if (c.a <= 0.0) return;
+    // (one ray a lamp a pixel is noisy: the history evens it out over frames, and the pixels round this one at its depth over space)
+    vec3 sum = c.rgb;
+    float count = 1.0;
+    for (int y = -1; y <= 1; y++)
+        for (int x = -1; x <= 1; x++) {
+            if (x == 0 && y == 0) continue;
+            const vec4 h = texelFetch(history, clamp(g + ivec2(x, y), ivec2(0), u.size_frame.xy - 1), 0);
+            if (h.a > 0.0 && abs(h.a - c.a) < 0.03 * c.a + 0.03) sum += h.rgb, count += 1.0;
+        }
+    const vec3 taken = sum / count;
+    if (taken == vec3(0.0)) return;
+    const vec4 was = imageLoad(lit, g);
+    const vec3 seen = max(was.rgb, vec3(0.0));
+    imageStore(lit, g, vec4(seen - min(taken, 0.9 * seen), was.a));   // (the scene's alpha kept: RGBA16F's)
+}
+#endif

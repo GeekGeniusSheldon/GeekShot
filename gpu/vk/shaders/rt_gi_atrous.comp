@@ -1,0 +1,67 @@
+#version 460
+// Global illumination, pass 3 of 4 (vk_rt_gi.cpp): the gathered light evened out over each surface, an a-trous
+// filter (a 5 x 5 B3 spline kernel whose taps are pc.step texels apart; run with steps 1, 2, 4, ...) at half the scene's
+// size; with pc.radius 1 a 3 x 3 kernel (1/4, 1/2, 1/4), nine taps for twenty-five: what vk_rt_gi.cpp asks. A tap counts by how near it lies to the centre's tangent plane (not by its depth alone: a floor seen at a grazing
+// angle is one surface, and a depth test alone would cut it into bands) and by its normal, so the light does not leak
+// across an edge or round a corner. The covered share (a) is filtered with the light.
+layout(local_size_x = 8, local_size_y = 8) in;
+// ---- frame block: the same in every rt_gi_*.comp and vk_rt_gi.cpp's FrameBlock (std140) ----
+layout(binding = 0, std140, row_major) uniform Frame {
+    mat4 inv_view_proj;
+    mat4 view_proj;
+    mat4 prev_view_proj;
+    vec4 eye;
+    vec4 size;
+    vec4 half_size;
+    vec4 ray;
+    vec4 tune;
+    vec4 depth_k;
+    vec4 more;
+    vec4 sun;              // (xyz: towards the sun, world space; w: 1 when known)
+    ivec4 count;
+} fb;
+float view_depth(float d) { return fb.depth_k.y / (2.0 * d - 1.0 + fb.depth_k.x); }
+vec3 world_at(vec2 uv, float d) {
+    const vec4 h = fb.inv_view_proj * vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, d * 2.0 - 1.0, 1.0);
+    return h.xyz / h.w;
+}
+// ---- frame block end ----
+layout(binding = 1) uniform sampler2D light;
+layout(binding = 2) uniform sampler2D gbuf;
+layout(binding = 3, rgba16f) uniform writeonly image2D filtered;
+layout(push_constant) uniform P { int step; int radius; } pc;
+
+void main() {
+    const ivec2 g = ivec2(gl_GlobalInvocationID.xy);
+    const ivec2 hs = ivec2(fb.half_size.xy);
+    if (any(greaterThanEqual(g, hs))) return;
+    const vec4 nd = texelFetch(gbuf, g, 0);
+    const vec4 mine = texelFetch(light, g, 0);
+    if (nd.w >= 1.0) {
+        imageStore(filtered, g, vec4(0.0));
+        return;
+    }
+    const vec3 p = world_at((vec2(g * 2) + 0.5) * fb.size.zw, nd.w);
+    // (how far off the plane a tap may lie: what a texel is wide at that depth, times the taps' spacing)
+    const float reach = view_depth(nd.w) * fb.half_size.w * 2.0 * float(pc.step) + 0.01;
+    const bool small = pc.radius < 2;
+    const float kernel[3] = small ? float[3](0.5, 0.25, 0.0) : float[3](0.375, 0.25, 0.0625);
+    const int r = small ? 1 : 2;
+    vec4 sum = mine * kernel[0] * kernel[0];
+    float weight = kernel[0] * kernel[0];
+    for (int y = -r; y <= r; y++)
+        for (int x = -r; x <= r; x++) {
+            if (x == 0 && y == 0) continue;
+            const ivec2 q = g + ivec2(x, y) * pc.step;
+            if (any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, hs))) continue;
+            const vec4 nq = texelFetch(gbuf, q, 0);
+            if (nq.w >= 1.0) continue;
+            const vec3 pq = world_at((vec2(q * 2) + 0.5) * fb.size.zw, nq.w);
+            const float off = abs(dot(nd.xyz, pq - p)) / reach;
+            const float nn = max(dot(nd.xyz, nq.xyz), 0.0);
+            const float nn2 = nn * nn, nn8 = nn2 * nn2 * nn2 * nn2;
+            const float w = kernel[abs(x)] * kernel[abs(y)] * exp(-off * off) * nn8 * nn8;
+            sum += texelFetch(light, q, 0) * w, weight += w;
+        }
+    imageStore(filtered, g, sum / weight);
+}

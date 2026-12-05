@@ -18,7 +18,7 @@ use host_sys::settings_link::{LsCapabilities, LsRendererStatus, c_text};
 use serde_json::{Value as J, json};
 
 use super::when::{Names, Val};
-use super::{dlss5, sim_turf};
+use super::{dlss5, ray_tracing, sim_turf};
 
 /// The renderer's status fields a row may read, by name.
 pub const STATUS: &[&str] = &[
@@ -41,7 +41,8 @@ pub const STATUS: &[&str] = &[
 ];
 
 /// The computed facts: each a value worked out from others, with the names it reads (its row's dependencies).
-/// `"dlss5_*"` stands for every row of DLSS 5's preset, `"sim_turf_*"` for every row of the turf's.
+/// `"dlss5_*"` stands for every row of DLSS 5's preset, `"sim_turf_*"` for every row of the turf's, `"rt_*"` for every row of
+/// the Ray tracing preset's.
 pub const COMPUTED: &[(&str, &[&str])] = &[
     // (Frame generation as it runs: while a change of it waits for a restart (the replay's queue's priority follows
     // it), the start's; else the row's)
@@ -59,6 +60,8 @@ pub const COMPUTED: &[(&str, &[&str])] = &[
     ("dlss5.noCustom", &["dlss5_*", "dlss5_custom"]),
     // (the turf's preset by its rows, sim_turf::CUSTOM for none)
     ("simTurf.preset", &["sim_turf_*"]),
+    // (the Ray tracing preset by its rows, ray_tracing::CUSTOM for none)
+    ("rayTracing.preset", &["rt_*"]),
     // (the 3D's width and height at Render resolution value `value` under the Upscaler now, at the picture shown:
     // the renderer's own size (LsRendererStatus.render_size), 0 at Auto or a value past the row)
     ("render.w", &["value", "status.renderSize"]),
@@ -114,6 +117,7 @@ pub fn inputs(name: &str) -> Vec<String> {
         .flat_map(|i| match *i {
             "dlss5_*" => dlss5::ROWS.iter().map(|r| r.key.to_owned()).collect::<Vec<_>>(),
             "sim_turf_*" => sim_turf::ROWS.iter().map(|k| (*k).to_owned()).collect(),
+            "rt_*" => ray_tracing::ROWS.iter().map(|k| (*k).to_owned()).collect(),
             i => vec![i.to_owned()],
         })
         .collect()
@@ -254,6 +258,7 @@ impl Ctx<'_> {
                 Val::Str(dlss5::no_custom(&dlss5::values(get), &custom).unwrap_or("").to_owned())
             }
             "simTurf.preset" => Val::Int(sim_turf::preset_of(&sim_turf::values(get))),
+            "rayTracing.preset" => Val::Int(ray_tracing::preset_of(&ray_tracing::values(get))),
             "render.w" | "render.h" => {
                 let axis = usize::from(name == "render.h");
                 let size =
@@ -328,13 +333,14 @@ impl Names for Ctx<'_> {
     }
 }
 
-/// The Default of a row a preset sets (DLSS 5's, the turf's), for a row with no value.
+/// The Default of a row a preset sets (DLSS 5's, the turf's, Ray tracing's), for a row with no value.
 fn preset_default(key: &str) -> Option<i64> {
     dlss5::ROWS
         .iter()
         .find(|r| r.key == key)
         .map(|r| r.default)
         .or_else(|| sim_turf::ROWS.iter().position(|k| *k == key).map(|i| sim_turf::DEFAULTS[i]))
+        .or_else(|| ray_tracing::ROWS.iter().position(|k| *k == key).map(|i| ray_tracing::DEFAULTS[i]))
 }
 
 fn text_json(s: &str) -> J {

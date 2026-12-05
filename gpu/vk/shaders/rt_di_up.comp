@@ -1,0 +1,64 @@
+#version 460
+// The lantern lights as direct light in the picture, pass 2 of 2 (vk_rt_di.cpp, docs/dev/reference/ray-tracing.md, Lantern lights): the term of pass 1 (rt_di.comp), taken to the scene's size
+// and ADDED to global illumination's added image, which the lit programs read (rt_gi_spirv.h: ambient = max(ambient * scale + added, 0), times the albedo). It runs after rt_gi_upsample.comp,
+// so the term never goes through global illumination's temporal and a-trous filters: its shadows are not blurred. The pass is smaller than the scene (half), so this
+// is rt_gi_upsample.comp's approach: for each of the scene's pixels the four texels of the pass around it, each by its bilinear share and by how near the pixel's own world point lies to
+// that texel's plane (its normal and depth, pass 1's gbuf), plus a floor of 0.02, so a pixel none of them fits blends them rather than taking one at random; a pixel on the near side of
+// an edge takes its light from the near side's texels. Where the pass is the scene's size the texel is the pixel's. Nothing on the sky.
+// gi_added 1: the added image holds global illumination's light this frame (its upsample wrote every pixel of it): the term is added to it. 0: it holds none (the image is not written
+// when GI's added strength is 0, and what is in it is a frame old), so the pixel's added light is the term alone.
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 0) uniform sampler2D term;        // (pass 1's: rgb, the pass's size)
+layout(binding = 1) uniform sampler2D gbuf;        // (pass 1's: the normal and the depth, 1 for the sky; the pass's size)
+layout(binding = 2) uniform sampler2D scene_depth;
+layout(binding = 3, rgba16f) uniform image2D added;   // (the scene's size: read and written by the same invocation, no other touches the texel)
+
+layout(push_constant) uniform P {
+    layout(row_major) mat4 inv_vp;   // (clip to world)
+    ivec2 size;                      // (the scene's)
+    int div;                         // (the scene's size over the pass's: 2 half, 1 full)
+    int gi_added;
+} pc;
+
+vec3 world_of(vec2 texel, float depth) {
+    const vec2 uv = (texel + 0.5) / vec2(pc.size);
+    const vec4 w = pc.inv_vp * vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, depth * 2.0 - 1.0, 1.0);
+    return w.xyz / w.w;
+}
+
+void main() {
+    const ivec2 f = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(f, pc.size))) return;
+    const float d = texelFetch(scene_depth, f, 0).r;
+    if (d >= 1.0) {
+        if (pc.gi_added == 0) imageStore(added, f, vec4(0.0, 0.0, 0.0, 1.0));   // (GI's upsample wrote the sky's zero itself where its image is current)
+        return;
+    }
+    vec3 light = vec3(0.0);
+    if (pc.div <= 1) {
+        light = texelFetch(term, f, 0).rgb;
+    } else {
+        const vec3 p = world_of(vec2(f), d);
+        const float reach = length(world_of(vec2(f) + vec2(1.0, 0.0), d) - p) * float(pc.div) + 0.005;   // (a pass texel's footprint on the pixel's plane)
+        const ivec2 hs = (pc.size + (pc.div - 1)) / pc.div;
+        const ivec2 base = f / pc.div;
+        const vec2 fr = vec2(f - base * pc.div) / float(pc.div);
+        vec3 sum = vec3(0.0), nearest = vec3(0.0);
+        float weight = 0.0, nearest_off = 1e30;
+        for (int i = 0; i < 4; i++) {
+            const ivec2 q = min(base + ivec2(i & 1, i >> 1), hs - 1);
+            const vec4 nq = texelFetch(gbuf, q, 0);
+            if (nq.w >= 1.0) continue;
+            const vec3 pq = world_of(vec2(q * pc.div), nq.w);
+            const float off = abs(dot(nq.xyz, p - pq)) / reach;
+            const vec3 v = texelFetch(term, q, 0).rgb;
+            if (off < nearest_off) nearest_off = off, nearest = v;
+            // (rt_gi_upsample.comp's weights: the bilinear share, by the plane's nearness, and a floor so that no pixel takes one texel at random)
+            const float w = ((i & 1) != 0 ? fr.x : 1.0 - fr.x) * ((i >> 1) != 0 ? fr.y : 1.0 - fr.y) * (exp(-off * off) + 0.02);
+            sum += v * w, weight += w;
+        }
+        light = weight > 1e-4 ? sum / weight : nearest;
+    }
+    const vec3 gi = pc.gi_added != 0 ? imageLoad(added, f).rgb : vec3(0.0);
+    imageStore(added, f, vec4(gi + max(light, vec3(0.0)), 1.0));
+}

@@ -1,0 +1,60 @@
+#version 460
+// Global illumination (vk_rt_gi.cpp), after the lit colour is kept: what each place on the screen shines with,
+// remembered by its place in the world. A ray that ends on something the screen does not show (behind the camera, behind a
+// wall, round a corner) had only a guess to bring back, the screen's blurred colour; with this it brings back what that
+// place did shine with when the camera last saw it, the bounce light it had then in it. So light goes on bouncing off
+// what has left the picture: a room keeps its second bounce when the camera turns its back on the lit wall.
+// The memory is a hashed grid: cells of kCell metres, each a slot of a storage buffer picked by a hash of the cell, with a
+// second hash kept beside the colour to tell whose it is (two cells on one slot: the last writer's). The way the surface
+// looks (one of six) is part of both hashes: a wall thinner than a cell has a lit side and a dark one. A cell takes a quarter
+// of what the screen shows of it each frame. Writes are not ordered among the pixels of a cell; any of them is a fair
+// sample of it. Nothing ages: a place not seen again keeps the light it had (a door opened since, the hour: stale).
+layout(local_size_x = 8, local_size_y = 8) in;
+// ---- frame block: the same in every rt_gi_*.comp and vk_rt_gi.cpp's FrameBlock (std140) ----
+layout(binding = 0, std140, row_major) uniform Frame {
+    mat4 inv_view_proj;
+    mat4 view_proj;
+    mat4 prev_view_proj;
+    vec4 eye;
+    vec4 size;
+    vec4 half_size;
+    vec4 ray;
+    vec4 tune;
+    vec4 depth_k;
+    vec4 more;
+    vec4 sun;
+    ivec4 count;
+} fb;
+vec3 world_at(vec2 uv, float d) {
+    const vec4 h = fb.inv_view_proj * vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, d * 2.0 - 1.0, 1.0);
+    return h.xyz / h.w;
+}
+// ---- frame block end ----
+layout(binding = 1) uniform sampler2D radiance;   // (this frame's lit colour at half size, level 0)
+layout(binding = 2) uniform sampler2D gbuf;       // (this frame's normal and depth)
+layout(binding = 3, std430) buffer Cache { vec4 cell[]; };
+
+const float kCell = 0.5;
+uint facing_of(vec3 n) {   // (which of the six ways the surface looks: the two sides of a thin wall are two cells)
+    const vec3 a = abs(n);
+    return a.x >= a.y && a.x >= a.z ? (n.x < 0.0 ? 0u : 1u) : a.y >= a.z ? (n.y < 0.0 ? 2u : 3u) : (n.z < 0.0 ? 4u : 5u);
+}
+uint slot_of(ivec3 c, uint f) { return (f * 0x9e3779b9u ^ uint(c.x) * 73856093u ^ uint(c.y) * 19349663u ^ uint(c.z) * 83492791u) & uint(cell.length() - 1); }
+float tag_of(ivec3 c, uint f) { return uintBitsToFloat(((f * 0x85ebca6bu ^ uint(c.x) * 2654435761u ^ uint(c.y) * 805459861u ^ uint(c.z) * 3674653429u) & 0x007fffffu) | 0x3f800000u); }
+
+void main() {
+    // (every other texel each way: a cell half a metre wide is many texels, and the writes are the pass's whole cost. One
+    // invocation a texel taken, dispatched for a quarter of the half-size picture: vk_rt_gi.cpp)
+    const ivec2 g = ivec2(gl_GlobalInvocationID.xy) * 2;
+    if (any(greaterThanEqual(g, ivec2(fb.half_size.xy)))) return;
+    const vec4 nd = texelFetch(gbuf, g, 0);
+    if (nd.w >= 1.0) return;
+    // (the cell just in front of the surface: a ray that hits it asks from that side)
+    const vec3 p = world_at((vec2(g * 2) + 0.5) * fb.size.zw, nd.w) + nd.xyz * (0.25 * kCell);
+    const ivec3 c = ivec3(floor(p / kCell));
+    const uint s = slot_of(c, facing_of(nd.xyz));
+    const float tag = tag_of(c, facing_of(nd.xyz));
+    const vec3 now = texelFetch(radiance, g, 0).rgb;
+    const vec4 old = cell[s];
+    cell[s] = vec4(old.a == tag ? mix(old.rgb, now, 0.25) : now, tag);
+}

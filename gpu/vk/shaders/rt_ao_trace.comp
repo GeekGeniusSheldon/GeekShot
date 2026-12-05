@@ -1,0 +1,205 @@
+#version 460
+// Ambient occlusion and the sun's shadow for each texel of the scene, one frame's noisy estimate
+// (vk_rt_mask.cpp; rt_ao_temporal.comp and rt_ao_apply.comp even it out and write it into the game's light mask).
+// The rays are traced against the scene's top level (vk_rt_scene.cpp, GL_EXT_ray_query); an AO ray it lets through is also
+// marched against the depth buffer, for what only the screen shows. Three builds: OMM (the cut cards as opacity micromaps),
+// ALPHA (the cut-outs' bits tested in the ray's loop) and neither (rt_ao_trace_rq*_comp_spv.h). Without a top level
+// vk_rt_mask.cpp runs no pass.
+// The game has no normals (a forward renderer): the surface's is taken from the depth of the texel's neighbours.
+// Out: `cur` r: AO (1 open), g: the sun's visibility (1 lit), b: view depth in metres (0: sky), a: 1 when r was traced;
+//      `nrm` the normal, octahedral.
+#extension GL_EXT_ray_query : require
+// (OMM: the capability scene's cut cards need: the mesh-shader foliage's alpha is in the structure as opacity micromaps, which
+// the driver honours only for a shader that declares it and a ray with gl_RayFlagsForceOpacityMicromap2StateEXT:
+// docs/dev/reference/ray-tracing.md. Without OMM, for a device without VK_EXT_opacity_micromap, the module must not declare it)
+#ifdef OMM
+#extension GL_EXT_opacity_micromap : require
+#define RQ_OPAQUE (gl_RayFlagsOpaqueEXT | gl_RayFlagsForceOpacityMicromap2StateEXT)
+#else
+#define RQ_OPAQUE RT_FLAGS(gl_RayFlagsOpaqueEXT)   // (rt_alpha.glsl: with ALPHA, no Opaque flag: the cut-outs are tested in the ray's loop)
+#endif
+#extension GL_GOOGLE_include_directive : require
+#include "rt_ao_common.glsl"
+#ifdef ALPHA
+layout(binding = 6, std430) readonly buffer AlphaTable { uvec4 rec[]; } rt_alpha_table;
+layout(binding = 7, std430) readonly buffer AlphaBits { uint w[]; } rt_alpha_bits;
+#include "rt_alpha.glsl"
+#else
+#define RT_FLAGS(flags) (flags)   // (rt_alpha.glsl is for the ALPHA builds: the other builds are what they were)
+#define RT_PROCEED(q) while (rayQueryProceedEXT(q)) {}
+#endif
+
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 1) uniform sampler2D scene_depth;
+layout(binding = 2, rgba16f) uniform writeonly image2D cur;
+layout(binding = 3, rg16f) uniform writeonly image2D nrm;
+layout(binding = 4) uniform accelerationStructureEXT scene;
+layout(binding = 5, std430) readonly buffer Materials { vec4 m[]; } materials;   // (rt::scene_materials: a = mean alpha)
+
+float depth_at(ivec2 p) { return texelFetch(scene_depth, depth_texel(clamp(p, ivec2(0), u.size_frame.xy - 1), textureSize(scene_depth, 0)), 0).r; }
+
+/// Interleaved gradient noise (Jimenez 2014): even over a 3 x 3 neighbourhood, which the filters after this pass lean on
+float ign(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
+/// The i-th point of the R2 sequence (Roberts 2018): each frame's rays fall between the frames before's
+vec2 r2(uint i) { return fract(vec2(i) * vec2(0.7548776662466927, 0.5698402909980532)); }
+
+void basis(vec3 n, out vec3 t, out vec3 b) {   // (Duff et al. 2017)
+    const float s = n.z >= 0.0 ? 1.0 : -1.0;
+    const float a = -1.0 / (s + n.z), c = n.x * n.y * a;
+    t = vec3(1.0 + s * n.x * n.x * a, s * c, -s * n.x);
+    b = vec3(c, s + n.y * n.y * a, -n.y);
+}
+vec3 cosine_dir(vec3 n, vec2 xi) {
+    vec3 t, b;
+    basis(n, t, b);
+    const float r = sqrt(xi.x), phi = 6.28318530718 * xi.y;
+    return normalize(t * (r * cos(phi)) + b * (r * sin(phi)) + n * sqrt(max(0.0, 1.0 - xi.x)));
+}
+
+/// The scene's depth along a marched ray: 1 when a point of it lies behind what the screen shows there, by no more than
+/// `thick` metres (past that the thing in front is taken as not reaching back to the ray). t: where, 0..1 of the ray
+bool march(vec3 from, vec3 dir, float len, int steps, float thick, float jitter, out float t_hit) {
+    t_hit = 1.0;
+    for (int i = 0; i < steps; i++) {
+        // (steps close together near the surface: contact first)
+        const float f = (float(i) + jitter) / float(steps);
+        const float t = f * f;
+        const vec3 s = screen_of(u.view_proj, from + dir * (len * t));
+        if (s.z <= 0.0 || any(lessThan(s.xy, vec2(0.0))) || any(greaterThanEqual(s.xy, vec2(u.size_frame.xy)))) return false;
+        const float d = texelFetch(scene_depth, depth_texel(ivec2(s.xy), textureSize(scene_depth, 0)), 0).r;
+        if (d >= 1.0) continue;
+        const float behind = s.z - view_depth(d);
+        if (behind > 0.02 * thick && behind < thick) {
+            t_hit = t;
+            return true;
+        }
+    }
+    return false;
+}
+
+/// Whether anything stands between `from` and the end of a ray. A BACK face met within u.extra.w of the start is the surface
+/// the ray started under, not a caster: the top level's ground is a height field a few centimetres off the one the screen
+/// shows, a grass blade's root lies under it, a character's skinned mesh is not its raster's to the millimetre. The ray
+/// goes on from behind it (measured in Kokiri Forest: without this the sunlit grass was speckled with shadow, 2.8 % of the
+/// picture's sunlight lost)
+bool occluded(vec3 from, vec3 dir, float len, uint mask) {
+    float t0 = 0.0;
+    for (int i = 0; i < 3; i++) {
+        rayQueryEXT q;
+        rayQueryInitializeEXT(q, scene, RQ_OPAQUE, mask, from, t0, dir, len);
+        RT_PROCEED(q);
+        if (rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionNoneEXT) return false;
+        const float t = rayQueryGetIntersectionTEXT(q, true);
+        if (rayQueryGetIntersectionFrontFaceEXT(q, true) || t > u.extra.w) return true;
+        t0 = t + 0.002;
+    }
+    return true;
+}
+
+void main() {
+    const ivec2 g = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(g, u.size_frame.xy))) return;
+    const float d = depth_at(g);
+    if (d >= 1.0) {   // (the sky: the game's combine leaves it too)
+        imageStore(cur, g, vec4(1.0, 1.0, 0.0, 1.0));
+        imageStore(nrm, g, vec4(0.0));
+        return;
+    }
+    const vec3 P = world_of(vec2(g), d);
+    const float z = view_depth(d);
+    // (the normal: across each axis, the neighbour whose depth is nearer this texel's is on the same surface more often)
+    const float dl = depth_at(g - ivec2(1, 0)), dr = depth_at(g + ivec2(1, 0));
+    const float du = depth_at(g - ivec2(0, 1)), dd = depth_at(g + ivec2(0, 1));
+    const vec3 ex = abs(dl - d) < abs(dr - d) ? P - world_of(vec2(g - ivec2(1, 0)), dl) : world_of(vec2(g + ivec2(1, 0)), dr) - P;
+    const vec3 ey = abs(du - d) < abs(dd - d) ? P - world_of(vec2(g - ivec2(0, 1)), du) : world_of(vec2(g + ivec2(0, 1)), dd) - P;
+    vec3 N = cross(ey, ex);
+    const float nl = length(N);
+    const vec3 V = normalize(u.eye.xyz - P);
+    N = nl > 1e-12 ? N / nl : V;
+    if (dot(N, V) < 0.0) N = -N;
+    imageStore(nrm, g, vec4(oct_encode(N), 0.0, 0.0));
+
+    const uint frame = uint(u.size_frame.z);
+    const vec2 noise = vec2(ign(vec2(g)), ign(vec2(g.yx) + vec2(31.7, 11.3)));
+    // (off the surface: a texel's depth is exact to about a 2^-24 th of the buffer's range, and its footprint grows with the
+    // distance, so the start moves out along the normal by a share of the view depth)
+    const float bias = max(0.002, z * u.ao2.y);
+    const vec3 O = P + N * bias;
+    // (and over what lies on the surface: the top level holds alpha-tested cards, leaf litter and ground cover, as whole
+    // triangles a few centimetres above the ground the screen shows through their holes; a ray from under one is all dark)
+    const vec3 Ot = O + N * u.extra.x;
+
+    float ao = 1.0, ao_traced = 1.0;
+    // (a quarter of the texels a frame: the AO's rays are two thirds of this pass's time at 4K, and the history
+    // has every texel's own rays again within four frames; rt_ao_temporal.comp gives the others the block's this frame)
+    if ((g & 1) != quarter_texel()) ao_traced = 0.0;
+    if ((u.size_frame.w & kFlagAO) != 0 && z < u.extra.z && ao_traced > 0.5) {
+        const int rays = clamp(int(u.ao.w), 1, 16);
+        const float radius = u.ao.x;
+        float occ = 0.0;
+        for (int i = 0; i < rays; i++) {
+            const vec2 xi = fract(noise + r2(frame * uint(rays) + uint(i)));
+            const vec3 dir = cosine_dir(N, xi);
+            float t = 1.0, weight = 1.0;
+            bool hit;
+            rayQueryEXT q;
+            // (the nearest hit, not any: the occlusion falls off with its distance)
+            rayQueryInitializeEXT(q, scene, RQ_OPAQUE, uint(u.mode.z) & 0xffu, Ot, 0.0, dir, radius);
+            RT_PROCEED(q);
+            hit = rayQueryGetIntersectionTypeEXT(q, true) != gl_RayQueryCommittedIntersectionNoneEXT;
+            if (hit) {
+                const float d = rayQueryGetIntersectionTEXT(q, true);
+                // (a back face right at the start: the surface the ray started under, as `occluded` has it)
+                if (!rayQueryGetIntersectionFrontFaceEXT(q, true) && d < u.extra.w) hit = false;
+                t = d / radius;
+            }
+            // (what the top level does not hold yet but the screen shows: grass, the characters, the ground's patches)
+            if (!hit) {
+                const float len = min(radius, u.eye.w);   // (a shorter ray: the march is for what touches, and blind behind things)
+                hit = march(O, dir, len, clamp(int(u.ao2.z), 2, 32), min(u.ao2.w, len), fract(noise.x + 0.618 * float(i)), t);
+                t *= len / radius, weight = u.extra.y;
+            }
+            if (hit) occ += weight * pow(clamp(1.0 - t, 0.0, 1.0), u.ao2.x);
+        }
+        ao = 1.0 - occ / float(rays) * (1.0 - smoothstep(0.5 * u.extra.z, u.extra.z, z));
+    }
+
+    float lit = 1.0;
+    if ((u.size_frame.w & kFlagShadow) != 0 && u.sun.w > 0.5) {
+        const vec3 L = u.sun.xyz;
+        vec3 t, b;
+        basis(L, t, b);
+        // (off the surface along the normal, more so at a grazing sun, where a texel's depth error is a long way along the ray)
+        const float ndl = dot(N, L);
+        const vec3 Os = P + N * (bias * u.shadow.w * (1.0 + u.shadow2.w * (1.0 - clamp(ndl, 0.0, 1.0))));
+        const int rays = clamp(int(u.shadow.z), 1, 8);
+        float seen = 0.0;
+        for (int i = 0; i < rays; i++) {
+            // (a point of the sun's disc: its angular radius makes the penumbra, wider the further the caster)
+            const vec2 xi = fract(noise.yx + r2(frame * uint(rays) + uint(i) + 7919u));
+            const float r = sqrt(xi.x) * tan(u.shadow.x), phi = 6.28318530718 * xi.y;
+            const vec3 dir = normalize(L + t * (r * cos(phi)) + b * (r * sin(phi)));
+            // (the back-face rule is for the solid world, whose surface the ray may have started under. A leaf is a two-sided
+            // card: one over another, or over the ground, shows the ray its back, and the rule took those shadows away (the
+            // broad-leaf plants at the Kokiri spawn lit 0.95 of their corner of the picture, the game's 0.87; without the
+            // rule on them 0.88). So the cards and the foliage (vk_rt.h kCutout | kFoliage, and kCascade:
+            // the leaves the cascades draw, above and behind the view) are asked apart, every hit a hit. So are the falling
+            // leaves (kBlocker): a leaf come down near the ground showed the ray from under it its back, nearer than the rule's
+            // 0.25 m, and lost its shadow as it landed, one turned the other way kept it)
+            const uint sun_mask = (uint(u.mode.z) >> 8) & 0xffu;
+            const uint two_sided = 0x5au;   // (kCutout | kCascade | kFoliage | kBlocker)
+            bool dark = occluded(Os + N * u.extra.x, dir, u.shadow.y, sun_mask & ~two_sided);
+            if (!dark && (sun_mask & two_sided) != 0u) {
+                rayQueryEXT q;
+                rayQueryInitializeEXT(q, scene, RQ_OPAQUE |
+                                      gl_RayFlagsTerminateOnFirstHitEXT, sun_mask & two_sided, Os + N * u.extra.x,
+                                      u.extra2.x + u.extra2.y * z, dir, u.shadow.y);
+                RT_PROCEED(q);
+                dark = rayQueryGetIntersectionTypeEXT(q, true) != gl_RayQueryCommittedIntersectionNoneEXT;
+            }
+            if (!dark) seen += 1.0;
+        }
+        lit = seen / float(rays);
+    }
+    imageStore(cur, g, vec4(ao, lit, z, ao_traced));
+}

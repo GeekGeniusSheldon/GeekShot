@@ -1,0 +1,85 @@
+#version 460
+// The frame's noisy AO and sun shadow (rt_ao_trace.comp) joined with the frames before (vk_rt_mask.cpp).
+// Each texel's point in the world is taken through the frame before's camera to where it was on screen then, and that
+// history is kept where it shows the same surface: its view depth then within a tolerance of what the point's would have
+// been (a wall that came into view, or a character that walked off, starts again). The game has no motion vectors, so what
+// moves by itself carries the history of what is behind it; the history is therefore bounded by what this frame's
+// neighbourhood shows (a moving shadow's old place is all lit this frame, so its trail goes at once).
+// `hist`: r AO, g the sun's visibility, b view depth (m; 0 sky), a the frames in it.
+#extension GL_GOOGLE_include_directive : require
+#include "rt_ao_common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 1) uniform sampler2D scene_depth;
+layout(binding = 2) uniform sampler2D cur;     // (nearest)
+layout(binding = 3) uniform sampler2D prev;    // (nearest: its four texels are weighed here, each by its own depth)
+layout(binding = 4, rgba16f) uniform writeonly image2D next;
+
+void main() {
+    const ivec2 g = ivec2(gl_GlobalInvocationID.xy);
+    const ivec2 size = u.size_frame.xy;
+    if (any(greaterThanEqual(g, size))) return;
+    const vec4 c = texelFetch(cur, g, 0);
+    if (c.b <= 0.0) {
+        imageStore(next, g, vec4(1.0, 1.0, 0.0, 0.0));
+        return;
+    }
+    vec2 value = c.rg;
+    // (the AO traced for one texel of each 2 x 2 block this frame: the others take the block's, when it is the same surface)
+    ivec2 ga = g;
+    bool own_ao = true;
+    if (c.a < 0.5) {
+        ga = (g & ~1) + quarter_texel();
+        const vec4 t = texelFetch(cur, min(ga, size - 1), 0);
+        own_ao = false;
+        value.r = t.b > 0.0 && abs(t.b - c.b) < 0.05 * c.b ? t.r : -1.0;   // (-1: none this frame, the history's alone)
+    }
+    float count = 1.0;
+    if ((u.size_frame.w & kFlagHistory) != 0) {
+        const vec3 P = world_of(vec2(g), texelFetch(scene_depth, depth_texel(g, textureSize(scene_depth, 0)), 0).r);
+        const vec3 s = screen_of(u.prev_view_proj, P);   // (xy: the texel then; z: its view depth then)
+        if (s.z > 0.0) {
+            const vec2 at = s.xy - 0.5;
+            const ivec2 base = ivec2(floor(at));
+            const vec2 f = at - vec2(base);
+            vec3 sum = vec3(0.0);
+            float wsum = 0.0;
+            const float tol = u.temporal.y * s.z;
+            for (int i = 0; i < 4; i++) {
+                const ivec2 q = base + ivec2(i & 1, i >> 1);
+                if (any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, size))) continue;
+                const vec4 h = texelFetch(prev, q, 0);
+                if (any(isnan(h)) || any(isinf(h))) continue;   // (a texel that went NaN once would be reprojected for ever)
+                if (h.a < 0.5 || abs(h.b - s.z) > tol) continue;
+                const float w = ((i & 1) != 0 ? f.x : 1.0 - f.x) * ((i >> 1) != 0 ? f.y : 1.0 - f.y);
+                sum += vec3(h.rg, h.a) * w;
+                wsum += w;
+            }
+            if (wsum > 0.05) {
+                vec2 old = sum.xy / wsum;
+                {
+                    // (this frame's values two texels around: what the history may be)
+                    vec2 lo = value, hi = value;
+                    if (value.r < 0.0) lo.r = 1.0, hi.r = 0.0;
+                    for (int dy = -1; dy <= 1; dy++)
+                        for (int dx = -1; dx <= 1; dx++) {
+                            if (dx == 0 && dy == 0) continue;
+                            const vec4 n = texelFetch(cur, clamp(g + 2 * ivec2(dx, dy), ivec2(0), size - 1), 0);
+                            if (n.b <= 0.0) continue;
+                            lo.g = min(lo.g, n.g), hi.g = max(hi.g, n.g);
+                            // (the AO's bound from texels that were traced: the block's one and its like in the blocks around)
+                            const float r = own_ao ? n.r : texelFetch(cur, clamp(ga + 2 * ivec2(dx, dy), ivec2(0), size - 1), 0).r;
+                            lo.r = min(lo.r, r), hi.r = max(hi.r, r);
+                        }
+                    old = clamp(old, lo, hi);
+                }
+                count = min(sum.z / wsum + 1.0, max(u.temporal.x, 1.0));
+                if (value.r < 0.0) value.r = old.r;
+                // (a block's AO lent to a texel weighs half of its own)
+                value = mix(old, value, vec2(own_ao ? 1.0 : 0.5, 1.0) / count);
+            }
+        }
+    }
+    if (value.r < 0.0) value.r = 1.0;   // (no history and no rays of the block's on this surface: open, for a frame)
+    imageStore(next, g, vec4(value, c.b, count));
+}

@@ -210,6 +210,7 @@ const LsSettings& settings_now() {
     const LsSettings* s = settings_now_at.load(std::memory_order_acquire);
     return s ? *s : no_settings;
 }
+bool settings_start_ready() { return settings_start_at.load(std::memory_order_acquire) != nullptr; }
 const LsSettings& settings_start() {
     const LsSettings* s = settings_start_at.load(std::memory_order_acquire);
     return s ? *s : no_settings;

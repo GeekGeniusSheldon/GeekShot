@@ -1,0 +1,119 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+// The opacity of a mesh draw's cards, for an opacity micromap over its bottom level (vk_rt_scene.cpp): where the
+// game's fragment stage would discard, a ray passes, with nothing for the ray's shader to do. The game's foliage programs
+// carry a card's texture coordinates and its layer in the last generic of a corner's record (x, y, layer + 0.1), and cut by
+// the alpha of their array texture and by the unit square (a card is one triangle larger than its texture). Per triangle:
+// 4^level micro-triangles (subdivision level 3 to 5, two states: a bit each, set = opaque), each tested at its centre, in the
+// micromap's own order (the "bird curve" of the Vulkan and DXR specifications: index2bary below is theirs); and its
+// VkMicromapTriangleEXT (the data's offset, the level, the format). A triangle past the draw's count is transparent.
+// SHAPE (built a second time with -DSHAPE): the large leaves' programs, which have two coordinates and no texture. Their
+// fragment stage discards where clamp((1.226 - 1.226 |2u - 1|) (2.078 - 2 |2v - 1|) + 0.253, 0, 1), u and v clamped to the
+// unit square, is under the material block's threshold (read from 6afe3fda3f4b1752's SPIR-V): a leaf's outline.
+layout(local_size_x = 64) in;
+#ifndef SHAPE
+layout(binding = 0) uniform sampler2DArray alpha;
+#endif
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer Words { uint w[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4) writeonly buffer Out { uint w[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer Slot { uint w[]; };
+layout(push_constant) uniform P {
+    uint64_t records;    // (the fallback's records buffer: the header, then a record a corner)
+    uint64_t data;       // (two words a triangle: its 64 states)
+    uint64_t triangles;  // (two words a triangle: VkMicromapTriangleEXT)
+    uint words;          // (a record's words)
+    uint count;          // (triangles written)
+    uint uv;             // (the texture coordinates' first word in a record; the layer is the third)
+    uint header;         // (bit 15: a draw of the static shadow map (rt_scene_mesh.comp's pool): `data` is the pool, `triangles`
+                         // the draw's count slot, whose words 125 and 126 are the states' offset in the pool and the
+                         // triangles taken; the VkMicromapTriangleEXT array follows the states)
+    float threshold;     // (alpha at or over it is opaque)
+    float lod;
+} pc;
+// (the compute fallback's records: record after record, word l of record k at H + k * W + l; or, with the top bit of
+// pc.words set, line after line (upstream #906's soa, the default since): word l of record k at H + l * fit + k, the area
+// cut into W lines of fit = (32 << 20) / W words (emit_spirv.h's MESH_FALLBACK_RECORD_WORDS / MeshFallbackFit))
+uint record_word(uint h, uint k, uint l) {
+    const uint w = pc.words & 0xffffu;
+    return (pc.words & 0x80000000u) != 0u ? h + l * ((32u << 20) / max(w, 1u)) + k : h + k * w + l;
+}
+
+uint extract_even_bits(uint x) {
+    x &= 0x55555555u;
+    x = (x | (x >> 1)) & 0x33333333u;
+    x = (x | (x >> 2)) & 0x0f0f0f0fu;
+    x = (x | (x >> 4)) & 0x00ff00ffu;
+    x = (x | (x >> 8)) & 0x0000ffffu;
+    return x;
+}
+uint prefix_eor(uint x) {
+    x ^= x >> 1;
+    x ^= x >> 2;
+    x ^= x >> 4;
+    x ^= x >> 8;
+    return x;
+}
+/// The centre of micro-triangle `index` at subdivision `level`, as barycentrics (u, v): the point is v0 + u (v1 - v0) + v (v2 - v0)
+vec2 centre_of(uint index, uint level) {
+    const uint b0 = extract_even_bits(index), b1 = extract_even_bits(index >> 1);
+    const uint fx = prefix_eor(b0), fy = prefix_eor(b0 & ~b1);
+    const uint t = fy ^ b1;
+    const uint m = (1u << level) - 1u;
+    uint iu = ((fx & ~t) | (b0 & ~t) | (~b0 & ~fx & t)) & m;
+    uint iv = (fy ^ b0) & m;
+    const uint iw = ((~fx & ~t) | (b0 & ~t) | (~b0 & fx & t)) & m;
+    const bool upright = (((iu & 1u) ^ (iv & 1u) ^ (iw & 1u)) != 0u);
+    if (!upright) iu++, iv++;
+    const float s = 1.0 / float(1u << level);
+    const float d = upright ? s : -s;
+    const vec2 a = vec2(float(iu), float(iv)) * s;
+    return (a + (a + vec2(d, 0.0)) + (a + vec2(0.0, d))) / 3.0;
+}
+
+void main() {
+    const uint t = gl_GlobalInvocationID.x;
+    if (t >= pc.count) return;
+    Words r = Words(pc.records);
+    const uint n = min(r.w[0], (32u << 20) / max(pc.words & 0xffffu, 1u));   // (the records taken, past the area's end too: those that fit)
+    // (the header's words in the low half of pc.header, the subdivision level in the high: 3 (64 micro-triangles) to 5)
+    const uint header = pc.header & 0xffu, level = pc.header >> 16, words = (1u << (2u * level)) / 32u;
+    uint64_t data = pc.data, triangles = pc.triangles;
+    if ((pc.header & 0x8000u) != 0u) {
+        Slot slot = Slot(pc.triangles);
+        if (t >= slot.w[126]) return;
+        data = pc.data + uint64_t(slot.w[125]);
+        triangles = data + uint64_t((slot.w[126] * words * 4u + 255u) & ~255u);   // (256-aligned after the states: omm_triangles_at)
+    }
+    vec2 uv[3];
+    bool ok = t * 3u + 2u < n;
+    float layer = 0.0;
+    if (ok) {
+        for (uint c = 0u; c < 3u; c++) {
+            ok = ok && r.w[record_word(header, t * 3u + c, 0u)] != 0u;
+            uv[c] = vec2(uintBitsToFloat(r.w[record_word(header, t * 3u + c, pc.uv)]), uintBitsToFloat(r.w[record_word(header, t * 3u + c, pc.uv + 1u)]));
+        }
+        layer = floor(uintBitsToFloat(r.w[record_word(header, t * 3u, pc.uv + 2u)]));
+    }
+    Out d = Out(data);
+    for (uint w = 0u; w < words; w++) {
+        uint bits = 0u;
+        if (ok) {
+            for (uint i = 0u; i < 32u; i++) {
+                const vec2 b = centre_of(w * 32u + i, level);
+                const vec2 at = uv[0] + b.x * (uv[1] - uv[0]) + b.y * (uv[2] - uv[0]);
+#ifdef SHAPE
+                const vec2 s = abs(clamp(at, 0.0, 1.0) * 2.0 - 1.0);
+                if (clamp((1.226 - 1.226 * s.x) * (2.078 - 2.0 * s.y) + 0.253, 0.0, 1.0) >= pc.threshold) bits |= 1u << i;
+#else
+                if (at.x <= 0.0 || at.x >= 1.0 || at.y <= 0.0 || at.y >= 1.0) continue;
+                if (textureLod(alpha, vec3(at, layer), pc.lod).a >= pc.threshold) bits |= 1u << i;
+#endif
+            }
+        }
+        d.w[t * words + w] = bits;
+    }
+    Out k = Out(triangles);
+    k.w[t * 2u] = t * words * 4u;         // (dataOffset)
+    k.w[t * 2u + 1u] = level | (1u << 16);  // (subdivisionLevel, format: two states)
+}

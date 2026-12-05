@@ -9,7 +9,7 @@
 use crate::settings_abi::LsSettings;
 
 /// `LS_CAPS_LAYOUT`: moves on with any change of [`LsCapabilities`] or [`LsRendererStatus`].
-pub const CAPS_LAYOUT: u32 = 23;
+pub const CAPS_LAYOUT: u32 = 24;
 /// `LS_RES_VALUES`: the Render resolution row's values, each with its 3D size in [`LsRendererStatus::render_size`].
 pub const RES_VALUES: usize = 10;
 /// `LS_CAPS_SIZES`: the output sizes, at most.
@@ -52,7 +52,7 @@ pub const STATUS_TEXT_BYTES: usize = 256;
 pub const FX_WHY_BYTES: usize = 128;
 
 /// The capabilities' bits, `LS_CAP_*`, by name: the names `api::settings::decl::CAPABILITIES` lists, in its order.
-pub const CAP_NAMES: [&str; 25] = [
+pub const CAP_NAMES: [&str; 26] = [
     "dlss",
     "dlaa",
     "fsr3",
@@ -78,6 +78,7 @@ pub const CAP_NAMES: [&str; 25] = [
     "dlss5Model",
     "simTurf",
     "sgsr2",
+    "rayTracing",
 ];
 
 /// `LsSize`: an output size.

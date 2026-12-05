@@ -1,0 +1,24 @@
+#version 460
+// Global illumination (vk_rt_gi.cpp): the lit scene's colour kept for the next frame's rays, at half its size.
+// Taken once the opaque world is lit and before the fog's composite (1a7482c0ec9991ea) goes over it: a ray that hits a wall
+// must bring back the wall's light, not the haze between it and the camera. Each texel is the mean of the scene's four; a NaN
+// counts as black (one would spread through every level and every frame after), and a texel is held under pc.ceiling: a lamp's
+// core is a few texels of 50 and more, and a ray that lands on one is a firefly the filter then smears.
+// The levels above this one are blits (vk_rt_gi.cpp): a ray reads level 1, the fallback for hits off the screen level 5.
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 0) uniform sampler2D scene;
+layout(binding = 1, rgba16f) uniform writeonly image2D radiance;
+layout(push_constant) uniform P { ivec2 size; float ceiling; } pc;   // (size: the half size)
+
+vec3 texel(ivec2 f) {
+    const vec3 c = texelFetch(scene, min(f, textureSize(scene, 0) - 1), 0).rgb;
+    return clamp(mix(c, vec3(0.0), isnan(c)), vec3(0.0), vec3(pc.ceiling));
+}
+
+void main() {
+    const ivec2 g = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(g, pc.size))) return;
+    const ivec2 f = g * 2;
+    const vec3 c = (texel(f) + texel(f + ivec2(1, 0)) + texel(f + ivec2(0, 1)) + texel(f + ivec2(1, 1))) * 0.25;
+    imageStore(radiance, g, vec4(c, 1.0));
+}

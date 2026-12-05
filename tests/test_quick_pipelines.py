@@ -56,7 +56,7 @@ def check_source(draw):
         raise SystemExit("a quick build goes into a pipeline cache")
     if "pcache_built_since_save += !driver_cache_only && !quick_build;" not in build:
         raise SystemExit("a quick build counts towards saving the pipeline cache")
-    job = between(draw, "    jobs_push([job] {\n        // (over a linked one", "}, false, &e->ready,")
+    job = between(draw, "    auto build = [job] {\n        // (over a linked one", "    auto failed = [job]() noexcept {")
     if "if (full) {\n            job->e->pipeline = full;" not in job:
         raise SystemExit("the worker's full build no longer replaces the quick one")
     raised = "const quick_pipe::Raise slow(slow_full_build);"
