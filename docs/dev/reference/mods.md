@@ -41,13 +41,22 @@ type, and no host code runs from a mod.
   code changes is translated for each state of its switches, [switching a code mod](builder.md#switching-a-code-mod))
   and writes them into `main` before it relocates it, the lift translates the patched code, and `exefs_patches.txt` in the game folder lists what
   was applied. A file is for the game when its build id (an IPS file's name, a pchtxt's `@nsobid`) is `main`'s. A new
-  or changed patch file, or a mod switched on or off, applies at the next build (play's, or `longshot-builder build --profile`); the Mods tab
-  and the log say which files wait. A patch changes only the functions it writes, so the next build lifts and compiles
+  or changed patch file applies at the next build (play's, or `longshot-builder build --profile`). A mod built behind
+  a switch can be turned on or off at the next start. The Mods tab and the log say which files wait for a build.
+  A patch changes only the functions it writes, so the next build lifts and compiles
   only their units ([the builder](builder.md#the-lifts-cache)). A write outside `main`'s image or into the dynamic
   linker's tables makes the whole file unsupported; bytes into a relocated word are left out and counted in the file's
   line. Where files write different values at the same place, the build log and their notes on the Mods tab name the
   files and the range (a note names three overlaps and counts the others). The lowest file in the list wins every
   byte it writes, including any it restores to the game's value.
+  A hook entered by `BL` sometimes ends with `B` to the instruction after that call. The builder writes `RET` there
+  so the translated caller runs its continuation once. It checks the final patch writes for a routine made of patched
+  instructions with that call as its only known entry, including when other files are switched off or refused. A complete
+  instruction written by a code patch still counts when its bytes match the game's. Each file that
+  supplies the branch (two mods with the same hook, each behind its own switch, both do) owns the return in both the
+  image and the switch table. A mod that is off and built out takes no part. Its note and the build log name the
+  branch and the call, or explain why the branch stays. A routine that only jumps on through a register (a trampoline
+  to a code module's hook, or a tail call to the function the `BL` called) has no branch back and stays quiet.
 - **Cheats** (`cheats/<build id>.txt`, the first 8 bytes of the code's build id in hex, any case) are listed on their
   mod's page in the Mods tab and switched there. Data cheats run every presented frame in a VM after Atmosphere's (opcodes 0 to
   A and C0 to C3); `{Master}` cheats are always on. A cheat that writes the game's code is listed as not supported.

@@ -56,6 +56,119 @@ fn write_image(image: &Path) {
     std::fs::write(image.join("image.json"), json).unwrap();
 }
 
+/// At +14: BL +80. The hook calls f1 and branches back to the caller's RET at +18.
+const BL_RETURN_PATCH: &str = "@nsobid-00ff\n@enabled\n114 1B000094\n180 E8FFFF97\n184 E5FFFF17\n";
+
+/// main as the patches meet it: the image above, its code from +10.
+fn bl_return_main(d: &Path) -> game_files::nso::Nso {
+    use game_files::nso::{Nso, Segment};
+    let segment = |name, offset, size| Segment { name, offset, size };
+    Nso {
+        name: "main".into(),
+        build_id: "00ff".into(),
+        bss_size: 0,
+        segments: [segment(".text", 0x10, 0x100), segment(".rodata", 0x200, 0x100), segment(".data", 0x300, 0x100)],
+        image: std::fs::read(d.join("image.bin")).unwrap(),
+        mod0: 0x200,
+        bss: (0, 0),
+        dynamic: Default::default(),
+        symbols: vec![],
+        relocs: vec![],
+        eh_funcs: vec![],
+    }
+}
+
+#[test]
+fn the_lifted_hook_leaves_the_callers_epilogue_in_the_caller() {
+    use game_files::{patches, switches};
+    use lift::whole::{LiftOptions, discover};
+
+    let d = scratch("bl-return");
+    write_image(&d);
+    let mut image = image::Image::load(&d).unwrap();
+    let n = bl_return_main(&d);
+    let patch = BL_RETURN_PATCH;
+    std::fs::create_dir(d.join("exefs")).unwrap();
+    std::fs::write(d.join("exefs/hook.pchtxt"), patch).unwrap();
+    // The earlier switch writes the hook's call to f1 as the later switch does, so they dispute no byte and both keep
+    // their switches. This gives the hook a translated version with just its own switch on, as well as the all-on one.
+    let earlier = d.join("earlier");
+    std::fs::create_dir_all(earlier.join("exefs")).unwrap();
+    std::fs::write(earlier.join("exefs/earlier.pchtxt"), "@nsobid-00ff\n@enabled\n180 E8FFFF97\n").unwrap();
+    let mods = [("earlier".into(), earlier, false), ("hook".into(), d.clone(), false)];
+    let files = patches::collect(&n, &mods, |_| Ok(()), &mut |_| {}).unwrap();
+    let options = LiftOptions::new(&d, &d);
+    let (_, original) = patches::parse_pchtxt(patch, n.image.len() as u64).unwrap();
+    for (off, byte) in original {
+        assert!(image.set_byte(BASE + off as u64, byte));
+    }
+    let caller = BASE + 0x10;
+    let back = BASE + 0x18;
+    let hook = BASE + 0x80;
+    let before = discover(&options, &image).unwrap();
+    let edits = Default::default();
+    let lifted = lift::Program::new(&image, &before, &edits).lift(hook).unwrap();
+    assert!(lifted.body.blocks().any(|(_, block)| block.pc == back), "the original B runs the caller's RET");
+
+    for &(off, byte) in files.iter().flat_map(|f| &f.writes) {
+        assert!(image.set_byte(BASE + off, byte));
+    }
+    let after = discover(&options, &image).unwrap();
+    assert!(after.functions[&caller].pcs().any(|pc| pc == back));
+    assert_eq!(after.functions[&hook].pcs().collect::<Vec<_>>(), [hook, hook + 4]);
+    let lifted = lift::Program::new(&image, &after, &edits).lift(hook).unwrap();
+    assert!(lifted.body.blocks().all(|(_, block)| block.pc != back));
+    let table = lift::whole::switches::Switches::parse(&switches::table_text(&n, &files).unwrap()).unwrap();
+    let states = lift::whole::switches::plan(&image, &after, &[], &table).unwrap();
+    let off = &states.functions[&caller].versions[0];
+    assert_eq!(off.words[&(BASE + 0x14)], 0x9100_0400, "switch off restores the caller's ADD");
+    let switched = &states.functions[&hook];
+    assert_eq!(switched.switches, [0, 1]);
+    let hook_only = switched.versions.iter().find(|v| v.state == 2).unwrap();
+    assert_eq!(hook_only.function.pcs().collect::<Vec<_>>(), [hook, hook + 4]);
+    let exit = hook + 4;
+    assert_eq!(hook_only.words.get(&exit).copied().or_else(|| image.word(exit)), Some(0xd65f_03c0));
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn two_mods_with_the_same_hook_return_in_every_switch_state() {
+    use game_files::{patches, switches};
+    use lift::whole::{LiftOptions, discover};
+
+    // Identical copies of the hook dispute no byte, so each mod keeps its own switch, and the earlier one on alone
+    // supplies the whole hook: every state's version of it returns.
+    let d = scratch("bl-return-twice");
+    write_image(&d);
+    let mut image = image::Image::load(&d).unwrap();
+    let n = bl_return_main(&d);
+    let mut mods = Vec::new();
+    for m in ["first", "second"] {
+        let dir = d.join(m);
+        std::fs::create_dir_all(dir.join("exefs")).unwrap();
+        std::fs::write(dir.join("exefs/hook.pchtxt"), BL_RETURN_PATCH).unwrap();
+        mods.push((m.to_string(), dir, false));
+    }
+    let files = patches::collect(&n, &mods, |_| Ok(()), &mut |_| {}).unwrap();
+    for &(off, byte) in files.iter().flat_map(|f| &f.writes) {
+        assert!(image.set_byte(BASE + off, byte));
+    }
+    let after = discover(&LiftOptions::new(&d, &d), &image).unwrap();
+    let (hook, exit) = (BASE + 0x80, BASE + 0x84);
+    assert_eq!(after.functions[&hook].pcs().collect::<Vec<_>>(), [hook, exit], "both on");
+    assert_eq!(image.word(exit), Some(0xd65f_03c0), "both on");
+    let table = lift::whole::switches::Switches::parse(&switches::table_text(&n, &files).unwrap()).unwrap();
+    let states = lift::whole::switches::plan(&image, &after, &[], &table).unwrap();
+    let switched = &states.functions[&hook];
+    assert_eq!(switched.switches, [0, 1]);
+    for (state, on) in [(1, "first"), (2, "second")] {
+        let version = switched.versions.iter().find(|v| v.state == state).unwrap();
+        assert_eq!(version.function.pcs().collect::<Vec<_>>(), [hook, exit], "{on} on alone");
+        assert_eq!(version.words.get(&exit).copied().or_else(|| image.word(exit)), Some(0xd65f_03c0), "{on} on alone");
+    }
+    std::fs::remove_dir_all(d).unwrap();
+}
+
 /// The read stage, standing in: the exefs is main.npdm alone, the image the one above, the romfs nothing.
 struct FakeGame {
     romfs_done: AtomicBool,

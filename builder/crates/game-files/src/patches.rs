@@ -24,6 +24,12 @@
 //! code. A file that would stop one of the game's hook sites resolving is refused, naming the site (build-driver's
 //! `clashes::refuse`).
 //!
+//! A patch can call a hook with BL and use B to resume at the instruction after that call. Following the B in the
+//! lifted hook would run the caller's continuation twice. After collecting the final writes and planning the switches,
+//! the builder makes the B a RET in each file that writes it when the routine is patch code entered only by that call,
+//! including with other files off or refused. The build log and the file's note say when a branch was made a return or
+//! why it stays.
+//!
 //! The formats' parse follows valentderah/totk-pc-recomp's tools/exefs_patches.py (MIT, Copyright (c) 2026 Valiantsin
 //! Dzerakh), through Longshot's earlier Python builder.
 
@@ -367,7 +373,8 @@ impl<'a> Main<'a> {
         }
     }
 
-    /// One file's writes: (kind, note, the writes kept: bytes that differ from main's).
+    /// One file's kind, note and writes. A code file also keeps complete instructions it supplied unchanged, so the
+    /// return pass can distinguish an instruction in the patch from a gap that runs the game's own code.
     pub fn classify(&self, writes: &Writes) -> (Kind, String, Writes) {
         self.classify_with(writes, |_, _| {})
     }
@@ -424,6 +431,22 @@ impl<'a> Main<'a> {
             return (Kind::Empty, note, keep);
         }
         let kind = if keep.keys().any(|&o| (o as u64) < self.code_end) { Kind::Code } else { Kind::Data };
+        if kind == Kind::Code {
+            for &at in writes.range(..self.code_end as i64).map(|(o, _)| o).filter(|&&o| o % 4 == 0) {
+                let pc = at as u64;
+                if pc < self.nso.segments[0].offset
+                    || pc + 4 > self.code_end
+                    || keep.range(at..at + 4).next().is_some()
+                    || self.bound.range(pc.saturating_sub(7)..pc + 4).next().is_some()
+                {
+                    continue;
+                }
+                let bytes = &self.nso.image[pc as usize..pc as usize + 4];
+                if (at..at + 4).zip(bytes).all(|(o, b)| writes.get(&o) == Some(b)) {
+                    keep.extend((at..at + 4).zip(bytes.iter().copied()));
+                }
+            }
+        }
         (kind, note, keep)
     }
 
@@ -533,6 +556,10 @@ pub fn collect(
     let diagnostics: Vec<_> = out.iter().map(|f| f.note.clone()).collect();
     let fixed = overlaps(&m, &mut out, written, log);
     crate::switches::plan(main, &mut out, &crate::modules::mods_with_modules(mods), &fixed);
+    // (the return pass reads the final writes: after the overlaps put the lower files' bytes back, which can make a file
+    // code, and after the switches are planned, so it sees only the files the build takes, a mod off that is no switch
+    // left out; its RETs are among the bytes the switch table lists, which is made from these writes)
+    crate::returns::make_returns(main, &mut out, log)?;
     for (f, note) in out.iter().zip(diagnostics) {
         let shown = if !note.is_empty() && f.kind != Kind::Off {
             format!(" ({note})")
@@ -544,7 +571,6 @@ pub fn collect(
         let kind = if f.on { f.kind.word() } else { "off" };
         log(format!("exefs: {kind:<11} {}/exefs/{}{shown}", f.mod_name, f.file));
     }
-    // Passes on the image the lift will see use these final writes.
     Ok(out)
 }
 
@@ -693,7 +719,8 @@ fn overlaps(
             mods.insert(f.mod_name.clone());
         }
         if restored {
-            // (in offset order again, once: a byte put back can be one the file keeps already)
+            // (in offset order again, once: a byte put back can be one the file keeps already, as classify keeps a
+            // whole instruction a code file supplies even where it equals the game's)
             f.writes.sort_unstable();
             f.writes.dedup();
         }
@@ -780,10 +807,14 @@ pub fn apply(main: &mut Nso, files: &[PatchFile]) -> Result<Applied> {
 }
 
 #[cfg(test)]
+#[path = "returns_tests.rs"]
+mod returns_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
-    fn ips(records: &[(u32, &[u8])]) -> Vec<u8> {
+    pub(super) fn ips(records: &[(u32, &[u8])]) -> Vec<u8> {
         let mut out = b"PATCH".to_vec();
         for (off, body) in records {
             out.extend_from_slice(&off.to_be_bytes()[1..]);

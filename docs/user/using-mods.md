@@ -237,6 +237,7 @@ disabling and what the loader does not provide, with an example checked without 
 - **Code patches** apply when their file's name (IPS) or its `@nsobid` line (pchtxt) is the game code's build id,
   `E0F3CCFAF50065AE4EA01EB5AEB13B1A45DA3348`. `exefs_patches.txt` in the game folder lists what the build applied.
   Bytes a patch writes into a word the game's loader relocates are left out, and that file says how many.
+  A hook that branches back to its only caller gets a return so the caller resumes once. The build log explains when the branch stays.
 - **Cheats** run as Atmosphere runs them, every frame (opcodes 0 to A and C0 to C3), from
   `mods/<name>/cheats/E0F3CCFAF50065AE.txt`. `{Master}` codes are always on.
 - **The size table** Longshot makes at each start is written to `modcache/rsizetable.zs` in the game folder.
