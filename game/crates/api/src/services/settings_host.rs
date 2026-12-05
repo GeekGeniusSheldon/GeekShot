@@ -1174,7 +1174,9 @@ impl Services {
         gyro: i32,
         f: impl FnOnce(&mut crate::settings::facts::Ctx<'_>) -> R,
     ) -> R {
-        let setting = |k: &str| index.placed(k).map(|r| int_of_value(&r.value) + r.native.first);
+        let hidden = self.settings.borrow().hidden_facts(&self.storage.borrow());
+        let setting = |k: &str| index.placed(k).map(|r| int_of_value(&r.value) + r.native.first)
+            .or_else(|| hidden.iter().find(|(key, _)| key == k).map(|(_, v)| int_of_value(v)));
         let setting_text = |k: &str| {
             rows.iter().find(|r| r.key == k).and_then(|r| match &r.value {
                 SettingValue::Text(t) => Some(t.clone()),
@@ -1335,6 +1337,13 @@ impl Services {
         f[Fact::PromptFace as usize] = i64::from(self.prompt_face());
         f[Fact::Gyro as usize] = i64::from(host_sys::input::gyro_status());
         f[Fact::CapsState as usize] = caps_hashes().1;
+        use std::hash::{Hash, Hasher};
+        let mut hidden = std::collections::hash_map::DefaultHasher::new();
+        for (key, value) in self.settings.borrow().hidden_facts(&self.storage.borrow()) {
+            key.hash(&mut hidden);
+            format!("{value:?}").hash(&mut hidden);
+        }
+        f[Fact::HiddenSettings as usize] = i64::from_ne_bytes(hidden.finish().to_ne_bytes());
         f
     }
 

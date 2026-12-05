@@ -391,18 +391,22 @@ helper asks you to.
   This row does not change the large-scale simulated turf controlled by **Simulated turf**. Saved as `grass_distance`;
   `LONGSHOT_SET=system/grass:grass_distance=<0 to 3>` sets it for one run (the grass system mod's setting).
 - **Volumetric Fog**, under **Graphics → Detail** below **Simulated turf**, controls the two environment-palette volumetric layers. **Game's** changes nothing. **Less close Fog** sets
-  Ground fog's Scattering strength to 3.0. **Clear Ground** and **Clear Sky** disable one complete layer, while
+  Ground scattering to 300% of each area's original value. **Clear Ground** and **Clear Sky** disable one complete layer, while
   **Fully clear** disables both. These named presets apply globally. **Custom** reveals the manual Ground and Sky
   sections and a **Use global settings** switch. With it on, one Custom profile applies everywhere; with it off, each
   visited area has its own Custom profile. Those profiles save automatically with the rest of the profile's settings.
   **Near density multiplier** and **Far density multiplier** scale each palette's effective values from x0.0 to x20.0 in 0.1 steps.
   At x1.0 they use the game's amount, and x0.0 removes that density. Neither
   density describes all visible haze. **Noise strength** scales each palette's cloud-like variation from 0.0% to 300.0% in 1.0 percentage-point steps; 0%
-  makes that layer uniform, 100% retains the game's amount and 300% triples it. **Scattering strength** controls the combined atmospheric haze and light shafts
-  from 0.0 to 5.0 in 0.1 steps while retaining each palette's colour balance. **Emission attenuation** uses a
-  0.0-to-5.0 scale in 0.1 steps; higher values reduce the layer's own glow. **Absorption** goes from 0.0 to 3.0 in 0.1 steps;
-  higher values remove more light, and extreme values can black out the scene. Each slider's **Game's** stop sits
+  makes that layer uniform, 100% retains the game's amount and 300% triples it. **Scattering strength** and
+  **Emission attenuation** scale the area's original values from 0% to 500% in 10 percentage-point steps. At 100%
+  they match the original palette, even when one Custom profile is shared across areas. Scattering preserves the palette's
+  balance between haze and light shafts. Higher emission attenuation reduces the layer's glow. **Absorption** uses a
+  0.0-to-3.0 scale in 0.1 steps. Higher values remove more light and can darken the entire scene. Each slider's **Game's** stop sits
   just left of zero and uses the palette's original value. The layer reset returns its controls to **Game's**.
+  Older profiles keep their absolute Scattering strength and Emission attenuation until you adjust those sliders or
+  reset their layer. The affected rows show **Previous value**, and changing a row switches that setting to percentages
+  in the global profile or the current area's profile.
   Set **Layer enabled** to
   **Off** for complete removal of one layer. The master switch takes precedence and can remove gameplay fog such as the
   Lost Woods' black exits. Placed mist effects and local fog volumes are separate from these Ground and Sky controls.

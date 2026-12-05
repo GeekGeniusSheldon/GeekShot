@@ -26,7 +26,7 @@ place = { tab = "fog_settings", order = 10 }
 id = "fog_preset"
 type = "choice"
 label = "Preset"
-help = "Less close Fog sets Ground scattering to 3.0. Custom shows both layers' controls."
+help = "Less close Fog uses 300% of the area's Ground scattering. Custom shows both layers' controls."
 options = ["Game's", "Less close Fog", "Clear Ground", "Clear Sky", "Fully clear", "Custom"]
 default = 0
 store = "options"
@@ -124,16 +124,18 @@ lockedWhen = [{ when = "!fog_use_global_settings && !fog.areaLoaded", text = "Lo
 place = { tab = "fog_settings", section = "fog_ground", order = 70 }
 
 [[settings]]
-id = "fog_ground_scattering"
+id = "fog_ground_scattering_percent"
 type = "slider"
 label = "Scattering strength"
-help = "Changes haze and light shafts together from 0.0 to 5.0."
-min = -1
-max = 50
-default = -1
+help = "Percentage of the area's original value. 100% matches Game's."
+textWhen = [{ when = "value < 0 && fog_ground_scattering >= 0", text = "Previous value" }]
+min = -10
+max = 500
+step = 10
+default = -10
 stopsAtEnds = true
 defaultText = "Game's"
-displayScale = 0.1
+unit = "%"
 store = "options"
 presetExempt = true
 abi = ["renderer"]
@@ -162,16 +164,18 @@ lockedWhen = [{ when = "!fog_use_global_settings && !fog.areaLoaded", text = "Lo
 place = { tab = "fog_settings", section = "fog_ground", order = 90 }
 
 [[settings]]
-id = "fog_ground_emission"
+id = "fog_ground_emission_percent"
 type = "slider"
 label = "Emission attenuation"
-help = "Higher values reduce the fog's glow."
-min = -1
-max = 50
-default = -1
+help = "Percentage of the area's original value. 100% matches Game's."
+textWhen = [{ when = "value < 0 && fog_ground_emission >= 0", text = "Previous value" }]
+min = -10
+max = 500
+step = 10
+default = -10
 stopsAtEnds = true
 defaultText = "Game's"
-displayScale = 0.1
+unit = "%"
 store = "options"
 presetExempt = true
 abi = ["renderer"]
@@ -258,16 +262,18 @@ lockedWhen = [{ when = "!fog_use_global_settings && !fog.areaLoaded", text = "Lo
 place = { tab = "fog_settings", section = "fog_sky", order = 140 }
 
 [[settings]]
-id = "fog_sky_scattering"
+id = "fog_sky_scattering_percent"
 type = "slider"
 label = "Scattering strength"
-help = "Changes haze and light shafts together from 0.0 to 5.0."
-min = -1
-max = 50
-default = -1
+help = "Percentage of the area's original value. 100% matches Game's."
+textWhen = [{ when = "value < 0 && fog_sky_scattering >= 0", text = "Previous value" }]
+min = -10
+max = 500
+step = 10
+default = -10
 stopsAtEnds = true
 defaultText = "Game's"
-displayScale = 0.1
+unit = "%"
 store = "options"
 presetExempt = true
 abi = ["renderer"]
@@ -296,16 +302,18 @@ lockedWhen = [{ when = "!fog_use_global_settings && !fog.areaLoaded", text = "Lo
 place = { tab = "fog_settings", section = "fog_sky", order = 160 }
 
 [[settings]]
-id = "fog_sky_emission"
+id = "fog_sky_emission_percent"
 type = "slider"
 label = "Emission attenuation"
-help = "Higher values reduce the fog's glow."
-min = -1
-max = 50
-default = -1
+help = "Percentage of the area's original value. 100% matches Game's."
+textWhen = [{ when = "value < 0 && fog_sky_emission >= 0", text = "Previous value" }]
+min = -10
+max = 500
+step = 10
+default = -10
 stopsAtEnds = true
 defaultText = "Game's"
-displayScale = 0.1
+unit = "%"
 store = "options"
 presetExempt = true
 abi = ["renderer"]
@@ -315,9 +323,21 @@ lockedWhen = [{ when = "!fog_use_global_settings && !fog.areaLoaded", text = "Lo
 place = { tab = "fog_settings", section = "fog_sky", order = 170 }
 
 [[settings]]
-id = "fog_ground_rayleigh"
+id = "fog_ground_scattering"
 type = "slider"
-label = "Rayleigh scattering"
+label = "Scattering strength"
+min = -1
+max = 50
+default = -1
+store = "options"
+hidden = true
+presetExempt = true
+abi = ["renderer"]
+
+[[settings]]
+id = "fog_ground_emission"
+type = "slider"
+label = "Emission attenuation"
 min = -1
 max = 50
 default = -1
@@ -338,9 +358,21 @@ lockedWhen = [{ when = "!fog_use_global_settings && !fog.areaLoaded", text = "Lo
 place = { tab = "fog_settings", section = "fog_ground", order = 200 }
 
 [[settings]]
-id = "fog_sky_rayleigh"
+id = "fog_sky_scattering"
 type = "slider"
-label = "Rayleigh scattering"
+label = "Scattering strength"
+min = -1
+max = 50
+default = -1
+store = "options"
+hidden = true
+presetExempt = true
+abi = ["renderer"]
+
+[[settings]]
+id = "fog_sky_emission"
+type = "slider"
+label = "Emission attenuation"
 min = -1
 max = 50
 default = -1

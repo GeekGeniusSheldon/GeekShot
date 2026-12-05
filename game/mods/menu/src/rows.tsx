@@ -283,7 +283,7 @@ function SettingLineOf(props: RowProps): UiNode {
       );
       if (fog) {
         const number = (s.value * (d.displayScale ?? 1)).toFixed(1);
-        const value = gamesValue ? t("Game's") : unit === "x" ? `x${number}` : `${number}${unit ?? ""}`;
+        const value = gamesValue ? (s.text || t("Game's")) : unit === "x" ? `x${number}` : `${number}${unit ?? ""}`;
         return <Field label={d.label}>
           <Row gap="$space.2" align="center">{slider}<Text style={st.fogValue}>{value}</Text></Row>
         </Field>;

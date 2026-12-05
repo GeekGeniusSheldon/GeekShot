@@ -71,6 +71,8 @@ pub(crate) enum Fact {
     /// rather than moving the generation on (which had the menu read and lay out every tab again, past its 5 ms). Any
     /// row may be locked by its key, so every watched row is built again when it moves (and pushed only if it changed).
     CapsState,
+    /// Hidden settings used as facts by visible rows.
+    HiddenSettings,
     /// Something read live (the Play recording rows: the host's playback and its folder), moving on each step while the
     /// Insert menu is open and never while it is closed: its rows are built again each step they are watched with the
     /// menu open, and pushed only when they changed.
@@ -149,6 +151,9 @@ pub(crate) fn row_deps(r: &MenuRow) -> RowDeps {
             }
         } else if !facts::known(&name) && name != r.key && !d.keys.contains(&name) {
             d.keys.push(name);
+            if !d.facts.contains(&Fact::HiddenSettings) {
+                d.facts.push(Fact::HiddenSettings);
+            }
         }
     }
     d
@@ -340,6 +345,7 @@ const ALL: [Fact; FACTS] = {
         Gyro,
         Bindings,
         CapsState,
+        HiddenSettings,
         Live,
     ]
 };

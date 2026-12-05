@@ -3,7 +3,7 @@
 #pragma once
 #include <stdint.h>
 
-#define LS_SETTINGS_LAYOUT 0x62c8bcb0a1bfae70ull   /* the fields' hash: a snapshot of another is refused */
+#define LS_SETTINGS_LAYOUT 0xcbedf7a291339f8eull   /* the fields' hash: a snapshot of another is refused */
 #define LS_SETTINGS_ID_BYTES 512
 
 /* The game's settings a native side reads, as the game holds them now: the renderer gets one at its start and at
@@ -94,18 +94,20 @@ typedef struct LsSettings {
     int32_t fog_ground_near_density;         /* fog_ground_near_density (fog: renderer) */
     int32_t fog_ground_far_density;          /* fog_ground_far_density (fog: renderer) */
     int32_t fog_ground_noise;                /* fog_ground_noise (fog: renderer) */
-    int32_t fog_ground_scattering;           /* fog_ground_scattering (fog: renderer) */
+    int32_t fog_ground_scattering_percent;   /* fog_ground_scattering_percent (fog: renderer) */
     int32_t fog_ground_absorption;           /* fog_ground_absorption (fog: renderer) */
-    int32_t fog_ground_emission;             /* fog_ground_emission (fog: renderer) */
+    int32_t fog_ground_emission_percent;     /* fog_ground_emission_percent (fog: renderer) */
     int32_t fog_sky_enabled;                 /* fog_sky_enabled (fog: renderer) */
     int32_t fog_sky_near_density;            /* fog_sky_near_density (fog: renderer) */
     int32_t fog_sky_far_density;             /* fog_sky_far_density (fog: renderer) */
     int32_t fog_sky_noise;                   /* fog_sky_noise (fog: renderer) */
-    int32_t fog_sky_scattering;              /* fog_sky_scattering (fog: renderer) */
+    int32_t fog_sky_scattering_percent;      /* fog_sky_scattering_percent (fog: renderer) */
     int32_t fog_sky_absorption;              /* fog_sky_absorption (fog: renderer) */
+    int32_t fog_sky_emission_percent;        /* fog_sky_emission_percent (fog: renderer) */
+    int32_t fog_ground_scattering;           /* fog_ground_scattering (fog: renderer) */
+    int32_t fog_ground_emission;             /* fog_ground_emission (fog: renderer) */
+    int32_t fog_sky_scattering;              /* fog_sky_scattering (fog: renderer) */
     int32_t fog_sky_emission;                /* fog_sky_emission (fog: renderer) */
-    int32_t fog_ground_rayleigh;             /* fog_ground_rayleigh (fog: renderer) */
-    int32_t fog_sky_rayleigh;                /* fog_sky_rayleigh (fog: renderer) */
     int32_t game_speed;                      /* game_speed (gameplay: renderer, host) */
     int32_t fast_forward_trigger;            /* fast_forward_trigger (gameplay: host) */
     int32_t fast_forward_speed;              /* fast_forward_speed (gameplay: host) */
@@ -381,18 +383,20 @@ typedef struct LsSettings {
     X(fog_ground_near_density, "fog_ground_near_density") \
     X(fog_ground_far_density, "fog_ground_far_density") \
     X(fog_ground_noise, "fog_ground_noise") \
-    X(fog_ground_scattering, "fog_ground_scattering") \
+    X(fog_ground_scattering_percent, "fog_ground_scattering_percent") \
     X(fog_ground_absorption, "fog_ground_absorption") \
-    X(fog_ground_emission, "fog_ground_emission") \
+    X(fog_ground_emission_percent, "fog_ground_emission_percent") \
     X(fog_sky_enabled, "fog_sky_enabled") \
     X(fog_sky_near_density, "fog_sky_near_density") \
     X(fog_sky_far_density, "fog_sky_far_density") \
     X(fog_sky_noise, "fog_sky_noise") \
-    X(fog_sky_scattering, "fog_sky_scattering") \
+    X(fog_sky_scattering_percent, "fog_sky_scattering_percent") \
     X(fog_sky_absorption, "fog_sky_absorption") \
+    X(fog_sky_emission_percent, "fog_sky_emission_percent") \
+    X(fog_ground_scattering, "fog_ground_scattering") \
+    X(fog_ground_emission, "fog_ground_emission") \
+    X(fog_sky_scattering, "fog_sky_scattering") \
     X(fog_sky_emission, "fog_sky_emission") \
-    X(fog_ground_rayleigh, "fog_ground_rayleigh") \
-    X(fog_sky_rayleigh, "fog_sky_rayleigh") \
     X(game_speed, "game_speed") \
     X(fast_forward_trigger, "fast_forward_trigger") \
     X(fast_forward_speed, "fast_forward_speed") \

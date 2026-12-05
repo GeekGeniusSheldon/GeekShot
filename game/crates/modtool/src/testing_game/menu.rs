@@ -84,6 +84,9 @@ fn setting_of(d: &J) -> Result<J, String> {
             if let Some(u) = d.get("unit").and_then(J::as_str) {
                 x["unit"] = json!(u);
             }
+            if let Some(t) = d.get("defaultText").and_then(J::as_str) {
+                x["defaultText"] = json!(t);
+            }
         }
         "button" => x["type"] = json!("button"),
         "text" => x["type"] = json!("text"),
@@ -106,6 +109,10 @@ fn setting_of(d: &J) -> Result<J, String> {
                 "declare: {key}: no kind {other:?} (toggle, choice, slider, button, text, keybind, binding)"
             ));
         }
+    }
+    if d.get("hidden").and_then(J::as_bool) == Some(true) {
+        x["hidden"] = json!(true);
+        x.as_object_mut().map(|o| o.remove("place"));
     }
     for k in ["verb", "confirm", "picks"] {
         let t = said(d, k);
@@ -279,12 +286,13 @@ pub fn set_row(services: &Services, main: &MainThread, a: &J) -> Result<J, Strin
     let mut settings = services.settings.borrow_mut();
     if let Some(v) = s.get("value").and_then(J::as_i64) {
         let rows = settings.menu().rows();
-        let value = match rows.iter().find(|r| r.mod_id == TEST_MOD && r.key == key).map(|r| &r.kind) {
-            Some(api::settings::SettingKind::Toggle | api::settings::SettingKind::Binding { .. }) => {
-                SettingValue::Bool(v != 0)
-            }
-            Some(_) => SettingValue::Int(v),
-            None => return Err(format!("setRow({key:?}): no such declaration")),
+        let binding = rows.iter().any(|r| r.mod_id == TEST_MOD && r.key == key
+            && matches!(r.kind, api::settings::SettingKind::Binding { .. }));
+        let value = match settings.native_get(main, &services.storage.borrow(), TEST_MOD, &key) {
+            Ok(SettingValue::Bool(_)) => SettingValue::Bool(v != 0),
+            Ok(_) if binding => SettingValue::Bool(v != 0),
+            Ok(_) => SettingValue::Int(v),
+            Err(_) => return Err(format!("setRow({key:?}): no such declaration")),
         };
         settings.native_set(main, &mut services.storage.borrow_mut(), TEST_MOD, &key, &value).map_err(|e| e.message)?;
     }

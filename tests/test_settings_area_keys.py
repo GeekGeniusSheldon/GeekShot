@@ -66,7 +66,10 @@ def declared():
 
 def main():
     decls = declared()
-    renderer_keys = {k for k, v in ini.FROZEN.items() if v.startswith("&") and v not in ini.MOVED}
+    renderer_keys = {
+        k for k, v in ini.FROZEN.items()
+        if v.startswith("&") and v not in ini.MOVED and k not in ini.RETIRED
+    }
     for key in sorted(renderer_keys):
         if key not in decls:
             fail(f"{key}: FROZEN's renderer row has no area mod's declaration")

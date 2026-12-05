@@ -285,6 +285,12 @@ impl Names for Ctx<'_> {
         match name {
             "start.laptopApplied" => Some(Val::Int(0)),
             "fog.areaLoaded" => Some(Val::Int(i64::from(self.fog_area_loaded))),
+            // These are saved options but have no menu rows of their own.
+            key @ ("fog_ground_scattering" | "fog_ground_emission" | "fog_sky_scattering" | "fog_sky_emission") => {
+                Some(Val::Int(
+                    (self.setting)(key).or_else(|| super::service::options_line(key)?.parse().ok()).unwrap_or(-1),
+                ))
+            }
             "start.dynamicResolution" => self.dynamic_resolution.map(|d| Val::Int(i64::from(d))),
             "start.known" => Some(Val::Int(i64::from(self.dynamic_resolution.is_some()))),
             "gyro" => Some(Val::Int(i64::from(self.gyro))),

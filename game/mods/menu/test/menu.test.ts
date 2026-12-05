@@ -515,9 +515,9 @@ const PLACED: Record<string, readonly string[]> = {
   fog_settings: [
     "fog_volumetric_off", "fog_preset", "fog_use_global_settings", "# fog_ground",
     "fog_ground_enabled", "fog_ground_near_density", "fog_ground_far_density", "fog_ground_noise",
-    "fog_ground_scattering", "fog_ground_absorption", "fog_ground_emission", "fog_reset_ground", "# fog_sky",
+    "fog_ground_scattering_percent", "fog_ground_absorption", "fog_ground_emission_percent", "fog_reset_ground", "# fog_sky",
     "fog_sky_enabled", "fog_sky_near_density", "fog_sky_far_density", "fog_sky_noise",
-    "fog_sky_scattering", "fog_sky_absorption", "fog_sky_emission", "fog_reset_sky",
+    "fog_sky_scattering_percent", "fog_sky_absorption", "fog_sky_emission_percent", "fog_reset_sky",
   ],
   discord_settings: [
     "text", "image", "imageText", "appId", "modsMaySet",
@@ -724,9 +724,10 @@ export default {
       const density = d.key.endsWith("_density");
       const noise = d.key.endsWith("_noise");
       const absorption = d.key.endsWith("_absorption");
-      const lo = density ? -10 : absorption ? -11 : -1;
-      return { ...d, lo, hi: density ? 2000 : noise ? 300 : absorption ? 30 : 50,
-        step: density ? 10 : 1, default: lo, unit: density ? "x" : noise ? "%" : undefined };
+      const step = noise || absorption ? 1 : 10;
+      const lo = absorption ? -11 : -step;
+      return { ...d, lo, hi: density ? 2000 : noise ? 300 : absorption ? 30 : 500,
+        step, default: lo, defaultText: "Game's", unit: density ? "x" : absorption ? undefined : "%" };
     });
     const sliders = decls.filter((d) => d.page === "fog_settings" && d.kind === "slider");
     assert.equal(sliders.length, 12);
@@ -744,7 +745,8 @@ export default {
     assert.ok(texts(game).filter((value) => value === "Game's").length >= sliders.length);
 
     for (const [key, step, zero] of [["fog_ground_near_density", 10, "x0.0"], ["fog_ground_noise", 1, "0.0%"],
-      ["fog_ground_absorption", 1, "0.0"]] as const) {
+      ["fog_ground_scattering_percent", 10, "0.0%"], ["fog_ground_absorption", 1, "0.0"],
+      ["fog_ground_emission_percent", 10, "0.0%"]] as const) {
       await focusOn(game, key);
       game.ui.nav("right");
       await drawn(game);
@@ -753,6 +755,37 @@ export default {
       game.ui.nav("right");
       await drawn(game);
       assert.equal(input(game, key).value, step, `a second step on ${key} sets ${step}`);
+    }
+  },
+
+  "layout: old Custom fog overrides show their previous value": async (game: Game, assert: Assert) => {
+    const legacy = ["fog_ground_scattering", "fog_ground_emission", "fog_sky_scattering", "fog_sky_emission"];
+    const decls = menuDecls(game).map((d) => legacy.some((key) => d.key === `${key}_percent`)
+      ? { ...d, lo: -10, hi: 500, step: 10, default: -10, defaultText: "Game's", unit: "%" } : d);
+    // The old profile's hidden absolute settings are facts for the percentage rows' real textWhen rules.
+    await started(game, [...decls, ...legacy.map((key) => ({ key, page: "", kind: "slider", label: key,
+      lo: -1, hi: 50, step: 1, default: -1, hidden: true }))]);
+    game.menu.setRow("fog_preset", { value: 5 }).setRow("fog_use_global_settings", { value: 1 });
+    for (const key of legacy) game.menu.setRow(key, { value: 20 });
+    await showTabOf(game, "graphics");
+    await openLink(game, "graphics_detail");
+    await openLink(game, "fog_settings");
+
+    assert.equal(texts(game).filter((text) => text === "Previous value").length, 4);
+    game.menu.setRow(legacy[0]!, { value: -1 });
+    await reread(game);
+    await drawn(game);
+    assert.equal(texts(game).filter((text) => text === "Previous value").length, 3);
+    game.menu.setRow(legacy[0]!, { value: 20 });
+    await reread(game);
+    await drawn(game);
+    assert.equal(texts(game).filter((text) => text === "Previous value").length, 4);
+    for (const [index, key] of legacy.entries()) {
+      await focusOn(game, `${key}_percent`);
+      game.ui.nav("right");
+      await drawn(game);
+      assert.equal(input(game, `${key}_percent`).value, 0);
+      assert.equal(texts(game).filter((text) => text === "Previous value").length, 3 - index);
     }
   },
 

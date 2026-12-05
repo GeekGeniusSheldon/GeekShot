@@ -96,10 +96,10 @@ int main() {
     using namespace mkwvk;
     using namespace mkwvk::fog_settings;
 
-    assert(fields[mie].minimum == optical_loaded && fields[mie].maximum == 50);
-    assert(fields[rayleigh].minimum == optical_loaded && fields[rayleigh].maximum == 50);
+    for (const Field field : {mie, rayleigh, emission}) {
+        assert(fields[field].minimum == percent_loaded && fields[field].maximum == 500);
+    }
     assert(fields[absorption].minimum == absorption_loaded && fields[absorption].maximum == 30);
-    assert(fields[emission].minimum == optical_loaded && fields[emission].maximum == 50);
     assert(fields[noise].offset == 0x98 && fields[noise].presence == 0xb1);
     assert(fields[noise].minimum == optical_loaded && fields[noise].maximum == 300);
     assert(fields[near_density].minimum == density_loaded && fields[near_density].maximum == 2000);
@@ -143,12 +143,14 @@ int main() {
         value[sky][near_density] = 175;
         return value;
     }();
+    Profiles less_close{defaults, defaults};
+    less_close[ground][mie] = 300;
+    assert(named_preset(less_close_fog_preset) == less_close);
     set_options(0, less_close_fog_preset, stored_custom);
     assert(apply_requested);
-    assert(named_preset(less_close_fog_preset)[ground][mie] == 30);
     apply();
-    assert(std::abs(get<float>(ground_child + fields[mie].offset) - 1.85f) < 0.0001f);
-    assert(std::abs(get<float>(ground_child + fields[rayleigh].offset) - 2.15f) < 0.0001f);
+    assert(std::abs(get<float>(ground_child + fields[mie].offset) - 2.1f) < 0.0001f);
+    assert(get<float>(ground_child + fields[rayleigh].offset) == 3.0f);
     assert(get<float>(sky_child + fields[mie].offset) == 0.7f);
     selected_preset = clear_ground_preset;
     apply();
@@ -224,27 +226,54 @@ int main() {
     assert(!(get<uint8_t>(ground_child + fields[far_density].presence) & 1));
     assert(!(get<uint8_t>(ground_child + fields[noise].presence) & 1));
 
-    // Combined scattering and the endpoints of the optical controls.
-    profiles[sky][mie] = 25;
-    profiles[sky][rayleigh] = optical_loaded;
+    // Scale scattering and emission from this palette's originals. Absorption remains an absolute control.
+    put(sky_child + fields[absorption].offset, 1.5f);
+    profiles[sky][mie] = 50;
     profiles[sky][absorption] = 30;
     profiles[sky][emission] = 50;
     apply();
-    assert(std::abs(get<float>(sky_child + fields[mie].offset) - 2.35f) < 0.0001f);
-    assert(std::abs(get<float>(sky_child + fields[rayleigh].offset) - 2.65f) < 0.0001f);
+    assert(get<float>(sky_child + fields[mie].offset) == 0.35f);
+    assert(get<float>(sky_child + fields[rayleigh].offset) == 0.5f);
     assert(get<float>(sky_child + fields[absorption].offset) == -1.0f);
-    assert(get<float>(sky_child + fields[emission].offset) == 5.0f);
-    profiles[sky][mie] = 0;
+    assert(get<float>(sky_child + fields[emission].offset) == 0.8f);
+    for (const Field field : {mie, emission}) profiles[sky][field] = 500;
     apply();
-    assert(std::abs(get<float>(sky_child + fields[mie].offset) - 4.85f) < 0.0001f);
+    assert(get<float>(sky_child + fields[mie].offset) == 3.5f);
     assert(get<float>(sky_child + fields[rayleigh].offset) == 5.0f);
-    profiles[sky][mie] = 50;
+    assert(get<float>(sky_child + fields[absorption].offset) == -1.0f);
+    assert(get<float>(sky_child + fields[emission].offset) == 8.0f);
+    for (const Field field : {mie, absorption, emission}) profiles[sky][field] = 0;
     apply();
     assert(get<float>(sky_child + fields[mie].offset) == 0.0f);
-    assert(std::abs(get<float>(sky_child + fields[rayleigh].offset) - 0.15f) < 0.0001f);
-    profiles[sky][absorption] = 0;
-    apply();
+    assert(get<float>(sky_child + fields[rayleigh].offset) == 0.0f);
+    assert(get<float>(sky_child + fields[emission].offset) == 0.0f);
     assert(get<float>(sky_child + fields[absorption].offset) == 2.0f);
+    for (const Field field : {mie, emission}) profiles[sky][field] = 100;
+    profiles[sky][absorption] = absorption_loaded;
+    apply();
+    assert(get<float>(sky_child + fields[mie].offset) == 0.7f);
+    assert(get<float>(sky_child + fields[rayleigh].offset) == 1.0f);
+    assert(get<float>(sky_child + fields[absorption].offset) == 1.5f);
+    assert(get<float>(sky_child + fields[emission].offset) == 1.6f);
+
+    // Previous absolute values still render as they did before the update. A percentage uses the palette's originals.
+    profiles[sky] = defaults;
+    profiles[sky][previous_scattering] = 30;
+    profiles[sky][previous_emission] = 25;
+    apply();
+    assert(std::abs(get<float>(sky_child + fields[mie].offset) - 1.85f) < 0.0001f);
+    assert(std::abs(get<float>(sky_child + fields[rayleigh].offset) - 2.15f) < 0.0001f);
+    assert(get<float>(sky_child + fields[emission].offset) == 2.5f);
+    profiles[sky][mie] = 300;
+    apply();
+    assert(std::abs(get<float>(sky_child + fields[mie].offset) - 2.1f) < 0.0001f);
+    assert(get<float>(sky_child + fields[rayleigh].offset) == 3.0f);
+    assert(get<float>(sky_child + fields[emission].offset) == 2.5f);
+    profiles[sky][mie] = profiles[sky][emission] = 100;
+    apply();
+    assert(get<float>(sky_child + fields[mie].offset) == 0.7f);
+    assert(get<float>(sky_child + fields[rayleigh].offset) == 1.0f);
+    assert(get<float>(sky_child + fields[emission].offset) == 1.6f);
 
     // A target whose identity changes after a value read is neither edited nor restored through that stale identity.
     // The final identity-check-to-write interval remains a lifetime-synchronization question for the host.

@@ -94,21 +94,25 @@ FROZEN = {   # (a key: the value its row saves, as players' files hold them)
     "fps_graph_slowmo": "game:FPS_COUNTER",   # (new: the graph's hidden slow motion, a developer's check)
     "fog_ground_absorption": "&profiles[ground][absorption]",
     "fog_ground_emission": "&profiles[ground][emission]",
+    "fog_ground_emission_percent": "&profiles[ground][emission]",
     "fog_ground_enabled": "&profiles[ground][enabled]",
     "fog_ground_far_density": "&profiles[ground][far_density]",
     "fog_ground_near_density": "&profiles[ground][near_density]",
     "fog_ground_noise": "&profiles[ground][noise]",
     "fog_ground_rayleigh": "&profiles[ground][rayleigh]",
     "fog_ground_scattering": "&profiles[ground][mie]",
+    "fog_ground_scattering_percent": "&profiles[ground][mie]",
     "fog_preset": "&selected_preset",
     "fog_sky_absorption": "&profiles[sky][absorption]",
     "fog_sky_emission": "&profiles[sky][emission]",
+    "fog_sky_emission_percent": "&profiles[sky][emission]",
     "fog_sky_enabled": "&profiles[sky][enabled]",
     "fog_sky_far_density": "&profiles[sky][far_density]",
     "fog_sky_near_density": "&profiles[sky][near_density]",
     "fog_sky_noise": "&profiles[sky][noise]",
     "fog_sky_rayleigh": "&profiles[sky][rayleigh]",
     "fog_sky_scattering": "&profiles[sky][mie]",
+    "fog_sky_scattering_percent": "&profiles[sky][mie]",
     "fog_use_global_settings": "&use_global",
     "fog_volumetric_off": "&master",
     "frame_generation": "&opts.framegen",
@@ -452,7 +456,11 @@ MOVED = {
 }
 # (keys players' files may hold that nothing reads since the clean break (the mod API's: the system mods' old lines are not
 # carried over): their old owner's, so no row takes one again and reads a stale line)
-RETIRED = {"discord_status": "game:DISCORD"}
+RETIRED = {
+    "discord_status": "game:DISCORD",
+    # The old Rayleigh keys did not drive the combined scattering control.
+    **{f"fog_{layer}_rayleigh": FROZEN[f"fog_{layer}_rayleigh"] for layer in ("ground", "sky")},
+}
 # (the system mods' rows that save no line: the cheats mod's rows, which hold for the run only (game/mods/cheats
 # settings.rs PER_RUN), and the HUD's Reset button)
 GAME_NOT_SAVED = {"heart_protection", "invincible", "no-clip_flight", "double-tap_to_fly", "free_camera", "movement_speed", "reset_hud_placement",

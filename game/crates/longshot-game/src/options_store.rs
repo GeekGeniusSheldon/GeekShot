@@ -106,6 +106,13 @@ impl OptionsDoc {
         self.lines.push(Line::Pair { key: key.to_owned(), text: text.to_owned() });
     }
 
+    /// Remove every line for `key`, including older lines shadowed by its last one.
+    pub(crate) fn remove(&mut self, key: &str) -> bool {
+        let before = self.lines.len();
+        self.lines.retain(|line| !matches!(line, Line::Pair { key: name, .. } if name == key));
+        self.lines.len() != before
+    }
+
     /// The text the renderer's reader took for `key`: its last line's (each line read in turn set the row again).
     #[must_use]
     pub fn value_text(&self, key: &str) -> Option<&str> {

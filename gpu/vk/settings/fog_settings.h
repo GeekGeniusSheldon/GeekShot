@@ -27,12 +27,16 @@ namespace mkwvk::fog_settings {
 
 enum Layer : size_t { ground, sky, layer_count };
 enum Field : size_t {
-    enabled, near_density, far_density, noise, mie, rayleigh, absorption, emission, field_count
+    enabled, near_density, far_density, noise, mie, rayleigh, absorption, emission,
+    previous_scattering, previous_emission, field_count
 };
 
 constexpr int density_loaded = -10;
 constexpr int optical_loaded = -1;
+constexpr int percent_loaded = -10;
+constexpr int percent_max = 500;
 constexpr int absorption_loaded = -11;
+constexpr int less_close_scattering_percent = 300;
 struct FieldSpec {
     uint64_t offset, presence;
     int minimum, maximum;
@@ -43,10 +47,13 @@ constexpr FieldSpec fields[] = {
     {0x8c, 0xa9, density_loaded, 2000, 0.1},
     {0x68, 0xac, density_loaded, 2000, 0.1},
     {0x98, 0xb1, optical_loaded, 300, 0.01},
-    {0x88, 0xaf, optical_loaded, 50, 0.1},
-    {0x9c, 0xb2, optical_loaded, 50, 0.1},
+    {0x88, 0xaf, percent_loaded, percent_max, 0.01},
+    {0x9c, 0xb2, percent_loaded, percent_max, 0.01},
     {0x48, 0xb3, absorption_loaded, 30, 0.1},
-    {0x64, 0xb5, optical_loaded, 50, 0.1},
+    {0x64, 0xb5, percent_loaded, percent_max, 0.01},
+    // Profile inputs only. They write the same palette fields as the corresponding percentage inputs.
+    {0, 0, optical_loaded, 50, 0},
+    {0, 0, optical_loaded, 50, 0},
 };
 static_assert(std::size(fields) == field_count);
 
@@ -131,9 +138,6 @@ template<class T> bool write(uint64_t address, const T& value) {
 }
 
 double multiplier_value(int position) { return double(std::clamp(position, 0, 2000)) / 100; }
-double tenths_value(int position, int minimum, int maximum) {
-    return double(std::clamp(position, minimum, maximum)) / 10;
-}
 
 constexpr uint64_t guest_end = 0x8000000000ull;
 constexpr uint64_t resource_start = guest_end - 0x100000000ull;
@@ -409,17 +413,28 @@ void add_float(Edits& edits, const Target& target, size_t index, float value) {
     add_edit(edits, target, (unsigned)field.offset, std::bit_cast<uint32_t>(value), 4, (unsigned)field.presence);
 }
 
-void add_scattering(Edits& edits, const Target& target, int strength) {
+void add_scattering(Edits& edits, const Target& target, float multiplier) {
     float original_mie = 0, original_rayleigh = 0;
     if (!effective_original_float(target, mie, original_mie) ||
         !effective_original_float(target, rayleigh, original_rayleigh)) return;
 
-    // The two native fields affect the same illuminated volume and are primarily distinguishable by colour in play.
-    // Present one strength control, shifting both coefficients by the same amount so their palette-authored difference
-    // (and therefore its hue balance) survives until an endpoint has to clamp it.
+    // Scale both coefficients with the same factor to keep the palette's scattering balance.
+    const float scaled_mie = original_mie * multiplier;
+    const float scaled_rayleigh = original_rayleigh * multiplier;
+    if (!std::isfinite(scaled_mie) || !std::isfinite(scaled_rayleigh)) return;
+    add_float(edits, target, mie, scaled_mie);
+    add_float(edits, target, rayleigh, scaled_rayleigh);
+}
+
+void add_previous_scattering(Edits& edits, const Target& target, int strength) {
+    float original_mie = 0, original_rayleigh = 0;
+    if (!effective_original_float(target, mie, original_mie) ||
+        !effective_original_float(target, rayleigh, original_rayleigh)) return;
+
+    // Preserve the absolute slider's original offset and clamping until the player chooses a percentage.
     original_mie = std::clamp(original_mie, 0.0f, 5.0f);
     original_rayleigh = std::clamp(original_rayleigh, 0.0f, 5.0f);
-    const float target_mean = 5.0f - static_cast<float>(tenths_value(strength, 0, 50));
+    const float target_mean = 5.0f - static_cast<float>(std::min(strength, 50)) / 10.0f;
     const float delta = target_mean - (original_mie + original_rayleigh) * 0.5f;
     add_float(edits, target, mie, std::clamp(original_mie + delta, 0.0f, 5.0f));
     add_float(edits, target, rayleigh, std::clamp(original_rayleigh + delta, 0.0f, 5.0f));
@@ -428,7 +443,7 @@ void add_scattering(Edits& edits, const Target& target, int strength) {
 Profiles named_preset(int preset) {
     Profiles result{defaults, defaults};
     switch (preset) {
-    case less_close_fog_preset: result[ground][mie] = 30; break;
+    case less_close_fog_preset: result[ground][mie] = less_close_scattering_percent; break;
     case clear_ground_preset: result[ground][enabled] = 0; break;
     case clear_sky_preset: result[sky][enabled] = 0; break;
     case fully_clear_preset:
@@ -441,7 +456,15 @@ Profiles named_preset(int preset) {
 }
 
 Profiles active_profiles() {
-    return selected_preset == custom_preset ? profiles : named_preset(selected_preset);
+    if (selected_preset != custom_preset) return named_preset(selected_preset);
+    Profiles active = profiles;
+    for (auto& layer : active) {
+        if (layer[mie] >= 0) layer[previous_scattering] = defaults[previous_scattering];
+        if (layer[emission] >= 0) layer[previous_emission] = defaults[previous_emission];
+        for (const Field field : {mie, emission})
+            if (layer[field] == 100) layer[field] = defaults[field];
+    }
+    return active;
 }
 
 Edits plan() {
@@ -464,29 +487,28 @@ Edits plan() {
         if (master || shared_children.contains(target.child) || !edited_children.insert(target.child).second) continue;
         const size_t layer = target.kind == TargetKind::ground ? ground : sky;
         const auto& profile = active[layer];
+        if (profile[previous_scattering] >= 0) add_previous_scattering(edits, target, profile[previous_scattering]);
+        if (profile[previous_emission] >= 0) {
+            const float value = static_cast<float>(std::min(profile[previous_emission], 50)) / 10.0f;
+            add_float(edits, target, emission, value);
+        }
         for (size_t field = 0; field < field_count; ++field) {
-            if (!fields[field].fine || profile[field] <= fields[field].minimum) continue;
-            if (field == near_density || field == far_density) {
-                float original = 0;
-                if (effective_original_float(target, field, original))
-                    add_float(edits, target, field, original * static_cast<float>(multiplier_value(profile[field])));
-            } else if (field == noise) {
-                float original = 0;
-                if (effective_original_float(target, field, original))
-                    add_float(edits, target, field, original * static_cast<float>(multiplier_value(profile[field])));
-            } else if (field == mie) {
-                add_scattering(edits, target, profile[field]);
-            } else if (field == rayleigh) {
-                // The Mie profile position owns the combined player-facing scattering control.
+            if (!fields[field].fine || field == rayleigh || profile[field] <= fields[field].minimum) continue;
+            if (field == absorption) {
+                // Lower native absorption values darken the volume. The slider maps 0..3 to 2..-1.
+                const float value = static_cast<float>(std::clamp(20 - profile[field], -10, 20)) / 10.0f;
+                add_float(edits, target, field, value);
                 continue;
-            } else if (field == emission) {
-                add_float(edits, target, field, static_cast<float>(tenths_value(profile[field], 0, 50)));
-            } else if (field == absorption) {
-                // The game's coefficient runs opposite to the effect players expect from a control named Absorption:
-                // lower engine values remove more light. Map the menu's 0..3 to the engine's 2..-1.
-                add_float(edits, target, field,
-                          static_cast<float>(tenths_value(20 - profile[field], -10, 20)));
             }
+            const float multiplier = static_cast<float>(multiplier_value(std::min(profile[field], fields[field].maximum)));
+            if (field == mie) {
+                add_scattering(edits, target, multiplier);
+                continue;
+            }
+            float original = 0;
+            if (!effective_original_float(target, field, original)) continue;
+            const float scaled = original * multiplier;
+            if (std::isfinite(scaled)) add_float(edits, target, field, scaled);
         }
     }
     return edits;
