@@ -208,6 +208,15 @@ ab: HOS_AB: after 0 s of warm-up, HOS_COLLECT_WIDE alternates every 3.0 s betwee
 """
 
 
+def handles_log(pipes, block, fps_max="1000"):
+    """A Windows run's log as the builder starts it: its pipes' and crash block's handles in the switches line (the run
+    folder of PR 3248's Market A/B, 2026-12-05)"""
+    return ("longshot v0.9.1-12-gabc\nvk: device 0: NVIDIA GeForce RTX 5080, Vulkan 1.4, driver 0x9b118180\n"
+            "[hos host] vk: switches set (6): HOS_CONTROL=longshot-control-9b25eba300fb4e2a9e5213b73993... (diag), "
+            "HOS_FPS_MAX=%s (player), LONGSHOT_BUILDER_PIPES=%s (diag), LONGSHOT_BUILD_NAME=A: main @ 7bc53f84 · market "
+            "(diag), LONGSHOT_CRASH_BLOCK=%s (diag), RX_VK_FRAME_TRACE=1 (diag)\n" % (fps_max, pipes, block))
+
+
 class Facts(unittest.TestCase):
     def test_log(self):
         f = ab.log_facts(LOG)
@@ -253,6 +262,39 @@ class Facts(unittest.TestCase):
         self.assertEqual(len(ab.differences(off)), 1)   # (a run with the bridge against one without it: review of #2797)
         mem = {k: dict(r, switches=dict(r["switches"], HOS_CONTROL_MEM="ro" if k[1] == 1 else "rw")) for k, r in runs.items()}
         self.assertEqual(len(ab.differences(mem)), 1)   # (what the bridge may do is compared)
+
+    def test_builder_handles_compared_as_set_or_not(self):
+        """The handles the builder gives each game (Windows: LONGSHOT_BUILDER_PIPES, LONGSHOT_CRASH_BLOCK) are new numbers
+        in every process, so two runs of one side differ in them: compared by value they refused every Windows A/B's
+        write-up (PRs 3248 and 3242, 2026-12-05). Whether the builder handed one is still compared, as is every other
+        switch"""
+        status = {"renderer": "r", "window": None}
+        runs = {}
+        for k, (pipes, block) in enumerate((("0x2b4", "0x278,0x27c,0x280"), ("0x2bc", "0x278,0x280,0x284")), 1):
+            facts = ab.log_facts(handles_log(pipes, block))
+            runs[("A", k)] = dict(ab.what_ran(status, [], facts), version="v")
+        self.assertEqual(ab.differences(runs), [])
+        gone = {k: v for k, v in runs[("A", 2)]["switches"].items() if k != "LONGSHOT_CRASH_BLOCK"}
+        self.assertEqual(len(ab.differences({("A", 1): runs[("A", 1)], ("A", 2): dict(runs[("A", 2)], switches=gone)})), 1)
+        other = dict(runs[("A", 2)], switches=dict(runs[("A", 2)]["switches"], HOS_FPS_MAX="500"))
+        self.assertEqual(len(ab.differences({("A", 1): runs[("A", 1)], ("A", 2): other})), 1)
+        sandbox = {k: dict(r, switches=dict(r["switches"], HOS_SANDBOX="1" if k[1] == 1 else "0")) for k, r in runs.items()}
+        self.assertEqual(len(ab.differences(sandbox)), 1)   # (the builder's own, but a setting: compared by value)
+
+    def test_builder_handles_from_source(self):
+        """ab.BUILDER_HANDLES is every switch the builder owns (build_core::env_own's OWN: never a run's or a player's to
+        set) whose gpu/vk/switches.def row says "Set by the builder", and nothing else: a setting (HOS_SANDBOX, the
+        builder's too) stays compared by value, and a new handle is compared as set or not"""
+        import re
+        with open(os.path.join(ROOT, "builder", "crates", "build-core", "src", "env_own.rs"), encoding="utf-8") as f:
+            own = set(re.findall(r'"([A-Z0-9_]+)"', re.search(r"pub const OWN: \[&str; \d+\] = \[(.*?)\];", f.read(),
+                                                               re.S).group(1)))
+        with open(os.path.join(ROOT, "gpu", "vk", "switches.def"), encoding="utf-8") as f:
+            by_builder = {m.group(1) for m in re.finditer(r'^SW\(([A-Z0-9_]+), \w+, \w+, "[^"]*", "Set by the builder',
+                                                          f.read(), re.M)}
+        self.assertIn("HOS_SANDBOX", own)
+        self.assertEqual(set(ab.BUILDER_HANDLES), own & by_builder)
+        self.assertTrue(set(ab.BUILDER_HANDLES) <= set(ab.ON_OR_OFF))
 
     def test_menu_rows_of_a_switch(self):
         """A compared switch that overrides a menu row (its switches.def row names the options-file key) has that row
@@ -462,6 +504,37 @@ class CommandPath(unittest.TestCase):
                 self.assertIn("| frames of 50 ms or more per minute | 1200.00 | 600.00 | -600.00 |", f.read())
             with open(os.path.join(folder, "results.json"), encoding="utf-8") as f:
                 self.assertNotIn("periods", json.load(f)["runs"][0])
+
+    def test_windows_runs_write_their_measurements(self):
+        """Six separate runs whose switches lines differ only in the builder's handles (as every Windows run's do) write
+        measurements.md and end 0; a run with another switch of its own still writes none and ends 3"""
+        handles = [("0x2b4", "0x278,0x27c,0x280"), ("0x2bc", "0x278,0x280,0x284"), ("0x2b4", "0x264,0x268,0x270"),
+                   ("0x2bc", "0x278,0x27c,0x280"), ("0x2b4", "0x270,0x274,0x278"), ("0x2b4", "0x280,0xcc,0xc0")]
+        for odd, code in ((None, 0), ("500", 3)):
+            with tempfile.TemporaryDirectory() as d, self.subTest(odd=odd):
+                parser = argparse.ArgumentParser()
+                ab.add_commands(parser.add_subparsers())
+                args = parser.parse_args(["ab", "--env", "RX_VK_ASYNC=0", "--separate", "--runtime", d, "--runs", "3"])
+                made = []
+                def one(plan, side, k, pinned):
+                    pipes, block = handles[len(made)]
+                    facts = ab.log_facts(handles_log(pipes, block, odd if (side, k) == ("B", 2) and odd else "1000"))
+                    skip = set(plan["compared"]) | set(plan["allow"]) | {"HOS_AB"}
+                    r = {"side": side, "k": k, "seconds": 60, "warm": True, "cold": 0, "gpu": facts["gpu"],
+                         "stats": ab.frame_stats([16.0 if side == "A" else 15.5] * 600),
+                         "ran": dict(ab.what_ran({"renderer": "r", "window": None}, [], facts, skip), version=facts["version"]),
+                         "log_lines": [facts["switches_line"]]}
+                    r["line"] = ab.run_line(r)
+                    made.append(r)
+                    return r
+                with mock.patch.object(ab.common, "dev_path", return_value=d), mock.patch.object(ab, "run_one", side_effect=one), \
+                     mock.patch.object(ab, "pin_options"), mock.patch.object(ab, "say"):
+                    self.assertEqual(ab.cmd_ab(args), code)
+                folder = os.path.join(d, "ab", os.listdir(os.path.join(d, "ab"))[0])
+                self.assertEqual(os.path.exists(os.path.join(folder, "measurements.md")), code == 0)
+                with open(os.path.join(folder, "results.json"), encoding="utf-8") as f:
+                    problems = json.load(f)["problems"]
+                self.assertEqual([p.split(":")[0] for p in problems], [] if code == 0 else ["switches HOS_FPS_MAX"])
 
     def test_run_does_not_read_live_log(self):
         import longshot_bridge

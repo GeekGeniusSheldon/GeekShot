@@ -24,7 +24,8 @@ What it does:
   - runs interleaved A, B, A, B, every one from a copy of one pinned options file (cap off: HOS_FPS_MAX=1000; V-Sync
     and frame generation off unless asked; the Render resolution at 67 % where the file leaves it at Auto, the game's
     dynamic resolution, unless --dynamic), and refused when the runs differ in what ran (the menu's settings, the
-    switches set, the renderer, the window) in anything but the compared thing (a compared switch's own menu row, as
+    switches set, the renderer, the window; the builder's handles and the control bridge's socket, new each run, as set
+    or not) in anything but the compared thing (a compared switch's own menu row, as
     gpu/vk/switches.def names its options-file key, counts as the compared thing; --allow KEY names another);
   - a switch whose reader takes HOS_AB (host/hos_ab.c: a hos_ab_value("NAME", ...) call in host/ or gpu/) and whose
     values are whole numbers is flipped within each run instead (scripts/perf.py ab's reader), unless --separate;
@@ -91,9 +92,14 @@ SWITCHES_LINE = re.compile(r"vk: switches set(?: \(\d+\))?: (.*)$")
 SETUP_KEYS = ("quality_preset", "upscaler", "resolution", "output_res", "frame_generation", "vsync")
 # (set by the queue and the build for each run: never compared)
 RUN_ONLY = re.compile(r"LONGSHOT_BUILD_NAME$|LONGSHOT_JOB")
-# (compared as on or off, not by value: HOS_CONTROL is the control bridge's socket, a name of its own each run.
-#  HOS_CONTROL_MEM and HOS_CONTROL_PEER_SID change what a run can do and are compared as they are)
-ON_OR_OFF = ("HOS_CONTROL",)
+# (the builder's handles and descriptors for the game it starts: the builder's own (build_core::env_own's OWN), each
+#  "Set by the builder" in gpu/vk/switches.def; new numbers in every process, so two runs of one side differ in them)
+BUILDER_HANDLES = ("LONGSHOT_BUILDER_PIPES", "LONGSHOT_CRASH_BLOCK", "LONGSHOT_FILES_FD", "LONGSHOT_NUP_HANDLE",
+                   "LONGSHOT_PADS_FD")
+# (compared as on or off, not by value: HOS_CONTROL is the control bridge's socket, a name of its own each run, and
+#  BUILDER_HANDLES numbers of their own each run. HOS_CONTROL_MEM and HOS_CONTROL_PEER_SID change what a run can do,
+#  and HOS_SANDBOX, the builder's too, is a setting: compared as they are)
+ON_OR_OFF = ("HOS_CONTROL",) + BUILDER_HANDLES
 TRACE_AFTER_S = 10   # (longest wait for the trace's first frame from after the menu's read: it is written every 60 frames)
 CLOCK_APART_S = 3600   # (the trace's last frame this far from perf_counter_ns at the menu's read: not the same clock)
 UNREADY_ROW_TEXT = "Load an area"   # (gpu/vk/settings/sim_turf_settings.h decimal: shown while a per-area row is locked)
