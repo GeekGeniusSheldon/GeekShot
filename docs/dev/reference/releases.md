@@ -80,6 +80,7 @@ error codes ([builder events](build-events.md)), the `RX_` and `HOS_` switches, 
 | `longshot_log.txt`'s first line and the Insert menu | the compile (`builder/crates/build-compile/src/generated/version.rs`): `LONGSHOT_VERSION`, then a `VERSION` or `version.txt` file, then `git describe --tags --always --dirty --match "v[0-9]*"`, else `unknown` |
 | `longshot-builder` and its files | the release workflow's version name (`VERSION` in the pack it carries, and the files' names) |
 | `longshot_version.txt` in a game folder | the same release name, written by the build's finish |
+| The properties of a Windows `longshot-builder.exe` | `LONGSHOT_VERSION` when the builder itself is compiled (`longshot-builder`'s `build.rs`); unset, the file names the product and the publisher, no version |
 
 The compile also appends a fingerprint of the sources (`host/`, `gpu/`, `builder/crates/`), `(source 1a2b3c4d)`, which
 tells two builds of one version apart.

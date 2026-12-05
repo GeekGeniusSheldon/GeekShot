@@ -37,6 +37,10 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 ui.workspace = true
 
+# (build.rs: the Windows program's version resource)
+[build-dependencies]
+build-core.workspace = true
+
 [dev-dependencies]
 game-files = { workspace = true, features = ["testkit"] }
 release = { workspace = true, features = ["testkit"] }
