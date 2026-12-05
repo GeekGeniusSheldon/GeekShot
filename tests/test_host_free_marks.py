@@ -7,6 +7,9 @@ renderer learns of a write by its page's mark alone (HOS_WRITTEN, the lifted cod
 renderer's mirror, its capture entries and its write-back shadow of the pages went on holding the bytes from before
 the free, and a later write-back could put them back over the zeros.
 
+The same fixture also runs hos_mem_region, the control bridge's bound on guest memory (host/control.c), on a region's
+edges: a range a byte past its end, of no bytes, wrapping past 2^64, or in a freed region answers no class.
+
 The fixture is host/hos_mem.c as it is, built over a 1 MB window at the top of the guest space with stand-ins for what
 it calls, and svc UnmapPhysicalMemory's case cut out of host/hos_svc.c. For each of the three paths
 (nn::os::FreeMemoryPages, a freed address region's discard_pages, svc UnmapPhysicalMemory):
@@ -208,7 +211,25 @@ int main(void) {
     CHECK(bytes_are(r2, size, 0xAB));
 #endif
     CHECK(cores_away == 0);
+
+    /* hos_mem_region, the control bridge's one bound on what its memory reads and writes reach: a range wholly in one
+       region answers that region's class; one a byte past its end, one of no bytes, one that wraps past 2^64 and a
+       freed region answer none */
+    /* (two regions: the lower one's end is inside the window, so the window's own bound can't answer for it) */
+    const uint64_t r3 = hos_region_alloc(size, 0x10000), r4 = hos_region_alloc(size, 0x10000);
+    const uint64_t lo = r3 < r4 ? r3 : r4;
+    CHECK(r3 && r4 && lo >= WIN_BASE && lo + size < HOS_SPACE_END);
+    CHECK(hos_mem_region(lo, size) == HOS_MEM_REGION);
+    CHECK(hos_mem_region(lo + size - 8, 8) == HOS_MEM_REGION);
+    CHECK(hos_mem_region(lo + size - 8, 9) == 0);
+    CHECK(hos_mem_region(lo, 0) == 0);
+    CHECK(hos_mem_region(lo + 8, UINT64_MAX) == 0);
+    imported_answer = 0;
+    hos_region_free(r3);
+    hos_region_free(r4);
+    CHECK(hos_mem_region(lo, 8) == 0);
     printf("PASS: FreeMemoryPages and a freed region zero imported pages in place and mark them written\n");
+    printf("PASS: the control bridge's memory bound answers a range wholly in one region, and none past it\n");
     return 0;
 }
 '''
