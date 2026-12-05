@@ -154,6 +154,10 @@ pub mod button {
     pub const RIGHT: u32 = 2;
     /// The middle one.
     pub const MIDDLE: u32 = 4;
+    /// The first side button (Mouse 4, Windows' XBUTTON1).
+    pub const X1: u32 = 8;
+    /// The second side button (Mouse 5, Windows' XBUTTON2).
+    pub const X2: u32 = 16;
 }
 
 /// `MkwUiInput`: one present's input, the renderer's.

@@ -126,7 +126,9 @@ static void pointer_update(uint32_t pressed, int wheel) {
     hos_sdl_mouse_position(&x, &y);
     pointer_publish_at(x, y, pressed, wheel);
 }
-static uint32_t sdl_button_bit(int b) { return b == 1 ? HOS_MOUSE_LEFT : b == 3 ? HOS_MOUSE_RIGHT : b == 2 ? HOS_MOUSE_MIDDLE : 0; }
+static uint32_t sdl_button_bit(int b) {   /* (SDL's 4 and 5 are the side buttons, Mouse 4 and 5: #3226) */
+    return b == 1 ? HOS_MOUSE_LEFT : b == 3 ? HOS_MOUSE_RIGHT : b == 2 ? HOS_MOUSE_MIDDLE : b == 4 ? HOS_MOUSE_X1 : b == 5 ? HOS_MOUSE_X2 : 0;
+}
 
 /* ---- (longshot) the cursor over the window, as host/display.c's on Windows (gm_cursor_shown): shown until the pads or the keys
    are used (nn_hid.c: hos_player_input_ns), and again once the mouse is (moved, or a button pressed). Before, it was hidden
@@ -379,7 +381,7 @@ int hos_display_pointer(int action, int x, int y, uint32_t button) {
     hos_pointer_size(&pointer, &sample.width, &sample.height);
     if (sample.width <= 0 || sample.height <= 0) return 0;
     uint32_t held = __atomic_load_n(&bridge_ptr_held, __ATOMIC_RELAXED);
-    button &= HOS_MOUSE_LEFT | HOS_MOUSE_RIGHT | HOS_MOUSE_MIDDLE;
+    button &= HOS_MOUSE_LEFT | HOS_MOUSE_RIGHT | HOS_MOUSE_MIDDLE | HOS_MOUSE_X1 | HOS_MOUSE_X2;
     if (action == 1) held |= button, sample.pressed = button;
     if (action == 2) held &= ~button;
     __atomic_store_n(&bridge_ptr_held, held, __ATOMIC_RELAXED);

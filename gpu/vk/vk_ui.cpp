@@ -46,6 +46,11 @@
 #include "vk_world_layer.h"  // (World roots drawn in the scene: occlude "depth")
 #include "world_depth.h"
 
+// (the host's buttons are the UI's, bit for bit, the side buttons too: the pointer's are passed on masked, #3226)
+static_assert(HOS_MOUSE_LEFT == MKW_UI_BUTTON_LEFT && HOS_MOUSE_RIGHT == MKW_UI_BUTTON_RIGHT && HOS_MOUSE_MIDDLE == MKW_UI_BUTTON_MIDDLE &&
+              HOS_MOUSE_X1 == MKW_UI_BUTTON_X1 && HOS_MOUSE_X2 == MKW_UI_BUTTON_X2 &&
+              MKW_UI_BUTTONS == (MKW_UI_BUTTON_LEFT | MKW_UI_BUTTON_RIGHT | MKW_UI_BUTTON_MIDDLE | MKW_UI_BUTTON_X1 | MKW_UI_BUTTON_X2));
+
 namespace mkwvk {
 namespace {
 
@@ -726,8 +731,8 @@ void ui_tick() {
             in.flags |= MKW_UI_IN_POINTER_IN;
             in.pointer_in = pop_ptr->key;
             in.pointer[0] = pop_ptr->x, in.pointer[1] = pop_ptr->y;
-            in.buttons = pop_ptr->held & 7u;
-            in.pressed = pop_ptr->pressed & 7u;
+            in.buttons = pop_ptr->held & MKW_UI_BUTTONS;
+            in.pressed = pop_ptr->pressed & MKW_UI_BUTTONS;
             in.wheel[1] = (float)pop_ptr->wheel;
             if (in.pressed || pop_ptr->wheel) pad_last = false;
         } else if (in_game) {
@@ -741,12 +746,12 @@ void ui_tick() {
             last_x = mx, last_y = my, read_before = modal;
             in.flags |= MKW_UI_IN_POINTER_IN;
             in.pointer[0] = (float)mx, in.pointer[1] = (float)my;
-            in.buttons = ptr.held & 7u;   // (HOS_MOUSE_* are MKW_UI_BUTTON_*)
-            in.pressed = ptr.pressed & 7u;
+            in.buttons = ptr.held & MKW_UI_BUTTONS;   // (HOS_MOUSE_* are MKW_UI_BUTTON_*)
+            in.pressed = ptr.pressed & MKW_UI_BUTTONS;
             in.wheel[1] = (float)ptr.wheel;
             if (in.pressed || ptr.wheel) pad_last = false;
         }
-        in.released = (held_buttons & ~in.buttons) | (pop_ptr ? pop_ptr->released & 7u & ~in.buttons : 0u);
+        in.released = (held_buttons & ~in.buttons) | (pop_ptr ? pop_ptr->released & MKW_UI_BUTTONS & ~in.buttons : 0u);
         held_buttons = in.buttons;
         // (the keyboard's state as the system has it)
         if (front && (GetAsyncKeyState(VK_SHIFT) & 0x8000)) in.flags |= MKW_UI_IN_SHIFT;

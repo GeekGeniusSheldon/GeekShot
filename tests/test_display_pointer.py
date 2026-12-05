@@ -6,6 +6,7 @@ python -I -B tests/test_display_pointer.py [--cxx g++] [--source repository]
 """
 import argparse
 import os
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -36,7 +37,7 @@ def main():
     template = (ROOT / "tests/display_pointer_test.cpp").read_text(encoding="utf-8")
     template = template.replace("/* ACTUAL_SDL_ADAPTER */", function(adapter, "void hos_sdl_mouse_position("))
     for name, source, signatures in (
-        ("WINDOWS", win, ("int hos_mouse_pointer(", "static void pointer_publish_at(", "static void pointer_update(", "static void mouse_capture(", "int hos_mouse_game_pointer(", "static void game_menu_press(", "static void menu_press(", "static void menus_mouse(", "static void menu_mouse(")),
+        ("WINDOWS", win, ("int hos_mouse_pointer(", "static void pointer_publish_at(", "static void pointer_update(", "static void mouse_capture(", "int hos_mouse_game_pointer(", "static uint32_t button_bit(", "static void game_menu_press(", "static void menu_press(", "static void menus_mouse(", "static void menu_mouse(")),
         ("SDL", sdl, ("int hos_mouse_pointer(", "static void pointer_publish_at(", "static void pointer_update(", "static void drawable_size(", "static uint32_t sdl_button_bit(", "void hos_posix_post_message(", "static void menu_mouse(")),
     ):
         # The current baseline lacks pointer_update: retain its actual consumer for the causal comparison.
@@ -48,11 +49,22 @@ def main():
     start = win.index("    case WM_MOUSEWHEEL:")
     end = win.index("    case WM_RBUTTONDOWN:", start)
     template = template.replace("/* ACTUAL_WHEEL */", "LRESULT wheel_event(HWND w, WPARAM wp) { switch((int)WM_MOUSEWHEEL) {" + win[start:end] + "} return 0; }")
+    # (the buttons' messages but the left one's down: the right, middle and side buttons, and every button's up)
+    start = win.index("    case WM_RBUTTONDOWN:", win.index("    case WM_MOUSEWHEEL:"))   # (the window procedure's)
+    end = win.index("    case WM_APP + 8:", start)
+    template = template.replace("/* ACTUAL_BUTTONS */", "LRESULT button_event(HWND w, UINT msg, WPARAM wp, LPARAM lp) { switch(msg) {" + win[start:end] + "} return 0; }")
     start = sdl.index("                case HOS_SDL_EV_MOUSE_DOWN:")
     end = sdl.index("                case HOS_SDL_EV_MOUSE_UP:", start)
-    template = template.replace("/* ACTUAL_DOWN */", "void down(float x, float y) { HosSdlEvent e{};e.x=x;e.y=y;e.button=1; switch((int)HOS_SDL_EV_MOUSE_DOWN) {" + sdl[start:end] + "} pointer_update(0,0); }")
+    template = template.replace("/* ACTUAL_DOWN */", "void down(float x, float y, int button = 1) { HosSdlEvent e{};e.x=x;e.y=y;e.button=button; switch((int)HOS_SDL_EV_MOUSE_DOWN) {" + sdl[start:end] + "} pointer_update(0,0); }")
     if "static void pointer_update(" not in sdl:
         template = template[:template.index("int main() {")] + "int main() { MkwVkPointer p{}; std::thread t([&] { int w, h; sdl::hos_mouse_pointer(&p); sdl::drawable_size(sdl::window, &w, &h); }); t.join(); }"
+    # (#3226: the renderer passes the pointer's buttons on to the UI masked by MKW_UI_BUTTONS, the side buttons' bits
+    #  with them; a mask of the first three, & 7u, would drop them before a Keybind sees them, and no fixture runs ui_tick)
+    ui = (args.source / "gpu/vk/vk_ui.cpp").read_text(encoding="utf-8")
+    for field in ("in.buttons = ", "in.pressed = ", "in.released = "):
+        lines = [line for line in ui.splitlines() if field in line and "ptr" in line]
+        if not lines or any("MKW_UI_BUTTONS" not in line or re.search(r"&\s*(0x)?7u?\b", line) for line in lines):
+            raise SystemExit("FAIL: gpu/vk/vk_ui.cpp passes the pointer's buttons on without the side buttons: " + repr(lines))
     with tempfile.TemporaryDirectory(prefix="display-pointer-") as temp:
         unit, exe = Path(temp) / "fixture.cpp", Path(temp) / "fixture.exe"
         unit.write_text(template, encoding="utf-8")

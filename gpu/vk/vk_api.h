@@ -146,8 +146,9 @@ enum { HOS_KEY_MOVE_UP = HOS_SW_N, HOS_KEY_MOVE_DOWN, HOS_KEY_MOVE_LEFT, HOS_KEY
 /* (longshot) the mouse over the window while it is free (not captured): the Insert menu's (host/display.c,
    host/posix/display_sdl.c). x and y: the cursor in the window's pixels, of a window width x height pixels (the
    swapchain's, as a rule); held: the buttons down now, pressed: those pressed since the last read (1 left, 2 right,
-   4 middle); wheel: the wheel's notches since then, away from the player positive */
-enum { HOS_MOUSE_LEFT = 1, HOS_MOUSE_RIGHT = 2, HOS_MOUSE_MIDDLE = 4 };
+   4 middle, 8 and 16 the side buttons Mouse 4 and Mouse 5); wheel: the wheel's notches since then, away from the player
+   positive */
+enum { HOS_MOUSE_LEFT = 1, HOS_MOUSE_RIGHT = 2, HOS_MOUSE_MIDDLE = 4, HOS_MOUSE_X1 = 8, HOS_MOUSE_X2 = 16 };
 typedef struct MkwVkPointer {
     int32_t x, y, width, height;
     uint32_t held, pressed;

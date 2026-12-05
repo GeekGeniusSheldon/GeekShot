@@ -125,7 +125,8 @@ enum {
     WM_MOUSEMOVE = 0x200, WM_MOUSELEAVE = 0x2a3, WM_MOUSEWHEEL = 0x20a, WM_LBUTTONUP = 0x202,
     WM_RBUTTONDOWN = 0x204, WM_RBUTTONUP = 0x205, WM_MBUTTONDOWN = 0x207, WM_MBUTTONUP = 0x208,
     MK_LBUTTON = 1, MK_RBUTTON = 2, MK_MBUTTON = 0x10, TME_LEAVE = 2,
-    HOS_MOUSE_LEFT = 1, HOS_MOUSE_RIGHT = 2, HOS_MOUSE_MIDDLE = 4
+    HOS_MOUSE_LEFT = 1, HOS_MOUSE_RIGHT = 2, HOS_MOUSE_MIDDLE = 4,
+    WM_XBUTTONDOWN = 0x20b, WM_XBUTTONUP = 0x20c, MK_XBUTTON1 = 0x20, MK_XBUTTON2 = 0x40   /* (the side buttons: #3226) */
 };
 typedef struct { UINT cbSize; UINT dwFlags; HWND hwndTrack; UINT dwHoverTime; } TRACKMOUSEEVENT;
 #define GET_WHEEL_DELTA_WPARAM(v) ((short)HIWORD(v))
@@ -141,6 +142,7 @@ static BOOL TrackMouseEvent(TRACKMOUSEEVENT *t) { (void)t; unexpected(); return 
 static HWND GetCapture(void) { unexpected(); return NULL; }
 static BOOL ReleaseCapture(void) { unexpected(); return FALSE; }
 static void menu_press(HWND w, LPARAM lp, LONG bit) { (void)w; (void)lp; (void)bit; unexpected(); }
+static uint32_t button_bit(UINT msg, WPARAM wp) { (void)msg; (void)wp; unexpected(); return 0; }
 static void menu_mouse(HWND w, int open, int opened_by_escape) { (void)w; (void)open; (void)opened_by_escape; unexpected(); }
 /* (the game's own menus take the mouse while one of them is shown (the game side's game_core::menus); never here either) */
 typedef int64_t LONG64;

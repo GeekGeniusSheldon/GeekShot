@@ -27,6 +27,41 @@ static void hos_input_clear_toggles(void) { ++toggle_clears; }
 #ifndef GET_WHEEL_DELTA_WPARAM
 #define GET_WHEEL_DELTA_WPARAM(wp) ((short)HIWORD(wp))
 #endif
+#ifndef WM_RBUTTONDOWN   // (the buttons' messages, the side buttons' too: #3226)
+#define WM_LBUTTONDOWN 0x0201
+#define WM_LBUTTONUP 0x0202
+#define WM_RBUTTONDOWN 0x0204
+#define WM_RBUTTONUP 0x0205
+#define WM_MBUTTONDOWN 0x0207
+#define WM_MBUTTONUP 0x0208
+#endif
+#ifndef WM_XBUTTONDOWN
+#define WM_XBUTTONDOWN 0x020b
+#define WM_XBUTTONUP 0x020c
+#endif
+#ifndef MK_LBUTTON
+#define MK_LBUTTON 0x0001
+#define MK_RBUTTON 0x0002
+#define MK_MBUTTON 0x0010
+#endif
+#ifndef MK_XBUTTON1
+#define MK_XBUTTON1 0x0020
+#define MK_XBUTTON2 0x0040
+#endif
+#ifndef XBUTTON1
+#define XBUTTON1 0x0001
+#define XBUTTON2 0x0002
+#endif
+#ifndef GET_XBUTTON_WPARAM
+#define GET_XBUTTON_WPARAM(wp) (HIWORD(wp))
+#endif
+#ifndef VK_XBUTTON1
+#define VK_XBUTTON1 0x05
+#define VK_XBUTTON2 0x06
+#endif
+#ifndef TRUE
+#define TRUE 1
+#endif
 using std::floor;
 using std::isfinite;
 
@@ -65,14 +100,18 @@ static bool fail_tracking;
 [[maybe_unused]] static int origin_x, origin_y, cursor_x = 100, cursor_y = 200, width = 1280, height = 720;
 [[maybe_unused]] static bool focus = true, iconic = false;
 [[maybe_unused]] static HWND foreground() { return focus ? hwnd : nullptr; }
-[[maybe_unused]] static short key(int) { queries++; return 0; }
+static int key_down = -1;   // (the one key or button GetAsyncKeyState says is down, -1 none)
+[[maybe_unused]] static short key(int vk) { queries++; return vk == key_down ? (short)0x8000 : 0; }
 [[maybe_unused]] static BOOL client(HWND, RECT* r) { queries++; ui_only(); *r = {0, 0, width, height}; return TRUE; }
 [[maybe_unused]] static BOOL cursor(POINT* p) { queries++; ui_only(); p->x = cursor_x, p->y = cursor_y; return TRUE; }
 [[maybe_unused]] static BOOL to_client(HWND, POINT* p) { ui_only(); p->x -= origin_x, p->y -= origin_y; return TRUE; }
 static BOOL to_screen(HWND, POINT* p) { ui_only(); p->x += origin_x, p->y += origin_y; return TRUE; }
 static HWND set_capture(HWND w) { return w; }
 [[maybe_unused]] static BOOL minimized(HWND) { ui_only(); return iconic; }
-[[maybe_unused]] static HWND capture() { return nullptr; }
+static bool window_has_capture;   // (GetCapture: the window only where a check says so)
+[[maybe_unused]] static HWND capture() { return window_has_capture ? hwnd : nullptr; }
+static unsigned releases;
+[[maybe_unused]] static BOOL release_capture() { releases++; return TRUE; }
 [[maybe_unused]] static bool covered = false;
 [[maybe_unused]] static HWND under_cursor(POINT) { queries++; ui_only(); return covered ? nullptr : hwnd; }
 struct Tracking { unsigned size, flags; HWND window; unsigned hover; };
@@ -100,11 +139,13 @@ static int show(BOOL){return 0;}
 #define SetCapture set_capture
 #define IsIconic minimized
 #define GetCapture capture
+#define ReleaseCapture release_capture
 #define WindowFromPoint under_cursor
 int setting_value(const char*, int otherwise) { return otherwise; }   // (the game's settings: defaults; mouse_capture asks mouse_camera)
 /* ACTUAL_WINDOWS */
 /* ACTUAL_MOVE */
 /* ACTUAL_WHEEL */
+/* ACTUAL_BUTTONS */
 #undef GetForegroundWindow
 #undef GetAsyncKeyState
 #undef GetClientRect
@@ -114,6 +155,7 @@ int setting_value(const char*, int otherwise) { return otherwise; }   // (the ga
 #undef SetCapture
 #undef IsIconic
 #undef GetCapture
+#undef ReleaseCapture
 #undef WindowFromPoint
 #undef TRACKMOUSEEVENT
 #undef TrackMouseEvent
@@ -302,6 +344,41 @@ int main() {
     win::menu_mouse(win::hwnd,0,0);
     CHECK(win::mouse_captured);
 
+    // #3226: the side buttons (Mouse 4, Mouse 5) are the Insert menu's buttons X1 and X2, pressed and held, as the other
+    // buttons, so a Keybind can take them; with only a game menu open, or none, they stay their controls' (nn_hid.c)
+    hos_pointer_reset(&win::pointer);win::origin_x=win::origin_y=0;win::width=1280;win::height=720;win::covered=false;
+    win::menu_open=1;win::game_menu_open=0;win::mouse_captured=0;
+    win::button_event(win::hwnd,WM_XBUTTONDOWN,MAKEWPARAM(0,XBUTTON1),MAKELPARAM(21,32));
+    CHECK(win::hos_mouse_pointer(&out) && out.pressed==HOS_MOUSE_X1 && out.x==21 && out.y==32);
+    win::button_event(win::hwnd,WM_XBUTTONDOWN,MAKEWPARAM(0,XBUTTON2),MAKELPARAM(21,32));
+    CHECK(win::hos_mouse_pointer(&out) && out.pressed==HOS_MOUSE_X2);
+    for (int vk : {VK_XBUTTON1, VK_XBUTTON2}) {
+        win::key_down=vk;win::pointer_update(win::hwnd,0,0);
+        CHECK(win::hos_mouse_pointer(&out) && out.held==(vk==VK_XBUTTON1 ? HOS_MOUSE_X1 : HOS_MOUSE_X2) && !out.pressed);
+    }
+    win::key_down=-1;
+    win::window_has_capture=true;win::releases=0;   // (the menu's press took the capture: an up lets it go, once no button is down)
+    win::button_event(win::hwnd,WM_XBUTTONUP,MAKEWPARAM(MK_XBUTTON2,XBUTTON1),MAKELPARAM(21,32));
+    win::button_event(win::hwnd,WM_XBUTTONUP,MAKEWPARAM(MK_XBUTTON1,XBUTTON2),MAKELPARAM(21,32));
+    CHECK(win::releases==0);
+    win::button_event(win::hwnd,WM_XBUTTONUP,MAKEWPARAM(0,XBUTTON1),MAKELPARAM(21,32));
+    CHECK(win::releases==1);
+    win::window_has_capture=false;
+    CHECK(win::hos_mouse_pointer(&out) && !out.pressed && !out.held);
+    win::menu_open=0;win::game_menu_open=1;hos_pointer_reset(&win::game_pointer);
+    win::button_event(win::hwnd,WM_XBUTTONDOWN,MAKEWPARAM(0,XBUTTON1),MAKELPARAM(21,32));
+    CHECK(!win::hos_mouse_game_pointer(&gx,&gy,&gw,&gh,&pressed,&wheel) || !pressed);
+    win::game_menu_open=0;
+    win::button_event(win::hwnd,WM_XBUTTONDOWN,MAKEWPARAM(0,XBUTTON2),MAKELPARAM(21,32));
+    CHECK(!win::hos_mouse_pointer(&out) || !out.pressed);
+    win::menu_open=1;
+    // (Linux: SDL's buttons 4 and 5 are the side buttons)
+    hos_pointer_reset(&sdl::pointer);sdl::ww=sdl::pw=1280;sdl::wh=sdl::ph=720;sdl::ptr_held=0;
+    sdl::down(10,20,4);
+    CHECK(sdl::hos_mouse_pointer(&out) && out.pressed==HOS_MOUSE_X1 && out.held==HOS_MOUSE_X1);
+    sdl::ptr_held=0;sdl::down(10,20,5);
+    CHECK(sdl::hos_mouse_pointer(&out) && out.pressed==HOS_MOUSE_X2);
+    sdl::ptr_held=0;
     // A click keeps its event position even if SDL's current cursor and geometry advance before a take.
     hos_pointer_reset(&sdl::pointer);sdl::ww=1280;sdl::wh=720;sdl::pw=2560;sdl::ph=1440;
     sdl::x=900;sdl::y=600;sdl::down(101.75f,203.75f);

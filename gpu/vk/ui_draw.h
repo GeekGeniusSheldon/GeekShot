@@ -89,6 +89,9 @@
 #define MKW_UI_BUTTON_LEFT 1u
 #define MKW_UI_BUTTON_RIGHT 2u
 #define MKW_UI_BUTTON_MIDDLE 4u
+#define MKW_UI_BUTTON_X1 8u       /* the side buttons: Mouse 4 */
+#define MKW_UI_BUTTON_X2 16u      /* Mouse 5 */
+#define MKW_UI_BUTTONS 31u        /* every one of them */
 
 /* One quad (112 bytes) */
 typedef struct MkwUiQuad {

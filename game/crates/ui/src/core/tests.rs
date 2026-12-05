@@ -2396,6 +2396,37 @@ fn a_listening_keybind_takes_modifiers_and_mouse_buttons_and_delete_clears_it() 
     assert_eq!(changes(&mut u), [Payload::Text(String::new())], "Delete clears it");
 }
 
+/// #3226: a Keybind listening takes the mouse's side buttons as Mouse4 and Mouse5, as it takes the other buttons; a side
+/// button pressed while no Keybind listens presses nothing (only the left button clicks).
+#[test]
+fn a_listening_keybind_takes_the_mouse_side_buttons() {
+    let mut u = Ui::new();
+    u.commit(json!([["create", 1, "Window", {"title": "W"}], ["style", 91, {"size": {"width": 540, "height": 60}}], ["create", 2, "Keybind", {"style": 91, "onChange": true}],
+        ["insert", 1, 2, 0], ["mount", 1, "window", {"focus": true}]]));
+    u.tick(&Input::default());
+    let events = |u: &mut Ui| -> Vec<(Ev, Payload)> {
+        u.core.take_events().into_iter().filter(|e| e.node == 2).map(|e| (e.kind, e.payload)).collect()
+    };
+    for (bit, name) in [(button::X1, "Mouse4"), (button::X2, "Mouse5")] {
+        u.tick(&Input { nav: navb::CONFIRM, ..Input::default() });
+        assert_ne!(u.core.output().flags & out::LISTENS, 0, "listening");
+        events(&mut u);
+        u.tick(&Input { pressed: bit, buttons: bit, ..Input::default() });
+        assert_eq!(events(&mut u), [(Ev::Change, Payload::Text(name.into()))], "{name}");
+        assert_eq!(u.core.output().flags & out::LISTENS, 0, "{name}: it has its key");
+        u.tick(&Input { released: bit, ..Input::default() });
+    }
+    // (not listening: the side button over the Keybind neither starts it listening nor changes it)
+    let r = u.core.hit((1, 2)).unwrap().rect;
+    let p = [(r[0] + r[2]) * 0.5, (r[1] + r[3]) * 0.5];
+    for bit in [button::X1, button::X2] {
+        u.tick(&Input { pointer: p, pressed: bit, buttons: bit, flags: flag::POINTER_IN, ..Input::default() });
+        u.tick(&Input { pointer: p, released: bit, flags: flag::POINTER_IN, ..Input::default() });
+        assert_eq!(u.core.output().flags & out::LISTENS, 0, "a side button is no click");
+        assert!(events(&mut u).iter().all(|(k, _)| *k != Ev::Change && *k != Ev::Press));
+    }
+}
+
 #[test]
 fn each_button_prompt_is_as_wide_as_the_cap_it_shows_for_the_keys_and_the_pads_glyphs() {
     // (the menu's hint bar's caps: 16 px bold, 30 px high, at least square, 6 px either side)

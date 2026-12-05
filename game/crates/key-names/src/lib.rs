@@ -69,8 +69,8 @@ pub const NAMED: [Named; 44] = [
     k(0xDE, "'", Some("'")),
 ];
 
-/// The mouse's buttons by the UI's button bits (left 1, right 2, middle 4): their codes.
-pub const MOUSE: [(u32, u16); 3] = [(1, 0x01), (2, 0x02), (4, 0x04)];
+/// The mouse's buttons by the UI's button bits (left 1, right 2, middle 4, the side buttons 8 and 16): their codes.
+pub const MOUSE: [(u32, u16); 5] = [(1, 0x01), (2, 0x02), (4, 0x04), (8, 0x05), (16, 0x06)];
 
 /// A key's name as a Keybind gives it (`"A"`, `"F5"`, `"Num3"`, `"LShift"`, `"MouseRight"`), `None` for a code with
 /// none.
