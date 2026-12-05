@@ -1286,8 +1286,13 @@ impl Step<'_, '_, '_> {
             // (the pack's key: its bytes, and the model and animations it is checked against, by what serves them)
             let mut key = mix(mix_str(mix(SEED, b"longshot content pack 1"), &rel), &pack);
             let model = model_of(&spec);
-            if let Some((model_rel, _)) = &model {
+            if let Some((model_rel, game)) = &model {
                 key = mix(key, &self.identity(model_rel).to_le_bytes());
+                // (a game model's pack checked as only the game's own bytes skip the texture check: one made before,
+                // when a mod's file at that path skipped it too, is not taken)
+                if *game {
+                    key = mix_str(key, "game model 2");
+                }
             }
             for a in spec_lines_of(&spec, "anim ") {
                 key = mix(key, &self.identity(&a).to_le_bytes());
@@ -1315,6 +1320,18 @@ impl Step<'_, '_, '_> {
             if !note.is_empty() {
                 let line = format!("{}: content: {name}: {note}", (self.names)(np.layer));
                 self.say(&line);
+            }
+            // (a game model's texture that is no Tex/ file: looked for at every start, made pack or not, as the
+            // layers that serve textures may change while the pack's key does not)
+            if let Some((model_rel, true)) = &model
+                && let Some(t) = self.game_model_missing_texture(model_rel)
+            {
+                host_sys::log::warn(&format!(
+                    "mods: {}: content: {name}: its game model {model_rel}'s materials name the texture {t}, which is \
+                     no Tex/ file of the game's: the actor is added, as the game finds some of its own models' \
+                     textures otherwise; if it is drawn without that texture, the model is not one to give it",
+                    (self.names)(np.layer)
+                ));
             }
             if !self.serve(&rel, key, &pack) {
                 self.count(np.layer).packs_failed += 1;
@@ -1349,6 +1366,19 @@ impl Step<'_, '_, '_> {
     }
 
     /// The checks of a new pack's model of the mod's (or a game model of `content.modelOf`'s) and its animations
+    /// The first texture a game model's materials name that is no `Tex/` file the layers or the game serve (cut to one
+    /// log line's worth, control characters made `?`): `None` when it has none, when it is not a file, or when a mod
+    /// serves the model in the game's place (that one is checked as a mod's model is).
+    fn game_model_missing_texture(&self, rel: &str) -> Option<String> {
+        if !self.is_file(rel) {
+            return None;
+        }
+        let (model, None) = self.served(rel)? else { return None };
+        crate::assets::bfres::first_texture_without(&model, |t| self.is_file(&format!("Tex/{t}.bntx.zs")))
+            .map(|t| clash_name(t.as_bytes()))
+    }
+
+    /// The checks of a new pack's model of the mod's (or a game model of `content.modelOf`'s) and its animations
     /// (the C's `content_model_check`, `content_skeleton_check` and `content_anim_check`): `Ok` with what to say of
     /// them ("" nothing), or why the actor is not added.
     fn pack_checks(
@@ -1362,8 +1392,10 @@ impl Step<'_, '_, '_> {
     ) -> Result<String, String> {
         let mut notes: Vec<String> = Vec::new();
         if let Some((rel, game)) = model {
-            let bytes = if self.is_file(rel) { self.served(rel).map(|(d, _)| d) } else { None };
-            match bytes {
+            let served = if self.is_file(rel) { self.served(rel) } else { None };
+            // (the game's own bytes: a mod's file served at a game model's path is checked as a mod's model)
+            let games_own = *game && matches!(served, Some((_, None)));
+            match served.map(|(d, _)| d) {
                 None if *game => {
                     // (a game model kept in another form, .bfres.mc: the game's, not read here)
                     let mc = format!("{}.mc", rel.strip_suffix(".zs").unwrap_or(rel));
@@ -1376,8 +1408,11 @@ impl Step<'_, '_, '_> {
                 None => return Err(format!("its model {rel} is not a file of the mod's")),
                 Some(m) => {
                     let fmdb = leaf(rel).split_once('.').map(|(_, f)| f.strip_suffix(".bfres.zs").unwrap_or(f));
+                    // (the game's own model's textures do not refuse it: the game draws it, and its materials may
+                    // name textures that are no Tex/ file, as Dark Link's do; the caller warns of the first such one)
                     let mut has = |t: &str| self.is_file(&format!("Tex/{t}.bntx.zs"));
-                    let missing = crate::assets::model_check(&m, fmdb, Some(&mut has), Some(pack))
+                    let has: Option<&mut dyn FnMut(&str) -> bool> = if games_own { None } else { Some(&mut has) };
+                    let missing = crate::assets::model_check(&m, fmdb, has, Some(pack))
                         .map_err(|e| format!("its model {rel}: {e}"))?;
                     if !missing.is_empty() {
                         notes.push(format!(
@@ -2739,6 +2774,76 @@ mod tests {
         rom.game.insert("Pack/Actor/Obj_A.pack.zs".into(), sarc::build(&list).unwrap());
         rom.put(mine.2, &crate::assets::bfres::make::bfres("Body", "Mine.Body", &["Tex_X"], &["Root"], 0));
         let (out, _) = stage_pack(&rom, spec, &[mine]);
+        assert_eq!(out.counts[&1].packs_failed, 1, "its skeleton lacks Head");
+    }
+
+    #[test]
+    fn a_game_models_textures_are_not_checked_its_bones_are() {
+        // (content.modelOf: a game model whose materials name textures that are no Tex/ file, as the game's own models
+        // do, Dark Link's among them: the game draws it, so the actor is added)
+        host_sys::fake::reset();
+        let mut rom = actor_game();
+        let spec = "longshot content pack 1\nname Obj_N\nfrom Obj_A\ngame-model Other Body\n";
+        let other = crate::assets::bfres::make::bfres("Body", "Other.Body", &["Body_Other_Mtl"], &["Root"], 0);
+        rom.game.insert("Model/Other.Body.bfres.zs".into(), other);
+        let (out, served) = stage_pack(&rom, spec, &[]);
+        assert_eq!((out.counts[&1].packs, out.counts[&1].packs_failed), (1, 0), "its textures are the game's");
+        assert!(served[0].is_some());
+        // (the texture that is no Tex/ file is warned of, for the mod's author to look at; again when the pack is the
+        // one made before)
+        let warned = || {
+            host_sys::fake::log_lines()
+                .iter()
+                .filter(|(level, l)| {
+                    matches!(level, host_sys::log::Level::Warn)
+                        && l.contains(
+                            "Obj_N: its game model Model/Other.Body.bfres.zs's materials name the texture \
+                                       Body_Other_Mtl, which is no Tex/ file",
+                        )
+                })
+                .count()
+        };
+        assert_eq!(warned(), 1);
+        let (out, _) = stage_pack(&rom, spec, &[]);
+        assert_eq!((out.counts[&1].packs, warned()), (1, 2), "the pack made before: its warning said again");
+        // (looked for at every start, the pack the one made before: a mod's Tex/ file of that name on, then off)
+        let tex = ("Tex/Body_Other_Mtl.bntx.zs", 2, "/mods/2/romfs/Tex/Body_Other_Mtl.bntx.zs");
+        rom.put(tex.2, b"BNTX");
+        let writes = rom.writes.get();
+        let (out, _) = stage_pack(&rom, spec, &[tex]);
+        assert_eq!((out.counts[&1].packs, warned()), (1, 2), "the texture served by a mod: no warning");
+        let (out, _) = stage_pack(&rom, spec, &[]);
+        assert_eq!((out.counts[&1].packs, warned()), (1, 3), "that mod off: warned of again");
+        assert_eq!(rom.writes.get(), writes, "the same pack each time: nothing made again");
+        // (a mod's file served at the game model's path is checked as a mod's model: a texture nobody has refuses it,
+        // and it is not warned of as the game's)
+        let swap = ("Model/Other.Body.bfres.zs", 2, "/mods/2/romfs/Model/Other.Body.bfres.zs");
+        rom.put(swap.2, &crate::assets::bfres::make::bfres("Body", "Other.Body", &["Tex_Nobody"], &["Root"], 0));
+        let (out, served) = stage_pack(&rom, spec, &[swap]);
+        assert_eq!((out.counts[&1].packs, out.counts[&1].packs_failed), (0, 1), "a mod's model: its textures checked");
+        assert_eq!((&served[0], warned()), (&None, 3));
+        // (a game model whose textures are all Tex/ files: no warning)
+        rom.game.insert("Tex/Body_Other_Mtl.bntx.zs".into(), b"BNTX".to_vec());
+        host_sys::fake::reset();
+        let (out, _) = stage_pack(&MemRom { game: rom.game.clone(), ..MemRom::default() }, spec, &[]);
+        assert_eq!(out.counts[&1].packs, 1);
+        assert!(!host_sys::fake::log_lines().iter().any(|(_, l)| l.contains("no Tex/ file")));
+        // (its skeleton is still held to the copied actor's: Obj_A's own model has Head, a component of it names Head)
+        rom.game.insert(
+            "Model/Game.Body.bfres.zs".into(),
+            crate::assets::bfres::make::bfres("Body", "Game.Body", &["Tex_A"], &["Root", "Head"], 0),
+        );
+        let base = rom.game["Pack/Actor/Obj_A.pack.zs"].clone();
+        let attach = byml(&[("AttachBoneName", Node::string("Head"))]);
+        let members: Vec<(String, Vec<u8>)> = sarc::members(&base)
+            .unwrap()
+            .iter()
+            .map(|m| (m.name_str().unwrap().to_owned(), m.data.to_vec()))
+            .chain([("Component/Attach/Obj_A.bgyml".to_owned(), attach)])
+            .collect();
+        let list: Vec<(&str, &[u8])> = members.iter().map(|(n, d)| (n.as_str(), d.as_slice())).collect();
+        rom.game.insert("Pack/Actor/Obj_A.pack.zs".into(), sarc::build(&list).unwrap());
+        let (out, _) = stage_pack(&rom, spec, &[]);
         assert_eq!(out.counts[&1].packs_failed, 1, "its skeleton lacks Head");
     }
 

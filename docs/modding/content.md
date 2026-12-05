@@ -159,7 +159,8 @@ pack, changed in place: its own ActorParam with the references you change, its c
 Two mods may change one actor: their changes are made one over the other, in the list's order. Two that change **one
 place** (one component's path, one row's field, or a component one takes away and the other changes) are a conflict,
 named in the log and on both mods' Mods tab lines: the one lower in the list is used. Turned off, the game's own actor is
-back at the next start. **Preview**: no game run has shown a changed actor yet.
+back at the next start. **Preview**: a game run has shown one changed actor, adult Link (`Player_Adult`) given Dark
+Link's model; no other change of a game actor has been run yet.
 
 ## Components
 
@@ -311,8 +312,8 @@ is not added, and the log says which name.
 
 The copy keeps its own animations and components, and those name bones: the model is checked against them before the
 actor is added ([Assets](assets.md#models)). `modelOf` names the game's own models only, never a mod's (a mod's model is
-`content.model`'s). It is **Preview** with the rest of this page: no game run has drawn a copied actor with another
-actor's model yet.
+`content.model`'s). It is **Preview** with the rest of this page: a game run has drawn a changed game actor with
+another actor's model (adult Link with Dark Link's, `changeActor`) and a copied one (the pot above, with the Octorok's).
 
 ## Placements
 

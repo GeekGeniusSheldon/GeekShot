@@ -160,7 +160,8 @@ and a value's JSON is capped. A file read once (a table, a language's texts) is 
 Built from reading the game's files; the feature tests are its only runs in the game. A first run should confirm:
 
 - A new item and a new actor copied from the game's appear and behave as the copied one; a changed game actor takes its
-  changes.
+  changes. **Seen in a run** (Windows, adult Hyrule Field): `Player_Adult` changed to Dark Link's model (`modelOf`, and
+  its ModelInfo and ActorInfo row set by `components` and `rows`) is drawn with it and runs with Link's animations.
 - An item of a mod in a pause menu slot shows its icon.
 - A placement of a mod's appears in its map, and a changed placement takes its change.
 - New texts show, with the named control tags (`color`, `icon`, `page`) drawn as the game draws its own.
