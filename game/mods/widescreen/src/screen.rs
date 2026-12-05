@@ -1,7 +1,8 @@
 //! The HUD screens' update (`host/hos_wide_ui.c`'s `hos_gameplay_hud_screen`, which the builder wraps around the
 //! game's 0x802f1380): the map screen tells the planner which map it draws and where the custom placement puts the
-//! minimap, and the HUD toggle hides the gameplay HUD by collapsing its draw. The minimap's draw is collapsed for a
-//! mod's `hideGameHud` too, with this mod on or off: the 2D layer that call hides does not draw the minimap.
+//! minimap, and the HUD toggle hides the gameplay HUD by collapsing its draw. The minimap's, the text boxes' and the
+//! ocarina screen's draws are collapsed for a mod's `hideGameHud` too, with this mod on or off: the 2D layer that call
+//! hides does not draw them. Their input still runs: the player advances the text and plays the ocarina.
 //!
 //! The host's wrap calls [`hud_update_begin`] before the game's update and [`hud_update_end`] after it, on the same
 //! thread. The update both draws and runs the HUD's animation and input: hidden, only its draw is collapsed, and the
@@ -11,7 +12,10 @@ use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::layout::{CANVAS_HALF, CANVAS_HALF_Y};
-use crate::wide::{collapse_projection, is_gameplay_hud_screen, is_map_screen, is_minimap, restore_projection};
+use crate::wide::{
+    collapse_projection, is_conversation_hidden_screen, is_gameplay_hud_screen, is_map_screen, is_minimap,
+    is_mod_hidden_screen, restore_projection,
+};
 
 use crate::hud::{DEFAULT_PLACEMENT, IDENTITY, hud_transform};
 use crate::panes::Scope;
@@ -84,6 +88,25 @@ fn refresh_map_mode(screen: u64, mode: MapMode) {
     }
 }
 
+/// Whether a mod's `hideGameHud` leaves a screen undrawn: the gameplay HUD (the HUD toggle's screens, drawn on the 2D
+/// layer that call hides, which is let go while a conversation's log is there), the text boxes and the ocarina; and
+/// while the layer is let go, the HUD's other screens too.
+fn mod_hides(screen: u64, vtable: u64) -> bool {
+    is_gameplay_hud_screen(vtable)
+        || is_mod_hidden_screen(vtable)
+        || log_guide(screen, vtable)
+        || (game_core::pause::hud_let_go_for_log() && is_conversation_hidden_screen(vtable))
+}
+
+/// Whether `screen` is the conversation log's, closed or closing: it draws the text box's button guide then ("Hide",
+/// "Conversation Log"), and the log with its backdrop once the player opens it.
+fn log_guide(screen: u64, vtable: u64) -> bool {
+    use game_core::layout::pause as lp;
+    vtable == lp::MESSAGE_LOG_VTABLE
+        && (lp::MESSAGE_LOG_FLAGS.read(screen).is_some_and(|f| f & lp::MESSAGE_LOG_SHOWN == 0)
+            || lp::MESSAGE_LOG_STATE.read(screen) == Some(lp::MESSAGE_LOG_CLOSING))
+}
+
 /// Before a HUD screen's update (`screen`, the update's x0).
 pub fn hud_update_begin(screen: u64) -> HudUpdate {
     let mut u = HudUpdate::default();
@@ -91,16 +114,20 @@ pub fn hud_update_begin(screen: u64) -> HudUpdate {
         return u;
     }
     let by_a_mod = game_core::pause::hud_hidden();
+    let vtable = || game_core::mem::read::<u64>(screen, VTABLE).unwrap_or(0);
+    if by_a_mod {
+        game_core::pause::hud_screen_updated(vtable());
+    }
     if !RUNNING.load(Ordering::Acquire) {
-        if by_a_mod && is_map_screen(screen) && is_minimap(screen) {
+        if by_a_mod && ((is_map_screen(screen) && is_minimap(screen)) || mod_hides(screen, vtable())) {
             u.collapsed = collapse_projection(screen).map(|saved| (screen, saved));
         }
         return u;
     }
     let hidden = HUD_HIDDEN.load(Ordering::Relaxed);
     if !is_map_screen(screen) {
-        let vtable = game_core::mem::read::<u64>(screen, VTABLE).unwrap_or(0);
-        if hidden && is_gameplay_hud_screen(vtable) {
+        let vtable = vtable();
+        if (hidden && is_gameplay_hud_screen(vtable)) || (by_a_mod && mod_hides(screen, vtable)) {
             u.collapsed = collapse_projection(screen).map(|saved| (screen, saved));
         }
         return u;
@@ -241,6 +268,140 @@ mod tests {
             assert_eq!(minimap, ([0.0; 4], DRAWN), "hidden, its values back after (the mod on: {running})");
             assert_eq!(pause_map, (DRAWN, DRAWN), "the pause menu's map is left alone (the mod on: {running})");
             assert_eq!(shown_again, (DRAWN, DRAWN), "drawn again once given back (the mod on: {running})");
+        }
+    }
+
+    /// Another screen beside the map screen: its vtable, and its two projections as the game has them.
+    const OTHER: u64 = 0x9400_0000;
+
+    fn make_other_screen(vtable: u64) {
+        fake::map(OTHER, 0x1000);
+        fake::write_u64(OTHER, vtable);
+        for (i, v) in layout::HUD_PROJECTION_SCALES.into_iter().zip([0.5f32, 0.9, 0.5, -0.9]) {
+            fake::write_u32(OTHER + layout::HUD_PROJECTION + 4 * i, v.to_bits());
+        }
+    }
+
+    /// The other screen's scales during its update, and after it.
+    fn update_other() -> ([f32; 4], [f32; 4]) {
+        let read = || {
+            layout::HUD_PROJECTION_SCALES.map(|i| {
+                let at = OTHER + layout::HUD_PROJECTION + 4 * i;
+                f32::from_bits(u32::from_le_bytes(fake::read(at, 4).try_into().unwrap()))
+            })
+        };
+        let u = hud_update_begin(OTHER);
+        let during = read();
+        hud_update_end(u);
+        (during, read())
+    }
+
+    #[test]
+    fn the_hud_a_mod_hides_takes_the_text_boxes_and_the_ocarina_with_it() {
+        const DRAWN: [f32; 4] = [0.5, 0.9, 0.5, -0.9];
+        // (the game's screens by vtable: the screen update's slot-88 table below each type name's table)
+        const HIDDEN: [(&str, u64); 7] = [
+            ("MessageDialogScreen", 0x84c0_91f8),
+            ("UIDemoNicknameScreen", 0x84c0_56b8),
+            ("UIMessageInGameScreen", 0x84c0_9678),
+            ("UIMessageDemoScreen", 0x84c0_8e60),
+            ("UIBalloonMessageScreen", 0x84c0_42e8),
+            ("UITalkScreen", 0x84c0_ffb0),
+            ("UIOcarinaScreen", 0x84c0_a4f8),
+        ];
+        // (the system window asks about saves; the conversation log's screen has a test of its own: it draws the text
+        // box's button guide while closed, undrawn, and the log, drawn, once the player opens it)
+        const LEFT: [(&str, u64); 1] = [("UISystemWindowScreen", 0x84c0_fbf8)];
+        let _switch = MOD_SWITCH.lock().unwrap_or_else(PoisonError::into_inner);
+        let main = MainThread::for_tests();
+        for running in [false, true] {
+            RUNNING.store(running, Ordering::Release);
+            for (name, vtable) in HIDDEN.into_iter().chain(LEFT) {
+                make_map_screen(true);
+                make_other_screen(vtable);
+                assert_eq!(update_other(), (DRAWN, DRAWN), "{name}: nothing hides it (the mod on: {running})");
+                assert!(game_core::pause::hud_hide(&main, true));
+                let hidden = update_other();
+                assert!(game_core::pause::hud_hide(&main, false));
+                let shown_again = update_other();
+                let want = if HIDDEN.iter().any(|h| h.1 == vtable) { [0.0; 4] } else { DRAWN };
+                assert_eq!(hidden, (want, DRAWN), "{name}: while a mod hides the HUD (the mod on: {running})");
+                assert_eq!(shown_again, (DRAWN, DRAWN), "{name}: drawn again once given back (the mod on: {running})");
+            }
+        }
+        RUNNING.store(false, Ordering::Release);
+    }
+
+    #[test]
+    fn a_conversation_during_a_hide_keeps_the_log_s_backdrop_and_its_guide_hidden() {
+        // (make_map_screen's 2D layer; the conversation log's screen, UIMessageLogScreen01, at OTHER: its flags word at
+        // +0x1b0, 0x9 closed and 0x29 open, and its state at +0x384, 0 closed, 2 open, 3 closing)
+        const DRAWN: [f32; 4] = [0.5, 0.9, 0.5, -0.9];
+        const LAYER: u64 = 0x9200_1000;
+        const HEARTS: u64 = 0x9600_0000;
+        const LOCK_ON: u64 = 0x9700_0000;
+        let shown = || fake::read(LAYER + lp::LAYER_FLAGS.offset(), 1)[0] & 1 != 0;
+        // (whether a screen's update draws it: its first scale not collapsed during the update)
+        let drawn = |screen: u64| {
+            let u = hud_update_begin(screen);
+            let drawn = fake::read(screen + layout::HUD_PROJECTION, 4) != 0f32.to_bits().to_le_bytes();
+            hud_update_end(u);
+            drawn
+        };
+        // (one frame: the log's screen updates, as it does through the whole conversation, then the acquire phase:
+        // whether the log's screen was drawn, and whether the layer is shown after)
+        let frame = |main: &MainThread, flags: u32, state: u32| {
+            fake::write_u32(OTHER + 0x1b0, flags);
+            fake::write_u32(OTHER + 0x384, state);
+            let (during, _) = update_other();
+            game_core::pause::hud_frame(main);
+            fake::advance(16_000_000);
+            (during == DRAWN, shown())
+        };
+        let _switch = MOD_SWITCH.lock().unwrap_or_else(PoisonError::into_inner);
+        let main = MainThread::for_tests();
+        for (i, running) in [false, true].into_iter().enumerate() {
+            RUNNING.store(running, Ordering::Release);
+            make_map_screen(true);
+            make_other_screen(0x84c0_9a10);
+            // (the hearts' screen, UIPlayerStatusScreen, and the lock-on's, UIAttentionLockOnScreen, with the game's
+            // projections)
+            for (at, vtable) in [(HEARTS, 0x84c0_b710), (LOCK_ON, 0x84c0_3f50)] {
+                fake::map(at, 0x1000);
+                fake::write_u64(at, vtable);
+                for (i, v) in layout::HUD_PROJECTION_SCALES.into_iter().zip(DRAWN) {
+                    fake::write_u32(at + layout::HUD_PROJECTION + 4 * i, v.to_bits());
+                }
+            }
+            // (the host's clock goes on between the runs, as it does in the game)
+            fake::set_now(10_000_000_000 * (i as i64 + 1));
+            assert!(game_core::pause::hud_hide(&main, true));
+            let before = shown();
+            let lock_on_before = drawn(LOCK_ON);
+            let talking = [frame(&main, 0x9, 0), frame(&main, 0x9, 0)];
+            let hearts = !drawn(HEARTS);
+            let lock_on = !drawn(LOCK_ON);
+            let open = [frame(&main, 0x29, 2), frame(&main, 0x29, 2)];
+            let closing = frame(&main, 0x29, 3);
+            let closed = frame(&main, 0x9, 0);
+            // (the conversation over: no update of the log's screen for 300 ms)
+            fake::advance(300_000_000);
+            game_core::pause::hud_frame(&main);
+            let after = shown();
+            let lock_on_after = drawn(LOCK_ON);
+            assert!(game_core::pause::hud_hide(&main, false));
+            let given_back = shown();
+            RUNNING.store(false, Ordering::Release);
+            let m = format!("(the mod on: {running})");
+            assert!(!before, "hidden before the conversation {m}");
+            assert_eq!(talking, [(false, true); 2], "the layer let go, the log's button guide undrawn {m}");
+            assert!(hearts && lock_on, "the HUD undrawn screen by screen meanwhile {m}");
+            assert!(lock_on_before && lock_on_after, "the lock-on left to the layer outside a conversation {m}");
+            assert_eq!(open, [(true, true); 2], "the open log drawn, its backdrop on the layer {m}");
+            assert_eq!(closing, (false, true), "undrawn as it closes: no flash of the guide {m}");
+            assert_eq!(closed, (false, true), "closed again: the guide undrawn {m}");
+            assert!(!after, "the layer hidden again once the conversation is over {m}");
+            assert!(given_back, "shown after the release {m}");
         }
     }
 

@@ -11,13 +11,16 @@
 //!   (actors stopped, the camera running).
 //! - **The HUD** is the game's 2D UI layer (`Layer2D`, one of the layers `Main`, `UI_3D`, `Layer3D` and `Layer2D` its
 //!   event action `OneShotSetLayerVisible` shows and hides): hidden through that action, and put back after as it was.
-//!   The minimap is not drawn on that layer: the HUD screens' update leaves it undrawn while [`hud_hidden`] (the
-//!   widescreen mod's `hud_update_begin`).
+//!   The minimap, the text boxes and the ocarina screen are not drawn on that layer: the screens' update leaves them
+//!   undrawn while [`hud_hidden`] (the widescreen mod's `hud_update_begin`). The conversation log is, with the picture
+//!   it takes for its backdrop as the player asks for it: through a conversation (its screen updates,
+//!   [`hud_screen_updated`]) the layer is let go, and what the HUD draws on it is left undrawn screen by screen
+//!   ([`hud_let_go_for_log`]), then hidden again once the conversation is over.
 //!
 //! Both are asked for and given back on the game's main thread at the acquire phase (a call into the game needs a
 //! guest thread). With no mod holding either, nothing here runs.
 
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::OnceLock;
 
 use game_sites::{MainCell, MainThread};
@@ -394,6 +397,26 @@ fn layer_set(caller: &mut impl Caller, sp: u64, shown: bool) -> bool {
 /// since). Atomics, so [`hud_shown`] reads them from any thread.
 static HUD_HIDDEN: AtomicBool = AtomicBool::new(false);
 static HUD_WAS: AtomicBool = AtomicBool::new(false);
+/// The layer let go for a conversation's log while a mod hides it ([`hud_frame`]).
+static HUD_FOR_LOG: AtomicBool = AtomicBool::new(false);
+/// When the conversation log's screen last updated (the host's clock), `i64::MIN` never.
+static LOG_SEEN_NS: AtomicI64 = AtomicI64::new(i64::MIN);
+
+/// A screen's update (its vtable), as the widescreen mod's wrap sees each while a mod hides the HUD, on any thread.
+/// The conversation log's screen updates through the whole conversation, the log open or not, and the log takes the
+/// picture of the screen for its backdrop as the player asks for it, before it shows: so while its screen updates,
+/// [`hud_frame`] lets the 2D layer go, and hides it again once the screen has stopped updating. What the HUD draws on
+/// the layer meanwhile, the widescreen mod's wrap leaves undrawn screen by screen.
+pub fn hud_screen_updated(vtable: u64) {
+    if vtable == layout::MESSAGE_LOG_VTABLE && HUD_HIDDEN.load(Ordering::Relaxed) {
+        LOG_SEEN_NS.store(host_sys::time::now_ns(), Ordering::Relaxed);
+    }
+}
+
+/// Whether a conversation's log is there: its screen updated in the last [`layout::MESSAGE_LOG_GONE_NS`].
+fn log_open() -> bool {
+    host_sys::time::now_ns().saturating_sub(LOG_SEEN_NS.load(Ordering::Relaxed)) < layout::MESSAGE_LOG_GONE_NS
+}
 
 /// The game's 2D layer hidden (`on`), or put back as it was (`game_hud_hide`): `true` done; `false` when it cannot
 /// now (no such layer yet, not a guest thread).
@@ -407,6 +430,7 @@ pub fn hud_hide(_main: &MainThread, on: bool) -> bool {
         }
         HUD_HIDDEN.store(false, Ordering::Relaxed);
         HUD_WAS.store(false, Ordering::Relaxed);
+        HUD_FOR_LOG.store(false, Ordering::Relaxed);
         return true;
     }
     if HUD_HIDDEN.load(Ordering::Relaxed) {
@@ -449,13 +473,38 @@ pub fn hud_hidden() -> bool {
     HUD_HIDDEN.load(Ordering::Relaxed)
 }
 
+/// Whether the 2D layer is let go for a conversation's log while a mod hides the HUD ([`hud_screen_updated`]): what the
+/// HUD draws on it meanwhile is left undrawn screen by screen (the widescreen mod's wrap), on any thread.
+#[must_use]
+pub fn hud_let_go_for_log() -> bool {
+    HUD_HIDDEN.load(Ordering::Relaxed) && HUD_FOR_LOG.load(Ordering::Relaxed)
+}
+
 /// Each frame while hidden, at the acquire phase (`game_hud_frame`): the layer hidden again if the game showed it (an
-/// event's action), and what it is put back to after made what the game last asked.
+/// event's action), and what it is put back to after made what the game last asked. While a conversation's log is
+/// there, the layer is let go ([`hud_screen_updated`]), and hidden again once its screen has stopped updating.
 pub fn hud_frame(_main: &MainThread) {
     if !HUD_HIDDEN.load(Ordering::Relaxed) {
         return;
     }
-    if layer_shown(layer_of(layout::LAYER_2D)) == Some(true) {
+    let shown = layer_shown(layer_of(layout::LAYER_2D));
+    if HUD_FOR_LOG.load(Ordering::Relaxed) {
+        if shown == Some(false) {
+            // (the game hid it during the conversation: it is the game's now, hidden as it asked)
+            HUD_WAS.store(false, Ordering::Relaxed);
+            HUD_FOR_LOG.store(false, Ordering::Relaxed);
+        } else if !log_open() && own_layer_set(false) {
+            HUD_FOR_LOG.store(false, Ordering::Relaxed);
+        }
+        return;
+    }
+    if log_open() && HUD_WAS.load(Ordering::Relaxed) {
+        if shown == Some(true) || own_layer_set(true) {
+            HUD_FOR_LOG.store(true, Ordering::Relaxed);
+        }
+        return;
+    }
+    if shown == Some(true) {
         // (the game showed it: hidden again, and shown after)
         HUD_WAS.store(true, Ordering::Relaxed);
         let _ = own_layer_set(false);

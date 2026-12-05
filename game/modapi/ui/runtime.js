@@ -2592,7 +2592,8 @@
     return hk.value;
   }
 
-  /** Hides the game's own HUD (hearts, buttons, map) while the handle lives: a photo mode's (camera.write). The host gives
+  /** Hides the game's own HUD (hearts, buttons, map, text boxes, ocarina) while the handle lives: a photo mode's
+   *  (camera.write). The host gives
    *  `native.hideGameHud()` (a function that shows it again, api::services::ui: the game's 2D layer, counted with
    *  every mod's hides) */
   function hideGameHud() {

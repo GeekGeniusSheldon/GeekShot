@@ -73,6 +73,24 @@ pub const LAYERS_COUNT: Field<u32> = Field::new(0x20);
 pub const LAYERS_ARRAY: Field<u64> = Field::new(0x28);
 /// In a render layer: its flags, bit 0 shown.
 pub const LAYER_FLAGS: Field<u16> = Field::new(0x88);
+/// The conversation log's screen (UIMessageLogScreen01), by vtable: drawn on the 2D layer, with a backdrop it takes as a
+/// picture of the screen once as it opens (the screen update's slot-0x88 table below its type name's table).
+pub const MESSAGE_LOG_VTABLE: u64 = 0x84c0_9a10;
+/// In the conversation log's screen: its flags. [`MESSAGE_LOG_SHOWN`] is set only while the player has the log open
+/// (seen in the game: 0x9 closed, 0x29 open, flipping as it opened and as it closed); closed, the screen draws the text
+/// box's button guide ("Hide", "Conversation Log").
+pub const MESSAGE_LOG_FLAGS: Field<u32> = Field::new(0x1b0);
+/// ... the bit set while the log is shown.
+pub const MESSAGE_LOG_SHOWN: u32 = 0x20;
+/// ... its state: 0 closed, 1 opening, 2 open, [`MESSAGE_LOG_CLOSING`] (seen in the game, stepping as it opened and
+/// closed). The frame after the closing state's, [`MESSAGE_LOG_SHOWN`] is cleared and the button guide drawn in the
+/// same update: the closing state says so before that update.
+pub const MESSAGE_LOG_STATE: Field<u32> = Field::new(0x384);
+/// ... the closing state.
+pub const MESSAGE_LOG_CLOSING: u32 = 3;
+/// A conversation's log is there while its screen updates (through the whole conversation, the log open or not): gone
+/// after this long without an update (as the menus' screens are told closed).
+pub const MESSAGE_LOG_GONE_NS: i64 = 200_000_000;
 
 /// `OneShotSetLayerVisible`'s parameters, laid out below the caller's stack as an event would hand them: their size.
 pub const EVENT_SIZE: u64 = 0x80;

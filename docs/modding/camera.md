@@ -219,9 +219,12 @@ Both are handles (released by `release()`, a `using` block's end, or the mod's s
 - **The game's camera keeps running under the pause**, so `camera.state()` and an override work: take the override
   before or after, either way. The right stick still turns the game's own camera around the still world, unless your
   mod keeps the controller with an exclusive `pad.intercept`, as the example does.
-- **`hideGameHud()`** hides the game's HUD: the hearts, the buttons and the minimap, and its text boxes too. The pause
-  menu and its Map page still show. Your own UI stays. Counted the same way: the HUD is back when the last hide is
-  released. It works anywhere, the title screen included.
+- **`hideGameHud()`** hides the game's HUD: the hearts, the buttons and the minimap, its text boxes with the
+  speaker's name, and the ocarina screen. Only their drawing stops: the player still advances the text and plays the
+  ocarina, unseen until the HUD is back. The pause menu and its Map page still show, and so does the conversation log
+  the player opens from a text box, with its blurred backdrop; the text box's button guide stays hidden. Your own UI
+  stays. Counted the same way: the HUD is back when the last hide is released. It works anywhere, the title screen
+  included.
 - 32 pauses and 32 hides at most, all mods together (`LimitError`).
 
 A game build without them says so: `has("game.pause")` is false and `game.pause()` throws `NotAvailableError`, and so

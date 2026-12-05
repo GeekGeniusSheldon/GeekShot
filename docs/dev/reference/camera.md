@@ -159,8 +159,26 @@ game's own `ClickPause` has it). `longshot/game`'s `paused` event reads the same
 
 `hideGameHud()` hides the game's 2D layer (`Layer2D`) through the event action `OneShotSetLayerVisible` (f_82959180),
 which takes the layer's lock and sets bit 0 of its flags; the layer's state before is put back after. It hides
-what the game draws on that layer, text boxes included; the pause menu and its Map page still show. The game has more
-2D layers, each with that name, and the action takes the first; the minimap is not drawn on it. While a hide is held
-(`game_core::pause::hud_hidden`), the HUD screens' update leaves the minimap undrawn as the HUD toggle does (the
-widescreen mod's `hud_update_begin`, which does this with the mod off too): its projection is collapsed for the update
-and put back after it, so nothing of it is kept. The pause menu's map, the same screen, is left alone.
+what the game draws on that layer; the pause menu and its Map page still show. The game has more 2D layers, each with
+that name, and the action takes the first; the minimap, the text boxes and the ocarina screen are not drawn on it.
+While a hide is held (`game_core::pause::hud_hidden`), the screens' update leaves them undrawn as the HUD toggle does
+the HUD (the widescreen mod's `hud_update_begin`, which does this with the mod off too): the screen's projection is
+collapsed for the update and put back after it, so nothing of it is kept, and the update's input still runs. The
+screens are told by vtable (`MOD_HIDDEN_VTABLES` in the widescreen mod's `layout.rs`): the text box
+(MessageDialogScreen) and its speaker's name (UIDemoNicknameScreen), the message screens (UIMessageInGameScreen,
+UIMessageDemoScreen, UIBalloonMessageScreen, UITalkScreen) and UIOcarinaScreen. The pause menu's map (the minimap's
+screen), the conversation log (UIMessageLogScreen01) and UISystemWindowScreen are left alone.
+
+The conversation log (UIMessageLogScreen01) is drawn on the hidden layer, and so is its backdrop: a picture of the
+screen the log takes as the player asks for it, before the log shows. Opened during a hide the log would show nothing,
+and its backdrop would stay black until it was opened again with the HUD shown. Letting the layer go as the log shows
+is too late for the picture (seen in the game, both at the acquire phase and in the log's own update), so the layer is
+let go for the whole conversation: the log's screen updates through it, the log open or not, and the widescreen mod's
+wrap hands each screen's vtable to `game_core::pause::hud_screen_updated` while a hide is held. `hud_frame` lets the
+layer go at the acquire phase while the log's screen updates, as the game last asked for it, and hides it again once
+the screen has had no update for 200 ms (`MESSAGE_LOG_GONE_NS`, as the menus' screens are told closed). Meanwhile what the HUD draws on the layer is left
+undrawn screen by screen: the gameplay HUD (the HUD toggle's screens), the HUD's other screens while the layer is let
+go (`CONVERSATION_HIDDEN_VTABLES`: the lock-on, the counters, the timer, the item pop-up, the tips, the pointer, the
+enemy's name, the cutscene's skip prompt), and the log's screen itself while it is closed or closing
+(`MESSAGE_LOG_FLAGS`' `MESSAGE_LOG_SHOWN` bit clear, or `MESSAGE_LOG_STATE` closing): it draws the text box's button
+guide ("Hide", "Conversation Log") then.
