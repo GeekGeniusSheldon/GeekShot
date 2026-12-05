@@ -58,13 +58,16 @@ def main():
     template = template.replace("/* ACTUAL_DOWN */", "void down(float x, float y, int button = 1) { HosSdlEvent e{};e.x=x;e.y=y;e.button=button; switch((int)HOS_SDL_EV_MOUSE_DOWN) {" + sdl[start:end] + "} pointer_update(0,0); }")
     if "static void pointer_update(" not in sdl:
         template = template[:template.index("int main() {")] + "int main() { MkwVkPointer p{}; std::thread t([&] { int w, h; sdl::hos_mouse_pointer(&p); sdl::drawable_size(sdl::window, &w, &h); }); t.join(); }"
-    # (#3226: the renderer passes the pointer's buttons on to the UI masked by MKW_UI_BUTTONS, the side buttons' bits
-    #  with them; a mask of the first three, & 7u, would drop them before a Keybind sees them, and no fixture runs ui_tick)
-    ui = (args.source / "gpu/vk/vk_ui.cpp").read_text(encoding="utf-8")
-    for field in ("in.buttons = ", "in.pressed = ", "in.released = "):
-        lines = [line for line in ui.splitlines() if field in line and "ptr" in line]
-        if not lines or any("MKW_UI_BUTTONS" not in line or re.search(r"&\s*(0x)?7u?\b", line) for line in lines):
-            raise SystemExit("FAIL: gpu/vk/vk_ui.cpp passes the pointer's buttons on without the side buttons: " + repr(lines))
+    # (#3226: the renderer passes the pointer's buttons on to the UI page masked by MKW_UI_BUTTONS, the side buttons' bits
+    #  with them; a mask of the first three, & 7u, would drop them before a Keybind sees them, and no fixture runs ui_tick.
+    #  The UI page's pointer: each line that gives in.buttons a pointer's held buttons, the in.pressed line after it, and
+    #  in.released. Other reads of the pointer, such as a modal game screen's right click, are not the page's)
+    ui = (args.source / "gpu/vk/vk_ui.cpp").read_text(encoding="utf-8").splitlines()
+    held = [i for i, line in enumerate(ui) if "in.buttons = " in line and "ptr" in line and "held" in line]
+    lines = [ui[j] for i in held for j in (i, i + 1)] + [line for line in ui if "in.released = " in line and "ptr" in line]
+    if (len(held) < 2 or any("in.pressed = " not in ui[i + 1] for i in held)
+            or any("MKW_UI_BUTTONS" not in line or re.search(r"&\s*(0x)?7u?\b", line) for line in lines)):
+        raise SystemExit("FAIL: gpu/vk/vk_ui.cpp passes the pointer's buttons on without the side buttons: " + repr(lines))
     with tempfile.TemporaryDirectory(prefix="display-pointer-") as temp:
         unit, exe = Path(temp) / "fixture.cpp", Path(temp) / "fixture.exe"
         unit.write_text(template, encoding="utf-8")
