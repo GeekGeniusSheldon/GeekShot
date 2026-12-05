@@ -47,7 +47,7 @@ ROOT = Path(__file__).resolve().parents[1]
 LAYER_HELPERS = ("bool hud_layer_wanted(", "bool hudless_wanted(", "VkFormat hud_layer_format(", "bool hud_layer(")
 # (NVIDIA DLSS Frame Generation's part, #1075: its UI pass among the HUD's helpers, and the gate the copies share)
 DLSS_HELPERS = ("bool hud_ui(", "bool hudless_pq(")
-GATE = ("bool dlss_fg_takes_hud(", "bool framegen_hud_wanted(")
+GATE = ("bool dlss_fg_takes_hud(", "bool dlssg_takes_hud(", "bool framegen_hud_wanted(")
 
 PREFIX = r'''
 #include <algorithm>
@@ -88,6 +88,11 @@ constexpr uint32_t FG_HUD_PQ_COMP_SPV[] = {0};
 bool dlss_fg_hudless_wanted() { return true; }
 bool dlss_fg_uir() { return false; }
 int dlss_fg_most() { return 0; }
+// (NVIDIA Streamline's DLSS-G: not making the frames here either)
+bool dlssg_hudless_wanted() { return true; }
+int dlssg_making() { return 0; }
+bool menu_is_open() { return false; }
+VkSampler hud_nearest() { return fg.nearest; }   // (the HUD passes' sampler: frame generation's)
 int framegen_now() { return 2; }
 // (its Native HDR HUD-less colour, hudless_pq: never asked here, DLSS-G not making the frames)
 [[maybe_unused]] constexpr uint32_t FG_HUDLESS_PQ_COMP_SPV[] = {7};
@@ -267,7 +272,7 @@ int main() {
     alive.push_back({picture.gpu, &picture});
     uint64_t sequence = 0;
     const auto present = [&](int cur) {
-        hud_source(cmd, cur, 2560, 1440, 0, 0, 2560, 1440, false);
+        hud_source(cmd, fg.frames[cur].view, fg.color_format, 2560, 1440, 0, 0, 2560, 1440, false);
         CHECK(fsr3fi_frames(cmd, set, cur, 2560, 1440, ++sequence, false, t, slot, 1) == 1);
         return fsr3fi::given;
     };
@@ -315,7 +320,7 @@ int main() {
 
     // (a crop of the picture: the mask's corner in it)
     framegen_hud_before(cmd, &picture, 0);
-    hud_source(cmd, 0, 2560, 1440, 320, 0, 1920, 1440, false);
+    hud_source(cmd, fg.frames[0].view, fg.color_format, 2560, 1440, 320, 0, 1920, 1440, false);
     CHECK(fsr3fi_frames(cmd, set, 0, 1920, 1440, ++sequence, false, t, slot, 1) == 1 && fsr3fi::given.present);
     CHECK(passes.size() == 4 && passes[3].pc[0] == 320 && passes[3].pc[1] == 0 && passes[3].pc[2] == 1920 &&
           passes[3].pc[3] == 1440 && passes[3].pc[4] == 0 && passes[3].w == 1920);
@@ -331,7 +336,7 @@ int main() {
     fg.color_format = VK_FORMAT_A2B10G10R10_UNORM_PACK32;
     const size_t fits_before_pq = fits.size(), composites_before_pq = overs.size();
     framegen_hud_before(cmd, &picture, 0);
-    CHECK(hud_source(cmd, 1, 2560, 1440, 0, 0, 2560, 1440, true));
+    CHECK(hud_source(cmd, fg.frames[1].view, fg.color_format, 2560, 1440, 0, 0, 2560, 1440, true));
     CHECK(fsr3fi_frames(cmd, set, 1, 2560, 1440, ++sequence, true, t, slot, 1) == 1);
     CHECK(passes.size() == 5 && passes[4].pc[4] == 1);
     CHECK(passes[4].pipe == hud.mask_pq.pipe && hud.mask_pq.pipe != hud.mask.pipe);
@@ -361,7 +366,7 @@ int main() {
 
     // (a picture not the presented picture's size: no mark)
     framegen_hud_before(cmd, &picture, 0);
-    hud_source(cmd, 1, 3840, 2160, 0, 0, 3840, 2160, false);
+    hud_source(cmd, fg.frames[1].view, fg.color_format, 3840, 2160, 0, 0, 3840, 2160, false);
     CHECK(fsr3fi_frames(cmd, set, 1, 3840, 2160, ++sequence, false, t, slot, 1) == 1 && !fsr3fi::given.present);
 
     // A 1152p output is cropped from the 1440p present texture. The gameplay upscale and HUD share the compact picture.
@@ -371,7 +376,7 @@ int main() {
         alive.push_back({reduced.gpu, &reduced});
         const size_t first_copy = copies.size(), first_alloc = image_allocations.size();
         framegen_hud_before(cmd, &reduced, 0);
-        CHECK(hud_source(cmd, 0, 2560, 1440, 0, 0, 2048, 1152, false));
+        CHECK(hud_source(cmd, fg.frames[0].view, fg.color_format, 2560, 1440, 0, 0, 2048, 1152, false));
         CHECK(copies.size() == first_copy + 2);
         for (size_t i = first_copy; i < copies.size(); ++i)
             CHECK(copies[i].src == reduced.image && copies[i].w == 2048 && copies[i].h == 1152);
@@ -384,18 +389,18 @@ int main() {
 
         // Equal extent does not establish alignment with an offset crop. A rejected crop also invalidates its capture.
         framegen_hud_before(cmd, &reduced, 0);
-        CHECK(!hud_source(cmd, 1, 2560, 1440, 16, 0, 2048, 1152, false));
-        CHECK(!hud_source(cmd, 1, 2560, 1440, 0, 0, 2048, 1152, false));
+        CHECK(!hud_source(cmd, fg.frames[1].view, fg.color_format, 2560, 1440, 16, 0, 2048, 1152, false));
+        CHECK(!hud_source(cmd, fg.frames[1].view, fg.color_format, 2560, 1440, 0, 0, 2048, 1152, false));
         framegen_hud_before(cmd, &reduced, 0);
-        CHECK(!hud_source(cmd, 1, 2560, 1440, 0, 16, 2048, 1152, false));
+        CHECK(!hud_source(cmd, fg.frames[1].view, fg.color_format, 2560, 1440, 0, 16, 2048, 1152, false));
         framegen_hud_before(cmd, &reduced, 0);
-        CHECK(!hud_source(cmd, 1, 2560, 1440, 0, 0, 2048, 1151, false));
+        CHECK(!hud_source(cmd, fg.frames[1].view, fg.color_format, 2560, 1440, 0, 0, 2048, 1151, false));
 
         // A compact Native HDR picture still supplies only the PQ HUD mask.
         fg.color_format = VK_FORMAT_A2B10G10R10_UNORM_PACK32;
         const size_t fits_before = fits.size();
         framegen_hud_before(cmd, &reduced, 0);
-        CHECK(hud_source(cmd, 1, 2560, 1440, 0, 0, 2048, 1152, true));
+        CHECK(hud_source(cmd, fg.frames[1].view, fg.color_format, 2560, 1440, 0, 0, 2048, 1152, true));
         CHECK(fsr3fi_frames(cmd, set, 1, 2048, 1152, ++sequence, true, t, slot, 1) == 1);
         CHECK(passes.back().pipe == hud.mask_pq.pipe);
         CHECK(image_allocations.size() >= 2);
@@ -441,7 +446,7 @@ int main() {
         layer_pipes_fail = true;
         const size_t o = overs.size();
         framegen_hud_before(cmd, &fresh, 0);
-        hud_source(cmd, 0, 1920, 1080, 0, 0, 1920, 1080, false);
+        hud_source(cmd, fg.frames[0].view, fg.color_format, 1920, 1080, 0, 0, 1920, 1080, false);
         CHECK(fsr3fi_frames(cmd, set, 0, 1920, 1080, ++sequence, false, t, slot, 1) == 1);
         CHECK(fsr3fi::given.present == fg.frames[0].view && fsr3fi::given.color != fg.frames[0].view);
         CHECK(overs.size() == o);

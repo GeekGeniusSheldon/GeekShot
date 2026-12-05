@@ -1539,13 +1539,18 @@ namespace {
 /// Auto's by DLSS FG (framegen_now: 1 at the renderer's own Auto, 0 while
 /// NVIDIA Streamline makes them, which this file's sets do not)
 bool dlss_fg_takes_hud() { return dlss_fg_hudless_wanted() && dlss_fg_most() > 0 && framegen_now() >= 2; }
+/// (longshot, #1075) Whether NVIDIA DLSS Frame Generation through NVIDIA Streamline makes the frames now, so it is given the
+/// picture from before the HUD too (vk_dlssg.h dlssg_hudless): its switch on (dlssg_hudless_wanted) and DLSS-G making them
+/// (dlssg_making 1: not paused, not off), the Insert menu closed (DLSS-G is off under it). Its sets are not this file's (framegen_on is false meanwhile): the HUD-less
+/// picture is made at the present, in the form the swapchain image has the picture (framegen_hudless_for_dlssg)
+bool dlssg_takes_hud() { return dlssg_hudless_wanted() && dlssg_making() == 1 && !menu_is_open(); }
 } // namespace
 
 /// (longshot, #1075; declared where it is used, vk_draw.cpp upscale_picture) Whether the HUD copies are made
 /// (framegen_hud_before, hud_source): for AMD FSR 3.1's frame interpolation where it is asked (vk_fsr3fi.h frames_wanted:
-/// FSR 3.1 FG, and DLSS FG's fallback), and for NVIDIA DLSS Frame Generation through NGX's HUD-less picture while it makes
-/// the frames (dlss_fg_takes_hud, vk_dlss.h DlssFgHud)
-bool framegen_hud_wanted() { return fsr3fi::frames_wanted() || dlss_fg_takes_hud(); }
+/// FSR 3.1 FG, and DLSS FG's fallback), and for NVIDIA DLSS Frame Generation's HUD-less picture while it makes the frames,
+/// through NGX (dlss_fg_takes_hud, vk_dlss.h DlssFgHud) or through Streamline (dlssg_takes_hud, vk_dlssg.h dlssg_hudless)
+bool framegen_hud_wanted() { return fsr3fi::frames_wanted() || dlss_fg_takes_hud() || dlssg_takes_hud(); }
 
 // (longshot) The HUD for AMD FSR 3.1's frame interpolation. The game draws its HUD (hearts, minimap, button
 // prompts) into the same picture as the scene, after its gameplay upscale, and has no HUD-less colour. Guessing the HUD
@@ -1578,6 +1583,11 @@ bool framegen_hud_wanted() { return fsr3fi::frames_wanted() || dlss_fg_takes_hud
 // it back over its made frames itself. In Native HDR the copies are the game's linear picture and the frame is its own
 // HDR10 picture: the scene under the HUD is encoded as HDR10 too, as Longshot's own HDR10 output encodes a linear
 // picture (hudless_pq, shaders/fg_hudless_pq.comp: PQ of Rec. 2020 at the paper white, as hdr_encode.comp).
+// NVIDIA DLSS Frame Generation through NVIDIA Streamline (vk_dlssg.cpp) makes its frames from the swapchain image at its
+// present, where frame generation here is off: it is given the same HUD-less picture (kBufferTypeHUDLessColor), from a copy
+// of the frame of its own (hud.frame), taken the way the picture itself goes into the swapchain image (the window's scale,
+// the HDR pass) into an image of the swapchain's size and format (hud.bb: framegen_hudless_for_dlssg, from vk_replay.cpp's
+// present; RX_VK_DLSSG_HUDLESS=0: the swapchain image alone, as before).
 namespace {
 struct HudState {
     std::mutex mu;   // (framegen_hud_before is called from the replay's workers)
@@ -1608,6 +1618,17 @@ struct HudState {
     Pipe pq_pipe;
     bool pq_failed = false, pq_told = false;
     bool pq_made = false;
+    // (NVIDIA Streamline's DLSS-G, framegen_hudless_for_dlssg: the frame's crop copied as framegen_record copies it (hud.frame,
+    // with the HUD passes' own nearest sampler where frame generation's is not made), and the HUD-less picture in the
+    // swapchain image's form (hud.bb, its size and format)
+    Pipe frame_copy;
+    VkSampler nearest = VK_NULL_HANDLE;
+    bool sl_failed = false, sl_fx_told = false;
+    bool frame_failed = false, bb_failed = false;   // (not made at this size: tried again at another)
+    bool sl_unused = false;   // (the last present could not use a copy before the HUD: framegen_hud_before makes none)
+    Img frame, bb;
+    VkFormat frame_format = VK_FORMAT_UNDEFINED, bb_format = VK_FORMAT_UNDEFINED;
+    uint32_t frame_w = 0, frame_h = 0, bb_w = 0, bb_h = 0;
     VkFormat format = VK_FORMAT_UNDEFINED;
     uint32_t pw = 0, ph = 0, sw = 0, sh = 0;
     VkImage picture = VK_NULL_HANDLE;   // (the picture copied: framegen_hud_before's, its image)
@@ -1645,6 +1666,18 @@ bool hud_image(VkCommandBuffer cmd, Img& i, uint32_t w, uint32_t h, VkFormat f, 
     if (!make_img(i, w, h, f, usage)) return false;
     to_general(cmd, i.image);
     return true;
+}
+/// The nearest sampler of the HUD passes: frame generation's (init), else, while NVIDIA Streamline makes the frames and
+/// frame generation here never started, one of the HUD's own (hud.nearest). Null: none could be made
+VkSampler hud_nearest() {
+    if (fg.nearest) return fg.nearest;
+    if (!hud.nearest) {
+        VkSamplerCreateInfo si{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+        si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+        si.maxLod = 0.25f;
+        if (vkCreateSampler(dev.device, &si, nullptr, &hud.nearest) != VK_SUCCESS) hud.nearest = VK_NULL_HANDLE;
+    }
+    return hud.nearest;
 }
 
 /// Whether the HUD goes over FSR 3.1's made frames by its layer (RX_VK_FSR_FG_HUD_LAYER, read once): with the HUD-less
@@ -1721,7 +1754,7 @@ bool hud_layer(VkCommandBuffer cmd, int x0, int y0, uint32_t w, uint32_t h, bool
 /// shaders/fg_hud_ui.comp), from this present's frame, its HUD-less copy and mask (hud_source's) and, when it was made
 /// this present (layered), the HUD layer: how opaque each HUD pixel is where its see-through amount is known, else 1.
 /// False: none (DLSS-G given the HUD-less picture alone)
-bool hud_ui(VkCommandBuffer cmd, int cur, uint32_t w, uint32_t h, bool layered) {
+bool hud_ui(VkCommandBuffer cmd, VkImageView frame, uint32_t w, uint32_t h, bool layered) {
     if (hud.ui_failed) return false;
     const VkDescriptorType S = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, I = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
     if (!hud.ui_pipe.pipe && !make_pipe(hud.ui_pipe, BUILTIN_SPV_ARGS(FG_HUD_UI_COMP_SPV), {S, S, S, S, I}, 12)) {
@@ -1737,7 +1770,7 @@ bool hud_ui(VkCommandBuffer cmd, int cur, uint32_t w, uint32_t h, bool layered) 
     // (the layer's kind: 0 none this present (its binding the mask's, not read), 1 RGBA16F, 2 SDR's packed RGBA8)
     const int32_t pc[3] = {(int32_t)w, (int32_t)h, layered ? (hud.layer_hdr ? 1 : 2) : 0};
     pass(cmd, hud.ui_pipe,
-         {{fg.frames[cur].view, fg.nearest},
+         {{frame, fg.nearest},
           {hud.hudless.view, fg.nearest},
           {hud.source.view, fg.nearest},
           {layered ? hud.layer.view : hud.source.view, fg.nearest},
@@ -1751,10 +1784,11 @@ bool hud_ui(VkCommandBuffer cmd, int cur, uint32_t w, uint32_t h, bool layered) 
 /// paper white the game is given). True: this present's HUD-less colour is encoded so (pq_made)
 bool hudless_pq(VkCommandBuffer cmd, int x0, int y0, uint32_t w, uint32_t h) {
     if (hud.pq_failed) return false;
+    const char* who = dlssg_takes_hud() ? "Streamline DLSS Frame Generation" : "DLSS Frame Gen (NGX)";
     const VkDescriptorType S = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, I = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
     if (!hud.pq_pipe.pipe && !make_pipe(hud.pq_pipe, BUILTIN_SPV_ARGS(FG_HUDLESS_PQ_COMP_SPV), {S, S, I}, 20)) {
         hud.pq_failed = true;
-        logf("vk: DLSS Frame Gen (NGX): Native HDR: the HUD-less colour's pipeline was not made: no HUD-less picture there");
+        logf("vk: %s: Native HDR: the HUD-less colour's pipeline was not made: no HUD-less picture there", who);
         return false;
     }
     const float white = (float)std::clamp(settings_now().hdr_paper_white, 80, 500);   // (as the game is given it: hdr_paper_white)
@@ -1763,21 +1797,23 @@ bool hudless_pq(VkCommandBuffer cmd, int x0, int y0, uint32_t w, uint32_t h) {
         float white;
     } pc{x0, y0, (int32_t)w, (int32_t)h, white};
     const int k = hud.k;
-    pass(cmd, hud.pq_pipe,
-         {{hud.before[k].view, fg.nearest}, {hud.after[k].view, fg.nearest}, {hud.hudless.view, VK_NULL_HANDLE}}, w, h, &pc,
-         sizeof pc);
+    const VkSampler nearest = hud_nearest();
+    pass(cmd, hud.pq_pipe, {{hud.before[k].view, nearest}, {hud.after[k].view, nearest}, {hud.hudless.view, VK_NULL_HANDLE}},
+         w, h, &pc, sizeof pc);
     if (!hud.pq_told) {
         hud.pq_told = true;
-        logf("vk: DLSS Frame Gen (NGX): Native HDR: the HUD-less picture under the HUD encoded as HDR10 (PQ of Rec. 2020 "
-             "at paper white %.0f nits)", white);
+        logf("vk: %s: Native HDR: the HUD-less picture under the HUD encoded as HDR10 (PQ of Rec. 2020 at paper white %.0f "
+             "nits)", who, white);
     }
     return true;
 }
 
-/// This present's interpolation source with the HUD marked (hud.source), from the game's frame cropped into fg.frames[cur]
-/// (at x0, y0 of the presented picture, sw x sh): when this frame's upscale filled the presented texture, or for FSR 3.1
-/// its zero-origin crop. False: the frame as it is, the HUD guessed. And its HUD layer (hud_layer: hud.layered)
-bool hud_source(VkCommandBuffer cmd, int cur, uint32_t sw, uint32_t sh, int x0, int y0, uint32_t w, uint32_t h, bool pq) {
+/// This present's interpolation source with the HUD marked (hud.source), from the game's frame cropped into frame (in
+/// frame_format: framegen_record's fg.frames[cur], or Streamline's hud.frame; at x0, y0 of the presented picture, sw x sh):
+/// when this frame's upscale filled the presented texture, or for FSR 3.1 its zero-origin crop. False: the frame as it is,
+/// the HUD guessed. And its HUD layer (hud_layer: hud.layered)
+bool hud_source(VkCommandBuffer cmd, VkImageView frame, VkFormat frame_format, uint32_t sw, uint32_t sh, int x0, int y0,
+                uint32_t w, uint32_t h, bool pq) {
     std::lock_guard lk(hud.mu);
     hud_free_dead();
     hud.ready = hud.layered = hud.ui_ready = hud.pq_made = false;
@@ -1809,14 +1845,14 @@ bool hud_source(VkCommandBuffer cmd, int cur, uint32_t sw, uint32_t sh, int x0, 
             return hud.prev = false;
         }
     }
-    if (hud.sw != w || hud.sh != h || hud.source_format != fg.color_format) {   // (the layer's fit is the crop's: started again)
+    if (hud.sw != w || hud.sh != h || hud.source_format != frame_format) {   // (the layer's fit is the crop's: started again)
         hud_retire(hud.source), hud_retire(hud.hudless), hud_retire(hud.fit), hud_retire(hud.layer), hud_retire(hud.ui);
-        hud.sw = w, hud.sh = h, hud.source_format = fg.color_format, hud.prev = false;
+        hud.sw = w, hud.sh = h, hud.source_format = frame_format, hud.prev = false;
     }
     const VkImageUsageFlags rw = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
     if (!hud_image(cmd, hud.after[k], hud.pw, hud.ph, hud.format, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT) ||
-        !hud_image(cmd, hud.source, w, h, fg.color_format, rw | VK_IMAGE_USAGE_TRANSFER_SRC_BIT) ||
-        !hud_image(cmd, hud.hudless, w, h, fg.color_format, rw | VK_IMAGE_USAGE_TRANSFER_SRC_BIT)) {
+        !hud_image(cmd, hud.source, w, h, frame_format, rw | VK_IMAGE_USAGE_TRANSFER_SRC_BIT) ||
+        !hud_image(cmd, hud.hudless, w, h, frame_format, rw | VK_IMAGE_USAGE_TRANSFER_SRC_BIT)) {
         hud.failed = true;
         logf("vk: fsr3fi: the HUD mask's images (%ux%u) were not made: the HUD guessed", w, h);
         return hud.prev = false;
@@ -1828,10 +1864,11 @@ bool hud_source(VkCommandBuffer cmd, int cur, uint32_t sw, uint32_t sh, int x0, 
     full_barrier(cmd);
     // (pq: the native HDR picture, already encoded as the frame is; else linear, sRGB-encoded under the HUD: fg_hud.comp)
     const int32_t pc[5] = {x0, y0, (int32_t)w, (int32_t)h, pq ? 1 : 0};
+    const VkSampler nearest = hud_nearest();
     pass(cmd, pq ? hud.mask_pq : hud.mask,
-         {{fg.frames[cur].view, fg.nearest},
-          {hud.before[k].view, fg.nearest},
-          {hud.after[k].view, fg.nearest},
+         {{frame, nearest},
+          {hud.before[k].view, nearest},
+          {hud.after[k].view, nearest},
           {hud.source.view, VK_NULL_HANDLE},
           {hud.hudless.view, VK_NULL_HANDLE}},
          w, h, pc, sizeof pc);
@@ -1840,12 +1877,13 @@ bool hud_source(VkCommandBuffer cmd, int cur, uint32_t sw, uint32_t sh, int x0, 
         logf("vk: fsr3fi: the HUD marked for it: what the game drew over its picture after the upscale (%ux%u, format %d)",
              hud.pw, hud.ph, (int)hud.format);
     }
-    // (the HUD layer: FSR 3.1's, and DLSS-G's UI recomposition's. Not for DLSS-G's HUD-less picture alone, which needs
-    // no more than the mask pass made; in Native HDR that encoded as the game's frame is, hudless_pq)
-    const bool dlss = dlss_fg_takes_hud(), uir = !pq && dlss && dlss_fg_uir();
+    // (the HUD layer: FSR 3.1's, and DLSS-G's UI recomposition's through NGX. Not for DLSS-G's HUD-less picture alone,
+    // through NGX or Streamline, which needs no more than the mask pass made; in Native HDR that encoded as the game's
+    // frame is, hudless_pq)
+    const bool ngx = dlss_fg_takes_hud(), dlss = ngx || dlssg_takes_hud(), uir = !pq && ngx && dlss_fg_uir();
     hud.layered = ((hudless_wanted(pq) && fsr3fi::frames_wanted()) || uir) &&
                   hud_layer(cmd, x0, y0, w, h, pq || dev.hdr || opts.hdr != 0);
-    hud.ui_ready = uir && hud_ui(cmd, cur, w, h, hud.layered);
+    hud.ui_ready = uir && hud_ui(cmd, frame, w, h, hud.layered);
     hud.pq_made = pq && dlss && hudless_pq(cmd, x0, y0, w, h);
     // (a fit uses the preceding pair only if its layer ran; a Native HDR capture must not feed the next sRGB fit)
     hud.prev = hud.layered;
@@ -1867,12 +1905,13 @@ const DlssFgHud* hud_for_dlss_fg(bool native_pq, DlssFgHud& out) {
 }
 } // namespace
 
-// (#1075) The copy is made while framegen_hud_wanted: for FSR 3.1's HUD mark, and for DLSS-G's HUD-less picture
+// (#1075) The copy is made while framegen_hud_wanted: for FSR 3.1's HUD mark, and for DLSS-G's HUD-less picture, through
+// NGX while this file's frame generation runs, or through Streamline while it makes the frames instead (dlssg_takes_hud)
 void framegen_hud_before(VkCommandBuffer cmd, Texture* picture, uint32_t level) {
     if (!picture || level || !picture->image || picture->samples != VK_SAMPLE_COUNT_1_BIT || picture->levels != 1 ||
         picture->layers != 1 || picture->type != VK_IMAGE_TYPE_2D ||
         (picture->format != VK_FORMAT_B10G11R11_UFLOAT_PACK32 && picture->format != VK_FORMAT_R16G16B16A16_SFLOAT) ||
-        !framegen_on() || !framegen_hud_wanted())
+        !(framegen_on() || dlssg_takes_hud()) || !framegen_hud_wanted())
         return;
     std::lock_guard lk(hud.mu);
     if (hud.failed) return;
@@ -1880,6 +1919,10 @@ void framegen_hud_before(VkCommandBuffer cmd, Texture* picture, uint32_t level) 
         for (int i = 0; i < 2; i++) hud_retire(hud.before[i]), hud_retire(hud.after[i]);
         hud.format = picture->format, hud.pw = picture->width, hud.ph = picture->height, hud.prev = false;
     }
+    // (Streamline's present could not use it: none. The picture's size is kept above all the same, so that present sees a
+    // picture of a new size, and a size changed while nothing was copied (a mod's output effect on) holds the copies off
+    // no longer than what held them off)
+    if (!framegen_on() && hud.sl_unused) return;
     Img& before = hud.before[hud.k];   // (this frame's: the frame before's, at k ^ 1, is the HUD layer's)
     if (!hud_image(cmd, before, hud.pw, hud.ph, hud.format, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT)) {
         hud.failed = true;
@@ -1893,6 +1936,115 @@ void framegen_hud_before(VkCommandBuffer cmd, Texture* picture, uint32_t level) 
     full_barrier(cmd);   // (before the game draws its HUD into the picture)
     hud.picture = picture->image, hud.tex = picture, hud.gpu = picture->gpu;
     hud.fresh = true;
+}
+
+/// (longshot, #1075; declared where it is used, vk_replay.cpp present_image_with_trial) NVIDIA DLSS Frame Generation through
+/// NVIDIA Streamline's HUD-less colour (vk_dlssg.h dlssg_hudless) for this game frame's present, recorded into cmd after the
+/// picture's own copy into the swapchain image: the game's picture (view, sw x sh, its crop; native_pq: the game's own
+/// HDR10) copied as framegen_record copies it (hud.frame), the HUD-less picture made from it as for NGX (hud_source, and
+/// hudless_pq in Native HDR), then taken the way the picture itself just went into the swapchain image: the window's scale
+/// (framegen_scale, where allow_scale), the HDR pass (framegen_hdr, while the swapchain is HDR10), into rect of an image of
+/// the swapchain's size and format (hud.bb, black beside rect), in VK_IMAGE_LAYOUT_GENERAL. True: *image and *out_view hold
+/// it. False: none this present (DLSS-G not making frames, RX_VK_DLSSG_HUDLESS=0; no copy before the HUD since the last
+/// present: a menu, a movie, a reduced Output resolution as for NGX; a mod's output effect on the picture, which would run
+/// twice a present)
+bool framegen_hudless_for_dlssg(VkCommandBuffer cmd, VkImageView view, uint32_t sw, uint32_t sh, const int crop[4],
+                                bool native_pq, bool allow_scale, const PresentRect& rect, uint32_t full_w, uint32_t full_h,
+                                VkFormat full_format, VkImage* image, VkImageView* out_view) {
+    if (!dlssg_takes_hud()) {   // (no copy is made for it then, framegen_hud_before; one made before is not this frame's)
+        std::lock_guard lk(hud.mu);
+        return hud.fresh = false;
+    }
+    const PresentSourceRect source = present_source_rect(sw, sh, crop);
+    const VkDescriptorType S = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, I = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+    const VkFormat format = native_pq ? VK_FORMAT_A2B10G10R10_UNORM_PACK32 : VK_FORMAT_R8G8B8A8_UNORM;
+    const uint32_t w = source.w, h = source.h;
+    const bool fx = fx_output_any(MKWVK_FX_STAGE_SDR, fx_present(native_pq)) ||
+                    (dev.hdr && fx_output_any(MKWVK_FX_STAGE_NITS, fx_present(native_pq)));
+    if (fx && !hud.sl_fx_told) {
+        hud.sl_fx_told = true;
+        logf("vk: Streamline DLSS Frame Generation: a mod's output effect is on: no HUD-less picture while it is (the "
+             "effect would run twice a frame)");
+    }
+    {
+        std::lock_guard lk(hud.mu);
+        hud_free_dead();   // (the copies retired by framegen_hud_before at a new size while none were used: hud_source, which
+                           // frees them too, does not run then)
+        if (hud.frame_w != w || hud.frame_h != h || hud.frame_format != format) {   // (a new size: tried again)
+            hud_retire(hud.frame);
+            hud.frame_w = w, hud.frame_h = h, hud.frame_format = format, hud.frame_failed = false;
+        }
+        if (hud.bb_w != full_w || hud.bb_h != full_h || hud.bb_format != full_format) {
+            hud_retire(hud.bb);
+            hud.bb_w = full_w, hud.bb_h = full_h, hud.bb_format = full_format, hud.bb_failed = false;
+        }
+        // (what keeps this present from using a copy before the HUD, and the next ones until it changes: no view of the
+        // picture, a mod's output effect, an image not made at this size, a copy that is not the presented picture's size
+        // (a reduced Output resolution, as for NGX), Native HDR's mask, encode, 10-bit copy or HDR pass not made.
+        // framegen_hud_before makes no copy meanwhile (sl_unused). Either way a copy left from before is not this frame's)
+        hud.sl_unused = !view || !w || !h || !rect.w || !rect.h || !full_w || !full_h || fx || hud.failed || hud.sl_failed ||
+                        hud.frame_failed || hud.bb_failed || (hud.pw && (hud.pw != sw || hud.ph != sh)) ||
+                        (native_pq && (hud.mask_pq_failed || hud.pq_failed || hdr.failed || !init_pq_framegen()));
+        if (hud.sl_unused || !hud.fresh) return hud.fresh = false;   // (not fresh: no copy before the HUD this frame)
+        const VkSampler nearest = hud_nearest();
+        if (!nearest ||
+            (!native_pq && !hud.frame_copy.pipe &&
+             !make_pipe(hud.frame_copy, BUILTIN_SPV_ARGS(FG_COPY_COMP_SPV), {S, I}, 16))) {
+            hud.sl_failed = true, hud.fresh = false;
+            logf("vk: Streamline DLSS Frame Generation: the HUD-less picture's sampler or copy pass was not made: none given");
+            return false;
+        }
+        if (!hud_image(cmd, hud.frame, w, h, format, VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT)) {
+            hud.frame_failed = true, hud.fresh = false;
+            logf("vk: Streamline DLSS Frame Generation: the frame's copy for the HUD-less picture (%ux%u) was not made: none "
+                 "given at this size", w, h);
+            return false;
+        }
+        full_barrier(cmd);   // (the picture's copy into the swapchain image; the last present's reads of this copy)
+        const int32_t pc[4] = {(int32_t)source.x, (int32_t)source.y, (int32_t)w, (int32_t)h};
+        pass(cmd, native_pq ? fg.copy_pq : hud.frame_copy, {{view, nearest}, {hud.frame.view, VK_NULL_HANDLE}}, w, h, pc,
+             sizeof pc);
+    }
+    if (!hud_source(cmd, hud.frame.view, format, sw, sh, (int)source.x, (int)source.y, w, h, native_pq) ||
+        (native_pq && !hud.pq_made))
+        return false;
+    {
+        std::lock_guard lk(hud.mu);
+        if (!hud_image(cmd, hud.bb, full_w, full_h, full_format,
+                       VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT)) {
+            hud.bb_failed = true;
+            logf("vk: Streamline DLSS Frame Generation: the HUD-less picture's image (%ux%u, format %d) was not made: none "
+                 "given at this size", full_w, full_h, (int)full_format);
+            return false;
+        }
+    }
+    full_barrier(cmd);   // (the mask pass's and hudless_pq's writes; Streamline's copy of hud.bb at the last present)
+    if (rect.x || rect.y || rect.w != full_w || rect.h != full_h) {   // (the bars beside the picture, as the swapchain image's)
+        const VkClearColorValue black{{0.0f, 0.0f, 0.0f, 1.0f}};
+        const VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        vkCmdClearColorImage(cmd, hud.bb.image, VK_IMAGE_LAYOUT_GENERAL, &black, 1, &range);
+        full_barrier(cmd);
+    }
+    // (as vk_replay.cpp present_image_with_trial takes the picture: the scale pass, then the HDR pass, else the picture)
+    const VkImage scaled =
+        allow_scale ? framegen_scale(cmd, hud.hudless.view, hud.hudless.image, w, h, nullptr, rect.w, rect.h, native_pq)
+                    : VK_NULL_HANDLE;
+    const VkImage hdr_image = !dev.hdr ? VK_NULL_HANDLE
+                              : scaled ? framegen_hdr(cmd, framegen_scaled_view(), rect.w, rect.h, nullptr, rect.w, rect.h, native_pq)
+                                       : framegen_hdr(cmd, hud.hudless.view, w, h, nullptr, rect.w, rect.h, native_pq);
+    const VkImage from = hdr_image ? hdr_image : scaled ? scaled : !native_pq ? hud.hudless.image : VK_NULL_HANDLE;
+    if (!from) return false;   // (Native HDR's picture without the HDR pass: the swapchain image is black)
+    const bool taken = hdr_image || scaled;
+    full_barrier(cmd);
+    VkImageBlit b{};
+    b.srcSubresource = b.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    b.srcOffsets[1] = {(int)(taken ? rect.w : w), (int)(taken ? rect.h : h), 1};
+    b.dstOffsets[0] = {(int)rect.x, (int)rect.y, 0};
+    b.dstOffsets[1] = {(int)(rect.x + rect.w), (int)(rect.y + rect.h), 1};
+    vkCmdBlitImage(cmd, from, VK_IMAGE_LAYOUT_GENERAL, hud.bb.image, VK_IMAGE_LAYOUT_GENERAL, 1, &b, VK_FILTER_LINEAR);
+    full_barrier(cmd);   // (before Streamline's copy of it, recorded into cmd next)
+    *image = hud.bb.image, *out_view = hud.bb.view;
+    return true;
 }
 
 /// (longshot) A set's made frames by AMD FSR 3.1's frame interpolation (vk_fsr3fi.h), from this frame's colour and the
@@ -2027,7 +2179,7 @@ bool framegen_record(VkCommandBuffer cmd, VkImageView src, uint32_t sw, uint32_t
     pass(cmd, copy_pipe, {{src, fg.nearest}, {fg.frames[cur].view, VK_NULL_HANDLE}}, uw, uh, pc, sizeof pc);
     pass(cmd, fg.luma, {{fg.frames[cur].view, fg.nearest}, {fg.lumas[cur].view, VK_NULL_HANDLE}}, qw, qh);
     // (AMD FSR 3.1's source with the HUD marked, when it is asked: read by fsr3fi_frames below)
-    hud_source(cmd, cur, sw, sh, x0, y0, uw, uh, native_pq);
+    hud_source(cmd, fg.frames[cur].view, fg.color_format, sw, sh, x0, y0, uw, uh, native_pq);
     set->made = 0;
     set->shown = -1;
     set->by_time = false;   // (a reused set: only a fixed multiplier's below sets it)

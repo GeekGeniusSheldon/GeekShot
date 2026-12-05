@@ -150,6 +150,9 @@ struct State {
     int status_told = 0;
     // (the last present's picture in the swapchain image, x y w h, and the image's size: dlssg_backbuffer)
     uint32_t bb[4]{}, bb_full[2]{};
+    // (the HUD-less colour, dlssg_hudless: game presents and those given it while DLSS-G was on, for the 600-present line)
+    uint32_t hudless_presents = 0, hudless_given = 0, hudless_on = 0;
+    bool hudless_told = false;
     std::wstring dir, game_dir, logs_dir;
     std::vector<std::wstring> paths;      // (Preferences::pathsToPlugins: the plugins' folder, then DLSS's runtime's)
     std::vector<const wchar_t*> path_list;
@@ -834,6 +837,58 @@ void dlssg_backbuffer(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t f
     s.bb[0] = x, s.bb[1] = y, s.bb[2] = w, s.bb[3] = h, s.bb_full[0] = full_w, s.bb_full[1] = full_h;
 }
 
+bool dlssg_hudless_wanted() {
+    static const bool on = env_switch("RX_VK_DLSSG_HUDLESS") != 0;
+    return on;
+}
+
+void dlssg_hudless(VkCommandBuffer cmd, VkImage image, VkImageView view, VkFormat format, uint32_t full_w, uint32_t full_h,
+                   uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
+    State& s = st();
+    std::lock_guard lk(s.mu);
+    if (!runs(s) || !dlssg_rules::asked(rows_now(s))) return;
+    sl::FrameToken* t = token();
+    if (!t) return;
+    // (every 600 game presents while DLSS-G makes frames: how many of them gave it the picture from before the HUD)
+    const bool on = s.mode == sl::DLSSGMode::eOn;
+    if (on) s.hudless_on++;
+    if (++s.hudless_presents % 600 == 0) {
+        if (s.hudless_on)
+            logf("vk: Streamline DLSS Frame Generation: of the last 600 game presents %u with DLSS-G on, %u of them given the "
+                 "HUD-less picture", s.hudless_on, s.hudless_given);
+        s.hudless_on = s.hudless_given = 0;
+    }
+    const sl::ViewportHandle viewport(0);
+    if (!image || !w || !h || !full_w || !full_h) {   // (none this present: last present's not kept for this one)
+        const sl::ResourceTag none(nullptr, sl::kBufferTypeHUDLessColor, sl::ResourceLifecycle{}, nullptr);
+        (void)s.set_tag(*t, viewport, &none, 1, nullptr);
+        return;
+    }
+    // (the picture's place in the image, as the back buffer's: kBufferTypeBackbuffer's extent where it is told (bars beside a
+    // picture, RX_VK_DLSSG_RECT), else the whole image. sl::Extent is top, left, w, h. The back buffer's is told again here
+    // with this present's place, as the two must be the same: dlssg_inputs told the last present's, and only with inputs)
+    const bool sub = s.rect && (x || y || w != full_w || h != full_h);
+    const sl::Extent extent = sub ? sl::Extent{y, x, w, h} : sl::Extent{0, 0, full_w, full_h};
+    sl::Resource r(sl::ResourceType::eTex2d, (void*)image, nullptr, (void*)view, VK_IMAGE_LAYOUT_GENERAL);
+    r.width = full_w, r.height = full_h, r.nativeFormat = format, r.mipLevels = 1, r.arrayLayers = 1, r.flags = 0;
+    r.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+    // (eOnlyValidNow: Streamline copies it in cmd now, as the next present's copy writes the same image again)
+    const sl::ResourceTag tags[] = {sl::ResourceTag(&r, sl::kBufferTypeHUDLessColor, sl::ResourceLifecycle::eOnlyValidNow,
+                                                    &extent),
+                                    sl::ResourceTag(nullptr, sl::kBufferTypeBackbuffer, sl::ResourceLifecycle{}, &extent)};
+    if (SL_FAILED(res, s.set_tag(*t, viewport, tags, s.rect ? 2 : 1, reinterpret_cast<sl::CommandBuffer*>(cmd)))) {
+        static bool told;
+        if (!told) told = true, logf("vk: Streamline: the HUD-less picture was refused (%d)", (int)res);
+        return;
+    }
+    if (on) s.hudless_given++;
+    if (!s.hudless_told) {
+        s.hudless_told = true;
+        logf("vk: Streamline DLSS Frame Generation: given the picture from before the HUD (HUD-less colour, %ux%u at %u,%u of "
+             "%ux%u, format %d)", extent.width, extent.height, extent.left, extent.top, full_w, full_h, (int)format);
+    }
+}
+
 void dlssg_before_present(bool game_frame) {
     const bool engine = !game_frame || temporal_wanted();   // (the engines' answers, read before s.mu is taken)
     State& s = st();
@@ -1118,6 +1173,8 @@ void dlssg_marker(DlssgMarker) {}
 void dlssg_sleep() {}
 void dlssg_inputs(VkCommandBuffer, const TemporalFrame&, const float*, const float*, const float*, bool) {}
 void dlssg_backbuffer(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t) {}
+bool dlssg_hudless_wanted() { return false; }
+void dlssg_hudless(VkCommandBuffer, VkImage, VkImageView, VkFormat, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t) {}
 void dlssg_hold(int64_t, int64_t) {}
 void dlssg_before_present(bool) {}
 bool dlssg_shutdown() { return false; }

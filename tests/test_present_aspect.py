@@ -45,6 +45,7 @@ struct {
     struct { uint32_t width, height; } swap_extent;
     bool hdr = false;
     std::array<VkImageView, 1> swap_views{17};
+    int swap_format = 0;   // (Streamline's HUD-less picture's image is made in it: not here)
 } dev;
 std::atomic<bool> present_native_pq{false};
 struct LsSettings { int hdr_contrast = 100; } now_settings;   // (the game's snapshot)
@@ -67,6 +68,12 @@ int tells;
 void dlssg_backbuffer(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t image_w, uint32_t image_h) {
     ++tells; told = {x, y, w, h}; told_w = image_w; told_h = image_h;
 }
+// (and its HUD-less picture, vk_framegen.cpp framegen_hudless_for_dlssg and vk_dlssg.cpp dlssg_hudless: Streamline does
+// not run here)
+bool dlssg_active() { return false; }
+bool dlssg_hudless_wanted() { return false; }
+template <class... A> bool framegen_hudless_for_dlssg(A...) { return false; }
+template <class... A> void dlssg_hudless(A...) {}
 const int* drawn_crop;
 VkImage drawn_source;
 void vkCmdClearColorImage(int, VkImage, int, const VkClearColorValue* color, int count,

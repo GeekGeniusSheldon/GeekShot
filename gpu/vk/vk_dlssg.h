@@ -78,6 +78,17 @@ void dlssg_inputs(VkCommandBuffer cmd, const TemporalFrame& f, const float proje
 /// Where the game's picture is in the swapchain image this present shows (x, y, w, h of full_w x full_h): DLSS-G is told
 /// with the next frame's inputs, so it makes the picture alone and leaves the bars beside it (RX_VK_DLSSG_RECT)
 void dlssg_backbuffer(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t full_w, uint32_t full_h);
+/// (#1075, as NGX's) Whether DLSS-G is given the picture from before the HUD while Streamline makes the frames
+/// (RX_VK_DLSSG_HUDLESS, read once): the renderer then makes it (vk_framegen.cpp framegen_hud_before,
+/// framegen_hudless_for_dlssg) and gives it with each game frame's present (dlssg_hudless)
+bool dlssg_hudless_wanted();
+/// A game frame's present while Streamline runs, after the picture's copy into the swapchain image is recorded into cmd and
+/// before dlssg_before_present: DLSS-G's HUD-less colour (kBufferTypeHUDLessColor). image (full_w x full_h, format, in
+/// VK_IMAGE_LAYOUT_GENERAL) holds this frame's picture from before the HUD as the swapchain image has it (scaled, encoded,
+/// at x, y, w, h, black beside it), and Streamline copies it in cmd (eOnlyValidNow). Null: none this present, its tag removed
+/// (a menu, a movie: no copy before the HUD)
+void dlssg_hudless(VkCommandBuffer cmd, VkImage image, VkImageView view, VkFormat format, uint32_t full_w, uint32_t full_h,
+                   uint32_t x, uint32_t y, uint32_t w, uint32_t h);
 /// A game frame's present, after its acquire and its copy's submit, before vkQueuePresentKHR, on the render thread (no
 /// lock held: it waits; not called without Threaded rendering, where the game's own thread presents): held to an even
 /// time after the game's own present (dlssg_pace.h: the hold, the grid, the toggle). game_at: when the game's thread

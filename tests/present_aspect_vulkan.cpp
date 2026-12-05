@@ -17,7 +17,8 @@ using namespace mkwvk;
 VkDevice device;
 VkPhysicalDevice physical;
 VkPhysicalDeviceMemoryProperties memory_props;
-struct { VkExtent2D swap_extent; bool hdr = false; std::vector<VkImageView> swap_views = std::vector<VkImageView>(1); } dev;
+struct { VkExtent2D swap_extent; bool hdr = false; std::vector<VkImageView> swap_views = std::vector<VkImageView>(1);
+         VkFormat swap_format = VK_FORMAT_UNDEFINED; } dev;
 std::atomic<bool> present_native_pq{false};
 float display_aspect;
 float get_aspect() { return display_aspect; }
@@ -32,6 +33,11 @@ VkImageView framegen_scaled_view() { return VK_NULL_HANDLE; }
 void full_barrier(VkCommandBuffer) {}
 void logf(const char*,...) {}
 void dlssg_backbuffer(uint32_t,uint32_t,uint32_t,uint32_t,uint32_t,uint32_t) {} // Streamline's: covered by test_present_aspect.py.
+// (and its HUD-less picture, test_dlssg_hudless.py's: Streamline does not run here)
+bool dlssg_active() { return false; }
+bool dlssg_hudless_wanted() { return false; }
+template <class... A> bool framegen_hudless_for_dlssg(A...) { return false; }
+template <class... A> void dlssg_hudless(A...) {}
 // @PRODUCTION_HELPERS@
 void record_actual(VkCommandBuffer command,VkImage src,uint32_t sw,uint32_t sh,const int* crop,VkImage dst) {
     struct { VkCommandBuffer cmd; } f{command};

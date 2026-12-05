@@ -429,8 +429,8 @@ FG on a GPU FSR 3.1 also runs on (`fsr3fi::capable`), all of them were made befo
 FSR 3.1's fallback: giving it adds nothing. Without FSR 3.1, 24 bytes a pixel without the layer; `RX_VK_DLSS_FG_UIR=1`
 adds `hud.ui` (4) and the layer.
 
-DLSS FG through Streamline (below) gets no HUD-less tag yet: its frames are made at Streamline's present, not in
-`framegen_record`.
+DLSS FG through Streamline (below) is given the same HUD-less picture, in the swapchain image's form: its frames are
+made at Streamline's present, not in `framegen_record` (**The HUD** there).
 
 ### DLSS FG through Streamline
 
@@ -528,6 +528,38 @@ or rows that no longer ask, and gives up when the Upscaler row's engine does not
 other latency markers come from `vk_reflex.cpp`'s hooks. NGX starts once in a process, and under Streamline that start
 is `sl.common`'s: `dlssg_load` gives Streamline the folders `vk_dlss.cpp` names for DLSS's runtime, or DLSS itself
 fails with 0xbad00004.
+
+**The HUD** (#1075, as for NGX above). DLSS-G makes its frames from the swapchain image, the HUD in it, so it is given
+the picture from before the HUD as its HUD-less colour (`kBufferTypeHUDLessColor`). Streamline wants that in the
+swapchain image's own form: the same size or extent, colour space and post-processing. While DLSS-G makes frames
+(`dlssg_making() == 1` and the Insert menu closed, `dlssg_takes_hud`), `framegen_hud_before` copies the picture before
+the HUD as it does for FSR 3.1 and NGX, and `do_present` makes the picture's sampled view even where its own present
+does not scale it (SDR at the window's size). At each game frame's present, `present_image_with_trial` calls
+`framegen_hudless_for_dlssg` after the picture's own copy into the swapchain image. It copies this frame's crop through
+that view into an image of its own (`hud.frame`,
+`RGBA8`, `RGB10A2` in Native HDR, made by `fg_copy`), makes the HUD-less picture from it with the same passes as for
+NGX (`hud_source`, `hudless_pq` in Native HDR), then takes it the way the picture just went: the window's scale pass
+(`framegen_scale`), the HDR pass (`framegen_hdr`), into the picture's place in an image of the swapchain's size and
+format (`hud.bb`, black beside it, as the bars). `dlssg_hudless` tags it on the frame's token with
+`eOnlyValidNow`, so Streamline copies it in the present's command buffer, as the next present writes the same image.
+Its extent is the back buffer's (the picture's place where `RX_VK_DLSSG_RECT` tells it, else the whole image), and the
+back buffer's extent is told again with it, as the two must be the same (`dlssg_inputs` tells the last present's, and
+only with inputs). A game frame without one (no copy since: a menu, a movie; a reduced Output resolution, as for NGX)
+removes the tag, so last frame's is not used. So do a mod's output effect on the picture (the CRT filter, Colour
+vision: the scale pass would run it twice a present), an sRGB view of the picture (read decoded), and an image not made
+at this size (tried again at the next size). While the present cannot use a copy, `framegen_hud_before` makes none
+(`hud.sl_unused`) but keeps the picture's size, so a size changed meanwhile (the Output resolution back to full) is seen
+when that ends; a copy left from before is never taken as a later frame's. Where a crop of the picture is
+scaled, the HUD-less copy is scaled from its crop alone, so the 1 to 3 pixels along the picture's edges can differ from
+the swapchain image's (read there as HUD). With the blurred sides (`wide.side`), the HUD-less picture's sides are
+blurred from it, so near the hearts or the minimap they differ from the swapchain image's, which are blurred from the
+HUD too: DLSS-G keeps them in place, as the HUD. The painter's overlays (the FPS counter, mod windows) are drawn after and are not in it, so
+DLSS-G keeps them in place too. The log says
+`vk: Streamline DLSS Frame Generation: given the picture from before the HUD (HUD-less colour, ...)` once, and every
+600 game presents how many with DLSS-G on were given it. `RX_VK_DLSSG_HUDLESS=0` gives the swapchain image alone, as
+before. UI recomposition (`kBufferTypeUIAlpha`, `enableUserInterfaceRecomposition`) is not asked yet. Its cost: the
+copies as for NGX, plus `hud.frame` (4 bytes a pixel) and `hud.bb` (4, the swapchain's size); per frame one more copy
+pass, the mask pass, the scale and HDR passes again, a blit and Streamline's own copy.
 
 **Reflex's frame limit.** While DLSS-G makes frames, Streamline's Reflex holds the frames shown, the made ones with the
 game's, to `refresh - refresh² / 3600` (`frame_limit_us`, from the display's refresh): 116 fps at 120 Hz, 138 at 144,
@@ -688,6 +720,7 @@ All switches are in [`switches.def`](../../../gpu/vk/switches.def) and [switches
 | `RX_VK_DLSSG=0` | Never start Streamline: NGX's DLSS-G makes DLSS FG's frames ([Streamline](#dlss-fg-through-streamline)) |
 | `RX_VK_DLSSG_HOLD=<us>`, `RX_VK_DLSSG_HOLD_GRID=<us>`, `RX_VK_DLSSG_TOGGLE=<us>` | A/B the pacing of Streamline's presents, `0` each part off ([the laws](#the-drivers-two-metering-laws)); the toggle's hold set, in place of the one from the screen's floor. With the hold off, turn the toggle off too: the reader then reads the uneven law most of the time and asks a few times a minute, each a 28 to 31 ms screen gap |
 | `RX_VK_DLSSG_LAYER=0`, `RX_VK_DLSSG_LAYER_CSV=<file>`, `RX_VK_DLSSG_RECT=0` | Without Longshot's layer under Streamline (so no toggle); what the layer sees, in a file; DLSS-G given the whole swapchain image, bars included (as even on the RTX 4090, 0.8 ms more latency) |
+| `RX_VK_DLSSG_HUDLESS=0` | DLSS-G given the swapchain image alone, without the picture from before the HUD (**The HUD**), as before #1075's for Streamline |
 | `RX_VK_FSR_FG_HUDLESS=0`, `RX_VK_FSR_FG_HUD_LAYER=0`, `RX_VK_FSR_FG_HUD=0` | A/B the HUD handling |
 
 ## Tools and checks

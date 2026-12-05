@@ -186,8 +186,10 @@ VkImage made_image(uint32_t) { return (VkImage)(uintptr_t)0x77; }
 // (NVIDIA DLSS Frame Generation's HUD copies: asked for by nothing here)
 bool framegen_hud_wanted() { return fsr3fi::frames_wanted(); }
 bool dlss_fg_takes_hud() { return false; }
+bool dlssg_takes_hud() { return false; }   // (nor through NVIDIA Streamline)
+VkSampler hud_nearest() { return fg.nearest; }   // (the HUD passes' sampler: frame generation's)
 bool dlss_fg_uir() { return false; }
-bool hud_ui(VkCommandBuffer, int, uint32_t, uint32_t, bool) { return false; }
+bool hud_ui(VkCommandBuffer, VkImageView, uint32_t, uint32_t, bool) { return false; }
 bool hudless_pq(VkCommandBuffer, int, int, uint32_t, uint32_t) { return false; }
 '''
 
@@ -213,7 +215,7 @@ int main() {
     // SDR: hud.layer must allocate VK_FORMAT_R8G8B8A8_UNORM while hud.fit stays RGBA16F.
     opts.hdr = 0; dev.hdr = false;
     framegen_hud_before(cmd, &picture, 0);
-    CHECK(hud_source(cmd, 0, 2880, 1800, 0, 0, 2880, 1800, false));
+    CHECK(hud_source(cmd, fg.frames[0].view, fg.color_format, 2880, 1800, 0, 0, 2880, 1800, false));
     CHECK(fsr3fi_frames(cmd, set, 0, 2880, 1800, 1, false, t, slot, 1) == 1);
     if (last_format_for(&hud.layer) != VK_FORMAT_R8G8B8A8_UNORM) {
         std::fprintf(stderr, "FAIL: SDR hud.layer format was %d, expected VK_FORMAT_R8G8B8A8_UNORM (%d)\n",
@@ -225,7 +227,7 @@ int main() {
     // HDR composition active: hud.layer must switch to VK_FORMAT_R16G16B16A16_SFLOAT.
     opts.hdr = 1; dev.hdr = true;
     framegen_hud_before(cmd, &picture, 0);
-    CHECK(hud_source(cmd, 1, 2880, 1800, 0, 0, 2880, 1800, false));
+    CHECK(hud_source(cmd, fg.frames[1].view, fg.color_format, 2880, 1800, 0, 0, 2880, 1800, false));
     CHECK(fsr3fi_frames(cmd, set, 1, 2880, 1800, 2, false, t, slot, 1) == 1);
     CHECK(last_format_for(&hud.layer) == VK_FORMAT_R16G16B16A16_SFLOAT);
     CHECK(last_format_for(&hud.fit) == VK_FORMAT_R16G16B16A16_SFLOAT);
@@ -233,7 +235,7 @@ int main() {
     // Back to SDR: hud.layer returns to VK_FORMAT_R8G8B8A8_UNORM.
     opts.hdr = 0; dev.hdr = false;
     framegen_hud_before(cmd, &picture, 0);
-    CHECK(hud_source(cmd, 0, 2880, 1800, 0, 0, 2880, 1800, false));
+    CHECK(hud_source(cmd, fg.frames[0].view, fg.color_format, 2880, 1800, 0, 0, 2880, 1800, false));
     CHECK(last_format_for(&hud.layer) == VK_FORMAT_R8G8B8A8_UNORM);
 
     // Partial pipeline setup failure: if over_pipe fails after fit_pipe succeeds, fit_pipe is released (no leak).
