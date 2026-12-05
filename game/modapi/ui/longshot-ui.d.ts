@@ -53,14 +53,25 @@ declare module "longshot/ui" {
     text(text: string | number, o: { x: number; y: number; color?: DrawColor; size?: TextSize; weight?: Weight;
       align?: "start" | "center" | "end";
       /** An outline in this colour round the text, drawn by the game: legible over any ground. */
-      shadow?: DrawColor }): void;
+      shadow?: DrawColor;
+      /** The fonts tried first, as a style's `font`: "ui" (the default) or "game", the game's menu fonts. */
+      font?: "ui" | "game";
+      /** The outline's step, virtual px from the text to each copy of it in `shadow`'s colour (0 to 16; left out: a
+       *  28th of the size, a pixel at least). */
+      shadowWidth?: number;
+      /** The outline all round the text, eight copies (the sides too), not the four diagonal ones. */
+      shadowRing?: boolean;
+      /** A copy `y` virtual px straight down in this colour, over the outline and under the text: a drop shadow. */
+      dropShadow?: { color: DrawColor; y: number };
+      /** Its digits all one width, as a style's `fontVariantNumeric: "tabular"`. */
+      tabular?: boolean }): void;
     /** A PNG of the mod's folder: in the box x, y, w, h, or of `size` with (x, y) its middle (a marker's). */
     image(src: string, o: { x: number; y: number; w?: number; h?: number; size?: number; fit?: Fit; tint?: DrawColor }): void;
     /** What fn draws cut to the rectangle (16 deep at most). */
     clip(o: { x: number; y: number; w: number; h: number }, fn: (d: Draw) => void): void;
     /** An estimate of a text's size (the game's font is not the mod's to read): to place things beside a text, or use
      *  text's align to centre it exactly. */
-    measure(text: string | number, o?: { size?: TextSize; weight?: Weight }): Size;
+    measure(text: string | number, o?: { size?: TextSize; weight?: Weight; font?: "ui" | "game"; tabular?: boolean }): Size;
   }
   export interface PointerEvent {
     readonly x: number;
@@ -178,6 +189,13 @@ declare module "longshot/ui" {
     lineHeight?: number | { px: number };
     letterSpacing?: number;
     wordSpacing?: number;
+    /** The fonts tried first: "ui", the UI's own (Atkinson Hyperlegible Next, the default), or "game", the game's
+     *  menu fonts from the player's own files (the one nearest the text's weight first; the UI's where the files have
+     *  none). A letter the first lacks comes from the rest, as any text's. Inherited, as the other text properties. */
+    font?: "ui" | "game";
+    /** "tabular": every digit as wide as the others, the font's tabular figures (where it has them): a number that
+     *  changes does not shift. Inherited. */
+    fontVariantNumeric?: "normal" | "tabular";
     textAlign?: "start" | "end" | "left" | "right" | "center" | "justify";
     textWrapMode?: "wrap" | "noWrap";
     // (UI's visual)
@@ -492,6 +510,11 @@ declare module "longshot/ui" {
   export function notify(text: string, options?: NotifyOptions): void;
   export function hideGameHud(): Handle;
   export function project(position: WorldPoint): Projected | null;
+  /** The game's picture as the UI last laid it out: its width and height in pixels, and `scale`, its pixels a virtual
+   *  px (height / 1080, or width / 1920 on a picture narrower than 16:9); null before the first present. For what is
+   *  drawn at a size of pixels rather than of the virtual screen (the FPS counter's fixed sizes). Read it again when
+   *  drawing: the player may resize the window. */
+  export function screen(): { readonly width: number; readonly height: number; readonly scale: number } | null;
   /** A declared setting as its row takes it (null: its manifest declares none of that id): the kit's SettingRow's. */
   export function settingSpec(id: string): {
     readonly id: string; readonly type: "toggle" | "choice" | "slider" | "number" | "text" | "keybind" | "color";

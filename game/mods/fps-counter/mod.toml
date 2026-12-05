@@ -8,7 +8,10 @@ license = "GPL-3.0-or-later"
 api = "0.1"
 runtime = "js"
 entry = "src/main.tsx"
-permissions = ["stats.read", "stats.system", "ui.hud"]
+permissions = ["stats.read", "stats.system", "ui.hud", "settings.read", "settings.host"]
+# (the Menu size: Auto follows it, as the renderer's counter did; the compact menu's banner, which the counter shows
+#  under while the Insert menu is open (settings.host: whether it is))
+reads = ["system/interface:menu_size", "system/interface:compact_menu"]
 system = { enabled = "always", required = false }
 
 [game]
@@ -47,7 +50,7 @@ id = "fps_counter_size"
 type = "choice"
 options = ["Auto", "Small", "Medium", "Large"]
 label = "FPS counter size"
-help = "How large the FPS counter is drawn: Small, Medium and Large, each as much of the screen whatever the window; Auto is Medium."
+help = "How large the FPS counter is drawn. Auto grows with the window, as the menu does, and follows the Menu size; Small, Medium and Large keep one size whatever the window."
 store = "options"
 presetExempt = true
 place = { tab = "debug", after = "cheats", order = 12 }

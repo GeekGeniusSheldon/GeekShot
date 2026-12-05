@@ -6,7 +6,8 @@
 //! **Fonts.** Atkinson Hyperlegible Next (regular and bold, `third_party/fonts/atkinson-hyperlegible-next`, the
 //! Launcher's body font) is built in and first, Libertinus Sans (regular and bold, `third_party/fonts/libertinus`) built
 //! in after it for the letters it lacks. A font the host adds ([`Fonts::add`]: the game's menu font) joins the family
-//! list after them, so a letter neither has is looked up in the next. The system's fonts for CJK, Arabic and Hebrew
+//! list after them, so a letter neither has is looked up in the next; a text whose style asks for [`TextFont::Game`]
+//! has the host's fonts first instead (the game's menu fonts, the one nearest its weight first). The system's fonts for CJK, Arabic and Hebrew
 //! ([`Fonts::add_system_fallbacks`], the paths `gpu/vk/vk_paint.cpp`'s `kScriptFonts` reads and a few more) are read
 //! once, the first time a text needs them, and are fontique's fallbacks for their scripts only, tried after the family
 //! list: for CJK every one found, the one of the text's language ([`Fonts::set_language`], the menu's) first.
@@ -19,8 +20,8 @@ use std::sync::Arc;
 
 use parley::fontique::{Blob, Collection, CollectionOptions, FamilyId, Language, Script, SourceCache};
 use parley::{
-    Alignment, AlignmentOptions, BaseDirection, FontContext, FontFamily, FontFamilyName, FontWeight, Layout,
-    LayoutContext, LineHeight, OverflowWrap, PlainEditor, PositionedLayoutItem, StyleProperty, TextWrapMode,
+    Alignment, AlignmentOptions, BaseDirection, FontContext, FontFamily, FontFamilyName, FontFeatures, FontWeight,
+    Layout, LayoutContext, LineHeight, OverflowWrap, PlainEditor, PositionedLayoutItem, StyleProperty, TextWrapMode,
 };
 
 use crate::atlas::Atlas;
@@ -189,6 +190,10 @@ pub struct Fonts {
     families: Vec<String>,
     /// The family list every text is given.
     stack: FontFamily<'static>,
+    /// The host's families ([`Fonts::add`]), as they came, with their fonts' weights: [`TextFont::Game`]'s.
+    host: Vec<(String, Vec<f32>)>,
+    /// How many of [`host_fonts`]' fonts were added ([`Fonts::sync_host`]).
+    host_seen: usize,
     /// The system's fallbacks were read (or tried).
     system_read: bool,
     /// They may be read when a text needs them.
@@ -197,6 +202,15 @@ pub struct Fonts {
     density: f32,
     /// The language texts are in (the menu's), none unknown: which font draws a Han letter first.
     locale: Option<Language>,
+}
+
+/// The fonts the host gave ([`host_font`]), for every [`Fonts`] of the process: the UI thread's is given each by a
+/// message, the main thread's [`Measurer`] reads them here ([`Fonts::sync_host`]).
+static HOST_FONTS: std::sync::Mutex<Vec<Arc<Vec<u8>>>> = std::sync::Mutex::new(Vec::new());
+
+/// A font the host gives (the game's menu font, `longshot-game`'s `game_ui_font`), kept for the [`Measurer`]s.
+pub fn host_font(bytes: &[u8]) {
+    HOST_FONTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(Arc::new(bytes.to_vec()));
 }
 
 /// The least size a root's density takes a text down to, pixels (a text smaller than it at density 1 stays as it is
@@ -225,6 +239,8 @@ impl Fonts {
             lcx: LayoutContext::new(),
             families: Vec::new(),
             stack: FontFamily::List(Cow::Owned(Vec::new())),
+            host: Vec::new(),
+            host_seen: 0,
             system_read: false,
             system_auto: true,
             density: 1.0,
@@ -268,10 +284,57 @@ impl Fonts {
         &self.families
     }
 
-    /// A font's bytes (a file: one font or a collection) registered, its families tried after those before. Its
-    /// families' ids (none: no font in it).
+    /// A font's bytes (a file: one font or a collection) registered, its families tried after those before, and
+    /// first for a text in [`TextFont::Game`]. Its families' ids (none: no font in it).
     pub fn add(&mut self, bytes: Vec<u8>) -> Vec<FamilyId> {
-        self.register(Blob::from(bytes))
+        let ids = self.register(Blob::from(bytes));
+        for &id in &ids {
+            let Some(name) = self.fcx.collection.family_name(id).map(str::to_owned) else { continue };
+            let weights: Vec<f32> = self
+                .fcx
+                .collection
+                .family(id)
+                .map(|f| f.fonts().iter().map(|x| x.weight().value()).collect())
+                .unwrap_or_default();
+            match self.host.iter_mut().find(|h| h.0 == name) {
+                Some(h) => h.1.extend(weights),
+                None => self.host.push((name, weights)),
+            }
+        }
+        ids
+    }
+
+    /// The host's fonts ([`host_font`]) this has not added yet, added: the main thread's [`Measurer`] measures in the
+    /// fonts the UI thread draws in.
+    pub fn sync_host(&mut self) {
+        let fonts: Vec<Arc<Vec<u8>>> = {
+            let all = HOST_FONTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            all.get(self.host_seen..).map(<[_]>::to_vec).unwrap_or_default()
+        };
+        for f in fonts {
+            self.host_seen += 1;
+            self.add(f.as_ref().clone());
+        }
+    }
+
+    /// The family list of a text in `font` at `weight`: [`TextFont::Game`]'s the host's families first, the one with
+    /// a font nearest the weight first (the game's DemiBold for a bold text, its Regular for a plain one).
+    fn stack_for(&self, font: TextFont, weight: f32) -> FontFamily<'static> {
+        if font == TextFont::Ui || self.host.is_empty() {
+            return self.stack.clone();
+        }
+        let near = |w: &[f32]| w.iter().map(|x| (x - weight).abs()).fold(f32::INFINITY, f32::min);
+        let mut host: Vec<&(String, Vec<f32>)> = self.host.iter().collect();
+        host.sort_by(|a, b| near(&a.1).total_cmp(&near(&b.1))); // (stable: the host's order among equals)
+        let mut names: Vec<FontFamilyName<'static>> =
+            host.iter().map(|h| FontFamilyName::Named(Cow::Owned(h.0.clone()))).collect();
+        names.extend(
+            self.families
+                .iter()
+                .filter(|n| !self.host.iter().any(|h| &h.0 == *n))
+                .map(|n| FontFamilyName::Named(Cow::Owned(n.clone()))),
+        );
+        FontFamily::List(Cow::Owned(names))
     }
 
     fn register(&mut self, blob: Blob<u8>) -> Vec<FamilyId> {
@@ -376,6 +439,18 @@ pub enum TextAlign {
     Justify,
 }
 
+/// Which fonts a text is drawn in first (a style's `font`, a Canvas text's): the letters they lack from the rest, as
+/// any text's.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TextFont {
+    /// The UI's own: Atkinson Hyperlegible Next, then Libertinus Sans, then the host's.
+    #[default]
+    Ui,
+    /// The host's first ([`Fonts::add`]: the game's menu fonts, read from the player's own files), the one whose weight
+    /// is nearest the text's first, then the UI's: the UI's alone when the host gave none.
+    Game,
+}
+
 /// How a text is laid out.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TextStyle {
@@ -399,6 +474,10 @@ pub struct TextStyle {
     pub letter_spacing: f32,
     /// Between words, virtual px.
     pub word_spacing: f32,
+    /// Which fonts first.
+    pub font: TextFont,
+    /// Its digits all one width: the font's tabular figures (OpenType `tnum`), where it has them.
+    pub tabular: bool,
 }
 
 impl Default for TextStyle {
@@ -414,17 +493,19 @@ impl Default for TextStyle {
             italic: false,
             letter_spacing: 0.0,
             word_spacing: 0.0,
+            font: TextFont::Ui,
+            tabular: false,
         }
     }
 }
 
 /// The style's properties for parley.
-fn props(fonts: &Fonts, style: &TextStyle) -> [StyleProperty<'static, ()>; 10] {
+fn props(fonts: &Fonts, style: &TextStyle) -> [StyleProperty<'static, ()>; 11] {
     let size = if style.size.is_finite() { style.size.clamp(1.0, 1024.0) } else { 27.0 };
     let weight = if style.weight.is_finite() { style.weight.clamp(1.0, 1000.0) } else { 400.0 };
     let lh = if style.line_height.is_finite() { style.line_height.clamp(0.1, 10.0) } else { 1.3 };
     [
-        StyleProperty::FontFamily(fonts.stack.clone()),
+        StyleProperty::FontFamily(fonts.stack_for(style.font, weight)),
         StyleProperty::FontSize(size),
         StyleProperty::FontWeight(FontWeight::new(weight)),
         StyleProperty::LineHeight(LineHeight::FontSizeRelative(lh)),
@@ -434,6 +515,7 @@ fn props(fonts: &Fonts, style: &TextStyle) -> [StyleProperty<'static, ()>; 10] {
         StyleProperty::LetterSpacing(if style.letter_spacing.is_finite() { style.letter_spacing } else { 0.0 }),
         StyleProperty::WordSpacing(if style.word_spacing.is_finite() { style.word_spacing } else { 0.0 }),
         StyleProperty::Locale(fonts.locale),
+        StyleProperty::FontFeatures(if style.tabular { "\"tnum\" 1".into() } else { FontFeatures::empty() }),
     ]
 }
 
@@ -1141,6 +1223,7 @@ impl Measurer {
     /// `text`'s size with `style`, its lines broken at `max_width` (virtual px), as the UI thread lays it out at a
     /// scale of 1.
     pub fn measure(&mut self, text: &str, style: &TextStyle, max_width: Option<f32>) -> (f32, f32) {
+        self.fonts.sync_host();
         let mut l = layout(&mut self.fonts, text, style, 1.0);
         l.break_lines(max_width);
         l.size()
@@ -1174,6 +1257,66 @@ mod tests {
         let (w2, h2) = b.size();
         assert!((w - w2).abs() < 2.0 && (h - h2).abs() < 1.0, "the same in virtual px at any scale");
         assert!(a.baseline() > 10.0 && a.baseline() < h);
+    }
+
+    /// A font the tests give as the host's (as the game's menu fonts are): Libertinus Serif Semibold, 600, not built in.
+    const SERIF_600: &[u8] = include_bytes!("../../../../third_party/fonts/libertinus/LibertinusSerif-Semibold.ttf");
+
+    #[test]
+    fn the_game_font_is_the_host_s_first_the_one_nearest_the_weight_first() {
+        let mut f = fonts();
+        let bold = TextStyle { weight: 700.0, ..style() };
+        let game = |s: &TextStyle| TextStyle { font: TextFont::Game, ..s.clone() };
+        // (no host's font: the UI's)
+        assert_eq!(run_families(&layout(&mut f, "Tune", &game(&bold), 1.0)).0, ["Atkinson Hyperlegible Next"]);
+        f.add(SERIF_600.to_vec());
+        assert_eq!(run_families(&layout(&mut f, "Tune", &bold, 1.0)).0, ["Atkinson Hyperlegible Next"], "the UI's");
+        assert_eq!(
+            run_families(&layout(&mut f, "Tune", &game(&bold), 1.0)).0,
+            ["Libertinus Serif Semibold"],
+            "the host's"
+        );
+        assert_eq!(
+            run_families(&layout(&mut f, "Tune", &game(&style()), 1.0)).0,
+            ["Libertinus Serif Semibold"],
+            "any weight"
+        );
+        // (two of the host's: the one nearest the weight first, Libertinus Sans' 400 and 700 against the Serif's 600)
+        f.add(LIBERTINUS.to_vec());
+        let at =
+            |f: &mut Fonts, w: f32| run_families(&layout(f, "Tune", &game(&TextStyle { weight: w, ..style() }), 1.0)).0;
+        assert_eq!(at(&mut f, 400.0), ["Libertinus Sans"]);
+        assert_eq!(at(&mut f, 600.0), ["Libertinus Serif Semibold"]);
+        assert_eq!(at(&mut f, 700.0), ["Libertinus Sans"]);
+        // (a letter the host's lack: from the UI's, as any text's; the rupee sign is Atkinson's alone)
+        let (names, missing) = run_families(&layout(&mut f, "Tune \u{20b9}", &game(&bold), 1.0));
+        assert!(!missing && names.contains(&"Atkinson Hyperlegible Next".to_string()), "{names:?}");
+    }
+
+    #[test]
+    fn tabular_digits_are_one_width() {
+        let mut f = fonts();
+        let bold = TextStyle { weight: 700.0, ..style() };
+        let tab = TextStyle { tabular: true, ..bold.clone() };
+        let w = |f: &mut Fonts, s: &TextStyle, t: &str| layout(f, t, s, 1.0).size().0;
+        // (Atkinson's proportional "1" is two thirds of its "0"; its tabular ones are one width)
+        assert!(w(&mut f, &bold, "1") < w(&mut f, &bold, "0") * 0.8);
+        let widths: Vec<f32> = (0..10).map(|k| w(&mut f, &tab, &k.to_string())).collect();
+        let (lo, hi) = widths.iter().fold((f32::MAX, 0.0f32), |(a, b), &x| (a.min(x), b.max(x)));
+        assert!(hi - lo < 0.01, "{widths:?}");
+        assert!((w(&mut f, &tab, "111") - w(&mut f, &tab, "888")).abs() < 0.01, "a number keeps its width");
+    }
+
+    #[test]
+    fn a_measurer_measures_in_the_host_s_fonts_too() {
+        let mut m = Measurer::new();
+        m.fonts().set_system_auto(false);
+        let game = TextStyle { font: TextFont::Game, weight: 600.0, ..style() };
+        let before = m.measure("Hyrule Castle", &game, None);
+        host_font(SERIF_600);
+        let after = m.measure("Hyrule Castle", &game, None);
+        assert!((before.0 - after.0).abs() > 1.0, "{before:?} {after:?}: measured in the host's font");
+        assert_eq!(m.measure("Hyrule Castle", &game, None), after, "added once");
     }
 
     /// The family names of a layout's glyph runs, and whether any glyph is the missing glyph (id 0).

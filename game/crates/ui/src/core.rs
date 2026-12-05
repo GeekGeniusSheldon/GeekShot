@@ -464,6 +464,19 @@ pub fn screen_for(w: u32, h: u32) -> (f32, [f32; 2]) {
     (scale, [w / scale, h / scale])
 }
 
+/// The picture the UI was last laid out for, pixels (width in the high half, height in the low; 0: none yet): what
+/// `longshot/ui`'s `screen()` reads on the main thread ([`picture`]).
+static PICTURE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The picture the UI was last laid out for, `[width, height]` in pixels; `None` before the first present.
+#[must_use]
+pub fn picture() -> Option<[u32; 2]> {
+    let v = PICTURE.load(std::sync::atomic::Ordering::Relaxed);
+    #[allow(clippy::cast_possible_truncation, reason = "the two halves")]
+    let (w, h) = ((v >> 32) as u32, v as u32);
+    (w > 0 && h > 0).then_some([w, h])
+}
+
 /// A focused control's name for a host's status: its `label`, else a Tabs' shown title, else its `focusKey`.
 fn focus_name(p: &crate::ops::NodeProps) -> Option<Arc<str>> {
     p.label
@@ -1345,6 +1358,7 @@ impl Core {
     pub fn tick(&mut self, input: &Input, w: u32, h: u32) -> Option<Frame> {
         if [w, h] != self.size {
             self.size = [w, h];
+            PICTURE.store(u64::from(w) << 32 | u64::from(h), std::sync::atomic::Ordering::Relaxed);
             let (scale, screen) = screen_for(w, h);
             self.scale = scale;
             self.screen = screen;
@@ -4783,15 +4797,17 @@ impl Core {
                     json!({ "op": "path", "points": pts, "fill": c(fill), "fillTo": c(fill_to), "stroke": c(stroke),
                         "lineWidth": line, "closed": closed })
                 }
-                Cmd::Text { at, first, len, color, size, align, bold, shadow } => {
+                Cmd::Text { at, first, len, color, size, align, bold, shadow, font, step, ring, drop, tabular } => {
                     let text = list.text.get(*first..first.saturating_add(*len)).unwrap_or_default();
                     let align = match align {
                         TextAlign::Center => "center",
                         TextAlign::End => "end",
                         _ => "start",
                     };
+                    let font = if *font == crate::text::TextFont::Game { "game" } else { "ui" };
                     json!({ "op": "text", "x": at[0], "y": at[1], "text": text, "color": c(color), "size": size,
-                        "align": align, "bold": bold, "shadow": c(shadow) })
+                        "align": align, "bold": bold, "shadow": c(shadow), "font": font, "shadowWidth": step,
+                        "shadowRing": ring, "tabular": tabular, "dropShadow": drop.as_ref().map(|(dc, y)| json!({ "color": c(&Some(*dc)), "y": y })) })
                 }
                 Cmd::Image { src, rect, tint, fit } => {
                     let fit = match fit {

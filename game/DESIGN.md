@@ -531,7 +531,9 @@ are ever wanted).
   `"nfr"`, `"auto"`), `gridAutoFlow`, `gridRow`, `gridColumn` (`{start, end}` or `{span}`); a `Window`'s and a
   `Scroll`'s `flexDirection` is `column` unless the style gives one (a `Box`'s is taffy's `row`);
 - parley's text properties (inherited): `color`, `fontSize`, `fontWeight` (100 to 900, `"normal"`, `"bold"`),
-  `fontStyle`, `lineHeight` (a multiple, or `{px}`), `letterSpacing`, `wordSpacing`, `textAlign`, `textWrapMode`;
+  `fontStyle`, `lineHeight` (a multiple, or `{px}`), `letterSpacing`, `wordSpacing`, `font` (`"ui"` or `"game"`:
+  `text::TextFont`, the host's fonts first), `fontVariantNumeric` (`"tabular"`: OpenType `tnum`), `textAlign`,
+  `textWrapMode`;
 - the visual (`game_ui::style::Visual`): `background`, `borderColor` (the widths are taffy's `border`), `borderRadius`
   (one length or `{topLeft, topRight, bottomRight, bottomLeft}`), `boxShadow` (`{x, y, blur, spread, color}`),
   `radialGradient` (`{x, y, radius, color}`: `color` at that fraction of the box fading to its `background` `radius`

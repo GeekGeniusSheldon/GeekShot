@@ -16,7 +16,8 @@
 //           longshot/settings' get and set, fn subscribed to its changed event, called with its payload { id, by }, and
 //           a declared setting's description as JSON text for <SettingRow>, "null" for an id its manifest does not
 //           declare), measure(text, style, def), hideGameHud(), project(x, y, z) -> { x, y, visible, depth } or null
-//           (ui.project's: the host's projection of this frame's view) and actorRef(v) -> [id, generation] or null (an
+//           (ui.project's: the host's projection of this frame's view), screen() -> { width, height, scale } or null
+//           (the picture UI last laid out) and actorRef(v) -> [id, generation] or null (an
 //           Actor handle's, for a World's at)
 //   api     { game, longshot, permissions }: the mod's own (frozen) objects of the modules "longshot/game", "longshot"
 //           and "longshot/permissions" (its has(): a surface's permission is asked before a root is mounted)
@@ -201,7 +202,8 @@
     "size", "minSize", "maxSize", "aspectRatio", "alignItems", "alignSelf", "justifyItems", "justifySelf", "alignContent",
     "justifyContent", "gap", "flexDirection", "flexWrap", "flexBasis", "flexGrow", "flexShrink", "gridTemplateRows",
     "gridTemplateColumns", "gridAutoFlow", "gridRow", "gridColumn", "color", "fontSize", "fontWeight", "fontStyle",
-    "lineHeight", "letterSpacing", "wordSpacing", "textAlign", "textWrapMode", "background", "borderColor", "borderRadius",
+    "lineHeight", "letterSpacing", "wordSpacing", "font", "fontVariantNumeric", "textAlign", "textWrapMode", "background", "borderColor",
+    "borderRadius",
     "boxShadow", "opacity", "accent", "translate", "scale", "rotate", "transition", "enter", "exit", "drift"];
   const STYLE_STATES = ["hover", "focus", "press", "selected", "disabled", "keys"];
   // (CSS's names a mod may reach for, and UI's)
@@ -224,6 +226,7 @@
     flexDirection: ["row", "column", "rowReverse", "columnReverse"], flexWrap: ["noWrap", "wrap", "wrapReverse"],
     gridAutoFlow: ["row", "column", "rowDense", "columnDense"], fontStyle: ["normal", "italic"],
     textAlign: ["start", "end", "left", "right", "center", "justify"], textWrapMode: ["wrap", "noWrap"],
+    font: ["ui", "game"], fontVariantNumeric: ["normal", "tabular"],
   };
   const OVERFLOW = ["visible", "clip", "hidden", "scroll"];
   const STYLE_COLORS = ["background", "borderColor", "accent", "color"];
@@ -2392,7 +2395,10 @@
         throw new TypeErrorC("d.text: align is \"start\", \"center\" or \"end\"");
       drawPush(this, ["text", drawNum("text", "x", o.x, -C, C), drawNum("text", "y", o.y, -C, C), text,
         o.color === undefined ? INK : drawColor("text", "color", o.color), textSize("text", o.size), align,
-        o.weight === "bold", o.shadow === undefined ? null : drawColor("text", "shadow", o.shadow)]);
+        o.weight === "bold", o.shadow === undefined ? null : drawColor("text", "shadow", o.shadow), drawFont("text", o.font),
+        o.shadowWidth === undefined || o.shadowWidth === null ? null : drawNum("text", "shadowWidth", o.shadowWidth, 0, 16),
+        o.shadowRing === true, ...(o.dropShadow === undefined || o.dropShadow === null ? NO_DROP : dropShadow(o.dropShadow)),
+        o.tabular === true]);
     },
     image(src, o) {
       drawOpts("image", o);
@@ -2479,7 +2485,17 @@
     measure(text, o) {
       const size = textSize("measure", o && o.size);
       const t = typeof text === "string" ? text : StringC(text);
-      return measure(t, { fontSize: size, fontWeight: o && o.weight === "bold" ? "bold" : "normal" });
+      // (a style's fontSize is 6 at the least: a smaller Canvas text measured at 6 and scaled, its size in proportion,
+      //  as the host measures at a virtual px a pixel)
+      const at = size < 6 ? 6 : size;
+      const font = drawFont("measure", o && o.font), def = { fontSize: at,
+        fontWeight: o && o.weight === "bold" ? "bold" : "normal" };
+      if (font !== null)
+        def.font = font;
+      if (o && o.tabular === true)
+        def.fontVariantNumeric = "tabular";
+      const m = measure(t, def);
+      return at === size ? m : freezeOne({ width: m.width * size / at, height: m.height * size / at });
     },
   };
 
@@ -2515,15 +2531,33 @@
     return cmds;
   }
 
+  const NO_DROP = [null, null];
+  /** A Canvas text's drop shadow, { color, y }, as its command's two parts; [null, null] none */
+  function dropShadow(v) {
+    if (v === undefined || v === null)
+      return [null, null];
+    if (typeof v !== "object")
+      throw new TypeErrorC("d.text: dropShadow is { color, y }");
+    return [drawColor("text", "dropShadow.color", v.color), drawNum("text", "dropShadow.y", v.y, -16, 16)];
+  }
+  /** A Canvas text's font: "ui" (the UI's own, the default) or "game" (the game's menu fonts first); null left out */
+  function drawFont(fn, v) {
+    if (v === undefined || v === null)
+      return null;
+    if (v === "ui" || v === "game")
+      return v;
+    throw new TypeErrorC("d." + fn + ": font is \"ui\" or \"game\"");
+  }
+
   const TEXT_SIZES = { small: 21, body: 27, large: 32, title: 36 };
   function textSize(fn, v) {
     if (v === undefined || v === null)
       return TEXT_SIZES.body;
     if (typeof v === "string" && hasOwn.call(TEXT_SIZES, v))
       return TEXT_SIZES[v];
-    if (typeof v === "number" && v >= 8 && v <= 96)
+    if (typeof v === "number" && v >= 2 && v <= 96)
       return v;
-    throw new TypeErrorC("d." + fn + ": size is \"small\", \"body\", \"large\", \"title\" or a number from 8 to 96");
+    throw new TypeErrorC("d." + fn + ": size is \"small\", \"body\", \"large\", \"title\" or a number from 2 to 96");
   }
 
   /** Canvas: its place in the layout (width, height, grow) and what it draws: onDraw(d) is called when the Canvas renders
@@ -2695,6 +2729,16 @@
     return freezeOne({ x: r.x, y: r.y, visible: !!r.visible, behind: !!r.behind });
   }
 
+  /** screen(): the game's picture as the UI last laid it out, { width, height } in pixels and scale, its pixels a
+   *  virtual px (h / 1080, or w / 1920 on a picture narrower than 16:9); null before its first present. For what is
+   *  drawn at a size of pixels, not of the virtual screen (the FPS counter's fixed sizes). */
+  function screen() {
+    const r = native.screen();
+    if (r === null || r === undefined)
+      return null;
+    return freezeOne({ width: r.width, height: r.height, scale: r.scale });
+  }
+
   // ---- the modules ----
 
   const seen = new SetC();
@@ -2716,7 +2760,7 @@
     useCanvas, createCanvas, Box: E.Box, Text: E.Text, Image: E.Image, Icon: E.Icon, Pressable: E.Pressable, List: VirtualList,
     SliderBase: E.Slider, ChoiceBase: E.Choice, KeybindBase: E.Keybind, TextInputBase: E.TextInput, Scroll: E.Scroll,
     Canvas, ButtonPrompt: E.ButtonPrompt, Window: E.Window, TabsBase: Tabs, World, Slot: NextSlot, ModPage: NextModPage, Compare: E.Compare,
-    hideGameHud, project, notify,
+    hideGameHud, project, screen, notify,
   };
   for (const k of keysOf(ui))
     freeze(ui[k]);

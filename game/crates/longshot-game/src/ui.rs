@@ -312,7 +312,8 @@ pub extern "C" fn game_ui_theme(theme: c_int) {
     }
 }
 
-/// A font the renderer has, for the UI's fallbacks; the bytes copied. Any thread.
+/// A font the renderer has (the game's menu font), for the UI's fallbacks and the style's font "game"; the bytes
+/// copied. Any thread.
 ///
 /// # Safety
 ///
@@ -325,6 +326,8 @@ pub unsafe extern "C" fn game_ui_font(data: *const u8, len: usize) {
     let Some(t) = thread() else { return };
     // SAFETY: the caller's: `len` readable bytes.
     let bytes = unsafe { std::slice::from_raw_parts(data, len) }.to_vec();
+    // (the main thread's measure in the same fonts: a text in the style's font "game" measures as it is drawn)
+    game_ui::text::host_font(&bytes);
     t.lock().unwrap_or_else(PoisonError::into_inner).send(Msg::Font(bytes));
 }
 

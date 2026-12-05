@@ -138,6 +138,7 @@ pub static NATIVES: &[NativeSpec] = &[
     ui(NativeGroup::Ui, "requestFlush", 1, ui_request_flush),
     ui(NativeGroup::Ui, "measure", 3, ui_measure),
     ui(NativeGroup::Ui, "project", 3, project),
+    ui(NativeGroup::Ui, "screen", 0, ui_screen),
     NativeSpec {
         group: NativeGroup::Ui,
         name: "hideGameHud",
@@ -174,6 +175,20 @@ fn slice_fibers(_s: &Services, _cx: &mut CallCx<'_>, _args: &[Value]) -> ApiResu
 fn frame_cpu_ms(_s: &Services, cx: &mut CallCx<'_>, _args: &[Value]) -> ApiResult<Value> {
     #[allow(clippy::cast_precision_loss, reason = "a frame's ns, far under 2^52")]
     Ok(cx.host.frame_cpu_ns().map_or(Value::Null, |ns| Value::Number(ns as f64 / 1e6)))
+}
+
+/// `screen()`: the game's picture as UI last laid it out, `{ width, height }` in pixels and `scale`, its pixels a
+/// virtual px (`api::services::ui::screen_now`); null before its first present (under the fake host, the fake's
+/// target: 1920 x 1080 unless a test hosts a page in another window).
+#[allow(clippy::unnecessary_wraps, reason = "a native member's call")]
+fn ui_screen(_s: &Services, _cx: &mut CallCx<'_>, _args: &[Value]) -> ApiResult<Value> {
+    Ok(api::services::ui::screen_now().map_or(Value::Null, |([w, h], scale)| {
+        Value::Record(vec![
+            ("width".into(), Value::Number(f64::from(w))),
+            ("height".into(), Value::Number(f64::from(h))),
+            ("scale".into(), Value::Number(f64::from(scale))),
+        ])
+    }))
 }
 
 /// UI's `commit(ops)`: a batch of the next channel (its JSON text) checked whole; `false` refused (a fault).
@@ -749,8 +764,17 @@ mod tests {
         }
         let of = |g: NativeGroup| -> Vec<&str> { NATIVES.iter().filter(|n| n.group == g).map(|n| n.name).collect() };
         let ui = of(NativeGroup::Ui);
-        for name in ["commit", "notify", "onEvents", "requestFlush", "measure", "project", "hideGameHud", "showGameHud"]
-        {
+        for name in [
+            "commit",
+            "notify",
+            "onEvents",
+            "requestFlush",
+            "measure",
+            "project",
+            "screen",
+            "hideGameHud",
+            "showGameHud",
+        ] {
             assert!(ui.contains(&name), "{name}");
         }
     }

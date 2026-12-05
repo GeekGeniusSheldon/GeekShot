@@ -177,6 +177,8 @@ pub fn text_style(inh: &Inherited, props: &NodeProps) -> TextStyle {
         italic: inh.italic,
         letter_spacing: inh.letter_spacing,
         word_spacing: inh.word_spacing,
+        font: inh.font,
+        tabular: inh.tabular,
     }
 }
 
