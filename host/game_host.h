@@ -156,6 +156,17 @@ int hos_mouse_cam_held(void);
 /* host/mouse_native.c: the mouse's motion since the last take, a test script's with it; 1 while captured, 0 and
    nothing taken while a mod's pointer capture holds it. */
 int hos_mouse_cam_take(int32_t *dx, int32_t *dy);
+/* host/mouse_native.c: 1 while the controller's read leaves the player camera's other nodes (the aim, the turned
+   cameras, the locked-on aim, Z-targeting) the mouse: neither L nor R held, the item wheel not open. */
+int hos_mouse_cam_nodes_free(void);
+/* host/mouse_native.c: the aiming node took the mouse now (the controller's read keeps the motion for it). */
+void hos_mouse_cam_aim_ran(void);
+/* host/mouse_native.c: a turn function, the locked-on aim or Z-targeting ran now (likewise). */
+void hos_mouse_cam_turn_ran(void);
+/* host/mouse_native.c: the menu's Mouse aim sensitivity as a factor of the camera's (1 the same). */
+double hos_mouse_cam_aim_scale(void);
+/* host/mouse_native.c: 1 with HOS_MOUSE_DEBUG on. */
+int hos_mouse_cam_debug(void);
 /* host/nn_hid.c: the menu's Mouse sensitivity (1 the default). */
 double hos_mouse_sensitivity(void);
 /* host/rx_backend.c: the temporal upscalers' camera jitter for the projection at guest address `projection`, in

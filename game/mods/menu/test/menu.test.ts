@@ -433,7 +433,8 @@ const PLACED: Record<string, readonly string[]> = {
     "vibration",
     "rumble_strength", "test_vibration", "dualsense_hd_haptics", "dualsense_hd_triggers", "dualsense_light_bar", "touchpad_map_pause", "hookshot_deep_fire", "hookshot_cancel", "> motion", "dualsense_crisp_notes", "rumble_low_boost", "xbox_rumble_direct", "xbox_rumble_detail", "xbox_rumble_accents", "xbox_trigger_mix",
     "controller_menu_button",
-    "# keyboard_mouse", "keyboard", "mouse_camera", "mouse_sensitivity", "invert_mouse_vertical",
+    "# keyboard_mouse", "keyboard", "mouse_camera", "mouse_sensitivity", "mouse_aim_sensitivity",
+    "invert_mouse_vertical",
     "invert_mouse_horizontal", "walk_mode", "walk_speed", "menu_shortcut", "compact_menu_key", "command_palette_key",
   ],
   nfc: [

@@ -204,6 +204,7 @@ elements retain their usual placement, including the width limit on very wide sc
 | | Keyboard | On, Auto (ignores the keyboard while a controller is connected), Off; applies to gameplay and menu navigation; F1 and the enabled Insert shortcut remain available. A Steam Deck played in Desktop Mode outside Steam wants Auto or Off: Steam Input's Desktop layout sends its stick and buttons to the game as the arrow keys, Enter, Esc and Tab | On |
 | | Mouse camera | As the stick, Native, Off | Native |
 | | Mouse sensitivity | 0.10 to 5.00, in steps of 0.10 | 1.00 |
+| | Mouse aim sensitivity | 25% to 400% of Mouse sensitivity, in steps of 5; with Mouse camera on Native | 100% (as the camera) |
 | | Invert mouse vertical | Off, On | Off |
 | | Invert mouse horizontal | Off, On | Off |
 | | Walk mode | Hold, Toggle | Hold |
@@ -466,9 +467,15 @@ helper asks you to.
   Haptics** on; headphones in the jack and a Controller sync above 0 are for the cable. Several DualSenses on the same
   kind of connection play the same sounds; with some on a cable and some on Bluetooth, the cabled ones do. The sounds are told apart by the archives of your own copy of the game, read at
   the start.
-- **Mouse camera:** Native turns the camera with the mouse one to one, as in a PC game; As the stick uses the mouse in
-  the right stick's place (<kbd>-</kbd> and <kbd>=</kbd> change the sensitivity in game); Off leaves the mouse out.
-  **Disable camera centering** stops the game turning the camera toward your movement.
+- **Mouse camera:** Native turns the camera with the mouse one to one, as in a PC game: the camera that follows Link,
+  and also the aim (the bow, the slingshot, the hookshot, first person), the aim while locked on, Z-targeting's own turn,
+  riding Epona and the event and talk cameras you can turn. The aim starts at the pitch the view had. As the stick uses
+  the mouse in the right stick's place (<kbd>-</kbd> and <kbd>=</kbd> change the sensitivity in game); Off leaves the
+  mouse out. A controller's right stick keeps working beside either. **Mouse aim sensitivity** is how far the aims turn
+  for a mouse movement, in percent of Mouse sensitivity: at 100% they turn as far as the camera does. While an input
+  recording is made or played, the aims take the mouse as the stick, so a replay turns them as the recording did.
+  **Disable camera centering** stops the game turning the camera toward your movement; with Mouse camera on Native it
+  also keeps the aim's direction when you stop aiming, instead of swinging the camera back behind Link.
 - **Camera speed** is how fast the right stick and the camera keys turn the camera, in percent of the game's own.
 - **Stick dead zone:** how far a stick moves before it counts. Lower it for a precise stick, raise it for one that
   drifts.

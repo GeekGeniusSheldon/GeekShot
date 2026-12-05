@@ -6,6 +6,7 @@ use super::*;
 use host_sys::fake;
 
 const LIVE_NS: i64 = 150_000_000;
+const AIM_WAIT_NS: i64 = 250_000_000;
 const FRAME_NS: i64 = 16_666_667;
 const CAM: u64 = 0x9000_0040;
 const CAM2: u64 = 0x9001_0040;
@@ -34,6 +35,20 @@ struct Fake {
     movie: i32,
     play: Cam,
     ended: Vec<Cam>,
+    /// The item wheel is open (L): the other nodes leave the mouse to the stick.
+    wheel_held: bool,
+    /// ZR is held, and when it went down (the controller's read).
+    zr_held: bool,
+    zr_down_ns: i64,
+    /// The aiming node, or another node, last took the mouse then (`hos_mouse_cam_aim_ran`, `turn_ran`).
+    aim_hook_ns: i64,
+    turn_hook_ns: i64,
+    /// A camera took the mouse then; the motion waits for an aiming camera (`hos_mouse_native`'s own).
+    live_ns: i64,
+    waited: bool,
+    /// The menu's Mouse aim sensitivity, in percent; Disable camera centering.
+    aim_percent: i32,
+    centering_disabled: bool,
 }
 
 impl Fake {
@@ -57,16 +72,63 @@ impl Fake {
             movie: -1,
             play: Cam::default(),
             ended: Vec::new(),
+            wheel_held: false,
+            zr_held: false,
+            zr_down_ns: 0,
+            aim_hook_ns: 0,
+            turn_hook_ns: 0,
+            live_ns: 0,
+            waited: false,
+            aim_percent: 100,
+            centering_disabled: false,
         }
     }
 
     fn free_look(&self) -> bool {
-        self.clock_ns - self.last_hook_ns < LIVE_NS && (self.last_state == 3 || self.last_state == 4) && self.game_free
+        self.clock_ns - self.last_hook_ns < LIVE_NS
+            && (self.last_state == 3 || self.last_state == 4)
+            && self.game_free
+            && !(self.zr_held && self.movie >= 0)
     }
 
-    /// `hos_mouse_native`: what the controller's read does with the mouse (-1 the stick's, 1 the camera's, 0 none).
-    fn controller(&self) -> i32 {
-        if !self.free_look() {
+    fn aim_live(&self) -> bool {
+        self.game_free && !self.wheel_held && self.clock_ns - self.aim_hook_ns < LIVE_NS
+    }
+
+    fn turn_live(&self) -> bool {
+        self.game_free && !self.wheel_held && self.clock_ns - self.turn_hook_ns < LIVE_NS
+    }
+
+    /// `hos_mouse_native_held`: ZR (the aim) and L (the item wheel) as the controller's read finds them.
+    fn held_buttons(&mut self, zr: bool, wheel: bool) {
+        if zr && !self.zr_held {
+            self.zr_down_ns = self.clock_ns;
+        }
+        self.zr_held = zr;
+        self.wheel_held = wheel;
+    }
+
+    /// `hos_mouse_native`: what the controller's read does with the mouse (-1 the stick's, 1 a camera's, 0 none).
+    fn controller(&mut self) -> i32 {
+        if self.aim_live() || self.turn_live() || self.free_look() {
+            self.waited = false;
+            self.live_ns = self.clock_ns;
+        } else if self.zr_held
+            && self.game_free
+            && !self.wheel_held
+            && self.native
+            && self.movie < 0
+            && self.clock_ns - self.zr_down_ns.max(self.live_ns) < AIM_WAIT_NS
+        {
+            self.waited = true;
+        } else {
+            if self.waited {
+                self.waited = false;
+                if self.game_free && !self.wheel_held {
+                    self.move_x = 0;
+                    self.move_y = 0;
+                }
+            }
             return -1;
         }
         i32::from(self.captured)
@@ -126,6 +188,27 @@ impl Host for Fake {
         self.map
     }
     fn log(&mut self, _line: &str) {}
+    fn now(&mut self) -> i64 {
+        self.clock_ns
+    }
+    fn nodes_free(&mut self) -> bool {
+        self.game_free && !self.wheel_held
+    }
+    fn aim_ran(&mut self) {
+        self.aim_hook_ns = self.clock_ns;
+    }
+    fn turn_ran(&mut self) {
+        self.turn_hook_ns = self.clock_ns;
+    }
+    fn aim_scale(&mut self) -> f64 {
+        if (25..=400).contains(&self.aim_percent) { f64::from(self.aim_percent) / 100.0 } else { 1.0 }
+    }
+    fn centering_disabled(&mut self) -> bool {
+        self.centering_disabled
+    }
+    fn debug(&mut self) -> bool {
+        false
+    }
 }
 
 fn getf(a: u64) -> f32 {
@@ -437,3 +520,5 @@ fn the_maths_match_the_c() {
     assert_eq!(apply(0.0, 100.0, 0.0, 0.0, f32::NAN, f32::NAN).1, 100.0);
     assert!(apply(0.0, f32::NAN, 0.0, 0.0, -85.0, 89.0).1.is_nan());
 }
+
+mod nodes;

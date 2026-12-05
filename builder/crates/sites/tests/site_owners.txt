@@ -7,7 +7,8 @@
 # the occlusion rasterizer's occ.* sites (HOS_NATIVE_OCC_RASTER, #2903) after cloth.bonesEnd, 2026-11-30;
 # the pool flags' pool.* sites (HOS_POOL_FLAGS_SITES, #2902) after foliage.impostorFlags, 2026-11-30; navi.turnHeading after steer.rateUpper, 2026-11-28;
 # the sound job's module sites (#2983) after sound.jobStep, 2026-12-02; event.skip (Debug > Skip cinematics, #3029) after
-# opening.skipQuery, 2026-12-03.
+# opening.skipQuery, 2026-12-03; the native mouse's other camera nodes (camera.aim to camera.lockOnPitch) after
+# camera.update, 2026-12-04.
 
 text.letterStep	system/text
 opening.request	core
@@ -20,6 +21,13 @@ camera.pitchSpeed	core
 camera.yawSpeedLevel2	core
 camera.pitchSpeedLevel2	core
 camera.update	core
+camera.aim	core
+camera.turnYaw	core
+camera.turnPitch	core
+camera.lockOnAim	core
+camera.lockOn	core
+camera.lockOnYaw	core
+camera.lockOnPitch	core
 menu.focus	core
 menu.update	core
 pauseButtons.layout	core

@@ -57,7 +57,7 @@ type = "choice"
 options = ["As the stick", "Native", "Off"]
 hints = [
   "The mouse stands in for the right stick, with its curve and top speed.",
-  "The mouse turns the camera itself, one to one, as in a PC game.",
+  "The mouse turns the camera itself, one to one, as in a PC game. The aim, the locked-on aim, riding and event cameras too, and the aim starts where the view looks.",
   "The mouse plays no part: a click in the window doesn't capture it. For a controller or the keyboard alone.",
 ]
 default = 1
@@ -81,6 +81,21 @@ store = "options"
 presetExempt = true
 abi = ["host"]
 place = { tab = "controls", section = "keyboard_mouse", order = 30 }
+
+[[settings]]
+id = "mouse_aim_sensitivity"
+type = "slider"
+min = 25
+max = 400
+step = 5
+default = 100
+unit = "%"
+label = "Mouse aim sensitivity"
+help = "With Mouse camera Native: how far the aim turns for a mouse movement (the bow, the slingshot, the hookshot, first person, the locked-on aim), in percent of the Mouse sensitivity. At 100% the aim turns as far as the camera does."
+store = "options"
+presetExempt = true
+abi = ["host"]
+place = { tab = "controls", section = "keyboard_mouse", order = 35 }
 
 [[settings]]
 id = "invert_mouse_vertical"

@@ -5,7 +5,7 @@
 //! hands to the renderer and the host.
 
 /// The fields' hash (`LS_SETTINGS_LAYOUT`): a snapshot of another layout is refused.
-pub const LAYOUT: u64 = 0xcbedf7a291339f8e;
+pub const LAYOUT: u64 = 0x6e26e702d9d8856a;
 /// The bytes of a device's id field, its NUL included.
 pub const ID_BYTES: usize = 512;
 
@@ -34,6 +34,7 @@ pub struct LsSettings {
     pub button_prompts: i32,
     pub mouse_camera: i32,
     pub mouse_sensitivity: i32,
+    pub mouse_aim_sensitivity: i32,
     pub invert_mouse_vertical: i32,
     pub invert_mouse_horizontal: i32,
     pub invert_camera_x: i32,
@@ -325,7 +326,7 @@ pub struct LsSettings {
 }
 
 /// Each setting the snapshot holds: (its key, its codec, its readers, restart).
-pub static SETTINGS: [(&str, &str, &[&str], bool); 299] = [
+pub static SETTINGS: [(&str, &str, &[&str], bool); 300] = [
     ("output_device", "device", &["host"], false),
     ("audio_output", "int", &["host"], true),
     ("microphone", "mic", &["host"], false),
@@ -340,6 +341,7 @@ pub static SETTINGS: [(&str, &str, &[&str], bool); 299] = [
     ("button_prompts", "int", &["renderer", "host"], true),
     ("mouse_camera", "int", &["host"], false),
     ("mouse_sensitivity", "int", &["host"], false),
+    ("mouse_aim_sensitivity", "int", &["host"], false),
     ("invert_mouse_vertical", "int", &["host"], false),
     ("invert_mouse_horizontal", "int", &["host"], false),
     ("invert_camera_x", "int", &["host"], false),
@@ -652,6 +654,7 @@ impl LsSettings {
             button_prompts: 0,
             mouse_camera: 0,
             mouse_sensitivity: 0,
+            mouse_aim_sensitivity: 0,
             invert_mouse_vertical: 0,
             invert_mouse_horizontal: 0,
             invert_camera_x: 0,
@@ -961,6 +964,7 @@ impl LsSettings {
             "button_prompts" => self.button_prompts = v,
             "mouse_camera" => self.mouse_camera = v,
             "mouse_sensitivity" => self.mouse_sensitivity = v,
+            "mouse_aim_sensitivity" => self.mouse_aim_sensitivity = v,
             "invert_mouse_vertical" => self.invert_mouse_vertical = v,
             "invert_mouse_horizontal" => self.invert_mouse_horizontal = v,
             "invert_camera_x" => self.invert_camera_x = v,
@@ -1268,6 +1272,7 @@ impl LsSettings {
             "button_prompts" => self.button_prompts,
             "mouse_camera" => self.mouse_camera,
             "mouse_sensitivity" => self.mouse_sensitivity,
+            "mouse_aim_sensitivity" => self.mouse_aim_sensitivity,
             "invert_mouse_vertical" => self.invert_mouse_vertical,
             "invert_mouse_horizontal" => self.invert_mouse_horizontal,
             "invert_camera_x" => self.invert_camera_x,

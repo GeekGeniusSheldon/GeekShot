@@ -3,6 +3,20 @@
 
 /// `camera.update` (entry): the player camera is x0.
 pub const MOUSE_CAMERA_REG: usize = 0;
+/// `camera.aim`, `camera.lockOnAim` and `camera.lockOn` (entry): the node is x0.
+pub const MOUSE_NODE_REG: usize = 0;
+/// `camera.turnYaw` and `camera.turnPitch` (return): the turn of this frame, in degrees, is s0.
+pub const MOUSE_TURN_VREG: usize = 0;
+/// `camera.lockOnYaw` and `camera.lockOnPitch` (before the paths' joins): the node is x19.
+pub const MOUSE_LOCK_ON_NODE_REG: usize = 19;
+/// ... the mode the frame began in, w28.
+pub const MOUSE_LOCK_ON_MODE_REG: usize = 28;
+/// `camera.lockOnYaw`: the node's yaw offset is s0.
+pub const MOUSE_LOCK_ON_OFFSET_VREG: usize = 0;
+/// ... and this frame's yaw turn s9.
+pub const MOUSE_LOCK_ON_YAW_TURN_VREG: usize = 9;
+/// `camera.lockOnPitch`: this frame's pitch turn is s11.
+pub const MOUSE_LOCK_ON_PITCH_TURN_VREG: usize = 11;
 /// `text.boxDraw` and `text.boxLayout` (entry): the text box is x0.
 pub const PROMPTS_BOX_REG: usize = 0;
 /// `font.glyphRender` (entry): FreeType's glyph slot is x1.

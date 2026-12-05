@@ -12,6 +12,8 @@ name = "sysmod_camera_centering"
 
 [dependencies]
 api.workspace = true
+# (the native mouse look keeps the aim's view with the setting: game_core::camera::mouse::CENTERING_DISABLED)
+game-core.workspace = true
 game-sites.workspace = true
 guest.workspace = true
 

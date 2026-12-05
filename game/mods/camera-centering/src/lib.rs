@@ -5,7 +5,8 @@
 //! it at run time. Its engine callback is the mod's ([`hooks::ENGINE_CALLBACKS`]), installed by `longshot-game` at
 //! start beside the core's, and reads [`DISABLED`]. While the mod runs, [`DISABLED`] is its setting's value; its stop
 //! sets it back off (the game as shipped) through the undo journal. The mouse camera's input stays the host's
-//! (`host/mouse_native.c`) and the game side's `game_core::camera::mouse`: this is the game's own centering alone.
+//! (`host/mouse_native.c`) and the game side's `game_core::camera::mouse`: this is the game's own centering, and the
+//! setting told to the mouse look (`CENTERING_DISABLED`), which with it keeps the aim's view when an aim ends.
 
 pub mod hooks;
 pub mod layout;
@@ -34,6 +35,8 @@ pub struct CameraCentering;
 fn publish(cx: &mut ModCx<'_>) {
     let on = cx.settings().get(DISABLE_CAMERA_CENTERING).is_ok_and(|v: SettingValue| bool::of_value(&v));
     DISABLED.store(on, Ordering::Relaxed);
+    // (with Mouse camera Native, the follow camera also keeps the aim's view when the aim ends)
+    game_core::camera::mouse::CENTERING_DISABLED.store(on, Ordering::Relaxed);
 }
 
 impl Mod for CameraCentering {
@@ -41,7 +44,10 @@ impl Mod for CameraCentering {
         publish(cx);
         cx.journal().live(Live {
             what: "the follow camera's movement yaw skipped with the setting (at camera.followYaw)".into(),
-            undo: Box::new(|_, _| DISABLED.store(false, Ordering::Relaxed)),
+            undo: Box::new(|_, _| {
+                DISABLED.store(false, Ordering::Relaxed);
+                game_core::camera::mouse::CENTERING_DISABLED.store(false, Ordering::Relaxed);
+            }),
         });
         Ok(())
     }

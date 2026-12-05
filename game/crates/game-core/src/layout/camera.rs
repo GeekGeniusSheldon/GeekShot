@@ -27,6 +27,9 @@ pub const PLAYER_CAMERA_REG: usize = 0;
 pub const PLAYER_CAMERA_LIMITS: u64 = 0x178;
 /// Of the player camera: its pitch (f32, degrees). (also crate::camera::mouse)
 pub const PLAYER_CAMERA_PITCH: Field<f32> = Field::new(0x18c);
+/// Of the player camera: the pitch it draws less +0x18c, blended out after another camera (f32, degrees): the camera
+/// draws +0x18c plus (1 - its blend) times this (f_80644c80 at 80646ba0). (crate::camera::mouse, the aim's end)
+pub const PLAYER_CAMERA_PITCH_BLEND: Field<f32> = Field::new(0x190);
 /// Of the player camera: its yaw (f32, degrees). (also crate::camera::mouse)
 pub const PLAYER_CAMERA_YAW: Field<f32> = Field::new(0x1a4);
 /// Of the player camera: its state (u32). (also crate::camera::mouse)
@@ -84,6 +87,79 @@ pub mod lens {
     pub const ANGLE_MAX: f32 = 2.443_461;
     /// An angle at or past this (pi) is no lens.
     pub const ANGLE_PI: f32 = core::f32::consts::PI;
+}
+
+/// The player camera's other nodes that the native mouse turns ([`crate::camera::mouse`]'s `nodes`): the aim, the
+/// locked-on aim and Z-targeting, each a node with the camera state they share at +0x20. Found with write watchpoints
+/// and read from their updates (build e0f3ccfa); the sites' comments in `game/sites/sites.toml` say where.
+pub mod nodes {
+    use crate::mem::Field;
+
+    /// Of any of these nodes: the camera state the player camera's nodes share.
+    pub const SHARED: Field<u64> = Field::new(0x20);
+    /// Of the shared state: the flags with which the aim's update turns by nothing (bits 30 and 53).
+    pub const SHARED_FLAGS: Field<u64> = Field::new(0x218);
+    /// ... those two bits.
+    pub const SHARED_NO_INPUT: u64 = (1 << 30) | (1 << 53);
+    /// Of the shared state: the view's yaw, which the aim reads each frame (f32, degrees).
+    pub const SHARED_YAW: Field<f32> = Field::new(0x52c);
+    /// Of the shared state: the point the view looks at and the eye (three f32 each): the view's pitch is their
+    /// difference's, as f_80738800 reads it.
+    pub const SHARED_VIEW_TO: u64 = 0x450;
+    /// ... the eye.
+    pub const SHARED_VIEW_FROM: u64 = 0x45c;
+    /// Of the shared state: with this bit of the first byte and one of the second's, the game masks the stick
+    /// (f_82b8e1f0): the locked-on aim and Z-targeting turn by nothing.
+    pub const SHARED_MASK_A: Field<u8> = Field::new(0x7db);
+    /// ... the first byte's bit.
+    pub const SHARED_MASK_A_BIT: u8 = 0x10;
+    /// ... the second byte.
+    pub const SHARED_MASK_B: Field<u8> = Field::new(0x7d5);
+    /// ... its bits, one of which is enough.
+    pub const SHARED_MASK_B_BITS: u8 = 0x48;
+
+    /// The aiming node (ExecutePlayerCameraAiming, `camera.aim`): its pitch's goal (f32, degrees).
+    pub const AIM_PITCH_GOAL: Field<f32> = Field::new(0x18c);
+    /// ... its yaw's goal.
+    pub const AIM_YAW_GOAL: Field<f32> = Field::new(0x190);
+    /// ... its pitch, which follows the goal.
+    pub const AIM_PITCH: Field<f32> = Field::new(0x194);
+    /// ... what the aim's start differs from the view's pitch by, blended in (f_827bfed0, the aim's start, is its only
+    /// writer: a new value is a new aim).
+    pub const AIM_BLEND: Field<f32> = Field::new(0x198);
+    /// ... its lowest and highest pitch (two f32).
+    pub const AIM_LIMITS: u64 = 0x224;
+
+    /// The locked-on aim (ExecutePlayerCameraLockOnAimingAt, `camera.lockOnAim`): the view's pitch and yaw, which ease
+    /// toward the target's direction plus the offsets (f32, degrees).
+    pub const LOCK_AIM_VIEW_PITCH: Field<f32> = Field::new(0x1c0);
+    /// ... the view's yaw.
+    pub const LOCK_AIM_VIEW_YAW: Field<f32> = Field::new(0x1c4);
+    /// ... the pitch's offset the stick turns.
+    pub const LOCK_AIM_PITCH: Field<f32> = Field::new(0x1d0);
+    /// ... the yaw's offset the stick turns.
+    pub const LOCK_AIM_YAW: Field<f32> = Field::new(0x1d4);
+    /// ... the pitch offset's limits (two f32).
+    pub const LOCK_AIM_PITCH_LIMITS: u64 = 0x1d8;
+    /// ... the yaw offset's limits (two f32).
+    pub const LOCK_AIM_YAW_LIMITS: u64 = 0x1e0;
+    /// ... the limits of the pitch toward the target plus the pitch's offset (two f32).
+    pub const LOCK_AIM_TOWARD_LIMITS: u64 = 0x1a4;
+    /// ... the pitch toward the target.
+    pub const LOCK_AIM_TOWARD: Field<f32> = Field::new(0x1ac);
+
+    /// Z-targeting's node (ExecutePlayerCameraLockOn and ExecutePlayerCameraTarget, `camera.lockOn`): its pitch.
+    pub const LOCK_ON_PITCH: Field<f32> = Field::new(0xd8);
+    /// ... its yaw's offset from the direction behind Link.
+    pub const LOCK_ON_YAW: Field<f32> = Field::new(0xec);
+    /// ... its mode: 2 as it begins, 0 while the game turns it, 1 once the right stick has (the player's).
+    pub const LOCK_ON_MODE: Field<i32> = Field::new(0x164);
+    /// The player's mode, in which the right stick turns the view.
+    pub const LOCK_ON_PLAYERS: u32 = 1;
+    /// The vtables of LockOn's node and Target's (for the log).
+    pub const LOCK_ON_VTABLE: u64 = 0x849e_0b78;
+    /// ... Target's.
+    pub const TARGET_VTABLE: u64 = 0x849e_1448;
 }
 
 #[cfg(test)]

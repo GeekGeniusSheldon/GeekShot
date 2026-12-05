@@ -19,7 +19,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from devtools import mod_manifest  # noqa: E402
 
 STOPS = {"microphone_gain", "pad_speaker_volume", "pad_speaker_sync", "pad_speaker_headphone_volume",
-         "ultrawide", "mouse_sensitivity", "rumble_strength", "motion_sensitivity_x",
+         "ultrawide", "mouse_sensitivity", "mouse_aim_sensitivity", "rumble_strength", "motion_sensitivity_x",
          "motion_sensitivity_y", "volume", "camera_speed", "field_of_view", "frame_generation_multiplier",
          "sim_turf_actor_blades", "sim_turf_actor_reach", "sim_turf_actor_fade_start",
          "dlss5_resolution", "dlss5_detail", "dlss5_colour", "dlss5_intensity", "dlss5_local_structure", "dlss5_local_tone",

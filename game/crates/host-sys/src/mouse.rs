@@ -121,6 +121,61 @@ pub mod camera {
         #[cfg(feature = "fake")]
         None
     }
+
+    /// Whether the controller's read leaves the player camera's other nodes the mouse (the aim, the turned cameras, the
+    /// locked-on aim, Z-targeting): neither L nor R held, the item wheel not open.
+    #[must_use]
+    pub fn nodes_free() -> bool {
+        #[cfg(not(feature = "fake"))]
+        // SAFETY: a value call.
+        unsafe {
+            crate::ffi::hos_mouse_cam_nodes_free() != 0
+        }
+        #[cfg(feature = "fake")]
+        false
+    }
+
+    /// The aiming node took the mouse now: the controller's read keeps the motion for it.
+    pub fn aim_ran() {
+        #[cfg(not(feature = "fake"))]
+        // SAFETY: a value call.
+        unsafe {
+            crate::ffi::hos_mouse_cam_aim_ran();
+        }
+    }
+
+    /// A turn function, the locked-on aim or Z-targeting ran now: the controller's read keeps the motion for it.
+    pub fn turn_ran() {
+        #[cfg(not(feature = "fake"))]
+        // SAFETY: a value call.
+        unsafe {
+            crate::ffi::hos_mouse_cam_turn_ran();
+        }
+    }
+
+    /// The menu's Mouse aim sensitivity, as a factor of the camera's (1 the same).
+    #[must_use]
+    pub fn aim_scale() -> f64 {
+        #[cfg(not(feature = "fake"))]
+        // SAFETY: a value call.
+        unsafe {
+            crate::ffi::hos_mouse_cam_aim_scale()
+        }
+        #[cfg(feature = "fake")]
+        1.0
+    }
+
+    /// Whether `HOS_MOUSE_DEBUG` is on.
+    #[must_use]
+    pub fn debug() -> bool {
+        #[cfg(not(feature = "fake"))]
+        // SAFETY: a value call.
+        unsafe {
+            crate::ffi::hos_mouse_cam_debug() != 0
+        }
+        #[cfg(feature = "fake")]
+        false
+    }
 }
 
 /// One of the game's menus is open this frame: the free mouse is its.

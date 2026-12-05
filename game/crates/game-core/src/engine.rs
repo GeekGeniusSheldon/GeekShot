@@ -95,6 +95,15 @@ pub fn callbacks() -> Vec<EngineCallback> {
         rust("pauseButtons.page", crate::pause_buttons::on_page),
         rust("pauseButtons.state", crate::pause_buttons::on_state),
         rust("pauseButtons.gone", crate::pause_buttons::on_gone),
+        // (the native mouse in the player camera's other nodes: the aim, the turned cameras, the locked-on aim,
+        // Z-targeting; crate::camera::mouse's nodes)
+        rust("camera.aim", on_camera_aim),
+        rust("camera.turnYaw", on_camera_turn_yaw),
+        rust("camera.turnPitch", on_camera_turn_pitch),
+        rust("camera.lockOnAim", on_camera_lock_on_aim),
+        rust("camera.lockOn", on_camera_lock_on),
+        rust("camera.lockOnYaw", on_camera_lock_on_yaw),
+        rust("camera.lockOnPitch", on_camera_lock_on_pitch),
         rust("text.boxDraw", on_text_box_draw),
         rust("text.boxLayout", on_text_box_layout),
         rust("font.glyphRender", on_font_glyph_render),
@@ -205,6 +214,73 @@ fn on_camera_update(cx: &mut SiteCx<'_, '_>) -> i32 {
     if !crate::camera::facing_hook(camera) {
         crate::camera::mouse::update(camera);
     }
+    0
+}
+
+/// `vreg`, an s register, plus `by`, written as the lift writes an s register (the rest of the vector zeroed); the
+/// register as the game left it for exactly 0.
+fn add_s(g: &mut GuestCtx<'_>, vreg: usize, by: f32) {
+    if by != 0.0 {
+        let t = g.vreg_f32(vreg) + by;
+        g.set_vreg_f32(vreg, t);
+    }
+}
+
+/// `camera.aim` (entry): the aiming node, before its update reads its angles.
+fn on_camera_aim(cx: &mut SiteCx<'_, '_>) -> i32 {
+    crate::camera::mouse::aim(cx.guest().x(layout::MOUSE_NODE_REG));
+    0
+}
+
+/// `camera.turnYaw` (return): s0, the stick's yaw turn of this frame, plus the mouse's.
+fn on_camera_turn_yaw(cx: &mut SiteCx<'_, '_>) -> i32 {
+    add_s(cx.guest(), layout::MOUSE_TURN_VREG, crate::camera::mouse::node_turn(0));
+    0
+}
+
+/// `camera.turnPitch` (return): s0, the stick's pitch turn of this frame, plus the mouse's.
+fn on_camera_turn_pitch(cx: &mut SiteCx<'_, '_>) -> i32 {
+    add_s(cx.guest(), layout::MOUSE_TURN_VREG, crate::camera::mouse::node_turn(1));
+    0
+}
+
+/// `camera.lockOnAim` (entry): the locked-on aim's node, before it turns its offsets by the stick.
+fn on_camera_lock_on_aim(cx: &mut SiteCx<'_, '_>) -> i32 {
+    crate::camera::mouse::lock_aim(cx.guest().x(layout::MOUSE_NODE_REG));
+    0
+}
+
+/// `camera.lockOn` (entry): Z-targeting's node, before its update.
+fn on_camera_lock_on(cx: &mut SiteCx<'_, '_>) -> i32 {
+    crate::camera::mouse::lock_on_seen(cx.guest().x(layout::MOUSE_NODE_REG));
+    0
+}
+
+/// `camera.lockOnYaw` (before the yaw paths' join): the mouse's degrees went into the node's yaw offset (+0xec); s0,
+/// which holds that offset there, takes the new one, and s9, the turn of this frame, adds them (the view follows the
+/// angle at that speed at least).
+fn on_camera_lock_on_yaw(cx: &mut SiteCx<'_, '_>) -> i32 {
+    lock_on_yaw(cx.guest());
+    0
+}
+
+fn lock_on_yaw(g: &mut GuestCtx<'_>) {
+    let node = g.x(layout::MOUSE_LOCK_ON_NODE_REG);
+    let by = crate::camera::mouse::lock_on(node, g.w(layout::MOUSE_LOCK_ON_MODE_REG), 0);
+    if by != 0.0
+        && let Some(offset) = crate::layout::camera::nodes::LOCK_ON_YAW.read(node)
+    {
+        g.set_vreg_f32(layout::MOUSE_LOCK_ON_OFFSET_VREG, offset);
+        add_s(g, layout::MOUSE_LOCK_ON_YAW_TURN_VREG, by);
+    }
+}
+
+/// `camera.lockOnPitch` (before the pitch paths' join): the mouse's degrees went into the node's pitch (+0xd8), which
+/// the code after reads again; s11, the turn of this frame, adds them.
+fn on_camera_lock_on_pitch(cx: &mut SiteCx<'_, '_>) -> i32 {
+    let g = cx.guest();
+    let by = crate::camera::mouse::lock_on(g.x(layout::MOUSE_LOCK_ON_NODE_REG), g.w(layout::MOUSE_LOCK_ON_MODE_REG), 1);
+    add_s(g, layout::MOUSE_LOCK_ON_PITCH_TURN_VREG, by);
     0
 }
 

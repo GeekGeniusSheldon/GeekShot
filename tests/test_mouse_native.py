@@ -8,6 +8,14 @@ player's facing that frame. What the host keeps is checked here, compiled on its
 test script's (a mod's pointer capture leaves it alone), and the handshake with the controller's reads: until the camera
 has run, or 150 ms after it last did, or while its state is not 3 or 4 or the game holds a button it takes the right
 stick for (hos_mouse_native_free), the motion is the right stick's (hos_mouse_native gives -1).
+
+The player camera's other nodes (the aim, the turn functions of riding and the event cameras, the locked-on aim and
+Z-targeting) take the mouse at their own sites (camera.aim, camera.turnYaw, camera.turnPitch, camera.lockOnAim,
+camera.lockOn, camera.lockOnYaw, camera.lockOnPitch), the turn itself game-core's camera::mouse::nodes with its tests there.
+Their host half is checked here too: the aiming node's or another node's run keeps the motion for it (hos_mouse_cam_aim_ran,
+hos_mouse_cam_turn_ran), ZR is no longer a button that takes the stick, the motion waits up to 250 ms after ZR goes down for
+the aim's first update and what waited for no aim is dropped, the item wheel and R leave the motion to the stick, the
+menu's Mouse aim sensitivity, and while an input recording is written or played ZR leaves the follow camera to the game.
 python -I -B tests/test_mouse_native.py [--cc clang] [--cargo cargo]   (Linux: host/posix's windows.h)
 """
 import argparse
@@ -54,11 +62,12 @@ static int64_t clock_ns = 1000000000LL;
 void hos_log(const char *fmt, ...) { va_list a; va_start(a, fmt); vfprintf(stderr, fmt, a); va_end(a); fputc(10, stderr); }
 int64_t hos_now_ns(void) { return clock_ns; }
 static int32_t move_x, move_y, script_x, script_y;
-static int captured = 1, scripted, pointer_held, menu_invert, menu_invert_x, menu_native = 1;
+static int captured = 1, scripted, pointer_held, menu_invert, menu_invert_x, menu_native = 1, movie_active, aim_percent = 100;
 int setting_value(const char *field, int otherwise) {
     return !strcmp(field, "invert_mouse_vertical") ? menu_invert : !strcmp(field, "invert_mouse_horizontal") ? menu_invert_x
-         : !strcmp(field, "mouse_camera") ? menu_native : otherwise;
+         : !strcmp(field, "mouse_camera") ? menu_native : !strcmp(field, "mouse_aim_sensitivity") ? aim_percent : otherwise;
 }
+int hos_input_movie_active(void) { return movie_active; }
 int hos_mouse_take(int32_t *dx, int32_t *dy) { *dx = move_x, *dy = move_y; move_x = move_y = 0; return captured; }
 void hos_mouse_give_back(int32_t dx, int32_t dy) { move_x += dx, move_y += dy; }
 int hos_script_mouse_take(int32_t *dx, int32_t *dy) { *dx = script_x, *dy = script_y; script_x = script_y = 0; return scripted; }
@@ -73,6 +82,11 @@ int hos_mouse_cam_ran(int32_t state);
 int hos_mouse_cam_free(void);
 int hos_mouse_cam_held(void);
 int hos_mouse_cam_take(int32_t *dx, int32_t *dy);
+void hos_mouse_native_held(int zr, int wheel);
+int hos_mouse_cam_nodes_free(void);
+void hos_mouse_cam_aim_ran(void);
+void hos_mouse_cam_turn_ran(void);
+double hos_mouse_cam_aim_scale(void);
 static int fails;
 #define CHECK(c) do { if (!(c)) { printf("FAIL line %d: %s\n", __LINE__, #c); fails++; } } while (0)
 int main(void) {
@@ -116,6 +130,53 @@ int main(void) {
     CHECK(hos_mouse_cam_invert(0) && hos_mouse_cam_invert(1));
     menu_native = 2;   /* the menu's Mouse camera off */
     CHECK(hos_mouse_cam_on() == 0);
+    menu_native = 1, menu_invert = menu_invert_x = 0;
+
+    /* ---- the other nodes: the aim, the turned cameras, the locked-on aim, Z-targeting ---- */
+    clock_ns += 1000000000LL; move_x = move_y = 0;
+    CHECK(hos_mouse_native() == -1);   /* nothing live: the stick */
+    hos_mouse_native_held(1, 0);   /* ZR goes down: not a button that takes the stick any more */
+    move_x = 7;
+    CHECK(hos_mouse_native() == 1 && move_x == 7);   /* the motion waits for the aiming node */
+    clock_ns += 16666667;
+    hos_mouse_cam_aim_ran();   /* the aiming node took it */
+    CHECK(hos_mouse_cam_nodes_free() == 1 && hos_mouse_native() == 1);
+    hos_mouse_native_held(1, 1);   /* the item wheel: the mouse points, as the stick */
+    CHECK(hos_mouse_cam_nodes_free() == 0 && hos_mouse_native() == -1);
+    hos_mouse_native_held(1, 0);
+    hos_mouse_native_free(0);   /* R: the stick even while ZR is held */
+    CHECK(hos_mouse_cam_nodes_free() == 0 && hos_mouse_native() == -1);
+    hos_mouse_native_free(1);
+    hos_mouse_native_held(0, 0);   /* the aim ends: 150 ms on, the stick again */
+    clock_ns += 200000000LL;
+    CHECK(hos_mouse_native() == -1);
+    hos_mouse_native_held(1, 0); move_x = 50;   /* ZR with nothing to aim */
+    CHECK(hos_mouse_native() == 1 && move_x == 50);
+    clock_ns += 300000000LL;
+    CHECK(hos_mouse_native() == -1 && move_x == 0);   /* what waited is dropped, not pushed into the stick */
+    move_x = 5;
+    CHECK(hos_mouse_native() == -1 && move_x == 5);
+    hos_mouse_native_held(0, 0); move_x = 0;
+    hos_mouse_cam_turn_ran();   /* riding, an event's camera, the locked-on aim, Z-targeting */
+    CHECK(hos_mouse_native() == 1);
+    clock_ns += 200000000LL;
+    CHECK(hos_mouse_native() == -1);
+    /* the menu's Mouse aim sensitivity: 25 to 400 percent of the camera's; outside it, the camera's */
+    CHECK(hos_mouse_cam_aim_scale() == 1.0);
+    aim_percent = 200; CHECK(hos_mouse_cam_aim_scale() == 2.0);
+    aim_percent = 25; CHECK(hos_mouse_cam_aim_scale() == 0.25);
+    aim_percent = 24; CHECK(hos_mouse_cam_aim_scale() == 1.0);
+    aim_percent = 401; CHECK(hos_mouse_cam_aim_scale() == 1.0);
+    aim_percent = 100;
+    /* an input recording: ZR leaves the follow camera to the game, and the motion waits for no aim */
+    movie_active = 1;
+    hos_mouse_cam_ran(4);
+    CHECK(hos_mouse_cam_free() == 1);
+    hos_mouse_native_held(1, 0); move_x = 10;
+    CHECK(hos_mouse_cam_free() == 0 && hos_mouse_native() == -1 && move_x == 10);
+    hos_mouse_native_held(0, 0);
+    CHECK(hos_mouse_cam_free() == 1);
+    movie_active = 0;
     if (!fails) printf("PASS\n");
     return fails != 0;
 }
@@ -143,6 +204,31 @@ class MouseNativeTests(unittest.TestCase):
         self.assertIn("pub const MOUSE_CAMERA_REG: usize = 0;",
                       (root / "game" / "crates" / "game-core" / "src" / "layout" / "engine.rs").read_text(encoding="utf-8"))
         self.assertFalse(x.can_return)   # (the update runs on: the hook only looks)
+
+    def test_the_other_nodes_hand_their_node(self):
+        """the aim, the turn functions, the locked-on aim and Z-targeting each hand the game side's mouse look their node
+        (or their turn) at a site of their own, through the core's engine callbacks"""
+        sys.path.insert(0, str(Path(__file__).resolve().parent))   # (python -I leaves this folder off the path)
+        from sitecheck import site
+        for name, function in (("camera.aim", "f_827c0470"), ("camera.lockOnAim", "f_827de2a0"),
+                               ("camera.lockOn", "f_8072da10")):
+            x = site(name, function)
+            self.assertIn("x0:ptr:node", x.args)
+        for name, function in (("camera.turnYaw", "f_80643e70"), ("camera.turnPitch", "f_80643ac0")):
+            x = site(name, function, at="return")
+            self.assertIn("s0:f32:turn", x.args)
+            # (each has a copy beside the aiming node's code with the same words: the one that calls the stick's speed)
+            self.assertIsNotNone(x.fingerprint)
+        x = site("camera.lockOnYaw", "f_8072da10", at="before", offset=0x13fc)
+        self.assertEqual(x.args, ("x19:ptr:node", "w28:u32:mode", "s0:f32:offset", "s9:f32:turn"))
+        x = site("camera.lockOnPitch", "f_8072da10", at="before", offset=0x1894)
+        self.assertEqual(x.args, ("x19:ptr:node", "w28:u32:mode", "s11:f32:turn"))
+        engine = (ROOT / "game" / "crates" / "game-core" / "src" / "engine.rs").read_text(encoding="utf-8")
+        for name, callback in (("camera.aim", "on_camera_aim"), ("camera.turnYaw", "on_camera_turn_yaw"),
+                               ("camera.turnPitch", "on_camera_turn_pitch"), ("camera.lockOnAim", "on_camera_lock_on_aim"),
+                               ("camera.lockOn", "on_camera_lock_on"), ("camera.lockOnYaw", "on_camera_lock_on_yaw"),
+                               ("camera.lockOnPitch", "on_camera_lock_on_pitch")):
+            self.assertIn('rust("%s", %s)' % (name, callback), engine)
 
     def test_the_host_half(self):
         if sys.platform == "win32":

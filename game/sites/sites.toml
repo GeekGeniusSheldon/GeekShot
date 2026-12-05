@@ -144,6 +144,98 @@ signature_offset = 0x30
 signature = "9102c3fd f9400408 aa0103f4 aa0003f3 f9400508"   # (add x29, sp, #0xb0; ldr x8, [x0, #8]; mov x20, x1; mov x19, x0; ...)
 builds.e0f3ccfa = { fn = "f_80644c80" }
 
+# Native mouse look in the player camera's other nodes (game_core::camera::mouse's nodes): the aim, the turn functions
+# the stick-turned cameras add from, the aim while locked on, and Z-targeting's update and its two joins.
+[[site]]
+name = "camera.aim"
+engine = "hos_site_mouse_aim"
+doc = "The player camera's aiming node's update is about to run (x0 the node)"
+shape = "data"
+thread = "worker"
+args = ["x0:ptr:node"]
+# e0f3ccfa: ExecutePlayerCameraAiming's update, f_827c0470 (slot 43 of its vtable at 0x849ddd98, the node in x0: the
+# slingshot, the bow, the hookshot, first person), hands its node to the mouse look before anything else.
+signature_offset = 0x28
+signature = "910303fd aa0103f5 aa0003f3 94000000/fc000000 f9401276 aa1303e0 94000000/fc000000 911492c8"   # (add x29, sp, #0xc0; mov x21, x1; mov x19, x0; bl *; ldr x22, [x19, #0x20]; mov x0, x19; bl *; add x8, x22, #0x524)
+builds.e0f3ccfa = { fn = "f_827c0470" }
+
+[[site]]
+name = "camera.turnYaw"
+engine = "hos_site_mouse_turn_yaw"
+doc = "The right stick's yaw turn of this frame, in degrees, has been worked out (s0)"
+at = "return"
+shape = "data"
+thread = "worker"
+args = ["s0:f32:turn"]
+# e0f3ccfa: riding, the tail and fixed cameras and the events' and talks' manual cameras add what f_80643e70 (the yaw)
+# and f_80643ac0 (the pitch) return, -0.5 * speed * frame time * stick, to an angle of their own. The two are the same
+# function but for the stick's axis they load (+0x538 of the shared state, its x at +0 and its y at +4); each site is
+# the function's return. Each has a copy beside the aiming node's code (f_827c2d50, f_827c2df0) with the same words but
+# another speed function called: the fingerprint is the one that calls camera.yawSpeed's (camera.pitchSpeed's) function.
+builds.e0f3ccfa = { fn = "f_80643e70", fingerprint = { calls = ["camera.yawSpeed"], words = "9114e108 bd40010a 94000000/fc000000 1e280922" } }   # (add x8, x8, #0x538; ldr s10, [x8]; bl *; fmul s2, s9, s8)
+
+[[site]]
+name = "camera.turnPitch"
+engine = "hos_site_mouse_turn_pitch"
+doc = "The right stick's pitch turn of this frame, in degrees, has been worked out (s0)"
+at = "return"
+shape = "data"
+thread = "worker"
+args = ["s0:f32:turn"]
+builds.e0f3ccfa = { fn = "f_80643ac0", fingerprint = { calls = ["camera.pitchSpeed"], words = "9114e108 bd40050a 94000000/fc000000 1e280922" } }   # (add x8, x8, #0x538; ldr s10, [x8, #4]; bl *; fmul s2, s9, s8)
+
+[[site]]
+name = "camera.lockOnAim"
+engine = "hos_site_mouse_lock_aim"
+doc = "The locked-on aim's update is about to turn its offsets by the stick (x0 the node)"
+shape = "data"
+thread = "worker"
+args = ["x0:ptr:node"]
+# e0f3ccfa: ExecutePlayerCameraLockOnAimingAt's f_827de2a0 turns its node's offsets (+0x1d0, +0x1d4) by the stick and
+# cuts them to its limits; it hands its node to the mouse look first.
+signature_offset = 0x1c
+signature = "910103fd f9401015 aa0003f3 94000000/fc000000 52800081 aa1503e0 94000000/fc000000 37000000/fff8001f"   # (add x29, sp, #0x40; ldr x21, [x0, #0x20]; mov x19, x0; bl *; mov w1, #4; mov x0, x21; bl *; tbnz w0, #0, *)
+builds.e0f3ccfa = { fn = "f_827de2a0" }
+
+[[site]]
+name = "camera.lockOn"
+engine = "hos_site_mouse_lockon_seen"
+doc = "Z-targeting's camera update (LockOn's and Target's) is about to run (x0 the node)"
+shape = "data"
+thread = "worker"
+args = ["x0:ptr:node"]
+# e0f3ccfa: ExecutePlayerCameraLockOn and ExecutePlayerCameraTarget share f_8072da10 (the node in x0, then x19; w28 the
+# mode the frame began in). The yaw's stick path and its path at rest join at +0x13fc, the node's yaw offset (+0xec) in
+# s0 and this frame's turn in s9 (0 at rest); the pitch's at +0x1894, after the pitch (+0xd8) is stored, the turn in s11,
+# where the node's mode (+0x164) is read.
+signature_offset = 0x30
+signature = "910503fd 90000008/9f00001f aa0003f3 a9420016 aa0103f4 f9400d08 38bfc108"   # (add x29, sp, #0x140; adrp x8, *; mov x19, x0; ldp x22, x0, [x0, #0x20]; mov x20, x1; ldr x8, [x8, #0x18]; ldaprb w8, [x8])
+builds.e0f3ccfa = { fn = "f_8072da10" }
+
+[[site]]
+name = "camera.lockOnYaw"
+engine = "hos_site_mouse_lockon_yaw"
+doc = "Z-targeting's yaw paths join: the node's yaw offset in s0 (its +0xec), this frame's turn in s9 (x19 the node, w28 its mode)"
+at = "before"
+shape = "data"
+thread = "worker"
+args = ["x19:ptr:node", "w28:u32:mode", "s0:f32:offset", "s9:f32:turn"]
+signature_offset = 0x13f4
+signature = "bd40ee60 2f00e409 bd40ea61 1e202820 94000000/fc000000 bd40ea61 bd00de60"   # (ldr s0, [x19, #0xec]; movi d9, #0; ldr s1, [x19, #0xe8]; fadd s0, s1, s0; bl *; ldr s1, [x19, #0xe8]; str s0, [x19, #0xdc])
+builds.e0f3ccfa = { fn = "f_8072da10", offset = 0x13fc }   # (ldr s1, [x19, #0xe8]: the two paths' join)
+
+[[site]]
+name = "camera.lockOnPitch"
+engine = "hos_site_mouse_lockon_pitch"
+doc = "Z-targeting's pitch paths join, its pitch (+0xd8) stored, this frame's turn in s11 (x19 the node, w28 its mode)"
+at = "before"
+shape = "data"
+thread = "worker"
+args = ["x19:ptr:node", "w28:u32:mode", "s11:f32:turn"]
+signature_offset = 0x188c
+signature = "94000000/fc000000 bd00da60 b9416668 35000008/ff00001f bd40da60 1e282800"   # (bl *; str s0, [x19, #0xd8]; ldr w8, [x19, #0x164]; cbnz w8, *; ldr s0, [x19, #0xd8]; fadd s0, s0, s8)
+builds.e0f3ccfa = { fn = "f_8072da10", offset = 0x1894 }   # (ldr w8, [x19, #0x164]: the two paths' join)
+
 # The game's menus' mouse (game_core::menus).
 [[site]]
 name = "menu.focus"

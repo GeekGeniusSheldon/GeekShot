@@ -191,6 +191,7 @@ FROZEN = {   # (a key: the value its row saves, as players' files hold them)
     "pad_speaker_low_health": "&opts.pad_speaker[9]",
     "pad_speaker_fishing": "&opts.pad_speaker[10]",
     "pad_speaker_bottle": "&opts.pad_speaker[11]",
+    "mouse_aim_sensitivity": "game:CONTROLS",   # (new with the native mouse's aims, 2026-12-04)
     "mouse_camera": "&opts.mouse_native",
     "mouse_sensitivity": "&opts.mouse_sens",
     "mute_in_background": "&opts.mute_background",

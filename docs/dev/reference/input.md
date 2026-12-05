@@ -25,7 +25,7 @@ they go with. The renderer and the button prompts ask for single slots
 | Switch 2 Pro Controller | [`build_core::switch2`](../../../builder/crates/build-core/src/switch2.rs) | Windows, USB only. Read by the builder through WinUSB (its vendor interface: start-up, calibration, the NFC reader) and HID (its reports, rumble), and given to the builder's SDL3 as a virtual gamepad with an accelerometer and a gyroscope, so it reaches the game as any of the builder's pads, motion and rumble with it. `HOS_SWITCH2=0` leaves it to a bridge program |
 | GameCube controllers, through Nintendo's adapter (WUP-028) | [`build_core::gamecube`](../../../builder/crates/build-core/src/gamecube.rs) | Windows, the adapter on WinUSB (Zadig) only. SDL reads the adapter through libusb alone, which the SDL3 we ship has not, so the builder reads it through WinUSB itself (found as libusb's WinUSB backend finds a device: `build_core::winusb`), starts it, and gives each controller plugged into its four ports to the builder's SDL3 as a virtual gamepad named "Nintendo GameCube Controller" (no motion; rumble on a wired one with the adapter's grey plug in). The face buttons keep Nintendo's names (A is the game's A), Z is R, the triggers ZL and ZR; it has no L and no Minus. Its `longshot: gamecube:` lines are in the game's `longshot_log.txt`, and one says so when the adapter is still on Windows' own driver. `HOS_GAMECUBE=0` leaves the adapter to Dolphin or Delfinovin |
 | Steam Input | [`host/steam_pads.h`](../../../host/steam_pads.h) | Under Steam, Valve's pads are opened too; while Steam's stand-in pad is open they give only their motion. The Steam Deck's built-in controls stay ignored: their gyroscope and accelerometer are read by the builder ([`build_core::deck_imu`](../../../builder/crates/build-core/src/deck_imu.rs)), confined or not, when no open pad has sensors |
-| Keyboard, captured mouse | `nn_hid.c`, [`host/mouse_native.c`](../../../host/mouse_native.c) | Only while the window has the focus. Mouse motion drives the right stick, or the camera directly with Mouse camera set to Native |
+| Keyboard, captured mouse | `nn_hid.c`, [`host/mouse_native.c`](../../../host/mouse_native.c) | Only while the window has the focus. Mouse motion drives the right stick, or with Mouse camera set to Native turns the cameras' own angles: the camera that follows Link, the aim, the locked-on aim, Z-targeting and the stick-turned cameras ([below](#the-native-mouse)) |
 
 Controllers also count while the window is in the background when Controller in background is on
 (`HOS_INPUT_BACKGROUND`).
@@ -229,6 +229,30 @@ reaches the host through `host/game_host.h`'s `hos_pad_*`, `hos_pointer_*` and `
   button prompts face of the first controller (an XInput pad's the Xbox's, none the keyboard's), whatever the Button
   prompts row shows. A filter cannot change either.
 
+## The native mouse
+
+With Mouse camera on Native, the game side's mouse look ([`game_core::camera::mouse`](../../../game/crates/game-core/src/camera/mouse.rs)
+and its [`nodes`](../../../game/crates/game-core/src/camera/mouse/nodes.rs)) turns each of the player camera's nodes by the
+mouse's counts, in degrees (0.1 a count at Mouse sensitivity 1.00), where the game keeps its angles: no dead zone, curve,
+smoothing or top speed. A hook site hands it each node (`game/sites/sites.toml`, the core's engine callbacks in
+`game/crates/game-core/src/engine.rs`):
+
+| Site | The game's | What the mouse turns |
+|---|---|---|
+| `camera.update` | The camera that follows Link (`f_80644c80`) | Its yaw and pitch, put back each frame so the game's follow does not drift it |
+| `camera.aim` | The aiming node (`f_827c0470`): bow, slingshot, hookshot, first person | Its pitch and goals and the shared yaw; the aim starts at the view's pitch |
+| `camera.turnYaw`, `camera.turnPitch` | The stick's turn of a frame (`f_80643e70`, `f_80643ac0`): riding, the tail, fixed and event cameras | The degrees each returns |
+| `camera.lockOnAim` | The aim while locked on (`f_827de2a0`) | Its offsets and the view's angles |
+| `camera.lockOn`, `camera.lockOnYaw`, `camera.lockOnPitch` | Z-targeting (`f_8072da10`), in its player's mode | The yaw offset and the pitch, and the frame's turn |
+
+[`host/mouse_native.c`](../../../host/mouse_native.c) keeps the host's half: whose the motion is at each read of the
+controller (a node's, the follow camera's or the stick's), ZR and the item wheel, after ZR goes down a wait of up to 250 ms
+for the aim's first update. The aims turn by Mouse aim sensitivity (the Controls system mod's `mouse_aim_sensitivity`)
+times Mouse sensitivity. A controller's right stick keeps turning every camera as the game has it: the mouse adds to the
+game's own angles and turns. The item wheel (L) and R leave the motion to the stick, as As the stick has it. With Disable
+camera centering, the follow camera keeps the aim's view when an aim ends. `HOS_MOUSE_DEBUG=1` logs whose the mouse is,
+the lock-on node's mode, the aims' starts and the follow camera after each aim.
+
 ## Input recordings
 
 An input recording writes down what the player's input does to the game, where it reaches it, and gives it back: the
@@ -250,6 +274,10 @@ the switches, the controls and the file). It holds:
 - the cheats' rows that change what the game does (heart protection, flight, the free camera, Link's speed, damage
   taken), at the start and at each change;
 - the loads (anchors), Link's positions and the camera's state (the fingerprints, below).
+
+While a recording is made or played the aims, the locked-on aim, Z-targeting and the turned cameras take the native mouse
+as the right stick, and ZR leaves the follow camera to the game, as before they took it natively: the recording holds the
+stick the mouse made (the follow camera's own turns are its camera lines).
 
 While a recording plays, the game gets it all in place of the player's devices, the script, the bridge, the mouse and the
 the cheats' own actions and rows until it ends; then the input is the player's again. The player's menu changes nothing
@@ -369,5 +397,6 @@ Scripted input for test runs (`HOS_INPUT_SCRIPT`, `HOS_INPUT_LIVE`) is in [devel
 | `tests/test_input_movie.py` | Input recordings: the format, the recorder, playback, the frame alignment, loads, actions and rows, drift correction and divergence, starting and stopping at run time, routes |
 | `tests/test_routes.py` | Routes hold only what a route may (`assets/routes/`) |
 | `tests/test_mouse_stick.py` | The mouse as the right stick, and a mod's pointer capture leaving it the mouse's motion |
+| `tests/test_mouse_native.py`, `cargo test -p game-core camera::mouse` | The native mouse in every camera node, its hook sites, the aim's sensitivity, and the recordings' rule |
 
 None of these needs a controller; check a physical device in the game.

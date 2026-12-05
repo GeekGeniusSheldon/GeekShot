@@ -3,7 +3,7 @@
 #pragma once
 #include <stdint.h>
 
-#define LS_SETTINGS_LAYOUT 0xcbedf7a291339f8eull   /* the fields' hash: a snapshot of another is refused */
+#define LS_SETTINGS_LAYOUT 0x6e26e702d9d8856aull   /* the fields' hash: a snapshot of another is refused */
 #define LS_SETTINGS_ID_BYTES 512
 
 /* The game's settings a native side reads, as the game holds them now: the renderer gets one at its start and at
@@ -30,6 +30,7 @@ typedef struct LsSettings {
     int32_t button_prompts;                  /* button_prompts (controls: renderer, host, at the next start) */
     int32_t mouse_camera;                    /* mouse_camera (controls: host) */
     int32_t mouse_sensitivity;               /* mouse_sensitivity (controls: host) */
+    int32_t mouse_aim_sensitivity;           /* mouse_aim_sensitivity (controls: host) */
     int32_t invert_mouse_vertical;           /* invert_mouse_vertical (controls: host) */
     int32_t invert_mouse_horizontal;         /* invert_mouse_horizontal (controls: host) */
     int32_t invert_camera_x;                 /* invert_camera_x (controls: host) */
@@ -334,6 +335,7 @@ typedef struct LsSettings {
     X(button_prompts, "button_prompts") \
     X(mouse_camera, "mouse_camera") \
     X(mouse_sensitivity, "mouse_sensitivity") \
+    X(mouse_aim_sensitivity, "mouse_aim_sensitivity") \
     X(invert_mouse_vertical, "invert_mouse_vertical") \
     X(invert_mouse_horizontal, "invert_mouse_horizontal") \
     X(invert_camera_x, "invert_camera_x") \

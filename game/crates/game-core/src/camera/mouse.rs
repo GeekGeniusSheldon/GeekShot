@@ -13,8 +13,10 @@
 //! mouse's new start.
 //!
 //! The camera is the mouse's only while the game gives it free control: its state is 3 or 4, it ran within the last
-//! 150 ms, and the game holds none of the buttons that take the right stick (ZR, L, R). Otherwise the motion is the
-//! right stick's, as before. The host keeps that handshake with the controller's reads, the switches and menu rows,
+//! 150 ms, and the game holds none of the buttons that take the right stick (L, R). Otherwise the motion is the right
+//! stick's, as before, or another node's: the aim, the cameras the stick turns, the aim while locked on and Z-targeting
+//! take the mouse's motion themselves ([`nodes`]), and this camera yields to them while they run. With Disable camera
+//! centering it starts from where the aim looked when an aim ends. The host keeps that handshake with the controller's reads, the switches and menu rows,
 //! and the mouse's motion (host/mouse_native.c, through [`host_sys::mouse::camera`]); this module does the turn.
 //!
 //! A map's load starts the mouse again from the game's angles: while it loads (or when its name is seen changed), while
@@ -30,6 +32,7 @@
 //! This is host/mouse_native.c's `hos_mouse_camera`, ported with its exact maths (f32 angles, an f64 scale, the IEEE
 //! remainder for the wrap).
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use host_sys::movie::Cam;
@@ -79,6 +82,21 @@ pub(crate) trait Host {
     fn map(&mut self) -> Option<u32>;
     /// A line in the log.
     fn log(&mut self, line: &str);
+    /// The host's clock, in ns (`hos_now_ns`).
+    fn now(&mut self) -> i64;
+    /// Whether the controller's read leaves the other nodes the mouse: none of the buttons the game takes the right
+    /// stick for (L, R) is held, and the item wheel is not open.
+    fn nodes_free(&mut self) -> bool;
+    /// The aiming node took the mouse now (`nodes::aim`): the controller's read keeps the motion for it.
+    fn aim_ran(&mut self);
+    /// A turn function, the locked-on aim or Z-targeting ran now: likewise.
+    fn turn_ran(&mut self);
+    /// The menu's Mouse aim sensitivity, as a factor of the camera's (1 the same).
+    fn aim_scale(&mut self) -> f64;
+    /// Whether the Controls row Disable camera centering is on (the camera-centering system mod's setting).
+    fn centering_disabled(&mut self) -> bool;
+    /// `HOS_MOUSE_DEBUG`: the log says the lock-on nodes, the aims' starts and the follow camera after each aim.
+    fn debug(&mut self) -> bool;
 }
 
 /// The host as the game has it.
@@ -139,7 +157,32 @@ impl Host for Live {
     fn log(&mut self, line: &str) {
         host_sys::log::info(line);
     }
+    fn now(&mut self) -> i64 {
+        host_sys::time::now_ns()
+    }
+    fn nodes_free(&mut self) -> bool {
+        host_sys::mouse::camera::nodes_free()
+    }
+    fn aim_ran(&mut self) {
+        host_sys::mouse::camera::aim_ran();
+    }
+    fn turn_ran(&mut self) {
+        host_sys::mouse::camera::turn_ran();
+    }
+    fn aim_scale(&mut self) -> f64 {
+        host_sys::mouse::camera::aim_scale()
+    }
+    fn centering_disabled(&mut self) -> bool {
+        CENTERING_DISABLED.load(Ordering::Relaxed)
+    }
+    fn debug(&mut self) -> bool {
+        host_sys::mouse::camera::debug()
+    }
 }
+
+/// Whether the Controls row Disable camera centering is on: the camera-centering system mod sets it from its setting
+/// while it runs (off otherwise, the game as shipped). With it, the follow camera keeps the aim's view when an aim ends.
+pub static CENTERING_DISABLED: AtomicBool = AtomicBool::new(false);
 
 /// The mouse look's own state across updates.
 #[derive(Debug)]
@@ -167,6 +210,8 @@ pub(crate) struct MouseLook {
     /// The states logged as leaving the mouse to the stick.
     said: [u32; STATES_SAID],
     nsaid: usize,
+    /// The other nodes' state ([`nodes`]).
+    nodes: nodes::Nodes,
 }
 
 impl MouseLook {
@@ -184,6 +229,7 @@ impl MouseLook {
             cameras_seen: 0,
             said: [0; STATES_SAID],
             nsaid: 0,
+            nodes: nodes::Nodes::new(),
         }
     }
 
@@ -199,6 +245,9 @@ impl MouseLook {
         if native == Some(false) || !looks_like_camera(cam) {
             return;
         }
+        // (the angles the game left in the camera: the aim's end below, and the trace)
+        let pitch_in = layout::PLAYER_CAMERA_PITCH.read(cam).unwrap_or(f32::NAN);
+        let yaw_in = layout::PLAYER_CAMERA_YAW.read(cam).unwrap_or(f32::NAN);
         let mut mc = Cam::default();
         let movie = if recorded { h.cam_begin(&mut mc, cam) } else { -1 };
         let native = native.unwrap_or_else(|| if movie == 1 { mc.native != 0 } else { h.on() });
@@ -226,6 +275,7 @@ impl MouseLook {
                 self.nsaid += 1;
                 h.log(&format!("mouse native: camera state {state}: the mouse is the right stick"));
             }
+            self.trace(h, cam, state, pitch_in, yaw_in, "left to the game (its state)");
             end(h, movie, &mc);
             return;
         }
@@ -239,9 +289,27 @@ impl MouseLook {
             mc.free = u8::from(free);
             mc.held = u8::from(held);
         }
-        if !free {
-            // (a menu, an item wheel, a lock-on, the bow: the game's camera, and the motion is the right stick's)
+        // (or the game aims, and the motion is the aiming node's alone, nodes::aim; or another node the stick turns is
+        // the view (riding, an event's camera, the locked-on aim, Z-targeting: nodes::turn, lock_aim, lock_on) while
+        // this camera still updates behind it in state 3 or 4, and the motion is that node's. This camera's own stick
+        // turns do not go through the turn functions, so it never yields to itself. With an input recording none of
+        // those take the mouse (nodes::natives), and nothing here yields to them or keeps the aim's view)
+        let now = h.now();
+        let aim_recent = !recorded && self.nodes.aim_ns.is_some_and(|t| now.saturating_sub(t) < nodes::YIELD_NS);
+        // (the aim's end does not wait out the aim's yield: the camera is put where the aim looked from the first frame
+        // it is the view again. Waiting the 50 ms let the game recentre it for about three frames first, a flick up and
+        // back seen in play. The motion still waits: the aim may run again in this frame)
+        let keep_aim = !recorded
+            && self.nodes.aim_end.is_some_and(|e| now.saturating_sub(e.ns) < nodes::KEEP_NS)
+            && h.centering_disabled();
+        let turn_recent = !recorded && self.nodes.turn_ns.is_some_and(|t| now.saturating_sub(t) < nodes::YIELD_NS);
+        if !free || (aim_recent && !keep_aim && !self.nodes.aim_kept) || turn_recent {
+            // (a menu, an item wheel, a lock-on: the game's camera, and the motion is the right stick's; or another
+            // node's)
             self.target_ok = false;
+            self.nodes.aim_kept = false;
+            let did = if free { "left to the game (yield)" } else { "left to the game (not free)" };
+            self.trace(h, cam, state, pitch_in, yaw_in, did);
             end(h, movie, &mc);
             return;
         }
@@ -264,10 +332,42 @@ impl MouseLook {
             self.target_pitch = pitch;
             self.target_ok = true;
         }
+        // The aim just ended and Disable camera centering is on: the game put this camera back behind Link, at its rest
+        // pitch. It starts from where the aim looked instead (the two cameras' angles are the same ones: the aim takes
+        // its first from this camera's view, f_827bfed0)
+        if keep_aim && let Some(e) = self.nodes.aim_end {
+            let lo = crate::mem::read::<f32>(cam, layout::PLAYER_CAMERA_LIMITS).unwrap_or(f32::NAN);
+            let hi = crate::mem::read::<f32>(cam, layout::PLAYER_CAMERA_LIMITS + 4).unwrap_or(f32::NAN);
+            // (the aim's pitch is the view's; this camera's is that plus what it differed by as the aim began)
+            self.target_yaw = e.yaw;
+            self.target_pitch = nodes::clamp(e.pitch + self.nodes.aim_follow_dp.unwrap_or(0.0), lo, hi);
+            // The pitch this camera draws is not +0x18c alone: f_80644c80 (80646ba0) draws +0x18c plus (1 - its blend)
+            // times +0x190, and as the aim ends the game puts +0x18c back at rest and +0x190 at the last view less that
+            // rest, so the drawn view starts where the aim looked and eases to the rest. With +0x18c now the aim's,
+            // that offset was added on top: the view jumped by it and eased back (a flick up of about 11 degrees, traced
+            // in play). The offset is moved so the drawn view still starts at the same place, now also where it stays
+            if let Some(blend) = layout::PLAYER_CAMERA_PITCH_BLEND.read(cam)
+                && blend.is_finite()
+                && blend.abs() <= 360.0
+                && pitch_in.is_finite()
+            {
+                let _ = layout::PLAYER_CAMERA_PITCH_BLEND
+                    .write(cam, nodes::blend_offset_kept(pitch_in, blend, self.target_pitch));
+            }
+            h.log(&format!(
+                "mouse native: the camera keeps the aim's view (pitch {:.2}, the aim's {:.2}; yaw {:.2})",
+                f64::from(self.target_pitch),
+                f64::from(e.pitch),
+                f64::from(self.target_yaw)
+            ));
+            self.nodes.aim_kept = true; // (and holds it through the rest of the yield, frame by frame)
+        }
+        self.nodes.aim_end = None;
         let (mut dyaw, mut dpitch, mut moved) = (0.0f32, 0.0f32, false);
         if movie == 1 {
             (moved, dyaw, dpitch) = (mc.moved != 0, mc.dyaw, mc.dpitch);
-        } else if let Some((dx, dy)) = h.take()
+        } else if !aim_recent
+            && let Some((dx, dy)) = h.take()
             && (dx != 0 || dy != 0)
         {
             let (sens, invert_x, invert_y) = (h.sensitivity(), h.inverted(false), h.inverted(true));
@@ -301,6 +401,31 @@ impl MouseLook {
         }
         let _ = layout::PLAYER_CAMERA_YAW.write(cam, self.target_yaw);
         let _ = layout::PLAYER_CAMERA_PITCH.write(cam, self.target_pitch);
+        self.trace(h, cam, state, pitch_in, yaw_in, "put");
+    }
+
+    /// `HOS_MOUSE_DEBUG`: the follow camera update by update for [`nodes::TRACE_UPDATES`] of them after each aim: its
+    /// state, the angles the game left in it, what the update did, and the view's own pitch on screen (the aim's shared
+    /// state's, last frame's), to see what moves the view as the aim ends.
+    fn trace(&mut self, h: &mut impl Host, cam: u64, state: u32, pitch_in: f32, yaw_in: f32, did: &str) {
+        if self.nodes.trace_updates == 0 {
+            return;
+        }
+        self.nodes.trace_updates -= 1;
+        let view = nodes::view_pitch(self.nodes.aim_shared).unwrap_or(f32::NAN);
+        #[allow(clippy::cast_precision_loss, reason = "milliseconds for the log")]
+        let ms = h.now().saturating_sub(self.nodes.aim_last_ns) as f64 / 1e6;
+        let now_pitch = layout::PLAYER_CAMERA_PITCH.read(cam).unwrap_or(f32::NAN);
+        let now_yaw = layout::PLAYER_CAMERA_YAW.read(cam).unwrap_or(f32::NAN);
+        h.log(&format!(
+            "mouse native trace: {ms:+.1} ms after the aim, state {state}, the game left pitch {:.2} yaw {:.2}, view \
+             {:.2}; {did} pitch {:.2} yaw {:.2}",
+            f64::from(pitch_in),
+            f64::from(yaw_in),
+            f64::from(view),
+            f64::from(now_pitch),
+            f64::from(now_yaw)
+        ));
     }
 
     /// Whether the game's angles are the mouse's start at this update because a map loaded (Longshot #1728): while it
@@ -405,8 +530,44 @@ static LOOK: Mutex<MouseLook> = Mutex::new(MouseLook::new());
 
 /// `camera.update`'s call: the player camera at `cam`, before its update reads anything, turned by the mouse.
 pub fn update(cam: u64) {
-    LOOK.lock().unwrap_or_else(PoisonError::into_inner).update(&mut Live, cam);
+    look().update(&mut Live, cam);
 }
+
+/// `camera.aim`'s call: the aiming node at `node`, before its update reads its angles.
+pub fn aim(node: u64) {
+    look().aim(&mut Live, node);
+}
+
+/// `camera.turnYaw`'s (`axis` 0) and `camera.turnPitch`'s (1) call: the degrees to add to the stick's turn of this
+/// frame (exactly 0 with nothing to add).
+#[must_use]
+pub fn node_turn(axis: usize) -> f32 {
+    look().node_turn(&mut Live, axis)
+}
+
+/// `camera.lockOnAim`'s call: the locked-on aim's node at `node`, before it turns its offsets by the stick.
+pub fn lock_aim(node: u64) {
+    look().lock_aim(&mut Live, node);
+}
+
+/// `camera.lockOn`'s call: Z-targeting's node at `node`, before its update.
+pub fn lock_on_seen(node: u64) {
+    look().lock_on_seen(&mut Live, node);
+}
+
+/// `camera.lockOnYaw`'s (`axis` 0) and `camera.lockOnPitch`'s (1) call: Z-targeting's node at `node` in `mode` (the one
+/// the frame began in); the degrees the mouse turned the node's angle by, for the site to add to the frame's turn
+/// (exactly 0 with nothing done).
+#[must_use]
+pub fn lock_on(node: u64, mode: u32, axis: usize) -> f32 {
+    look().lock_on(&mut Live, node, mode, axis)
+}
+
+fn look() -> std::sync::MutexGuard<'static, MouseLook> {
+    LOOK.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+mod nodes;
 
 #[cfg(test)]
 mod tests;

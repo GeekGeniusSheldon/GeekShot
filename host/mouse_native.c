@@ -23,9 +23,19 @@
    The motion is added before the camera reads its input, so the game's own collision, lock-on and scripted cameras still
    follow. The camera is the mouse's only while the game gives it free control: the hook ran within the last 150 ms, the
    camera's state at +0x204 is 3 or 4, and the game holds none of the buttons that take the right stick for its own use
-   (ZR, the bow's aim; L, the item wheel; R — nn_hid.c says which with hos_mouse_native_free). Otherwise (a menu, an item
-   wheel, a lock-on, the bow's aim, the pause menu, cutscenes with another camera, a build the patch did not find its
-   place in) the motion is the right stick as before, so the game's own menus, selections and aiming still take it.
+   (L, the item wheel; R — nn_hid.c says which with hos_mouse_native_free). Otherwise (a menu, an item wheel, the pause
+   menu, cutscenes with another camera, a build the hooks did not find their place in) the motion is the right stick as
+   before, or the other nodes' above, so the game's own menus and selections still take it.
+
+   Not only the camera that follows Link: the aim (the slingshot, the bow, the hookshot, first person), the aim while
+   locked on, Z-targeting's manual mode, and riding and the tail, fixed and event/talk cameras the stick turns each take
+   the mouse's motion the same way (game_core::camera::mouse's nodes, at their own sites). This file keeps their half too:
+   whose the motion is at each read of the controller (hos_mouse_native: the aiming node's, another node's, the follow
+   camera's or the stick's), ZR and the item wheel (hos_mouse_native_held), the menu's Mouse aim sensitivity and
+   HOS_MOUSE_DEBUG. ZR is not among the buttons that take the stick here: the aiming node takes the motion itself, and
+   after ZR goes down the motion waits up to 250 ms for its first update. While an input recording is written or played
+   those nodes take the mouse as the right stick, as before (the recording holds that stick), and ZR leaves the follow
+   camera to the game again.
 
    The sensitivity is the mouse's (the menu's Mouse sensitivity, - and =): 0.1 degrees a count at 1. The
    menu's Invert mouse vertical flips up and down, its Invert mouse horizontal left and right. The game's own camera inversion turns the right stick around, which the mouse is not here, and so do the
@@ -44,6 +54,7 @@ int hos_mouse_take(int32_t *dx, int32_t *dy);                                   
 int hos_script_mouse_take(int32_t *dx, int32_t *dy);                            /* nn_hid.c: the script's MX=, MY= */
 void hos_mouse_give_back(int32_t dx, int32_t dy);                               /* display.c */
 int hos_pointer_held(void);   /* (pad_mods.h: a mod's pointer capture has the mouse) */
+int hos_input_movie_active(void);   /* (input_movie.c: an input recording is written or played) */
 
 #define LIVE_NS 150000000LL   /* (the camera ran this recently: it takes the mouse) */
 /* (the camera's state at +0x204: 3 while it follows Link by itself, where the right stick takes it over, 4 the player's) */
@@ -54,6 +65,12 @@ static volatile LONG64 last_hook_ns;
 static volatile LONG last_state = -1;   /* (the last camera's state at +0x204) */
 static volatile LONG camera_left_free = 1;     /* (nn_hid.c: the game leaves the camera to the player this frame) */
 static volatile LONG stick_held;        /* (nn_hid.c: the camera's keys or a pad turn the camera this frame) */
+/* (the other nodes: the aiming node's update, or a turn function, the locked-on aim or Z-targeting, took the mouse then
+   (hos_mouse_cam_aim_ran, hos_mouse_cam_turn_ran); ZR, the aim, and L, the item wheel, as nn_hid.c reads them, and when
+   ZR went down) */
+static volatile LONG64 aim_hook_ns, turn_hook_ns, zr_down_ns;
+static volatile LONG zr_held, wheel_held;
+#define AIM_WAIT_NS 250000000LL   /* (after ZR goes down the motion waits this long for the aiming node's first update) */
 
 /* the menu's Mouse camera */
 static int native_on(void) { return HOS_SETTING(mouse_camera, 0) == 1; }   /* (2: Off) */
@@ -61,23 +78,59 @@ static int native_on(void) { return HOS_SETTING(mouse_camera, 0) == 1; }   /* (2
 static int invert_y(void) { return HOS_SETTING(invert_mouse_vertical, 0); }   /* (Controls' Invert mouse vertical) */
 static int invert_x(void) { return HOS_SETTING(invert_mouse_horizontal, 0); }   /* (Controls' Invert mouse horizontal) */
 
+/* Whether the other nodes take the mouse natively: Mouse camera Native, and no input recording written or played (the
+   recording holds their stick instead) */
+static int natives_on(void) { return native_on() && !hos_input_movie_active(); }
+
+/* HOS_MOUSE_DEBUG=1: the log says whose the mouse is at each change, the lock-on nodes and their modes, the aims'
+   starts and the follow camera after each aim (game_core::camera::mouse). Off by default. */
+static int debug_on(void) {
+    static int env = -1;
+    if (env < 0) env = env_on("HOS_MOUSE_DEBUG");
+    return env;
+}
+
+static void debug_owner(const char *whose) {
+    static const char *last;
+    if (debug_on() && whose != last) last = whose, hos_log("mouse native: the mouse is %s", whose);
+}
+
 /* Whether the game gives the camera to the player now: its update ran within the last 150 ms, its state is one the
    right stick turns (3 or 4), and none of the buttons the game takes the stick for is held. Otherwise the mouse is the
-   right stick, as in As the stick: in a menu, an item wheel, a lock-on, a scripted camera or the bow's aim. */
+   right stick, as in As the stick: in a menu, an item wheel, a lock-on or a scripted camera. While an input recording
+   is written or played ZR, the aim, is one of those buttons too (see the top) */
 static int free_look(void) {
     if (hos_now_ns() - InterlockedCompareExchange64(&last_hook_ns, 0, 0) >= LIVE_NS) return 0;
     const int state = last_state;
-    return (state == STATE_FOLLOWS || state == STATE_PLAYER) && camera_left_free != 0;
+    return (state == STATE_FOLLOWS || state == STATE_PLAYER) && camera_left_free != 0 &&
+           !(zr_held && hos_input_movie_active());
+}
+
+/* Whether the aiming node, or another node, takes the mouse now: it ran within the last 150 ms, and neither L, R nor
+   the item wheel holds the stick */
+static int nodes_free(void) { return camera_left_free && !wheel_held; }
+static int aim_live(void) {
+    return nodes_free() && hos_now_ns() - InterlockedCompareExchange64(&aim_hook_ns, 0, 0) < LIVE_NS;
+}
+static int turn_live(void) {
+    return nodes_free() && hos_now_ns() - InterlockedCompareExchange64(&turn_hook_ns, 0, 0) < LIVE_NS;
 }
 
 /* nn_hid.c, with each read of the controller: 1 while the game leaves the camera to the player, 0 while it takes the
-   right stick for its own use (ZR, the bow's aim; L, the item wheel; R) */
+   right stick for its own use (L, the item wheel; R) */
 void hos_mouse_native_free(int free) { InterlockedExchange(&camera_left_free, free ? 1 : 0); }
 
 /* nn_hid.c, with each read of the controller: 1 while the player's own right stick (the camera's keys, a pad) turns the
    camera this frame. The game has then moved the angles itself, so they are the mouse's new start: the stick and the
    mouse both turn the camera instead of undoing each other. */
 void hos_mouse_native_stick(int held) { InterlockedExchange(&stick_held, held ? 1 : 0); }
+
+/* nn_hid.c, with each read of the controller: whether ZR (the aim) and L (the item wheel) are held */
+void hos_mouse_native_held(int zr, int wheel) {
+    if (zr && !InterlockedExchange(&zr_held, 1)) InterlockedExchange64(&zr_down_ns, hos_now_ns());
+    if (!zr) InterlockedExchange(&zr_held, 0);
+    InterlockedExchange(&wheel_held, wheel ? 1 : 0);
+}
 
 /* ---- the game side's mouse look (game/crates/game-core's camera::mouse, through host-sys's mouse), at each camera update ---- */
 
@@ -115,13 +168,56 @@ int hos_mouse_cam_take(int32_t *dx, int32_t *dy) {
     return captured;
 }
 
-/* With each read of the controller (nn_hid.c, the game's threads): 0 if the mouse is not captured, 1 if the camera takes
-   its motion (the game side's mouse look), -1 if the game does not give the camera free control now (a menu, an item
-   wheel, a lock-on, the bow, the wheels, no player camera: the right stick takes it) */
+/* ---- the other nodes (game_core::camera::mouse's nodes): the aim, the turned cameras, the locked-on aim, Z-targeting ---- */
+
+/* 1 while the controller's read leaves them the mouse: neither L nor R held, the item wheel not open */
+int hos_mouse_cam_nodes_free(void) { return nodes_free(); }
+
+/* The aiming node took the mouse now; a turn function, the locked-on aim or Z-targeting did (hos_mouse_native keeps the
+   motion for them) */
+void hos_mouse_cam_aim_ran(void) { InterlockedExchange64(&aim_hook_ns, hos_now_ns()); }
+void hos_mouse_cam_turn_ran(void) { InterlockedExchange64(&turn_hook_ns, hos_now_ns()); }
+
+/* The aims' turn against the camera's: the menu's Mouse aim sensitivity, 25 to 400 percent of the Mouse sensitivity,
+   read at each turn; 1 (the camera's own) outside its range */
+double hos_mouse_cam_aim_scale(void) {
+    const int percent = HOS_SETTING(mouse_aim_sensitivity, 100);
+    return percent >= 25 && percent <= 400 ? percent / 100.0 : 1.0;
+}
+
+int hos_mouse_cam_debug(void) { return debug_on(); }
+
+/* With each read of the controller (nn_hid.c, the game's threads): 0 if the mouse is not captured, 1 if a camera takes
+   its motion (the follow camera, the aiming node while the game aims, or another node the stick turns), -1 if the game
+   does not give the camera free control now (a menu, an item wheel, the wheels, no player camera: the right stick takes
+   it) */
 int hos_mouse_native(void) {
-    static int said;
+    static int said, waited;
+    static int64_t live_ns;   /* (a camera took the mouse then) */
     if (!said) said = 1, hos_log("mouse native: on (the menu's Mouse camera)");
-    if (!free_look()) return -1;
+    const int64_t now = hos_now_ns();
+    if (aim_live() || turn_live() || free_look()) {
+        waited = 0, live_ns = now;
+        debug_owner(aim_live() ? "the aiming camera's" : turn_live() ? "another camera's (riding, an event, a lock-on)"
+                                                                       : "the camera's that follows Link");
+    } else {
+        /* ZR is held and a camera had the mouse a moment ago, or ZR just went down: the aiming node's first update is a
+           few frames away, and the motion waits for it rather than push the stick meanwhile. When no aiming node comes
+           (ZR with nothing to aim), what waited is dropped, so the stick does not get it as one push. Not while an input
+           recording is written or played: the aim is the stick's then (natives_on) */
+        const int64_t down_ns = InterlockedCompareExchange64(&zr_down_ns, 0, 0);
+        if (zr_held && nodes_free() && natives_on() && now - (down_ns > live_ns ? down_ns : live_ns) < AIM_WAIT_NS) {
+            waited = 1;
+        } else {
+            if (waited) {
+                int32_t wx, wy;
+                waited = 0;
+                if (nodes_free()) hos_mouse_take(&wx, &wy);
+            }
+            debug_owner("the right stick's");
+            return -1;
+        }
+    }
     int32_t dx, dy;
     const int captured = hos_mouse_take(&dx, &dy);   /* (only to know the capture: the motion is the camera's) */
     if (dx || dy) hos_mouse_give_back(dx, dy);
