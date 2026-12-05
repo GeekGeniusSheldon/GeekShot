@@ -1395,8 +1395,14 @@ VkImage framegen_scale(VkCommandBuffer cmd, VkImageView src, VkImage image, uint
         scale.scaled_w = dw, scale.scaled_h = dh;
         to_general(cmd, scale.scaled.image);
     }
+    // (the window at the checked picture's own size, one picture pixel a window pixel: Catmull-Rom's and Lanczos' weights
+    // are 0 at every other pixel there, so their 16 taps and weights a pixel came to the picture's own pixel, within less
+    // than half an 8-bit step (tests/test_fg_scale_sharpen.py): the pass reads that pixel instead, exactly (fg_scale.comp's
+    // mode 3, one texelFetch). Not beside an ultrawide menu, either side: its soft edge mixes the filter's own result)
+    const bool one_to_one = source.w == dw && source.h == dh && !wide.side;
+    const int filter = opts.upscale;   // (read once: the pass's mode and its log line, as the menu may change it meanwhile)
     struct { int mode; float x0, x1; int side; int crop[4]; } pc{
-        opts.upscale, wide.x0, 1.0f - wide.x0, wide.side,
+        one_to_one ? 3 : filter, wide.x0, 1.0f - wide.x0, wide.side,
         {(int)source.x, (int)source.y, (int)source.w, (int)source.h}};
     if (wide.side == 1) {   // (the blurred sides: first the picture at 1/8, each pixel the mean of its 8 x 8, which they blur)
         // (the checked source rectangle, as the crop above: the picture src now holds)
@@ -1426,9 +1432,9 @@ VkImage framegen_scale(VkCommandBuffer cmd, VkImageView src, VkImage image, uint
     static bool reported = false;
     if (report && !reported) {
         reported = true;
-        logf("vk: upscale dispatched: mode %d, source %ux%u, "
+        logf("vk: upscale dispatched: mode %d (the filter %d), source %ux%u, "
              "crop request %d,%d %dx%d, destination %ux%u",
-             opts.upscale, sw, sh, crop ? crop[0] : 0, crop ? crop[1] : 0,
+             pc.mode, filter, sw, sh, crop ? crop[0] : 0, crop ? crop[1] : 0,
              crop ? crop[2] : (int)sw, crop ? crop[3] : (int)sh, dw, dh);
     }
     if (outfx)

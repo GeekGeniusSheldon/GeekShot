@@ -56,14 +56,29 @@ def main():
         cpp.write_text(fixture, encoding="utf-8")
         subprocess.run([a.cxx, "-std=c++20", "-include", ENV_ON_H, "-Wall", "-Wextra", "-Werror", "-I" + str(ROOT / "gpu/vk"),
                         str(cpp), "-o", str(exe)], check=True)
-        for allow in ("0", "1"):
+        # (frame generation not allowed, with the upscale log; allowed, so the matrix's frame generation state has it on;
+        # and a filter the menu changes meanwhile, at each reading or once after the first, second or third, the SDR
+        # picture's and Native HDR's, the log's first line checked against the dispatch)
+        # (and the first dispatch's line, for Native HDR's picture too, with each filter (Off, Catmull-Rom, Lanczos), menu
+        # sides none, blurred or black, and a 2560x1440 window for a picture of its size, the same cropped, larger, smaller)
+        runs = [("0", "1", None, None, None), ("0", "1", None, "1", None), ("1", None, None, None, None)]
+        runs += [("1", "1", change, pq, None) for change in ("0", "1", "2", "3") for pq in (None, "1")]
+        sizes = ("2560 1440 2560 1440 0", "2560 1600 2560 1440 80", "3840 2160 2560 1440 0", "1280 720 2560 1440 0")
+        runs += [("0", "1", None, pq, "%d %d %s" % (f, side, size)) for f in (0, 1, 2) for side in (0, 1, 2) for size in sizes
+                 for pq in ((None, "1") if size == sizes[0] else (None,))]
+        for allow, log, change, pq, first in runs:
             env = os.environ.copy()
             env["RX_VK_FRAMEGEN"] = allow
-            if allow == "0":
-                env["RX_VK_UPSCALE_LOG"] = "1"
-            else:
-                env.pop("RX_VK_UPSCALE_LOG", None)
+            for key, value in (("RX_VK_UPSCALE_LOG", log), ("UPSCALE_FLIP", change), ("UPSCALE_PQ", pq), ("UPSCALE_FIRST", first)):
+                if value is None:
+                    env.pop(key, None)
+                else:
+                    env[key] = value
             subprocess.run([str(exe)], env=env, check=True)
+    scaler = block(scale_source, "VkImage framegen_scale(")
+    # (one framegen_scale for every build: no preprocessor conditional in it, as in the fixture's)
+    assert not [line for line in scaler.splitlines() if line.lstrip().startswith("#")], \
+        "framegen_scale: a preprocessor line in it: the fixture checks one build only"
 
 
 if __name__ == "__main__":

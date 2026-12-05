@@ -108,7 +108,11 @@ void main() {
             return;
         }
     }
-    vec3 c = filtered(uv);
+    // (mode 3, framegen_scale's at the window's own size, no sides: the picture's own pixel, read exactly, which
+    // Catmull-Rom's and Lanczos' 16 taps come to there (tests/test_fg_scale_sharpen.py); kept in the crop as their taps
+    // are, whatever size dst has)
+    const ivec2 own = ivec2(pc.crop_x, pc.crop_y);
+    vec3 c = pc.mode == 3 ? texelFetch(src, clamp(own + g, own, own + ivec2(pc.crop_w, pc.crop_h) - 1), 0).rgb : filtered(uv);
     if (outside > 0.0) c = mix(c, pc.side == 2 ? vec3(0.0) : side_fill(uv) + dither(g), outside);
     imageStore(dst, g, vec4(c, 1.0));
 }
