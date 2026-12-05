@@ -14,7 +14,7 @@
    The game's parameter changes take effect together at RequestUpdateAudioRenderer, and volume changes ramp over a
    frame, as the console's renderer does them (see "parameter updates").
    HOS_AUDIO_DUMP=<file.wav>: also write what is played (checking without speakers); HOS_AUDIO=0: silence;
-   HOS_AUDIO_DEVICE=<n>: that waveOut device first; HOS_AUDIO_MUTE=1: the device fed at volume 0 (test runs);
+   HOS_AUDIO_DEVICE=<n>: that waveOut device first; HOS_AUDIO_MUTE=1: the device fed silence (test runs; see output_frame);
    HOS_AUDIO_CHANNELS=2 or 6: the Speaker layout (system/audio:audio_output) Stereo or 5.1 for a run (see au_speakers). */
 #include "hos.h"
 #include "../gpu/vk/vk_api.h"
@@ -885,14 +885,6 @@ static uint32_t au_default_key(void) {
     return 0;   /* (linux: SDL follows the default device itself) */
 #endif
 }
-/* HOS_AUDIO_MUTE=1 (test runs): the device opened and fed as for a player, at volume 0 */
-static void au_opened(HWAVEOUT w) {
-#ifdef _WIN32
-    if (env_on("HOS_AUDIO_MUTE")) waveOutSetVolume(w, 0);
-#else
-    (void)w;
-#endif
-}
 /* The selected/default output's channels (its shared-mode mix format on Windows, SDL's playback format on Linux); 2 when
    unknown. */
 #ifdef _WIN32
@@ -1068,7 +1060,6 @@ static HWAVEOUT output_probe_device(unsigned device, const WAVEFORMATEX *f) {
 }
 static void output_use_device(HWAVEOUT opened, unsigned device, const WAVEFORMATEX *f) {
     wout = opened;
-    au_opened(wout);
     out_default_key = device == WAVE_MAPPER ? au_default_key() : 0;
     out_default_seen = au_ms();
     char name[64];
@@ -1319,7 +1310,15 @@ static void output_frame(const int16_t *pcm) {
             out_submitted[fill_block] = 0;
         }
     }
-    memcpy(blocks[fill_block] + fill_frames * FRAME * out_channels, pcm, (size_t)(FRAME * 2 * out_channels));
+    /* HOS_AUDIO_MUTE=1 (test runs): the device opened and fed as for a player, with silence. The samples are muted, never
+       the device's volume: Windows keeps a waveOut volume for the program, the Volume mixer does not show it, and a test
+       run that set it to 0 left every later launch of the same exe silent. The dump and the log's loudest sample still
+       say what the game sent. tests/test_audio_output_errors.py */
+    static int mute = -1;
+    if (mute < 0) mute = env_on("HOS_AUDIO_MUTE");
+    int16_t *block = blocks[fill_block] + fill_frames * FRAME * out_channels;
+    if (mute) memset(block, 0, (size_t)(FRAME * 2 * out_channels));
+    else memcpy(block, pcm, (size_t)(FRAME * 2 * out_channels));
     if (++fill_frames == 2) {
         h->dwFlags = 0;
         const char *operation = "waveOutPrepareHeader";

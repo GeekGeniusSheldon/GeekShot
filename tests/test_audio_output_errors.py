@@ -18,7 +18,7 @@ CASES = ("normal", "busy", "prepare", "write", "unprepare", "open", "bounded", "
          "lost", "gone", "service", "default", "selection", "named-missing", "named-override", "named-format", "named-default-change",
          "layout-reopen", "upmix", "downmix", "retry", "same-layout-retry", "pre-mix",
          "named-stall-budget", "named-backoff", "named-open-failure", "named-healthy-reset", "named-write-failure",
-         "named-retry-stereo")
+         "named-retry-stereo", "mute")
 
 
 def main():

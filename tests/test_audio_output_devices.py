@@ -62,7 +62,7 @@ def source_contracts():
     output_frame = audio[audio.index('static void output_frame('):audio.index('/* ---- parameter updates')]
     assert output_frame.index('const int mixed = out_channels;') < output_frame.index('output_open_default();')
     guard = output_frame.index('if (out_channels != mixed) return;')
-    assert output_frame.index('output_move("Windows\' default output changed");') < guard < output_frame.index('memcpy(blocks[')
+    assert output_frame.index('output_move("Windows\' default output changed");') < guard < output_frame.index('= blocks[fill_block] + fill_frames')
     return menu
 
 

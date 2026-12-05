@@ -38,7 +38,11 @@ static char requested_output[HOS_OUTPUT_ID_CAP];
 static unsigned requested_generation = 1;
 static int named_device = 1, route_state;
 static int fail_named_open;
-static const char *test_getenv(const char *name) { return !strcmp(name, "HOS_AUDIO_DEVICE") ? device_override : NULL; }
+static const char *mute_switch;   /* (HOS_AUDIO_MUTE: "1" in the "mute" case) */
+static const char *test_getenv(const char *name) {
+    if (!strcmp(name, "HOS_AUDIO_MUTE")) return mute_switch;
+    return !strcmp(name, "HOS_AUDIO_DEVICE") ? device_override : NULL;
+}
 void hos_audio_output_preference(char *id, int capacity, unsigned *generation) {
     if (*generation != requested_generation) {
         CHECK(audio_output_copy_id(id, (size_t)capacity, requested_output));
@@ -119,7 +123,6 @@ static unsigned au_device_count(void) { return 2; }
 static void au_device_name(unsigned device, char *out, size_t size) { snprintf(out, size, "test device %u", device); }
 static uint64_t au_ms(void) { return now_ms; }
 static uint32_t au_default_key(void) { return default_key; }
-static void au_opened(HWAVEOUT w) { (void)w; }
 static int speakers = 2;   /* (the game's speakers: 6 in the "surround" and "fallback" cases) */
 static int au_speakers(void) { return speakers; }
 static const WAVEFORMATEX *au_format(const WAVEFORMATEX *f) { return f; }
@@ -172,8 +175,22 @@ int main(int argc, char **argv) {
         speakers = 6;
     fail_open6 = !strcmp(scenario, "fallback") || !strcmp(scenario, "upmix");
     opens_fail = !strcmp(scenario, "retry") || !strcmp(scenario, "same-layout-retry");
+    if (!strcmp(scenario, "mute")) mute_switch = "1";
     output_open();
-    if (!strcmp(scenario, "named-stall-budget") || !strcmp(scenario, "named-backoff")) {
+    if (!strcmp(scenario, "mute")) {
+        /* HOS_AUDIO_MUTE=1 (every game-test run): the device opened and fed as for a player, with silent samples. The
+           mute is in the samples, never the device's volume: Windows keeps a waveOut volume for the program, so a test
+           run that set it to 0 left every later launch of the same exe silent. The log still says what the game sent. */
+        CHECK(wout && open_calls == 1);
+        frames(40, 1);
+        CHECK(accepted == 20 && write_calls == 20 && fill_block == 0 && fill_frames == 0);
+        for (int b = 0; b < NBLOCKS; b++)
+            for (int i = 0; i < FRAME * 2 * out_channels; i++) CHECK(blocks[b][i] == 0);
+        now_ms += 10001;
+        frames(1, 1);
+        CHECK(strstr(last_log, "loudest sample") && !strstr(last_log, "silence") && !strstr(last_log, "takes nothing"));
+        CHECK(out_peak > 0);
+    } else if (!strcmp(scenario, "named-stall-budget") || !strcmp(scenario, "named-backoff")) {
         strcpy(requested_output, "named-endpoint"), requested_generation++;
         output_route_update();
         uint64_t previous_wait = 0;
