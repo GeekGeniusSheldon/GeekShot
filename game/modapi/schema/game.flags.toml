@@ -36,6 +36,39 @@ params = [{ name = "name", type = "string", doc = "The flag's name, as `get` tak
 returns = { type = "bool", doc = "True when `get` would find it." }
 
 [[function]]
+name = "evaluate"
+since = "0.1"
+permission = "state.read"
+contexts = ["mod"]
+doc = """One of the game's BoolExp flags, worked out now: a flag the game never stores, a rule over other flags that the game's checks ask (`SageOfForest_IsCompleted_Exp` is "`Step_SageOfForest` is `Complete`"; the event flows ask them with `GameDataActor`'s `EventQueryIsGameDataBoolExp`). `get` reads only stored flags, so it does not find these. The rules come from the player's own game (its `GameDataList`). Null when it cannot be answered now: in the game's first frames, while the list is read; a flag it reads is not there yet (before the title screen); or it reads a kind Longshot does not (a BoolArray). Read-only."""
+params = [{ name = "name", type = "string", doc = "The BoolExp's name, as the game's flows name it (`\"SageOfForest_IsCompleted_Exp\"`)." }]
+returns = { type = "bool?", doc = "Its answer now; null when it cannot be answered." }
+throws = ["UnknownNameError"]
+unknown_name = { list = "flags", param = "name" }
+
+[[function]]
+name = "enumValue"
+since = "0.1"
+permission = "state.read"
+contexts = ["mod"]
+doc = """An Enum flag's value by its name in the game's list: a challenge's step (`Step_SageOfForest` reads `"Complete"`), a quest's state. `get` gives the same value as the name's hash. Null when the game's flags are not made yet (or the list is still being read, in the game's first frames) or the value is none of the enum's."""
+params = [{ name = "name", type = "string", doc = "The Enum flag's name (`\"Step_SageOfForest\"`)." }]
+returns = { type = "string?", doc = "The value's name now; null when not known." }
+throws = ["UnknownNameError"]
+unknown_name = { list = "flags", param = "name" }
+
+[[function]]
+name = "enumValues"
+since = "0.1"
+permission = "state.read"
+contexts = ["mod"]
+doc = """An Enum flag's values' names, in the game's order: a challenge's steps from first to last, so a mod can tell whether a step is reached or passed (`indexOf`), as the game's own "after" checks (strictly after) do. Empty in the game's first frames, while the list is read."""
+params = [{ name = "name", type = "string", doc = "The Enum flag's name (`\"Step_SageOfForest\"`)." }]
+returns = { type = "list<string>", doc = "Its values' names, in order." }
+throws = ["UnknownNameError"]
+unknown_name = { list = "flags", param = "name" }
+
+[[function]]
 name = "set"
 since = "0.1"
 permission = "state.write"

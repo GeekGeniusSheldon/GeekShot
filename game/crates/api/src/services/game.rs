@@ -89,6 +89,19 @@ fn no_flag(name: &str) -> ApiError {
     )
 }
 
+/// The `UnknownNameError` of `evaluate` and the enums' reads when the game's flag list cannot be read.
+fn no_game_data_list() -> ApiError {
+    ApiError::new(
+        ErrorClass::UnknownName,
+        "the game's GameDataList could not be read: no BoolExp or Enum flag is known",
+    )
+}
+
+/// The `UnknownNameError` of a name that is no Enum flag.
+fn no_enum(name: &str) -> ApiError {
+    ApiError::new(ErrorClass::UnknownName, format!("no Enum flag named {name:?} in this game (its GameDataList)"))
+}
+
 /// A number flag of that name: `Ok(Some)` its value, `Ok(None)` none, `Err` the game's flags are not made yet.
 fn flag_value(hash: u32) -> Result<Option<i64>, ()> {
     game_core::watch::flag_value(hash).map_err(|_| ())
@@ -202,6 +215,8 @@ impl Services {
     /// The game's moments of this frame (after `dev.reloading` and `stopping`): the watches set from the
     /// running mods' listeners, then polled, and what they saw fired in order.
     pub(crate) fn game_events_step(&mut self, main: &MainThread, scripts: &mut dyn ScriptHost) {
+        // (the GameDataList read off the frame, once, so a mod's first `flags.evaluate` does not wait for it)
+        super::flag_exps::warm();
         // (a listener looked for first, with no list made: most frames no mod listens to most of them)
         let listens = |s: &Services, ev: EventId| -> Vec<(ModId, Option<Value>)> {
             if !scripts.listened(ev as u16) {
@@ -446,6 +461,52 @@ impl GameFlagsApi for Services {
 
     fn has(&self, cx: &mut CallCx<'_>, name: &str) -> ApiResult<bool> {
         Ok(flag_name(cx.mod_id, name).is_some_and(|n| matches!(flag_value(flag_hash(&n)), Ok(Some(_)))))
+    }
+
+    fn evaluate(&self, _cx: &mut CallCx<'_>, name: &str) -> ApiResult<Option<bool>> {
+        use super::flag_exps::Lookup;
+        let table = match super::flag_exps::table() {
+            Lookup::Ready(t) => t,
+            // (the game's first frames: the list is being read, so not known now)
+            Lookup::Loading => return Ok(None),
+            Lookup::Missing => return Err(no_game_data_list()),
+        };
+        let hash = flag_hash(name);
+        if !table.has_exp(hash) {
+            return Err(ApiError::new(
+                ErrorClass::UnknownName,
+                format!("no BoolExp flag named {name:?} in this game (its GameDataList)"),
+            ));
+        }
+        // (each kind's flags have their own hashes: the read finds the one the rule names)
+        Ok(table.evaluate(hash, &mut |_, h| flag_value(h).ok().flatten()))
+    }
+
+    fn enum_value(&self, _cx: &mut CallCx<'_>, name: &str) -> ApiResult<Option<String>> {
+        use super::flag_exps::Lookup;
+        let table = match super::flag_exps::table() {
+            Lookup::Ready(t) => t,
+            Lookup::Loading => return Ok(None),
+            Lookup::Missing => return Err(no_game_data_list()),
+        };
+        let hash = flag_hash(name);
+        if table.enum_values(hash).is_none() {
+            return Err(no_enum(name));
+        }
+        let now = flag_value(hash).ok().flatten().and_then(|v| u32::try_from(v).ok());
+        Ok(now.and_then(|v| table.enum_name(hash, v)).map(str::to_owned))
+    }
+
+    fn enum_values(&self, _cx: &mut CallCx<'_>, name: &str) -> ApiResult<Vec<String>> {
+        use super::flag_exps::Lookup;
+        let table = match super::flag_exps::table() {
+            Lookup::Ready(t) => t,
+            // (not known yet: none, rather than a guess)
+            Lookup::Loading => return Ok(Vec::new()),
+            Lookup::Missing => return Err(no_game_data_list()),
+        };
+        let values = table.enum_values(flag_hash(name)).ok_or_else(|| no_enum(name))?;
+        Ok(values.map(str::to_owned).collect())
     }
 
     fn set(&self, cx: &mut CallCx<'_>, name: &str, value: i64) -> ApiResult<bool> {

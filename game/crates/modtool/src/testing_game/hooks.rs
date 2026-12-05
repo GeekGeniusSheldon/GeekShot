@@ -420,6 +420,8 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
                 // (a kind named: the container the flag is in, as the game's flag list has it)
                 (Some("bool"), _) => FlagValue::Bool(v.as_bool().unwrap_or_else(|| n.is_some_and(|n| n != 0.0))),
                 (Some("int"), _) => FlagValue::Int(n.unwrap_or(0.0) as i32),
+                // (a value's name is its hash, as the game stores it)
+                (Some("enum"), J::String(s)) => FlagValue::Enum(game_core::flags::hash(s.as_bytes())),
                 (Some("enum"), _) => FlagValue::Enum(n.unwrap_or(0.0) as u32),
                 (Some("uint"), _) => FlagValue::UInt(n.unwrap_or(0.0) as u32),
                 (Some("float"), _) => FlagValue::Float(n.unwrap_or(0.0) as f32),
@@ -985,6 +987,58 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
         "romfsAdd" => {
             let path = str_of(&a["path"], "romfs.add(path, data): the path")?;
             host_sys::fake::put_romfs(path, &names_u8(&a["bytes"]));
+            Ok(J::Null)
+        }
+        "setGameDataList" => {
+            // (the player's GameDataList as flags.evaluate and the enums' reads take it: enums by name with their
+            // values' names, BoolExp rules as [opcode, operand] with an operand's name hashed as the game does)
+            use content::byml::{Dict, Document, Node};
+            let hash = |v: &J| match v {
+                J::String(s) => Ok(game_core::flags::hash(s.as_bytes())),
+                J::Number(n) => n.as_i64().map(|i| i as u32).ok_or_else(|| "a whole number".to_owned()),
+                _ => Err("a name or a number".to_owned()),
+            };
+            let dict = |entries: Vec<(&str, Node)>| {
+                let mut d = Dict::new();
+                for (k, v) in entries {
+                    d.insert(k, v);
+                }
+                Node::Dict(d)
+            };
+            let mut enums = Vec::new();
+            for (name, values) in a["enums"].as_object().into_iter().flatten() {
+                let names: Vec<&str> = values.as_array().into_iter().flatten().filter_map(J::as_str).collect();
+                enums.push(dict(vec![
+                    ("Hash", Node::UInt(game_core::flags::hash(name.as_bytes()))),
+                    ("RawValues", Node::Array(names.iter().map(|n| Node::String(n.as_bytes().to_vec())).collect())),
+                    (
+                        "Values",
+                        Node::Array(names.iter().map(|n| Node::UInt(game_core::flags::hash(n.as_bytes()))).collect()),
+                    ),
+                ]));
+            }
+            let mut exps = Vec::new();
+            for (name, ops) in a["boolExps"].as_object().into_iter().flatten() {
+                let mut list = Vec::new();
+                for op in ops.as_array().into_iter().flatten() {
+                    let op = op.as_array().ok_or("setGameDataList({ boolExps }): each step [opcode, operand?]")?;
+                    let words = op
+                        .iter()
+                        .map(|v| hash(v).map(Node::UInt))
+                        .collect::<Result<Vec<_>, _>>()
+                        .map_err(|e| format!("setGameDataList({{ boolExps: {name} }}): {e}"))?;
+                    list.push(Node::Array(words));
+                }
+                exps.push(dict(vec![
+                    ("Hash", Node::UInt(game_core::flags::hash(name.as_bytes()))),
+                    ("Values", Node::Array(list)),
+                ]));
+            }
+            let root = dict(vec![("Data", dict(vec![("BoolExp", Node::Array(exps)), ("Enum", Node::Array(enums))]))]);
+            let bytes =
+                Document { big_endian: false, version: 7, root: Some(root) }.write().map_err(|e| e.to_string())?;
+            // (the fake RomFS keeps a .zs file decoded)
+            host_sys::fake::put_romfs("GameData/GameDataList.Product.0.byml.zs", &bytes);
             Ok(J::Null)
         }
         "romfsRemove" => {

@@ -18,6 +18,7 @@ pub mod layout;
 pub mod locations;
 pub mod mem;
 
+pub mod flag_exp;
 pub mod flags;
 
 pub mod actors;

@@ -422,6 +422,38 @@ flag({ id: "Sung", kind: "bool", bind: "ocarina.sung" });"#,
 }
 
 #[test]
+fn boolexp_flags_and_enum_values_by_name() {
+    let s = a_mod(
+        "exps",
+        r#"import { flags, update } from "longshot/game";
+import log from "longshot/log";
+update.on(() => log.info(`exp ${flags.evaluate("Door_IsAfter_Step01_Exp")} ${flags.enumValue("Step_Door")}`));"#,
+        r#"export default {
+  "exps": async (game, assert) => {
+    game.setGameDataList({
+      enums: { Step_Door: ["NotReady", "Ready", "Step01", "Complete"] },
+      boolExps: {
+        Door_IsAfter_Step01_Exp: [[12, "Step_Door"], [2, "Step01"], [0, "Door_Locked"], [5], [3]],
+        Door_IsBefore_Exp: [[11, "Step_Door"], [2, "Ready"]],
+        Odd_Exp: [[13, "Count"], [16, 0]],
+      },
+    });
+    game.enterMap("test-field").setFlag("Step_Door", "Ready", { kind: "enum" }).setFlag("Door_Locked", false, { kind: "bool" });
+    await game.frames(1);
+    game.setFlag("Step_Door", "Complete", { kind: "enum" });
+    await game.frames(1);
+    game.setFlag("Door_Locked", true, { kind: "bool" });
+    await game.frames(1);
+    const said = game.logs.map((l) => l.text).filter((t) => t.startsWith("exp "));
+    assert.deepEqual(said.slice(-3), ["exp false Ready", "exp true Complete", "exp false Complete"]);
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "exps").status, Status::Passed, "{r:#?}");
+}
+
+#[test]
 fn flags_settings_and_the_ui_as_the_mod_wrote_it() {
     let s = a_mod(
         "ui",

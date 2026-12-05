@@ -999,6 +999,10 @@
         call("playSong", { song, source: source ?? "buttons" });
         return self();
       },
+      setGameDataList(list) {
+        call("setGameDataList", { enums: list?.enums ?? {}, boolExps: list?.boolExps ?? {} });
+        return self();
+      },
       revoke(...permissions) {
         call("revoke", permissions);
         return self();
