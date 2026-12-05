@@ -722,7 +722,7 @@ GPU time a frame, 4K scene with DLAA, RTX 5090, `RX_VK_PASS_TIMING=1` and the lo
 | GI | 0.94 ms of passes (1 ray, 3 x 3 filter; 1.4 ms with 2 rays and 5 x 5); +1.9 ms on the frame with the structure at the old settings | Kokiri Forest |
 | Reflections | +1.6-1.8 ms; +0.8-1.0 ms | Lake Hylia; Kakariko and the Market |
 | Lantern lights | not measured (a half-size pass of one ray a light in the pixel's cell, a plane-aware upsample) | |
-| AO (Ultra), sun shadows, GI and reflections (Max) together | +8.5 ms (the GPU's 8.7-9.3 ms a frame to 17.3-17.4 ms; 60 to 39.8 fps) | Kokiri Forest ([the run](../../tested/2026-11-17-ray-tracing-winterelfeas-ab-dlaa.md)) |
+| AO (Ultra), sun shadows, GI and reflections (Max) together | +8.5 ms (the GPU's 8.7-9.3 ms a frame to 17.3-17.4 ms; 60 to 39.8 fps) | Kokiri Forest |
 
 The reflections run inside the game's lit passes, so the pass report cannot name them apart.
 
