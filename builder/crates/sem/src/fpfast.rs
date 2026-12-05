@@ -227,6 +227,99 @@ const MID_KINDS: [Fast; 6] = [
     Fast::MulAdd,
 ];
 
+/// The kinds [`native`] leaves without their check: FPAdd, FPSub, FPMul, FPDiv, FPMulAdd and FPSqrt, whose fast value
+/// is Arm's but for a NaN's encoding once the host's MXCSR flushes as FPCR.FZ does.
+const NATIVE_KINDS: [Fast; 6] = [
+    Fast::Arith(FBinOp::Add),
+    Fast::Arith(FBinOp::Sub),
+    Fast::Arith(FBinOp::Mul),
+    Fast::Arith(FBinOp::Div),
+    Fast::MulAdd,
+    Fast::Sqrt,
+];
+
+/// The host function the lifted code calls after each MSR FPCR under [`native`] (host/hos_thread.c): the thread's
+/// MXCSR follows the new FPCR's FZ.
+pub const NATIVE_FPCR_HOOK: &str = "a64_fpn_mxcsr";
+
+/// What [`native`] did to a function: the fast paths left without their check, and the FPCR writes given the hook.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NativeStats {
+    /// [`Op::Checked`] operations replaced by their fast value.
+    pub plain: usize,
+    /// FPCR writes followed by a call of [`NATIVE_FPCR_HOOK`].
+    pub fpcr_writes: usize,
+}
+
+impl std::ops::AddAssign for NativeStats {
+    fn add_assign(&mut self, o: NativeStats) {
+        self.plain += o.plain;
+        self.fpcr_writes += o.fpcr_writes;
+    }
+}
+
+/// The float fast paths a build leaves without their check (`LONGSHOT_FP_NATIVE`, on unless an off word): FPAdd, FPSub,
+/// FPMul, FPDiv, FPMulAdd and FPSqrt as the host's operation alone, without the test of their operands and result for a
+/// NaN or a subnormal and the exact helper behind it; every MSR FPCR followed by [`NATIVE_FPCR_HOOK`], so that the host
+/// thread's MXCSR has FTZ and DAZ as FPCR has FZ (the host sets it too where a fiber starts with the FPCR it inherits).
+/// x86's flush under FTZ and DAZ is the model's (fp.rs: a result tiny after rounding); what differs from the model is a
+/// NaN result's encoding (x86's default NaN is negative, it does not follow FPCR.DN, and which operand's NaN an
+/// operation passes on can differ). The other float operations (min and max, conversions, roundings, FMULX, the
+/// reciprocal steps) keep their check: their values, not only their NaNs, differ on x86; it still sends a subnormal
+/// operand to the exact semantics, and a result FTZ flushes is one FZ flushes too. tests/test_lifter_semantics.py runs
+/// both under the MXCSR this gives (`--fp-native`, and its fixed NaN cases always). Nothing else of `f` changes; the helpers no fast path calls any more are left for the
+/// compiler to drop.
+pub fn native(f: &mut Function) -> NativeStats {
+    let plain: std::collections::HashSet<HelperId> = f
+        .helpers()
+        .filter(|(_, h)| NATIVE_KINDS.iter().any(|k| k.helper_name(&h.params) == h.name))
+        .map(|(id, _)| id)
+        .collect();
+    let mut subst: std::collections::HashMap<Value, Value> = std::collections::HashMap::new();
+    for (_, b) in f.blocks() {
+        for &v in &b.insts {
+            if let Op::Checked { fast, helper, .. } = f.inst(v).op
+                && plain.contains(&helper)
+            {
+                subst.insert(v, fast);
+            }
+        }
+    }
+    let mut stats = NativeStats { plain: subst.len(), fpcr_writes: 0 };
+    for b in 0..f.block_count() {
+        let b = mir::BlockId(b as u32);
+        let insts = f.block(b).insts.clone();
+        let mut kept = Vec::with_capacity(insts.len());
+        for v in insts {
+            if subst.contains_key(&v) {
+                continue;
+            }
+            for x in f.op_mut(v).operands_mut() {
+                if let Some(&y) = subst.get(x) {
+                    *x = y;
+                }
+            }
+            kept.push(v);
+            if let Op::Set(Loc::Fpcr, x) = f.inst(v).op {
+                let hook = f.detached(Op::HostCall {
+                    callee: mir::Callee::Named(NATIVE_FPCR_HOOK.into()),
+                    args: vec![mir::HostArg::Value(x)],
+                    ret: None,
+                });
+                kept.push(hook);
+                stats.fpcr_writes += 1;
+            }
+        }
+        f.set_insts(b, kept);
+        if let Some(x) = f.term_mut(b).and_then(|t| t.operand_mut())
+            && let Some(&y) = subst.get(x)
+        {
+            *x = y;
+        }
+    }
+    stats
+}
+
 /// What [`nan_mid`] did to a function: its fast paths, and those whose helper has a middle path now.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NanMidStats {
@@ -388,6 +481,67 @@ mod tests {
             if h.mid.is_some() { &mut with } else { &mut without }.push(h.name.clone());
         }
         (with, without)
+    }
+
+    #[test]
+    fn native_drops_the_checks_of_add_sub_mul_div_muladd_and_sqrt_alone_and_hooks_fpcr_writes() {
+        let words = [
+            0x4e22_d420, // fadd v0.4s, v1.4s, v2.4s
+            0x4ea2_d420, // fsub v0.4s, v1.4s, v2.4s
+            0x1e22_0820, // fmul s0, s1, s2
+            0x1e62_1820, // fdiv d0, d1, d2
+            0x4e22_dc20, // fmulx v0.4s, v1.4s, v2.4s
+            0x4e62_cc20, // fmla v0.2d, v1.2d, v2.2d
+            0x1ee2_2820, // fadd h0, h1, h2
+            0x1e21_c020, // fsqrt s0, s1
+            0x1e22_4820, // fmax s0, s1, s2
+            0x4e22_fc20, // frecps v0.4s, v1.4s, v2.4s
+            0x1e22_c020, // fcvt d0, s1
+            0xd51b_4400, // msr fpcr, x0
+        ];
+        let mut f = lowered(&words);
+        let stats = native(&mut f);
+        f.verify().unwrap();
+        assert_eq!(stats, NativeStats { plain: 7, fpcr_writes: 1 });
+        let insts = f.block(f.start).insts.clone();
+        let kept: Vec<String> = insts
+            .iter()
+            .filter_map(|&v| match f.inst(v).op {
+                Op::Checked { helper, .. } => Some(f.helper(helper).name.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            kept,
+            [
+                "lifter.fp.mulx.v4f32.v4f32.i64",
+                "lifter.fp.max.f32.f32.i64",
+                "lifter.fp.recps.v4f32.v4f32.i64",
+                "lifter.fp.cvt.f64.f32.i64"
+            ]
+        );
+        // (the hook right after the write, given the value written)
+        let at = insts.iter().position(|&v| matches!(f.inst(v).op, Op::Set(Loc::Fpcr, _))).expect("the write");
+        let Op::Set(Loc::Fpcr, written) = f.inst(insts[at]).op else { unreachable!() };
+        assert_eq!(
+            f.inst(insts[at + 1]).op,
+            Op::HostCall {
+                callee: mir::Callee::Named(NATIVE_FPCR_HOOK.into()),
+                args: vec![mir::HostArg::Value(written)],
+                ret: None
+            }
+        );
+        // (no value of the function names a fast path taken out)
+        let gone: Vec<Value> = lowered(&words)
+            .blocks()
+            .flat_map(|(_, b)| b.insts.clone())
+            .filter(|&v| !insts.contains(&v) && v.0 < f.inst_count() as u32)
+            .collect();
+        for &v in &insts {
+            for x in f.inst(v).op.operands() {
+                assert!(!gone.contains(&x), "{v:?} still reads {x:?}, a fast path taken out:\n{f}");
+            }
+        }
     }
 
     #[test]

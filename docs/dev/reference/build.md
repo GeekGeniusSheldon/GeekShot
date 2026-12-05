@@ -932,6 +932,7 @@ winning over its variable. Every other variable here is a developer's or a test'
 | `RX_A64_RT_O2=0` | The lift's runtime (`gen/rt`) at the lifted units' level instead of `-O2` |
 | `RX_GAME_MODULE=1\|runtime-libc` | (Linux, development) The lifted game linked apart as `game.so` beside the executable, the guest libc's hooks inside it (`1`) or left in the runtime (`runtime-libc`): [the game module's link](builder.md#the-runtime) |
 | `LONGSHOT_FP_NAN_MID=1` | The hot units' float slow paths with a middle path ([the lift](#the-lift-switches), below; off by default since 2026-11-29); `LONGSHOT_FP_NAN_MID_SKIP=<entries>` leaves those functions out of it |
+| `LONGSHOT_FP_NATIVE=0` | Every float add, subtract, multiply, divide, fused multiply-add and square root keeps its check for a NaN or a subnormal, as before the switch ([the lift](#the-lift-switches), below). On by default (unset, `1` or any word but an off one) |
 | `LONGSHOT_WATCH_STORES=1` | (development) Every guest store the lift writes tests the write-watch's range, for the control bridge's `watch` ([reverse engineering](reverse-engineering.md#the-write-watch); `dev.py rt --re` sets it). Off (unset, or anything but `1`), the IR and every key are as without it. Never measured |
 | `RX_MARCH=<level>` | The game's CPU level. Default: this PC's CPU (`-march=native`); `cpu_unknown` when clang cannot say what that is. A release's build (its tools' `BUILD_ORIGIN` `release`) on a CPU without x86-64-v3 (as LLVM defines it: AVX, AVX2, BMI1, BMI2, F16C, FMA, LZCNT, MOVBE, XSAVE and v2's) fails with `cpu_too_old`; a build from source (a checkout, `from-source`) on such a CPU is built at native, its third-party code too, without the prebuilt set. `RX_MARCH` is not checked |
 | `RX_VK_PGO=gen\|<file>` | The renderer counts branches for a profile, or builds with this one. Default: `assets/profiles/longshot_vk.profdata.xz` ([recording one](../developing.md#record-the-renderers-play-profile)) |
@@ -986,6 +987,12 @@ switch, for finding a function by halves; with the middle path off it is not rea
 and in each hot unit's key, with the entries of the list among that unit's functions (a hot unit whose functions are
 all on the list keeps its key without the option): turning it on or off moves the hot units' keys, and a change of the
 list only those of the hot units whose functions it adds or removes; no other unit's key moves.
+Every float add, subtract, multiply, divide, fused multiply-add and square root is the host's operation alone, without
+its check for a NaN or a subnormal ([floating point](builder.md#floating-point)), and the game threads' MXCSR follows
+FPCR.FZ; `LONGSHOT_FP_NATIVE=0` (or `off`, `no`, `false`, empty) lifts them with their check, as before. The switch is
+in the lift's key and every function's: turning it on or off lifts every unit again. On main (Ryzen 9 3900X, RTX 3080)
+the game's loop is 8 to 9 % shorter in the Market, Hyrule Field and Lake Hylia; the Steam Deck spends 7 to 9 % less CPU
+time a frame (#2235).
 A function of more than 60,000 mid IR instructions is split into pieces of
 about 20,000 for the compiler (`longshot-builder dev lift --split-over N --split-piece N`; `0`: no split), and lifted units are
 compiled with two caps on LLVM's slowest passes (`-mllvm -cgpp-huge-func=1000 -grow-region-complexity-budget=1000`).

@@ -240,6 +240,9 @@ impl LiftTexts {
         if let Some(note) = self.0.fp_nan_mid_note() {
             r.log(note);
         }
+        if let Some(note) = self.0.fp_native_note() {
+            r.log(note);
+        }
         if let Err(e) = self.0.finish() {
             r.log(format!("lift: the units' list not updated ({e}): the next build makes those units' texts again"));
         }
@@ -323,6 +326,8 @@ fn lift_options_from(ask: &LiftAsk, env: &dyn Fn(&str) -> Option<String>) -> Res
     // (a development build's write-watch, LONGSHOT_WATCH_STORES=1: every guest store tests the watched range
     // (docs/dev/reference/reverse-engineering.md). Off, the IR and every key as without it)
     o.codegen.watch_stores = env("LONGSHOT_WATCH_STORES").is_some_and(|v| v == "1");
+    // (the float fast paths without their check, MXCSR following FPCR.FZ: on unless LONGSHOT_FP_NATIVE is an off word)
+    o.fp_native = fp_native_on(env("LONGSHOT_FP_NATIVE").as_deref());
     // (the skip list is not even read with the switch off, the default)
     let on = env("LONGSHOT_FP_NAN_MID");
     let skip = if fp_nan_mid_on(on.as_deref()) { env("LONGSHOT_FP_NAN_MID_SKIP") } else { None };
@@ -331,6 +336,14 @@ fn lift_options_from(ask: &LiftAsk, env: &dyn Fn(&str) -> Option<String>) -> Res
     o.hot_split =
         hot_split(env("LONGSHOT_HOT_SPLIT").as_deref(), env("LONGSHOT_HOT_SPLIT_SKIP").as_deref()).ok().flatten();
     Ok(o)
+}
+
+/// Whether `LONGSHOT_FP_NATIVE`'s value `v` leaves FPAdd, FPSub, FPMul, FPDiv, FPMulAdd and FPSqrt without their
+/// check (`lift::whole::LiftOptions::fp_native`): on unless it is an off word ([`build_core::switch`]: empty, `0`, `off`,
+/// `no`, `false`), unset included. Measured on main (3900X, RTX 3080): the game's loop ~10 % shorter at Lake Hylia, the
+/// Market level; the Steam Deck spent 12-20 % less CPU a frame with its first form (#2235).
+pub fn fp_native_on(v: Option<&str>) -> bool {
+    v.is_none_or(|v| build_core::switch(v) != Some(false))
 }
 
 /// Whether `LONGSHOT_FP_NAN_MID`'s value `v` turns the middle path on: only an on word ([`build_core::switch`]: `1`,
@@ -501,7 +514,7 @@ impl Stages<'static> {
 
 #[cfg(test)]
 mod tests {
-    use super::{LiftAsk, fp_nan_mid, lift_options_from, lift_texts_from, unicode_switches};
+    use super::{LiftAsk, fp_nan_mid, fp_native_on, lift_options_from, lift_texts_from, unicode_switches};
     use std::collections::BTreeSet;
 
     #[test]
@@ -532,6 +545,31 @@ mod tests {
         );
         let e = fp_nan_mid(Some("1"), Some("f_81c7f880,f_zz")).unwrap_err().to_string();
         assert!(e.contains("\"f_zz\""), "{e}");
+    }
+
+    #[test]
+    fn the_float_fast_paths_go_without_their_check_unless_the_switch_is_an_off_word() {
+        assert!(fp_native_on(None), "on by default");
+        for on in ["1", "on", "yes", "true", " ON ", "2"] {
+            assert!(fp_native_on(Some(on)), "{on:?}");
+        }
+        for off in ["0", "", "off", "no", "false", " Off "] {
+            assert!(!fp_native_on(Some(off)), "{off:?}");
+        }
+        let ask = LiftAsk {
+            image: "image".into(),
+            gen_dir: "gen".into(),
+            root: "root".into(),
+            npdm: "main.npdm".into(),
+            profiling: lift::whole::Profiling::Off,
+            jobs: 1,
+            store: None,
+            mod_sites: Vec::new(),
+            switches: lift::whole::switches::Switches::default(),
+        };
+        assert!(lift_options_from(&ask, &|_: &str| None).unwrap().fp_native, "a build with no switch set");
+        let off = |name: &str| (name == "LONGSHOT_FP_NATIVE").then(|| "0".to_string());
+        assert!(!lift_options_from(&ask, &off).unwrap().fp_native);
     }
 
     #[test]

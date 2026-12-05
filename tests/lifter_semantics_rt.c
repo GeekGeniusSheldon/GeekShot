@@ -1,6 +1,7 @@
 /* The runtime the new lifter's single-instruction functions link against in tests/test_lifter_semantics.py: the
-   soft write watch's table, stand-ins for the host's calls (none of which the checked instructions reach), and a
-   window page mapped where lifted code finds guest memory (A64_HOST_BASE + guest address). */
+   soft write watch's table, stand-ins for the host's calls (none of which the checked instructions reach), the float
+   hook of a lift with --fp-native and the call that runs a function under the MXCSR it gives, and a window page mapped
+   where lifted code finds guest memory (A64_HOST_BASE + guest address). */
 #define _GNU_SOURCE
 #include <stdint.h>
 #include <string.h>
@@ -24,6 +25,31 @@ void recomp_ldxp(void *c, uint64_t a, uint32_t n, uint64_t *lo, uint64_t *hi) { 
 uint32_t recomp_stxp(void *c, uint64_t a, uint32_t n, uint64_t lo, uint64_t hi) { (void)c; (void)a; (void)n; (void)lo; (void)hi; trapped = 5; return 1; }
 void recomp_clrex(void *c) { (void)c; }
 uint64_t recomp_cntpct(void *c) { (void)c; return 0; }
+
+/* (dev words --fp-native) The hook the lifted code calls after an MSR FPCR, as the host's (host/hos_thread.c): MXCSR's
+   FTZ and DAZ follow FPCR.FZ. */
+void a64_fpn_mxcsr(uint64_t fpcr) {
+#if defined(__x86_64__) || defined(_M_X64)
+    unsigned m = __builtin_ia32_stmxcsr();
+    __builtin_ia32_ldmxcsr((fpcr >> 24 & 1) ? (m | 0x8040u) : (m & ~0x8040u));
+#else
+    (void)fpcr;
+#endif
+}
+
+/* One run of a lifted function on `ctx`: with `native`, under the MXCSR a game thread has with that FPCR under
+   LONGSHOT_FP_NATIVE (the state's FPCR is in the context, written by no MSR); MXCSR as it was afterwards. */
+void lifter_call(void (*fn)(void *), void *ctx, uint64_t fpcr, int native) {
+#if defined(__x86_64__) || defined(_M_X64)
+    unsigned saved = __builtin_ia32_stmxcsr();
+    if (native) a64_fpn_mxcsr(fpcr);
+    fn(ctx);
+    __builtin_ia32_ldmxcsr(saved);
+#else
+    (void)fpcr; (void)native;
+    fn(ctx);
+#endif
+}
 
 /* The guest range [guest, guest + size) mapped read-write in the window: 0, or -1 if the host would not. */
 int map_window(uint64_t guest, uint64_t size) {

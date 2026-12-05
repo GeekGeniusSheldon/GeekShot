@@ -8,7 +8,10 @@
 //! ([`llvm::Options::count_checks`]). `--fp-nan-mid`: the float slow paths with their middle path, as a lift makes them
 //! in its hot units with `LONGSHOT_FP_NAN_MID=1` (off by default) ([`lift::nan_mid`]; the count is printed);
 //! without it, as the lift makes every other unit's; `--fp-nan-mid-broken`: the same with a wrong test, the check's
-//! negative control ([`lift::nan_mid_broken`]), which must fail it. `--hot-split`: the module made as the build makes a
+//! negative control ([`lift::nan_mid_broken`]), which must fail it. `--fp-native`: the float fast paths of an add,
+//! subtract, multiply, divide, fused multiply-add and square root without their check, as a build makes every unit's
+//! unless `LONGSHOT_FP_NATIVE` is an off word ([`lift::native`], before the passes, as the lift runs it; the count is
+//! printed); without it, the exact model the check holds the lifter to. `--hot-split`: the module made as the build makes a
 //! hot unit (`LONGSHOT_HOT_SPLIT` on, the default; [`llvm::Module::split_cold`]), for a compile with LLVM's hot-cold
 //! splitting (tests/test_lifter_semantics.py `--hot-split`).
 //!
@@ -91,6 +94,7 @@ fn words(args: &[String]) -> Result<usize, String> {
     let (mut input, mut out, mut list, mut pc, mut seq) = (None, None, None, None, None);
     let (mut count_checks, mut hot_split) = (false, false);
     let mut mid: Option<fn(&mut mir::Function) -> lift::NanMidStats> = None;
+    let mut native: Option<lift::NativeStats> = None;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let mut value = || it.next().cloned().ok_or(format!("{a} needs a value"));
@@ -102,6 +106,7 @@ fn words(args: &[String]) -> Result<usize, String> {
             "--count-checks" => count_checks = true,
             "--fp-nan-mid" => mid = Some(lift::nan_mid),
             "--fp-nan-mid-broken" => mid = Some(lift::nan_mid_broken),
+            "--fp-native" => native = Some(lift::NativeStats::default()),
             "--hot-split" => hot_split = true,
             "--pc" => pc = Some(u64::from_str_radix(value()?.trim_start_matches("0x"), 16).map_err(|e| e.to_string())?),
             other => return Err(format!("unknown argument {other:?}")),
@@ -120,6 +125,9 @@ fn words(args: &[String]) -> Result<usize, String> {
     let mut listing = String::new();
     let mut given = lift::NanMidStats::default();
     let mut passes_of = |f: &mut mir::Function| {
+        if let Some(n) = native.as_mut() {
+            *n += lift::native(f);
+        }
         passes::share_marks(f);
         passes::simplify(f);
         if let Some(mid) = mid {
@@ -161,6 +169,12 @@ fn words(args: &[String]) -> Result<usize, String> {
             f.verify().map_err(|e| format!("sequence at {at:x}: {e}"))?;
             module.add(&f, llvm::Runs::default());
         }
+    }
+    if let Some(n) = native {
+        println!(
+            "longshot-builder dev words: fp native: {} float fast paths without their check, {} FPCR writes hooked",
+            n.plain, n.fpcr_writes
+        );
     }
     if mid.is_some() {
         println!(

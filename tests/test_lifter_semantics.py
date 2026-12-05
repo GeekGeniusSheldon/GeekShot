@@ -32,6 +32,17 @@ modules of their own and run under every FPCR of FZ and DN: without the middle p
 and each other state for state, and the second must have run the fast path, the middle path and the helper) and with its
 wrong test (`--fp-nan-mid-broken`: the operands' lanes untested), which must differ: the negative control.
 
+A build leaves the fast paths of FPAdd, FPSub, FPMul, FPDiv, FPMulAdd and FPSqrt without their check
+(LONGSHOT_FP_NATIVE, on unless an off word; `dev words --fp-native`: builder/crates/sem/src/fpfast.rs `native`), and a
+game thread's MXCSR has FTZ and DAZ as its FPCR has FZ. There the host's NaN stands where the architecture's would
+(x86's default NaN is negative, FPCR.DN is not followed, and which operand's NaN passes on can differ). `--fp-native`
+lifts every word and sequence so and makes each run under that MXCSR (the runtime's lifter_call); then a lane of those
+forms (NATIVE_FORMS, at the precision the word's text names) may hold another NaN than Unicorn's, and nothing else may
+differ (min_normal_kept aside): every other form, the ones that keep their check, is held to the exact model under that
+MXCSR too. The sequences leave those forms out there (a NaN's bits can reach a general register through a later word).
+Whatever it says, the fixed NaN cases also run so (a fourth module, under every FPCR of FZ and DN): those forms must
+have no check left (no fast path counted) and FMULX its own, and their results must match Unicorn but for NaN bits.
+
 `--hot-flags` compiles the words as a hot unit is compiled with the hot split on (the default; LONGSHOT_HOT_SPLIT=0
 turns it off): at the hot units' -O2 with the build's -ffp-contract=off and the hot units' flags
 (builder/crates/build-compile/src/hotsplit.rs), plus a splitting threshold of HOT_SPLIT_THRESHOLD so that every region
@@ -47,7 +58,7 @@ is.
 
     python -I tests/test_lifter_semantics.py --cargo <cargo> --cxx <clang++> [--words N] [--trials N]
                                              [--sequences N] [--seed N] [--fp-nan-mid] [--hot-flags [--hot-split]]
-                                             [--march LEVEL]
+                                             [--march LEVEL] [--fp-native]
 
 Not compared, because there the lifter follows the host model rather than the architecture (or Unicorn models what the
 Switch does not): pointer authentication and its hints (the identity here: PAC*, AUT*, XPAC*, LDRAA, LDRAB, HINT), the
@@ -152,6 +163,10 @@ LEFT_OUT = ("pac", "aut", "xpac", "ldraa", "ldrab", "hint", "ldxr", "ldaxr", "st
             "stlxp", "clrex")
 # (the system registers compared: the rest are the host model's)
 SYSREGS_COMPARED = ("NZCV", "TPIDR_EL0")
+# (the forms whose fast path a build leaves without its check, `dev words --fp-native`: FPAdd, FPSub, FPMul, FPDiv,
+# FPMulAdd and FPSqrt, alone or under a negation or an absolute value)
+NATIVE_FORMS = ("fadd", "faddp", "fsub", "fabd", "fmul", "fnmul", "fdiv", "fmla", "fmls", "fmadd", "fmsub", "fnmadd",
+                "fnmsub", "fsqrt")
 
 
 def left_out(mnemonic, text):
@@ -192,6 +207,34 @@ def min_normal_kept(ours, theirs):
         if ok:
             return True
     return False
+
+
+def native_bits(text):
+    """The lane size of a NATIVE_FORMS word (16, 32 or 64), from its text: its first arrangement's (".4s", ".s[1]") or
+    else its first register's (s0); None for any other form"""
+    if text.split(" ")[0] not in NATIVE_FORMS:
+        return None
+    m = re.search(r"\.\d*([hsd])\b", text) or re.search(r"\b([hsd])\d+\b", text)
+    return {"h": 16, "s": 32, "d": 64}[m.group(1)] if m else None
+
+
+def nan_lanes_only(ours, theirs, bits, fz):
+    """Whether two V registers differ only in lanes of `bits` bits where both hold a NaN (the host's for the
+    architecture's: NATIVE_FORMS under --fp-native) or, under FZ, where min_normal_kept lets them"""
+    frac = {16: 10, 32: 23, 64: 52}[bits]
+    mask, sign = (1 << bits) - 1, 1 << (bits - 1)
+    exponent = ((1 << (bits - 1 - frac)) - 1) << frac
+
+    def nan(x):
+        return (x & exponent) == exponent and (x & ((1 << frac) - 1)) != 0
+    for i in range(128 // bits):
+        a, b = ours >> (bits * i) & mask, theirs >> (bits * i) & mask
+        if a == b or (nan(a) and nan(b)):
+            continue
+        if fz and bits > 16 and (a & ~sign) == 1 << frac and b == (a & sign):
+            continue
+        return False
+    return True
 
 
 def fp_lane(rng, bits):
@@ -416,11 +459,12 @@ def small_signed_minmax(mnemonic, size):
     return mnemonic.startswith(("ldsmax", "ldsmin")) and (size or 0) < 8
 
 
-def sequences(rng, rows, count):
+def sequences(rng, rows, count, native=False):
     """`count` runs of 2 to SEQ_MAX words drawn from the lifted ones (no literal loads, nothing left out, no LDSMAX or
-    LDSMIN that Unicorn gets wrong), as lists of rows"""
+    LDSMIN that Unicorn gets wrong; with `native`, none of NATIVE_FORMS), as lists of rows"""
     pool = [r for r in rows if r[2] != "lit" and not left_out(r[6].split(" ")[0], r[6])
-            and not small_signed_minmax(r[6].split(" ")[0], r[5])]
+            and not small_signed_minmax(r[6].split(" ")[0], r[5])
+            and not (native and r[6].split(" ")[0] in NATIVE_FORMS)]
     return [[rng.choice(pool) for _ in range(rng.randint(2, SEQ_MAX))] for _ in range(count)]
 
 
@@ -446,8 +490,8 @@ def compile_flags(a):
 
 def build(a, tmp, word_list, seq_words, flags=(), name="words", pc=CODE):
     """The module of `word_list` (from `pc`) and `seq_words` (from SEQ_CODE), lifted with `dev words`'s `flags`
-    (and --hot-split's), compiled (compile_flags) and loaded; and the count of fast paths given a middle path (None:
-    not asked)"""
+    (and --hot-split's), compiled (compile_flags) and loaded; the count of fast paths given a middle path, and of those
+    left without their check (each None: not asked)"""
     lifter = os.path.join(ROOT, "builder")
     subprocess.run([a.cargo, "build", "--locked", "--release", "-q", "-p", "longshot-builder"], cwd=lifter, check=True)
     exe = os.path.join(os.environ.get("CARGO_TARGET_DIR", os.path.join(ROOT, "target")), "release", "longshot-builder")
@@ -462,10 +506,12 @@ def build(a, tmp, word_list, seq_words, flags=(), name="words", pc=CODE):
                           "--seq", seq_in, "--count-checks"] + list(flags) + hot, check=True, stdout=subprocess.PIPE,
                          text=True)
     print(out.stdout, end="")
-    given = None
+    given = native = None
     for line in out.stdout.splitlines():
         if "fp nan mid: " in line:
             given = int(line.split("fp nan mid: ")[1].split()[0])
+        if "fp native: " in line:
+            native = int(line.split("fp native: ")[1].split()[0])
     so, obj = os.path.join(tmp, name + ".so"), os.path.join(tmp, name + ".o")
     rt = os.path.join(ROOT, "tests", "lifter_semantics_rt.c")
     subprocess.run([a.cxx, "-c", "-fPIC", "-mcx16", "-Wno-override-module"] + compile_flags(a) + ["-x", "ir", ll,
@@ -479,7 +525,7 @@ def build(a, tmp, word_list, seq_words, flags=(), name="words", pc=CODE):
     if not a.hot_flags and outlined:
         raise SystemExit("test_lifter_semantics: cold functions outlined without --hot-flags")
     subprocess.run([a.cxx, "-shared", "-fPIC", "-O1", "-mcx16", obj, "-x", "c", rt, "-o", so], check=True)
-    return ctypes.CDLL(so), given
+    return ctypes.CDLL(so), given, native
 
 
 def lift_listing(a, tmp, word_list):
@@ -526,8 +572,11 @@ def place(rng, st, row):
 class Checker:
     """Runs a function of the lifted module and Unicorn from one state, and compares what they leave"""
 
-    def __init__(self, lib, uc, A):
+    def __init__(self, lib, uc, A, native=False):
         self.lib, self.uc, self.A = lib, uc, A
+        self.native = native   # (each run under the MXCSR its FPCR gives a game thread: --fp-native)
+        self.call = lib.lifter_call
+        self.call.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint64, ctypes.c_int]
         self.xregs = [getattr(A, "UC_ARM64_REG_X%d" % n) for n in range(31)]
         self.qregs = [getattr(A, "UC_ARM64_REG_Q%d" % n) for n in range(32)]
         self.checks = ctypes.c_uint64.in_dll(lib, "lifter_fast_checks")
@@ -576,8 +625,7 @@ class Checker:
     def ours(self, st, start):
         """The lifted function's result from `st`, with the float paths it ran and the pages it marked"""
         lib = self.lib
-        fn = getattr(lib, "f_%08x" % start)
-        fn.argtypes = [ctypes.c_void_p]
+        fn = ctypes.cast(getattr(lib, "f_%08x" % start), ctypes.c_void_p)
         ctx = (ctypes.c_uint8 * CTX_SIZE)()
         nzcv = st["nzcv"]
         struct.pack_into("<31Q", ctx, 0, *st["x"])
@@ -591,7 +639,7 @@ class Checker:
         ctypes.c_int.in_dll(lib, "trapped").value = 0
         ctypes.memset(ctypes.addressof(self.dirty) + DIRTY_FIRST, 0, DIRTY_PAGES)
         self.checks.value = self.slow_checks.value = self.mid_checks.value = 0
-        fn(ctypes.addressof(ctx))
+        self.call(fn, ctypes.addressof(ctx), st["fpcr"], int(self.native))
         f = struct.unpack_from("<4B", ctx, NZCV_AT)
         page = ctypes.create_string_buffer(PAGE_SIZE)
         lib.window_read(ctypes.c_uint64(PAGE), page, ctypes.c_uint64(PAGE_SIZE))
@@ -604,16 +652,18 @@ class Checker:
                 "runs": self.checks.value, "slow": self.slow_checks.value, "mid": self.mid_checks.value}
 
 
-def differences(st, ours, theirs, check_marks):
+def differences(st, ours, theirs, check_marks, nan_bits=None):
     """What differs between the two results, as text (empty: none); `check_marks`: also that every page the run
-    changed is marked written"""
+    changed is marked written; `nan_bits`: a NATIVE_FORMS word's lane size under --fp-native, whose NaN lanes may hold
+    another NaN (nan_lanes_only)"""
     diffs = ["x%d %#x, Unicorn %#x" % (n, ours["x"][n], theirs["x"][n]) for n in range(31)
              if ours["x"][n] != theirs["x"][n]]
     if ours["sp"] != theirs["sp"]:
         diffs.append("sp %#x, Unicorn %#x" % (ours["sp"], theirs["sp"]))
     diffs += ["v%d %#034x, Unicorn %#034x" % (n, ours["v"][n], theirs["v"][n]) for n in range(32)
               if ours["v"][n] != theirs["v"][n]
-              and not (st["fpcr"] & FPCR_FZ and min_normal_kept(ours["v"][n], theirs["v"][n]))]
+              and not (st["fpcr"] & FPCR_FZ and min_normal_kept(ours["v"][n], theirs["v"][n]))
+              and not (nan_bits and nan_lanes_only(ours["v"][n], theirs["v"][n], nan_bits, st["fpcr"] & FPCR_FZ))]
     if ours["qc"] != theirs["qc"]:
         diffs.append("FPSR.QC %d, Unicorn %d" % (ours["qc"] != 0, theirs["qc"] != 0))
     if ours["tpidr"] != theirs["tpidr"]:
@@ -646,6 +696,8 @@ def main():
     ap.add_argument("--hot-split", action="store_true",
                     help="with --hot-flags: lift as the build makes a hot unit (the hot split on) too")
     ap.add_argument("--march", default="", help="compile the lifted code for this CPU level (x86-64-v2, x86-64-v3)")
+    ap.add_argument("--fp-native", action="store_true",
+                    help="lift as a build does (NATIVE_FORMS without their check), each run under a game thread's MXCSR")
     a = ap.parse_args()
     if a.hot_split and not a.hot_flags:
         ap.error("--hot-split compares with --hot-flags at the same compile: give both")
@@ -667,20 +719,30 @@ def main():
         print("test_lifter_semantics: %d edge words do not lift: %s" % (
             len(not_lifted), " ".join("%08x" % w for w in not_lifted[:10])))
         return 1
-    seqs = sequences(rng, [r for r in rows if r[0] < len(word_list) - len(edge_words)], a.sequences)
-    lib, given = build(a, tmp, word_list, [[r[1] for r in s] for s in seqs], ["--fp-nan-mid"] if a.fp_nan_mid else [])
+    seqs = sequences(rng, [r for r in rows if r[0] < len(word_list) - len(edge_words)], a.sequences, a.fp_native)
+    lib, given, native = build(a, tmp, word_list, [[r[1] for r in s] for s in seqs],
+                               (["--fp-nan-mid"] if a.fp_nan_mid else []) + (["--fp-native"] if a.fp_native else []))
     if a.fp_nan_mid and not given:
         print("test_lifter_semantics: --fp-nan-mid, and no fast path has a middle path")
         return 1
-    # (the fixed NaN cases (from NAN_CODE) in modules of their own: without the middle path, with it, and with its
-    # wrong test, the negative control)
+    if a.fp_native and not native:
+        print("test_lifter_semantics: --fp-native, and no fast path was left without its check")
+        return 1
+    # (the fixed NaN cases (from NAN_CODE) in modules of their own: without the middle path, with it, with its wrong
+    # test (the negative control), and as a build lifts them (--fp-native))
     cases = nan_cases()
     nan_words = [w for w, *_ in NAN_WORDS]
-    plain, _ = build(a, tmp, nan_words, [], [], "nan-plain", NAN_CODE)
-    mid, mid_given = build(a, tmp, nan_words, [], ["--fp-nan-mid"], "nan-mid", NAN_CODE)
-    broken, _ = build(a, tmp, nan_words, [], ["--fp-nan-mid-broken"], "nan-broken", NAN_CODE)
+    plain, _, _ = build(a, tmp, nan_words, [], [], "nan-plain", NAN_CODE)
+    mid, mid_given, _ = build(a, tmp, nan_words, [], ["--fp-nan-mid"], "nan-mid", NAN_CODE)
+    broken, _, _ = build(a, tmp, nan_words, [], ["--fp-nan-mid-broken"], "nan-broken", NAN_CODE)
+    native_lib, _, native_given = build(a, tmp, nan_words, [], ["--fp-native"], "nan-native", NAN_CODE)
     if mid_given != len(nan_words):
         print("test_lifter_semantics: %s of the %d NaN case words have a middle path" % (mid_given, len(nan_words)))
+        return 1
+    native_words = sum(1 for _, text, _ in NAN_WORDS if text.split(" ")[0] in NATIVE_FORMS)
+    if native_given != native_words:
+        print("test_lifter_semantics: --fp-native left %s fast paths of the NaN cases without their check, not the %d "
+              "of NATIVE_FORMS" % (native_given, native_words))
         return 1
     with open(os.path.join(tmp, "nan-mid.list.txt")) as f:
         nan_texts = {int(i): text for i, _, _, _, _, _, text in (line.rstrip("\n").split(" ", 6) for line in f)}
@@ -703,7 +765,7 @@ def main():
         uc.mem_write(SEQ_CODE + SEQ_STRIDE * k, b"".join(struct.pack("<I", r[1]) for r in s))
     uc.mem_map(NAN_CODE, 0x1000)
     uc.mem_write(NAN_CODE, b"".join(struct.pack("<I", w) for w in nan_words))
-    check = Checker(lib, uc, A)
+    check = Checker(lib, uc, A, a.fp_native)
 
     failures = collections.defaultdict(list)
     compared = skipped = emulator_faults = 0
@@ -746,7 +808,7 @@ def main():
             if fixed is not None:
                 theirs["page"] = fixed
             compared += 1
-            diffs = differences(st, ours, theirs, rn != 31)
+            diffs = differences(st, ours, theirs, rn != 31, native_bits(text) if a.fp_native else None)
             if diffs:
                 failures[mnemonic].append("%08x %s (fpcr %#x): %s" % (w, text, st["fpcr"], "; ".join(diffs[:4])))
                 break
@@ -772,7 +834,7 @@ def main():
         ours = check.ours(st, at)
         tally(st, mnemonic, ours)
         edge_compared += 1
-        diffs = differences(st, ours, theirs, False)
+        diffs = differences(st, ours, theirs, False, native_bits(text) if a.fp_native else None)
         if diffs:
             failures["edge " + mnemonic].append("%08x %s from %s: %s" % (
                 w, text, ", ".join("x%d %#x" % kv for kv in given.get("x", {}).items()) or "the state drawn",
@@ -810,8 +872,10 @@ def main():
     def same_state(x, y):
         return all(x[k] == y[k] for k in ("x", "sp", "nzcv", "v", "qc", "tpidr", "page"))
     plain_check, mid_check, broken_check = Checker(plain, uc, A), Checker(mid, uc, A), Checker(broken, uc, A)
+    native_check = Checker(native_lib, uc, A, True)
     nan_paths = {name: collections.Counter() for name in ("plain", "mid")}
-    nan_compared = broken_differ = broken_differ_fz_clear = 0
+    nan_compared = broken_differ = broken_differ_fz_clear = native_nan_bits = 0
+    word_bits = {w: bits for w, _, bits in NAN_WORDS}
     for w, text, case, given_v in cases:
         start = NAN_CODE + 4 * nan_words.index(w)
         for fpcr in (0, FPCR_FZ, FPCR_DN, FPCR_FZ | FPCR_DN):
@@ -840,6 +904,19 @@ def main():
             if not same_state(off, broken_check.ours(st, start)):
                 broken_differ += 1
                 broken_differ_fz_clear += not fpcr & FPCR_FZ
+            # (as a build lifts it, under the MXCSR a game thread has with this FPCR: a NATIVE_FORMS word with no check
+            # left and its NaN lanes free to hold the host's NaN, FMULX with its check and held to Unicorn's bits)
+            nat = native_check.ours(st, start)
+            native_form = text.split(" ")[0] in NATIVE_FORMS
+            if native_form and nat["runs"]:
+                failures["NaN case, --fp-native"].append("%s: %d fast paths counted: a check left" % (what, nat["runs"]))
+            if not native_form and not nat["runs"]:
+                failures["NaN case, --fp-native"].append("%s: no fast path counted: its check gone" % what)
+            diffs = differences(st, nat, theirs, False, word_bits[w] if native_form else None)
+            if diffs:
+                failures["NaN case, --fp-native"].append("%s: %s" % (what, "; ".join(diffs[:4])))
+            elif nat["v"] != theirs["v"]:
+                native_nan_bits += 1
     t = nan_paths["mid"]
     if not (t["runs"] > t["slow"] and t["mid"] and t["slow"] > t["mid"]):
         failures["NaN case, the middle path"].append(
@@ -854,6 +931,8 @@ def main():
     print("test_lifter_semantics: %d runs of %d fixed NaN cases compared; with the middle path their fast paths ran %d "
           "times, %d slow, %d of them the middle path; its broken test differed in %d runs" % (
               nan_compared, len(cases), t["runs"], t["slow"], t["mid"], broken_differ))
+    print("test_lifter_semantics: as a build lifts them (--fp-native), %d of those runs hold another NaN than Unicorn's, "
+          "and no other difference" % native_nan_bits)
     print("test_lifter_semantics: %d runs of %d sequences compared (%d left the page or faulted in Unicorn)" % (
         seq_compared, len(seqs), seq_outside))
     if faulted:

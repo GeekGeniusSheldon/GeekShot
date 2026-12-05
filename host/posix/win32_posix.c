@@ -288,6 +288,11 @@ static void *thread_entry(void *p) {
     pthread_mutex_lock(&t->mu);
     if (!t->pinned) apply_process_affinity(t->th);
     pthread_mutex_unlock(&t->mu);
+#if defined(__x86_64__)
+    /* (the default MXCSR, as a Windows thread starts: pthread_create passes its maker's on, and a game thread's may
+       flush (FTZ and DAZ) by its FPCR.FZ: hos_thread.c's a64_fpn_mxcsr) */
+    __builtin_ia32_ldmxcsr(0x1F80);
+#endif
     thread_finish(t->fn(t->arg));
     return NULL;
 }

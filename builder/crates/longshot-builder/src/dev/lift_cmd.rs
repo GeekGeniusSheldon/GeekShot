@@ -15,7 +15,9 @@
 //!   `--fp-nan-mid-skip <entries>` (with it) leaves those functions out (`LONGSHOT_FP_NAN_MID_SKIP`'s list), and
 //!   `--no-fp-nan-mid` (the default) is kept for scripts that name it; the hot units made for LLVM's hot-cold splitting
 //!   as the build makes them, by `LONGSHOT_HOT_SPLIT` (on unless `0`) and `LONGSHOT_HOT_SPLIT_SKIP`, or `--hot-split`
-//!   (on), `--no-hot-split` (off) and `--hot-split-skip <list>` over them;
+//!   (on), `--no-hot-split` (off) and `--hot-split-skip <list>` over them; the float fast paths of an add, subtract,
+//!   multiply, divide, fused multiply-add and square root without their check as the build makes them, by
+//!   `LONGSHOT_FP_NATIVE` (on unless an off word), or `--fp-native` (on) and `--no-fp-native` (off) over it;
 //! - `--unit-cost N` (a unit's budget, `--hot-unit-cost N` a hot one's, `--cold-unit-cost N` a cold one's, 0: no cold
 //!   units), `--jobs N`, `--store <dir>`, `--force`;
 //! - `--output json|text`: the events as JSON Lines, or text (the default).
@@ -40,6 +42,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
     let (mut mid_on, mut mid_off) = (false, false);
     // (unset: the environment's, as the build reads it)
     let (mut hot_split, mut hot_split_skip) = (None::<&str>, None::<String>);
+    let mut native = None::<bool>;
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         let mut value = |what: &str| it.next().cloned().ok_or(format!("{arg} needs {what}"));
@@ -85,6 +88,8 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--jobs" => o.jobs = number(value("a number")?)?.max(1) as usize,
             "--store" => o.store = Some(value("a folder")?.into()),
             "--force" => o.force = true,
+            "--fp-native" => native = Some(true),
+            "--no-fp-native" => native = Some(false),
             "--hot-split" => hot_split = Some("1"),
             "--no-hot-split" => hot_split = Some("0"),
             "--hot-split-skip" => hot_split_skip = Some(value("a list of entries")?),
@@ -125,6 +130,8 @@ fn parse(args: &[String]) -> Result<Args, String> {
     if o.image.as_os_str().is_empty() || o.gen_dir.as_os_str().is_empty() {
         return Err("--work, or --image and --gen, are needed".into());
     }
+    o.fp_native = native
+        .unwrap_or_else(|| build_driver::stages::fp_native_on(build_driver::env("LONGSHOT_FP_NATIVE").as_deref()));
     let on = hot_split.map(str::to_string).or_else(|| build_driver::env("LONGSHOT_HOT_SPLIT"));
     let skip = hot_split_skip.or_else(|| build_driver::env("LONGSHOT_HOT_SPLIT_SKIP"));
     o.hot_split = build_driver::stages::hot_split(on.as_deref(), skip.as_deref())
@@ -177,5 +184,18 @@ mod tests {
         assert_eq!(mid(&["--no-fp-nan-mid"]).unwrap(), None, "off");
         assert!(mid(&["--no-fp-nan-mid", "--fp-nan-mid-skip", "f_1"]).is_err());
         assert!(mid(&["--fp-nan-mid", "--no-fp-nan-mid"]).is_err());
+    }
+
+    #[test]
+    fn the_float_fast_paths_go_without_their_check_as_in_a_build_unless_no_fp_native() {
+        let native = |args: &[&str]| {
+            let mut all: Vec<String> = ["--work", "w"].iter().map(|s| s.to_string()).collect();
+            all.extend(args.iter().map(|s| s.to_string()));
+            parse(&all).map(|a| a.o.fp_native).unwrap()
+        };
+        let build = build_driver::stages::fp_native_on(build_driver::env("LONGSHOT_FP_NATIVE").as_deref());
+        assert_eq!(native(&[]), build, "as a build in this environment");
+        assert!(native(&["--fp-native"]));
+        assert!(!native(&["--no-fp-native"]));
     }
 }
