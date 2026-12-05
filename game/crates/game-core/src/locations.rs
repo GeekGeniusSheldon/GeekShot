@@ -156,6 +156,8 @@ locations! {
     rules_lifeVtable = "rules.lifeVtable",
     /// The life component's init.
     rules_lifeInit = "rules.lifeInit",
+    /// Adds or takes off a name in a life component's no-reaction invincibility list (crate::invincible).
+    player_lifeInvincible = "player.lifeInvincible",
     /// Where a shop's price is read.
     rules_priceRead = "rules.priceRead",
     /// A heal pickup.

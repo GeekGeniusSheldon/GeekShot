@@ -38,6 +38,8 @@ static FREE_CAMERA: AtomicBool = AtomicBool::new(false);
 static SPEED_PERCENT: AtomicI32 = AtomicI32::new(100);
 /// Heart protection (`HOS_OPT_CHEAT_HEARTS`, or the test runs' switch when the menu has none). Off by default.
 static HEART_PROTECTION: AtomicBool = AtomicBool::new(false);
+/// Invincible (the Cheats mod's row): Link takes no hit at all (`crate::invincible`). Off by default.
+static INVINCIBLE: AtomicBool = AtomicBool::new(false);
 /// The Debug tab's action waiting for Link's next update (`HOS_OPT_CHEAT_ACTION`'s take), 0 none.
 static MENU_ACTION: AtomicI32 = AtomicI32::new(0);
 /// The live input file's `!cheat <action>` waiting (test runs: `game_live_cheat`), 0 none.
@@ -100,6 +102,18 @@ pub fn hearts_protected() -> bool {
         Some(v) if v >= 0 => v != 0,
         _ => HEART_PROTECTION.load(Ordering::Relaxed), // (-1: the recording left it untouched)
     }
+}
+
+/// Sets Invincible (default off): the game turns every hit on Link away, with no damage and no reaction
+/// (`crate::invincible`, at his update).
+pub fn set_invincible(on: bool) {
+    INVINCIBLE.store(on, Ordering::Relaxed);
+}
+
+/// Whether Invincible is on.
+#[must_use]
+pub fn invincible() -> bool {
+    INVINCIBLE.load(Ordering::Relaxed)
 }
 
 /// Sets whether the Debug tools are on (the Cheats mod, as its rows say; off when it stops). Off: the actions waiting
@@ -391,6 +405,7 @@ pub fn player_update(g: &mut GuestCtx<'_>, actor: u64) {
     }
     crate::fixes::high_fps::note_link(components);
     crate::spawn::link_update(g);
+    crate::invincible::link_update(g, components);
 
     let mut tools = match TOOLS.try_lock() {
         Ok(t) => t,

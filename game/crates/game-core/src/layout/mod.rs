@@ -14,6 +14,7 @@ pub mod engine;
 pub mod fixes;
 pub mod flags;
 pub mod heart_protection;
+pub mod invincible;
 pub mod items;
 pub mod menus;
 pub mod nav;

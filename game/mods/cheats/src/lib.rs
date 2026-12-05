@@ -58,6 +58,7 @@ api::native_mod!(
     keys: [
         settings::DEBUG_TOOLS,
         settings::HEART_PROTECTION,
+        settings::INVINCIBLE,
         settings::NO_CLIP_FLIGHT,
         settings::DOUBLE_TAP_TO_FLY,
         settings::MOVEMENT_SPEED,

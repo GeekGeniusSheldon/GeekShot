@@ -3454,6 +3454,10 @@ builds.e0f3ccfa = { data = 0x84b6c460 }
 [[location]]
 name = "rules.lifeInit"           # (sets a life component's maximum and life: the sites rules.lifeInit*'s function)
 builds.e0f3ccfa = { fn = "f_808f8c50" }
+# Invincible (game_core::invincible)
+[[location]]
+name = "player.lifeInvincible"    # (adds or takes off a name in a life component's no-reaction invincibility list)
+builds.e0f3ccfa = { fn = "f_808f75e0" }
 [[location]]
 name = "rules.priceRead"          # (a shop entry's price: the function the sites rules.price* follow the calls of)
 builds.e0f3ccfa = { fn = "f_82ed6f90" }

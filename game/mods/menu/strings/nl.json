@@ -794,7 +794,7 @@
  "Scan tag on controller": "Tag scannen op controller",
  "Sent to the model only with Model strengths at Applied.": "Alleen naar het model gestuurd met Modelsterktes op Toegepast.",
  "Sets Density, Reach and Fade start. Off only sets Density to zero.": "Stelt Dichtheid, Bereik en Begin vervaging in. Uit zet alleen de dichtheid op nul.",
- "Shows the cheats below: no-clip flight, a free camera, teleport, Link's age, the inventory, the clock, heart protection, damage taken and movement speed. Off puts flight, the free camera and heart protection away and Link back to his own speed and damage. Turning cheats on turns Autosave off.": "Toont de cheats hieronder: vliegen zonder botsing, een vrije camera, teleporteren, Links leeftijd, de inventaris, de klok, hartbescherming, ontvangen schade en bewegingssnelheid. Uit ruimt vliegen, de vrije camera en hartbescherming op en geeft Link zijn eigen snelheid en schade terug. Cheats aanzetten zet Autosave uit.",
+ "Shows the cheats below: no-clip flight, a free camera, teleport, Link's age, the inventory, the clock, heart protection, invincibility, damage taken and movement speed. Off puts flight, the free camera, heart protection and invincibility away and Link back to his own speed and damage. Turning cheats on turns Autosave off.": "Toont de cheats hieronder: vliegen zonder botsing, een vrije camera, teleporteren, Links leeftijd, de inventaris, de klok, hartbescherming, onkwetsbaarheid, ontvangen schade en bewegingssnelheid. Uit ruimt vliegen, de vrije camera, hartbescherming en onkwetsbaarheid op en geeft Link zijn eigen snelheid en schade terug. Cheats aanzetten zet Autosave uit.",
  "Shows the name of the place at the top of the screen for a few seconds when you enter a new area.": "Toont de naam van de plek een paar seconden boven in het scherm als je een nieuw gebied betreedt.",
  "Skip opening": "Opening overslaan",
  "Skip title screen": "Titelscherm overslaan",
@@ -967,5 +967,7 @@
  "Scattering strength": "Verstrooiingssterkte",
  "Sky fog": "Luchtmist",
  "Use global settings": "Globale instellingen gebruiken",
- "Volumetric Fog": "Volumetrische mist"
+ "Volumetric Fog": "Volumetrische mist",
+ "Invincible": "Onkwetsbaarheid",
+ "Hits pass Link by: no damage, no knockback.": "Treffers gaan langs Link heen: geen schade, geen terugduw."
 }

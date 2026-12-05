@@ -1,5 +1,5 @@
 //! The Debug tab's rows as settings, declared in the mod's `mod.toml`: the Enable cheats switch and the cheat rows under
-//! it, Heart protection, No-clip flight, Double-tap to fly, Free camera and Movement speed, shown while Enable cheats is on (the tools that
+//! it, Heart protection, Invincible, No-clip flight, Double-tap to fly, Free camera and Movement speed, shown while Enable cheats is on (the tools that
 //! act, Mark position to the inventory, are [`crate::debug_tab`]'s). Their labels and help are the old menu's.
 //!
 //! **Enable cheats** keeps its key (`debug_tools`, in `tests/test_menu_ini_keys.py`'s FROZEN): the menu saved it, so it
@@ -20,6 +20,8 @@ pub const DEBUG_TOOLS: &str = "debug_tools";
 
 /// Heart protection's key.
 pub const HEART_PROTECTION: &str = "heart_protection";
+/// Invincible's key: the game turns every hit on Link away (`game_core::invincible`). It never had an option number.
+pub const INVINCIBLE: &str = "invincible";
 /// No-clip flight's key.
 pub const NO_CLIP_FLIGHT: &str = "no-clip_flight";
 /// Double-tap to fly's key: whether a double-tap of Jump flips No-clip flight (host/nn_hid.c).
@@ -30,7 +32,8 @@ pub const FREE_CAMERA: &str = "free_camera";
 pub const MOVEMENT_SPEED: &str = "movement_speed";
 
 /// The cheat rows, which hold only for the run.
-pub const PER_RUN: [&str; 5] = [HEART_PROTECTION, NO_CLIP_FLIGHT, DOUBLE_TAP_TO_FLY, MOVEMENT_SPEED, FREE_CAMERA];
+pub const PER_RUN: [&str; 6] =
+    [HEART_PROTECTION, INVINCIBLE, NO_CLIP_FLIGHT, DOUBLE_TAP_TO_FLY, MOVEMENT_SPEED, FREE_CAMERA];
 
 /// The old option numbers (`HOS_OPT_CHEAT_*` once, now the declarations' `legacyId`s), which input recordings name.
 pub mod legacy {
@@ -84,6 +87,7 @@ mod tests {
             [
                 ("debug_tools".to_owned(), None),
                 ("heart_protection".to_owned(), Some(32)),
+                ("invincible".to_owned(), None),
                 ("movement_speed".to_owned(), Some(36)),
                 ("no-clip_flight".to_owned(), Some(33)),
                 ("double-tap_to_fly".to_owned(), None),

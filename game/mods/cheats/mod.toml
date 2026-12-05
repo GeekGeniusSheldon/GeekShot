@@ -2,7 +2,7 @@
 id = "system/cheats"
 name = "Cheats"
 version = "1.0.0"
-description = "The Debug tab's Cheats page (heart protection, no-clip flight, a free camera, movement speed) and the cheat files."
+description = "The Debug tab's Cheats page (heart protection, invincibility, no-clip flight, a free camera, movement speed) and the cheat files."
 author = "Longshot"
 license = "GPL-3.0-or-later"
 api = "0.1"
@@ -13,7 +13,7 @@ system = { enabled = "always" }
 id = "debug_tools"
 type = "toggle"
 label = "Enable cheats"
-help = "Shows the cheats below: no-clip flight, a free camera, teleport, Link's age, the inventory, the clock, heart protection, damage taken and movement speed. Off puts flight, the free camera and heart protection away and Link back to his own speed and damage. Turning cheats on turns Autosave off."
+help = "Shows the cheats below: no-clip flight, a free camera, teleport, Link's age, the inventory, the clock, heart protection, invincibility, damage taken and movement speed. Off puts flight, the free camera, heart protection and invincibility away and Link back to his own speed and damage. Turning cheats on turns Autosave off."
 default = false
 place = { tab = "cheats", order = 10 }
 store = "options"
@@ -28,6 +28,17 @@ default = false
 place = { tab = "cheats", section = "link", order = 0 }
 store = "run"
 legacyId = 32
+presetExempt = true
+shownIf = "debug_tools"
+
+[[settings]]
+id = "invincible"
+type = "toggle"
+label = "Invincible"
+help = "Hits pass Link by: no damage, no knockback."
+default = false
+place = { tab = "cheats", section = "link", order = 10 }
+store = "run"
 presetExempt = true
 shownIf = "debug_tools"
 

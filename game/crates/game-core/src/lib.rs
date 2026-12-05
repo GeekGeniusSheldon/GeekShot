@@ -8,7 +8,7 @@
 //! - [`flags`] and the game services the API reads through: [`actors`], [`attach`], [`camera`], [`items`], [`pad`],
 //!   [`pause`], [`player`], [`queries`], [`rays`], [`rewards`], [`rules`], [`skips`], [`songs`], [`spawn`],
 //!   [`state`], [`texts`], [`watch`], [`travel`].
-//! - The core, always on: [`fixes`], [`state_tap`], [`menus`], [`session`], [`heart_protection`], and
+//! - The core, always on: [`fixes`], [`state_tap`], [`menus`], [`session`], [`heart_protection`], [`invincible`], and
 //!   [`engine::install`], which installs every engine callback of the site tables (a row's `engine`) that belongs to the core.
 //!
 //! There is no `unsafe` here and nothing exported: guest memory is the `guest` crate's, the host is `host-sys`'s.
@@ -27,6 +27,7 @@ pub mod bridge;
 pub mod camera;
 pub mod debug;
 pub mod heart_protection;
+pub mod invincible;
 pub mod items;
 pub mod menus;
 pub mod narration;

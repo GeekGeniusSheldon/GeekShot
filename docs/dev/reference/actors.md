@@ -358,6 +358,29 @@ least 0; 0 and a negative amount are the game's):
 | falls | `rules.fall` | a fall's damage just loaded (w8), before it is stored in the damage dealt |
 | rupees | `rules.rupees` | the pouch's add about to add rupees to the wallet (w28 the amount, w24 the reason's number) |
 
+## Invincibility
+
+A life component holds two lists of names (u32 hashes of the names the game's behaviours give): those that hold its
+actor invincible, and those that hold it invincible with no reaction to a hit. Each is a ring: its storage, its size,
+where it starts and how many it holds, at +0x1c28 to +0x1c38 and +0x1c60 to +0x1c70 of the component. The behaviour node
+OneShotLifeSetInvincible (its parameters InvincibleFlagName, IsNoReaction and on or off) adds or takes off a name
+through one function for each list; the no-reaction one, asked to take a name off, empties its list, and it tells the
+actor's other components when its list fills or empties. QueryLifeIsInvincibleNoDamageReaction asks whether the
+no-reaction list holds a name (any, with none given).
+
+The game takes "invincible" as either list holding a name, unless the component's +0x1d18 has bit 6 set (read as a hit
+that lands anyway), in Link's hit checks and in other actors' code. The player's parameters give him a moment of it
+after a load (the sequence AfterLoadSaveData sets it), a revival fairy, Farore's Wind and a knockback
+(AfterLoadInvincibleTime, AfterRevivalFairyInvincibleTime, AfterFaroreWindInvincibleTime, KnockbackInvincibleFrame).
+Read from the code, except where Invincible's runs below saw it.
+
+The Debug tab's **Invincible** (`game_core::invincible`) keeps Longshot's own name in Link's no-reaction list, through
+the game's own function (the location `player.lifeInvincible`) at his update (`player.update`), and takes it out when
+the row goes off: through that function when it is the last name, else by hand, the game's own names kept in their
+order (the function, asked to take one name out, empties the list). Seen in the game (child Link standing in Kokiri Forest, three Keese and an Octorok spawned around him):
+with it off, Keese hits took his hearts and moved him up to a metre; with it on, no hit reached him and he did not move,
+also after a map change; turned off in play, the next hit landed.
+
 ## What a game run has to confirm
 
 - Whether the game freezes far actors, and how far: such an actor is removed and spawned again with a new key.
@@ -372,6 +395,8 @@ least 0; 0 and a negative amount are the game's):
 - Life at spawn: a ruled maximum on a new enemy, and Link left as he is.
 - Posing: `set` on several models; which of the game's passes turn a bone after the pose; the two callback methods (not seen run); an actor posed and then held drawn in its pose.
 - Holding still: an enemy held mid-attack, and its hit boxes and sound while held.
+- Invincibility: a void, drowning, lava and a grab (Like Like, Wallmaster) with Invincible on; the game's own moments of
+  it (a revival fairy) cut short when the row goes off; enemies that ask whether Link is invincible.
 - Animations: the full name list (whether a state is left out of the records read), a speed against a fixed animation
   (the time-warp comparison), a variable the game's data has, Navi's and an enemy's `play` and `expression`, the rules over an
   enemy's own plays, a stop of a body slot.

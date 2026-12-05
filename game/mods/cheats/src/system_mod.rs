@@ -50,7 +50,7 @@ use crate::cheats::{BuildId, CheatSource, Cheats, MAX_FILE_BYTES, SwitchStore};
 use crate::debug_tab::DebugData;
 use crate::error::CheatError;
 use crate::memory::{Memory, Region, Unmapped};
-use crate::settings::{self, DEBUG_TOOLS, FREE_CAMERA, HEART_PROTECTION, MOVEMENT_SPEED, NO_CLIP_FLIGHT};
+use crate::settings::{self, DEBUG_TOOLS, FREE_CAMERA, HEART_PROTECTION, INVINCIBLE, MOVEMENT_SPEED, NO_CLIP_FLIGHT};
 use crate::{command, debug_tab, notice, tab};
 
 /// The mod's id.
@@ -78,6 +78,8 @@ pub struct Rows {
     pub tools: bool,
     /// Heart protection's row.
     pub hearts: bool,
+    /// Invincible's row.
+    pub invincible: bool,
     /// No-clip flight's row.
     pub flight: bool,
     /// Free camera's row.
@@ -86,11 +88,13 @@ pub struct Rows {
     pub speed: i64,
 }
 
-/// The Debug knobs the rows give: heart protection, flight, the free camera, Link's speed and the hearts.
+/// The Debug knobs the rows give: heart protection, invincibility, flight, the free camera, Link's speed and the hearts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Knobs {
     /// Link takes no damage.
     pub hearts: bool,
+    /// Link takes no hit at all.
+    pub invincible: bool,
     /// No-clip flight: its row (which the double-tap shortcut flips, host/nn_hid.c), while the tools are on.
     pub flight: bool,
     /// The free camera.
@@ -103,7 +107,8 @@ pub struct Knobs {
 
 impl Knobs {
     /// The game as shipped: what the mod's stop leaves.
-    pub const OFF: Knobs = Knobs { hearts: false, flight: false, camera: false, speed: 100, actions: false };
+    pub const OFF: Knobs =
+        Knobs { hearts: false, invincible: false, flight: false, camera: false, speed: 100, actions: false };
 
     /// The knobs of `rows`: each the row's, while the tools are on (a test run sets the rows it needs with
     /// `LONGSHOT_SET`, as `system/cheats:debug_tools=1,system/cheats:heart_protection=1`).
@@ -111,6 +116,7 @@ impl Knobs {
     pub fn of(rows: Rows) -> Self {
         Knobs {
             hearts: rows.tools && rows.hearts,
+            invincible: rows.tools && rows.invincible,
             flight: rows.tools && rows.flight,
             camera: rows.tools && rows.camera,
             speed: if rows.tools { settings::speed_percent(rows.speed) } else { 100 },
@@ -122,6 +128,7 @@ impl Knobs {
     pub fn apply(self) {
         game_core::debug::set_tools_on(self.actions);
         game_core::debug::set_heart_protection(self.hearts);
+        game_core::debug::set_invincible(self.invincible);
         game_core::debug::set_flight(self.flight);
         game_core::debug::set_free_camera(self.camera);
         game_core::debug::set_speed_percent(i32::from(self.speed));
@@ -361,6 +368,7 @@ impl CheatsMod {
         Rows {
             tools: s.get_bool(DEBUG_TOOLS).unwrap_or(false),
             hearts: s.get_bool(HEART_PROTECTION).unwrap_or(false),
+            invincible: s.get_bool(INVINCIBLE).unwrap_or(false),
             flight: s.get_bool(NO_CLIP_FLIGHT).unwrap_or(false),
             camera: s.get_bool(FREE_CAMERA).unwrap_or(false),
             speed: match s.get(MOVEMENT_SPEED) {
@@ -665,12 +673,12 @@ impl Mod for CheatsMod {
 mod tests {
     use super::*;
 
-    const ON: Rows = Rows { tools: true, hearts: true, flight: true, camera: true, speed: 3 };
+    const ON: Rows = Rows { tools: true, hearts: true, invincible: true, flight: true, camera: true, speed: 3 };
 
     #[test]
     fn the_knobs_need_the_tools() {
         let k = Knobs::of(ON);
-        assert_eq!(k, Knobs { hearts: true, flight: true, camera: true, speed: 200, actions: true });
+        assert_eq!(k, Knobs { hearts: true, invincible: true, flight: true, camera: true, speed: 200, actions: true });
         let off = Knobs::of(Rows { tools: false, ..ON });
         assert_eq!(off, Knobs::OFF, "the tools off put everything away");
     }
@@ -683,11 +691,13 @@ mod tests {
         assert!(
             game_core::debug::tools_on() && game_core::debug::free_camera() && game_core::debug::hearts_protected()
         );
+        assert!(game_core::debug::invincible(), "Invincible's row on, the tools on: the game turns hits away");
         assert_eq!(game_core::debug::speed_percent(), 200);
         Knobs::of(Rows { flight: false, ..ON }).apply();
         assert!(!game_core::debug::flight(), "the row off (the shortcut's landing): he lands");
         Knobs::OFF.apply();
         assert!(!game_core::debug::flight() && !game_core::debug::tools_on() && !game_core::debug::free_camera());
+        assert!(!game_core::debug::invincible(), "the mod's stop: hits land again");
         assert_eq!(game_core::debug::speed_percent(), 100);
     }
 
