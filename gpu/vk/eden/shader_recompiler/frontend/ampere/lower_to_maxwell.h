@@ -2754,10 +2754,20 @@ inline LoweredProgram LowerToMaxwellWith(std::span<const Instruction> code, u32 
                 emit(0x5080000000000000ULL | predicate | 250 | (u64{250} << 8) | (u64{operation} << 20));
                 emit(base(0x5ca8000000000000ULL) | (u64{1} << 8) | (u64{2} << 10) | (u64{250} << 20));
             } else {
-                u32 src = opcode == 0xd08 ? uniform_register(insn.Bits(32, 8)) : operand(1);
+                const bool uniform = opcode == 0xd08;
+                u32 src = uniform ? uniform_register(insn.Bits(32, 8)) : operand(1);
                 if (src == ~0U) return fail(index, "native MUFU uniform source");
+                u64 modifiers = 0;
+                if (uniform) {
+                    const bool absolute = insn.Bits(62, 1);
+                    const bool negate = insn.Bits(63, 1);
+                    // SIN/COS need the modified input before scaling. Other MUFU operations can
+                    // keep their single-word lowering, including when the destination is high.
+                    if (turns) src = materialize(0, src, 251, absolute, negate);
+                    else modifiers = (u64{absolute} << 46) | (u64{negate} << 48);
+                }
                 if (turns) src = to_radians(src);
-                emit(base(0x5080000000000000ULL) | (u64{src} << 8) | (u64{operation} << 20));
+                emit(base(0x5080000000000000ULL) | (u64{src} << 8) | (u64{operation} << 20) | modifiers);
             }
             break;
         }
