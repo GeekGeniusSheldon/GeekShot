@@ -2,7 +2,8 @@
 //! built.
 //!
 //! Longshot compiles the game's code ahead of time, so a patch to its instructions cannot be applied when the game
-//! runs: the patch files of the mods that are on are read at the build, and the image ([`apply`]) writes them into
+//! runs: the build reads the patch files, including those of mods that are off when it plans the restart switches.
+//! The image ([`apply`]) writes the patches it takes into
 //! main before it relocates it, as emulators and Atmosphere apply a patch file before the dynamic linker runs. The code
 //! is then translated from the patched instructions, and the image holds the patched data. The game lists what was
 //! applied in the Insert menu's Mods tab (the game's loader, api::loader::exefs, reads `exefs_patches.txt`: [`write_list`]).
@@ -10,7 +11,9 @@
 //! The mods are the profile's code mods, manifest mods and mods in the emulators' layout alike: the Mod API's layer
 //! finds them, with their order and switches, and hands [`collect`] their folders; a mod's patch files are its
 //! `exefs/*.ips` and `*.pchtxt`. Where two files
-//! write one byte the later wins. A file is for the game when its build id is main's: an IPS
+//! write different bytes at one place, the later file wins every byte, including a byte it restores to the game's.
+//! The build log and the files' Mods tab notes name the place and the writers. Such mods switch at the next build.
+//! A file is for the game when its build id is main's: an IPS
 //! file's name, a pchtxt's `@nsobid` (trailing zeros may be left out). IPS offsets count the NSO header (0x100 bytes)
 //! before main's image; a pchtxt offset adds its `@flag offset_shift` first; a pchtxt line applies between `@enabled`
 //! and `@disabled`, and `@stop` ends the file.
@@ -27,7 +30,7 @@
 use crate::nso::{Nso, RelocKind};
 use build_core::{Error, IoContext, Result};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 /// The bytes before main's image an IPS offset counts.
@@ -366,6 +369,10 @@ impl<'a> Main<'a> {
 
     /// One file's writes: (kind, note, the writes kept: bytes that differ from main's).
     pub fn classify(&self, writes: &Writes) -> (Kind, String, Writes) {
+        self.classify_with(writes, |_, _| {})
+    }
+
+    fn classify_with(&self, writes: &Writes, mut written: impl FnMut(u64, u8)) -> (Kind, String, Writes) {
         let size = self.nso.image.len() as i64;
         let mut keep = Writes::new();
         let mut relocated = 0;
@@ -400,6 +407,7 @@ impl<'a> Main<'a> {
                 relocated += usize::from(self.nso.image[o as usize] != b);
                 continue;
             }
+            written(o, b);
             if self.nso.image[o as usize] != b {
                 keep.insert(off, b);
             }
@@ -421,6 +429,10 @@ impl<'a> Main<'a> {
 
     /// One patch file (its name, its bytes): (kind, note, writes).
     pub fn classify_file(&self, name: &str, raw: &[u8]) -> (Kind, String, Writes) {
+        self.read_file(name, raw, |_, _| {})
+    }
+
+    fn read_file(&self, name: &str, raw: &[u8], written: impl FnMut(u64, u8)) -> (Kind, String, Writes) {
         let parsed = if name.to_lowercase().ends_with(".ips") {
             let stem = Path::new(name).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
             if !same_build(&stem, &self.nso.build_id) {
@@ -436,7 +448,7 @@ impl<'a> Main<'a> {
             }
         };
         match parsed {
-            Ok(w) => self.classify(&w),
+            Ok(w) => self.classify_with(&w, written),
             Err(e) => (Kind::Unsupported, e, Writes::new()),
         }
     }
@@ -454,7 +466,7 @@ pub struct PatchFile {
     pub hash: String,
     /// What it is.
     pub kind: Kind,
-    /// Why, for a file not applied as it is.
+    /// Where files disagree, or why a file or some of its writes were left out.
     pub note: String,
     /// Whether its mod is on.
     pub on: bool,
@@ -473,9 +485,14 @@ impl PatchFile {
     }
 }
 
-/// The patch files of `mods`, each classified, in their order (the clash check with the hook sites is the read stage's,
-/// build-driver's clashes.rs). Every line said goes to `log`.
-pub fn collect(main: &Nso, mods: &[Mod], log: &mut dyn FnMut(String)) -> Result<Vec<PatchFile>> {
+/// The patch files of `mods` in list order. The read stage refuses files that stop hook sites before the remaining
+/// files are compared and their switches planned. Every line said goes to `log`.
+pub fn collect(
+    main: &Nso,
+    mods: &[Mod],
+    refuse: impl FnOnce(&mut [PatchFile]) -> Result<()>,
+    log: &mut dyn FnMut(String),
+) -> Result<Vec<PatchFile>> {
     let files: Vec<(String, PathBuf, bool, String)> = mods
         .iter()
         .flat_map(|(n, p, on)| patch_files(p).into_iter().map(move |f| (n.clone(), p.clone(), *on, f)))
@@ -485,6 +502,8 @@ pub fn collect(main: &Nso, mods: &[Mod], log: &mut dyn FnMut(String)) -> Result<
     }
     let m = Main::new(main);
     let mut out = Vec::new();
+    let mut written = Vec::new();
+    let compare = files.len() > 1;
     for (name, path, on, f) in files {
         let p = path.join("exefs").join(&f);
         let len = std::fs::metadata(&p).at(&p)?.len();
@@ -493,16 +512,12 @@ pub fn collect(main: &Nso, mods: &[Mod], log: &mut dyn FnMut(String)) -> Result<
         let (kind, note, writes) = if len > MAX_PATCH_FILE {
             (Kind::Unsupported, format!("{} MB: larger than any patch file", len >> 20), Writes::new())
         } else {
-            m.classify_file(&f, &raw)
+            m.read_file(&f, &raw, |off, byte| {
+                if compare {
+                    written.push((off, out.len(), byte));
+                }
+            })
         };
-        let shown = if !note.is_empty() {
-            format!(" ({note})")
-        } else if !writes.is_empty() {
-            format!(" ({} bytes)", writes.len())
-        } else {
-            String::new()
-        };
-        log(format!("exefs: {:<11} {name}/exefs/{f}{shown}", if on { kind.word() } else { "off" }));
         out.push(PatchFile {
             mod_name: name,
             file: f,
@@ -514,7 +529,180 @@ pub fn collect(main: &Nso, mods: &[Mod], log: &mut dyn FnMut(String)) -> Result<
             switch: None,
         });
     }
+    refuse(&mut out)?;
+    let diagnostics: Vec<_> = out.iter().map(|f| f.note.clone()).collect();
+    let fixed = overlaps(&m, &mut out, written, log);
+    crate::switches::plan(main, &mut out, &crate::modules::mods_with_modules(mods), &fixed);
+    for (f, note) in out.iter().zip(diagnostics) {
+        let shown = if !note.is_empty() && f.kind != Kind::Off {
+            format!(" ({note})")
+        } else if !f.writes.is_empty() {
+            format!(" ({} bytes)", f.writes.len())
+        } else {
+            String::new()
+        };
+        let kind = if f.on { f.kind.word() } else { "off" };
+        log(format!("exefs: {kind:<11} {}/exefs/{}{shown}", f.mod_name, f.file));
+    }
+    // Passes on the image the lift will see use these final writes.
     Ok(out)
+}
+
+/// Places where the same files write differently, in address order. Count only differing bytes, even when the
+/// range includes up to three shared, equal bytes within an instruction.
+#[derive(Default)]
+struct Places {
+    bytes: usize,
+    ranges: Vec<(u64, u64)>,
+}
+
+impl Places {
+    fn add(&mut self, off: u64, shared_from: u64) {
+        self.bytes += 1;
+        if let Some((_, end)) = self.ranges.last_mut()
+            && *end >= shared_from
+            && off - *end <= 4
+        {
+            *end = off;
+        } else {
+            self.ranges.push((off, off));
+        }
+    }
+
+    fn describe(&self, limit: usize) -> String {
+        let mut text = self
+            .ranges
+            .iter()
+            .take(limit)
+            .map(
+                |(first, last)| {
+                    if first == last { format!("main+{first:X}") } else { format!("main+{first:X}-{last:X}") }
+                },
+            )
+            .collect::<Vec<_>>()
+            .join(", ");
+        if self.ranges.len() > limit {
+            let more = self.ranges.len() - limit;
+            text.push_str(&format!(" and {more} more place{}", if more == 1 { "" } else { "s" }));
+        }
+        text
+    }
+}
+
+/// The most overlaps one file's note names; it counts the others, and the build log names every one. The game reads
+/// the patch list whole (up to 16 MiB), so a note stays short however many places files write differently.
+const NOTE_OVERLAPS: usize = 3;
+
+/// Compare the files as written, including bytes equal to main's. At a byte two mods write differently every writer
+/// is fixed at build time, even one currently off, and only the files that are on supply that byte or appear in its
+/// overlap note. A mod's own files are switched together, so a byte only they dispute fixes nothing: all of them take
+/// part, on or off (a mod that is off and no switch takes none of its files anyway).
+fn overlaps(
+    main: &Main<'_>,
+    files: &mut [PatchFile],
+    mut written: Vec<(u64, usize, u8)>,
+    log: &mut dyn FnMut(String),
+) -> BTreeSet<String> {
+    written.retain(|&(_, i, _)| files[i].kind.applies() || files[i].kind == Kind::Empty);
+    written.sort_unstable();
+    let mut fixed = vec![false; files.len()];
+    let mut restored = vec![false; files.len()];
+    let mut places = BTreeMap::<Vec<usize>, Places>::new();
+    let mut active = Vec::new();
+    let mut previous = Vec::new();
+    let mut shared_from = 0;
+    let mut next = 0;
+    for writers in written.chunk_by(|a, b| a.0 == b.0).filter(|w| w.len() > 1) {
+        let (off, first_file, first) = writers[0];
+        let one_mod = writers.iter().all(|w| files[w.1].mod_name == files[first_file].mod_name);
+        if !one_mod && writers.iter().any(|w| w.2 != first) {
+            for &(_, i, _) in writers {
+                fixed[i] = true;
+            }
+        }
+        active.clear();
+        let mut last = None;
+        let mut differs = false;
+        let game = main.nso.image[off as usize];
+        let mut changed = false;
+        for &(_, i, byte) in writers {
+            let file = &mut files[i];
+            if !file.on && !one_mod {
+                continue;
+            }
+            active.push(i);
+            differs |= last.is_some_and(|v| v != byte);
+            last = Some(byte);
+            // Every lower file that restores main's byte owns that write, including the final one of several
+            // that agree. A file that otherwise changed only data can now write code too.
+            if byte != game {
+                changed = true;
+            } else if changed {
+                file.writes.push((off, byte));
+                restored[i] = true;
+                if off < main.code_end {
+                    file.kind = Kind::Code;
+                } else if file.kind == Kind::Empty {
+                    file.kind = Kind::Data;
+                }
+            }
+        }
+        if off != next || active != previous {
+            shared_from = off;
+        }
+        next = off + 1;
+        if differs {
+            if let Some(p) = places.get_mut(&active) {
+                p.add(off, shared_from);
+            } else {
+                places.entry(active.clone()).or_default().add(off, shared_from);
+            }
+        }
+        std::mem::swap(&mut previous, &mut active);
+    }
+    let mut notes = vec![String::new(); files.len()];
+    let mut named = vec![0usize; files.len()];
+    for (writers, p) in places {
+        let names: Vec<_> = writers.iter().map(|&i| format!("{}/exefs/{}", files[i].mod_name, files[i].file)).collect();
+        let (winner, others) = names.split_last().expect("a clash has at least two writers");
+        let count = if p.bytes == 1 { "1 byte differs".into() } else { format!("{} bytes differ", p.bytes) };
+        let summary = format!("{winner} wins by list order where {count}");
+        log(format!("exefs: {summary} ({}). Also written by {}.", p.describe(usize::MAX), others.join(", ")));
+        let mut peers = others[..others.len().min(3)].join(", ");
+        if others.len() > 3 {
+            peers.push_str(&format!(" and {} others", others.len() - 3));
+        }
+        let note = format!("Overlap: {summary} ({}). Also written by {peers}. ", p.describe(3));
+        for i in writers {
+            if named[i] < NOTE_OVERLAPS {
+                notes[i].push_str(&note);
+            }
+            named[i] += 1;
+        }
+    }
+    for (note, n) in notes.iter_mut().zip(named) {
+        if n > NOTE_OVERLAPS {
+            let more = n - NOTE_OVERLAPS;
+            let s = if more == 1 { "" } else { "s" };
+            note.push_str(&format!("Overlap: {more} more overlap{s} with other files, named in the build log. "));
+        }
+    }
+    let mut mods = BTreeSet::new();
+    for (((f, fixed), restored), mut note) in files.iter_mut().zip(fixed).zip(restored).zip(notes) {
+        if fixed {
+            mods.insert(f.mod_name.clone());
+        }
+        if restored {
+            // (in offset order again, once: a byte put back can be one the file keeps already)
+            f.writes.sort_unstable();
+            f.writes.dedup();
+        }
+        if !note.is_empty() {
+            note.push_str(&f.note);
+            f.note = note.trim_end().to_owned();
+        }
+    }
+    mods
 }
 
 /// `exefs_patches.txt` in the game folder: what the build applied, a line a file (api::loader::exefs's exefs_status).
@@ -530,7 +718,7 @@ pub fn list_text(files: &[PatchFile]) -> String {
             Some(n) => format!("switch {n}; {}", f.note),
             None => f.note.clone(),
         };
-        format!("{}\t{}\t{}\t{}\t{}", f.mod_name, f.file, f.hash, f.kind.word(), note.replace('\t', " "))
+        format!("{}\t{}\t{}\t{}\t{}", f.mod_name, f.file, f.hash, f.kind.word(), note.replace(['\t', '\r', '\n'], " "))
     }));
     lines.join("\n") + "\n"
 }
@@ -618,6 +806,202 @@ mod tests {
         assert!(parse_ips(b"NOPE!", 0x1000).is_err());
     }
 
+    type Fixture<'a> = (&'a str, &'a str, bool, Vec<u8>);
+
+    fn patch_mods(test: &str, entries: &[Fixture<'_>]) -> (Nso, Vec<PatchFile>, Vec<String>) {
+        let d = crate::nup::tests::scratch(test);
+        let mut main = Nso::parse("main".into(), &crate::nso::tests::synthetic(0xe0, false)).unwrap();
+        let mut mods: Vec<Mod> = Vec::new();
+        for (name, file, on, bytes) in entries {
+            let dir = d.join(name);
+            std::fs::create_dir_all(dir.join("exefs")).unwrap();
+            std::fs::write(dir.join("exefs").join(file), bytes).unwrap();
+            if !mods.iter().any(|(m, _, _)| m == name) {
+                mods.push((name.to_string(), dir, *on));
+            }
+        }
+        let mut log = Vec::new();
+        let refuse = |files: &mut [PatchFile]| {
+            // A stand-in for the read stage's hook-site check.
+            for f in files.iter_mut().filter(|f| f.mod_name == "Guarded") {
+                f.kind = Kind::Refused;
+                f.note = "it would stop a hook".into();
+            }
+            Ok(())
+        };
+        let files = collect(&main, &mods, refuse, &mut |l| log.push(l)).unwrap();
+        apply(&mut main, &files).unwrap();
+        std::fs::remove_dir_all(d).unwrap();
+        (main, files, log)
+    }
+
+    #[test]
+    fn overlaps_name_both_files_in_either_order() {
+        let a = ("Characters", "E0.ips", true, ips(&[(0x180, &[1; 128])]));
+        let b = ("HUD", "E0.ips", true, ips(&[(0x184, &[2; 120])]));
+        for entries in [[a.clone(), b.clone()], [b, a]] {
+            let (main, files, log) = patch_mods("patch-order", &entries);
+            let winner = entries[1].0;
+            assert_eq!(main.image[0x83], 1);
+            assert_eq!(main.image[0xfc], 1);
+            assert!(main.image[0x84..0xfc].iter().all(|&b| b == if winner == "HUD" { 2 } else { 1 }));
+            for (i, f) in files.iter().enumerate() {
+                assert!(f.note.contains(entries[1 - i].0) && f.note.contains("main+84-FB"), "{}", f.note);
+                let row = format!("{}\t{}\t{}\tcode\t{}", f.mod_name, f.file, f.hash, f.note);
+                assert!(list_text(&files).lines().any(|l| l == row));
+            }
+            let expected = ["Characters/exefs/E0.ips", "HUD/exefs/E0.ips", "120", "main+84-FB"];
+            assert!(log.iter().any(|l| expected.iter().all(|s| l.contains(s))));
+        }
+    }
+
+    #[test]
+    fn overlaps_restore_game_bytes_and_reclassify_the_lower_file() {
+        let word = [0x1f, 0x20, 3, 0xd5];
+        for data in [false, true] {
+            let mut records = vec![(0x140, word.as_slice())];
+            if data {
+                records.push((0x431, &[7]));
+            }
+            let entries =
+                [("A", "E0.ips", true, ips(&[(0x140, &[0, 0, 0x80, 0xd2])])), ("B", "E0.ips", true, ips(&records))];
+            let (main, files, _) = patch_mods("patch-restore", &entries);
+            assert_eq!(&main.image[0x40..0x44], &word);
+            assert_eq!(files[1].kind, Kind::Code, "both Empty and Data can become Code");
+        }
+    }
+
+    #[test]
+    fn overlaps_a_restoring_file_above_the_hook_leaves_the_hook() {
+        // (the order above reversed: the file that writes the game's word back is higher in the list, so the hook
+        // below it wins every byte and the higher file puts nothing back)
+        let word = [0x1f, 0x20, 3, 0xd5];
+        let hook = [0, 0, 0x80, 0xd2];
+        let entries =
+            [("Restore", "E0.ips", true, ips(&[(0x140, &word)])), ("Hook", "E0.ips", true, ips(&[(0x140, &hook)]))];
+        let (main, files, log) = patch_mods("patch-reverse", &entries);
+        assert_eq!(&main.image[0x40..0x44], &hook);
+        assert_eq!((files[0].kind, files[1].kind), (Kind::Empty, Kind::Code));
+        assert!(files[0].writes.is_empty(), "{:?}", files[0].writes);
+        assert!(files.iter().all(|f| f.switch.is_none()), "both switch at the next build");
+        for f in &files {
+            let named = "Overlap: Hook/exefs/E0.ips wins by list order where 4 bytes differ (main+40-43)";
+            assert!(f.note.starts_with(named) && f.note.contains("Also written by Restore/exefs/E0.ips"), "{}", f.note);
+        }
+        assert!(log.iter().any(|l| l.contains("Hook/exefs/E0.ips wins") && l.contains("main+40-43")), "{log:?}");
+    }
+
+    #[test]
+    fn overlaps_report_the_final_writer_for_three_files() {
+        // A=B at 0x330, A=C at 0x331, and B and C both restore the game's byte at 0x332.
+        let entries = [
+            ("A", "E0.ips", true, ips(&[(0x430, &[1, 1, 1])])),
+            ("B", "E0.ips", true, ips(&[(0x430, &[1, 2, 0])])),
+            ("C", "E0.ips", true, ips(&[(0x430, &[2, 1, 0])])),
+        ];
+        let (main, files, _) = patch_mods("patch-three", &entries);
+        assert_eq!(&main.image[0x330..0x333], &[2, 1, 0]);
+        assert!(files[1..].iter().all(|f| f.writes.contains(&(0x332, 0))));
+        for f in files {
+            assert!(f.note.contains("C/exefs/E0.ips wins") && f.note.contains("main+330-332"), "{}", f.note);
+            assert!(f.note.contains("A/exefs/E0.ips") && f.note.contains("B/exefs/E0.ips"));
+        }
+    }
+
+    #[test]
+    fn overlaps_group_shared_places_and_name_files_of_one_mod() {
+        let a = ips(&[(0x180, &[1; 80])]);
+        let b = ips(&[(0x180, &[2, 1, 2]), (0x190, &[2]), (0x1a0, &[2]), (0x1b0, &[2]), (0x1c0, &[2])]);
+        let (_, files, log) = patch_mods("patch-places", &[("M", "E0.ips", true, a), ("M", "E000.ips", true, b)]);
+        let note = &files[0].note;
+        assert!(note.contains("6 bytes") && note.contains("E000.ips"), "{note}");
+        assert!(note.contains("main+80-82, main+90, main+A0 and 2 more places"), "{note}");
+        assert!(log.iter().any(|l| l.contains("main+B0") && l.contains("main+C0")));
+    }
+
+    #[test]
+    fn overlaps_keep_each_files_note_short_however_many_places_differ() {
+        // (eight mods, and at each of 128 bytes another set of them writing values of their own: 128 overlaps, a file in
+        // 8 to 67 of them. The game reads the list whole, up to 16 MiB, so a note names a few and counts the others;
+        // the log names every one)
+        let sets: Vec<u32> = (0u32..256).filter(|s| s.count_ones() >= 2).take(128).collect();
+        let names: Vec<String> = (0..8).map(|m| format!("M{m}")).collect();
+        let values: Vec<[u8; 1]> = (1..=8).map(|v| [v]).collect();
+        let entries: Vec<Fixture<'_>> = (0..8)
+            .map(|m| {
+                let records: Vec<(u32, &[u8])> = (0x180..)
+                    .zip(&sets)
+                    .filter(|(_, s)| (**s >> m) & 1 == 1)
+                    .map(|(off, _)| (off, values[m].as_slice()))
+                    .collect();
+                (names[m].as_str(), "E0.ips", true, ips(&records))
+            })
+            .collect();
+        let (_, files, log) = patch_mods("patch-many", &entries);
+        assert_eq!(log.iter().filter(|l| l.contains(" wins by list order ")).count(), 128);
+        for f in &files {
+            assert_eq!(f.note.matches(" wins by list order ").count(), 3, "{}", f.note);
+            assert!(f.note.contains(" more overlaps with other files, named in the build log"), "{}", f.note);
+            assert!(f.note.len() < 1024, "{} bytes: {}", f.note.len(), f.note);
+        }
+        assert!(list_text(&files).len() < 8 * 1024);
+    }
+
+    #[test]
+    fn overlaps_ignore_equal_relocated_and_invalid_writes() {
+        let entries = [
+            ("A", "E0.ips", true, ips(&[(0x430, &[1]), (0x400, &[3])])),
+            ("B", "E0.ips", true, ips(&[(0x430, &[1]), (0x400, &[4])])),
+            ("Other", "E1.ips", true, ips(&[(0x430, &[2])])),
+            ("Bad", "E0.ips", true, ips(&[(0x430, &[2]), (0x300, &[1])])),
+            ("Guarded", "E0.ips", true, ips(&[(0x430, &[2])])),
+        ];
+        let (_, files, log) = patch_mods("patch-skip", &entries);
+        assert_eq!(log.len(), 5);
+        assert!(files[..2].iter().all(|f| f.note.contains("relocates") && f.writes == [(0x330, 1)]));
+        assert!(files[..2].iter().all(|f| f.switch.is_some()));
+        assert_eq!((files[2].kind, files[3].kind), (Kind::Other, Kind::Unsupported));
+        assert_eq!((files[4].kind, files[4].note.as_str()), (Kind::Refused, "it would stop a hook"));
+    }
+
+    #[test]
+    fn overlaps_fix_conflicting_mods_at_build_time() {
+        for (a, b, byte) in [(false, false, 0), (true, false, 1), (false, true, 0), (true, true, 0)] {
+            let entries = [
+                ("A", "E0.ips", a, ips(&[(0x430, &[1])])),
+                ("B", "E0.ips", b, ips(&[(0x430, &[0])])),
+                ("Free", "E0.ips", false, ips(&[(0x431, &[3])])),
+            ];
+            let (main, files, _) = patch_mods("patch-switch", &entries);
+            assert_eq!(main.image[0x330], byte);
+            assert!(files[..2].iter().all(|f| f.switch.is_none()));
+            assert!(files[2].switch.is_some());
+            for f in &files[..2] {
+                assert_eq!(f.note.contains("main+330"), a && b);
+            }
+            if a && b {
+                assert_eq!(files[1].kind, Kind::Data);
+            }
+        }
+    }
+
+    #[test]
+    fn a_mods_own_files_that_disagree_keep_its_switch() {
+        // (one mod's two files switch together: the lower one's byte, the game's own, is put back on or off)
+        for on in [false, true] {
+            let entries = [
+                ("A", "E0.ips", on, ips(&[(0x430, &[1])])),
+                ("A", "z.pchtxt", on, b"@nsobid-E0\n@enabled\n430 00\n".to_vec()),
+            ];
+            let (main, files, _) = patch_mods("patch-one-mod", &entries);
+            assert_eq!(main.image[0x330], 0, "the lower file's byte, the game's own");
+            assert!(files.iter().all(|f| f.switch.is_some()), "{files:?}");
+            assert_eq!(files[1].kind, Kind::Data);
+            assert_eq!(files[1].writes, [(0x330, 0)]);
+            assert!(files[0].note.contains("main+330"));
+        }
+    }
+
     #[test]
     fn a_write_outside_main_or_a_bomb_of_runs_stops_the_file() {
         assert!(parse_ips(&ips(&[(0x100 + 0xfff, &[1, 2])]), 0x1000).is_err(), "one byte past main's end");
@@ -672,7 +1056,7 @@ mod tests {
         let mods: Vec<Mod> =
             [("b", true), ("a", false), ("c", true)].map(|(m, on)| (format!("owner/{m}"), d.join(m), on)).to_vec();
         let mut said = Vec::new();
-        let files = collect(&n, &mods, &mut |l| said.push(l)).unwrap();
+        let files = collect(&n, &mods, |_| Ok(()), &mut |l| said.push(l)).unwrap();
         // (an off mod's file is read and classified too, its on false: one may be switched at the game's start)
         let got: Vec<(&str, &str, Kind, bool)> =
             files.iter().map(|f| (f.mod_name.as_str(), f.file.as_str(), f.kind, f.on)).collect();
@@ -685,7 +1069,7 @@ mod tests {
             ]
         );
         assert_eq!(said.len(), 3, "{said:?}");
-        assert!(collect(&n, &[], &mut |_| unreachable!()).unwrap().is_empty());
+        assert!(collect(&n, &[], |_| unreachable!(), &mut |_| unreachable!()).unwrap().is_empty());
         std::fs::remove_dir_all(&d).unwrap();
     }
 

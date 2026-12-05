@@ -27,6 +27,8 @@ pub struct Exefs {
     pub bad: usize,
     /// Why the first of those could not be applied, as the build's list says (`""` none).
     pub note: String,
+    /// Notes on files built into the game, with the disputed writes first.
+    pub built_notes: Vec<String>,
 }
 
 /// The build's list of the mods' code modules, in the game folder (the builder's `game_files::modules`).
@@ -127,6 +129,11 @@ impl<'a> ExefsLine<'a> {
     /// Built in behind a switch: its bytes set at each start as its mod is then, no build needed.
     fn switched(&self) -> bool {
         self.note.starts_with("switch ")
+    }
+
+    /// The text meant for the player, after the switch number if this file has one.
+    fn detail(&self) -> &str {
+        if self.switched() { self.note.split_once(';').map_or("", |(_, s)| s.trim()) } else { self.note.trim() }
     }
 }
 
@@ -233,6 +240,14 @@ impl Loader {
                 e.files += 1;
                 let line = lines.iter().find(|f| f.id == name && f.file == file && f.hash == hash);
                 let kind = line.map(|f| f.kind);
+                if let Some(note) = line
+                    .filter(|f| f.kind.applies() || f.kind == ExefsKind::Empty)
+                    .map(ExefsLine::detail)
+                    .filter(|n| !n.is_empty())
+                    && !e.built_notes.iter().any(|n| n == note)
+                {
+                    e.built_notes.push(note.to_owned());
+                }
                 // (built in behind a switch: its bytes set at each start as its mod is then, no build needed)
                 let switched = line.is_some_and(ExefsLine::switched);
                 let said = match kind {
@@ -270,6 +285,7 @@ impl Loader {
                 }
                 log(&format!("mods: {name}: ExeFS {file}: {said}"));
             }
+            e.built_notes.sort_by_key(|n| !n.starts_with("Overlap: "));
             r.exefs = Some(e);
             // (its code modules, against the build's list of them)
             r.modules = MODULE_NAMES
@@ -376,7 +392,14 @@ mod tests {
         let fps = &l.rows()[l.row("local/fps").unwrap()];
         assert_eq!(
             fps.exefs,
-            Some(Exefs { files: 3, built: 1, waiting: 1, other: 0, bad: 1, note: "a write falls outside main".into() })
+            Some(Exefs {
+                files: 3,
+                built: 1,
+                waiting: 1,
+                bad: 1,
+                note: "a write falls outside main".into(),
+                ..Exefs::default()
+            })
         );
         let services = Services::for_tests(Arc::clone(&disk) as Arc<dyn Disk>);
         let (detail, note) = l.texts(l.row("local/fps").unwrap(), Some(&services));
@@ -418,17 +441,53 @@ mod tests {
         let fps = &l.rows()[l.row("local/fps").unwrap()];
         assert_eq!(
             fps.exefs,
-            Some(Exefs { files: 3, built: 1, waiting: 1, other: 0, bad: 1, note: "a write falls outside main".into() })
+            Some(Exefs {
+                files: 3,
+                built: 1,
+                waiting: 1,
+                bad: 1,
+                note: "a write falls outside main".into(),
+                ..Exefs::default()
+            })
         );
     }
 
     #[test]
     fn exefs_notes() {
-        let e = Exefs { files: 2, built: 0, waiting: 2, other: 0, bad: 0, note: String::new() };
+        let e = Exefs { files: 2, waiting: 2, ..Exefs::default() };
         assert_eq!(exefs_note(&e, false), "Its ExeFS patches are not applied while it is off. ");
         assert!(exefs_note(&e, true).starts_with("2 ExeFS patch files are not in the game yet"));
-        let e = Exefs { files: 3, built: 0, waiting: 0, other: 3, bad: 0, note: String::new() };
+        let e = Exefs { files: 3, other: 3, ..Exefs::default() };
         assert_eq!(exefs_note(&e, true), "3 ExeFS patch files are for another game version. ");
         assert_eq!(fnv32(b""), 0x811C_9DC5);
+    }
+
+    #[test]
+    fn the_mods_tab_shows_a_later_files_overlap_first() {
+        let disk = Arc::new(MemDisk::new());
+        disk.put(
+            "/p/mods/a/hud/mod.toml",
+            "id = \"a/hud\"\nname = \"HUD\"\nversion = \"1.0.0\"\napi = \"0.3\"\npermissions = [\"exefs\"]\n",
+        );
+        disk.put("/p/mods/a/hud/exefs/a.ips", "AAAA");
+        disk.put("/p/mods/a/hud/exefs/b.ips", "BBBB");
+        disk.put("/p/mods/a/hud/exefs/c.ips", "CCCC");
+        let clash = "Overlap: a/hud/exefs/b.ips wins at main+40";
+        let list = format!(
+            "a/hud\ta.ips\t{:08x}\tcode\tswitch 3; {}\na/hud\tb.ips\t{:08x}\tdata\t{clash}; {}\n\
+             a/hud\tc.ips\t00000000\tcode\tOverlap: stale\n",
+            fnv32(b"AAAA"),
+            "long earlier note ".repeat(80),
+            fnv32(b"BBBB"),
+            "extra detail ".repeat(80)
+        );
+        disk.put("/g/exefs_patches.txt", list);
+        let mut loader = Loader::new(config(&disk, &[]));
+        loader.scan();
+        let rows = loader.tab().snapshot(false).rows.clone();
+        let note = &rows.iter().find(|r| r.id == "a/hud").unwrap().note;
+        assert!(note.starts_with(clash), "{note}");
+        assert!(note.contains("long earlier note"));
+        assert!(!note.contains("stale") && !note.contains("switch 3"));
     }
 }

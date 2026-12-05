@@ -96,7 +96,7 @@ pub struct TabRow {
     pub detail: String,
     /// What keeps it off or what it does.
     pub note: String,
-    /// Its note begins with the list's own (the profile's `profile.json` is not a list, or the last change is not
+    /// Its note includes the list's own (the profile's `profile.json` is not a list, or the last change is not
     /// saved): what the tab says of the whole list is said there already.
     pub list_noted: bool,
     /// The name of its folder under the mods folder (`""` for a mod built into the game).

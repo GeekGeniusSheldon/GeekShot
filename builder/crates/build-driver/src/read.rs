@@ -98,14 +98,13 @@ impl GameFiles for ReadStage {
     fn patches(&self, exefs: &Path, profile: Option<&Path>, tables: &Path, r: &Reporter) -> Result<Patches> {
         let main = nso::Nso::load(&exefs.join("main"))?;
         let mods = manifest_mods(profile, &mut |l| r.log(l))?;
-        let mut files = patches::collect(&main, &mods, &mut |l| r.log(l))?;
-        if !files.is_empty() {
-            crate::clashes::refuse(&main, &sites::Tables::new(tables), &mut files)?;
-        }
-        // (the mods, on or off, behind switches the game sets at its start: a switch flipped needs no build; the
-        // others as before)
-        let with_modules = game_files::modules::mods_with_modules(&mods);
-        let switched = game_files::switches::plan(&main, &mut files, &with_modules);
+        let files = patches::collect(
+            &main,
+            &mods,
+            |files| crate::clashes::refuse(&main, &sites::Tables::new(tables), files).map(|_| ()),
+            &mut |l| r.log(l),
+        )?;
+        let switched = files.iter().filter_map(|f| f.switch).collect::<BTreeSet<_>>().len();
         if switched > 0 {
             let code: BTreeSet<&str> = files
                 .iter()

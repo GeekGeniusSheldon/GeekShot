@@ -205,7 +205,8 @@ sets them as the mod is at each start. For a mod whose patches change the game's
 it changes both ways, with the mod and without. The Mods tab says "built into the game behind a switch" for them.
 Up to eight mods that change code are built this way, the first in your list. The others switch at the next build: a
 mod past those eight, one that brings a code module (`exefs/subsdk*`), and one that changes a byte such a mod changes
-too.
+too. When patches write one place differently, their mods switch at the next build. The Mods tab and build log name
+the patches that are on, and the lower one in the list wins.
 
 A mod made for Longshot (a folder with `mod.toml`) may bring an `exefs` folder too. Its patches are its own code: they
 go in only when its `mod.toml` asks for the `exefs` permission and you accepted its warning in the Mods tab, and again

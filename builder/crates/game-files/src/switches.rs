@@ -19,7 +19,8 @@
 //! [`CODE_SWITCH_MAX`]; a mod with a code module (`exefs/subsdk*`: the module is taken only while its mod is on, and
 //! its patches call into it); a mod that writes one of main's import stubs (the lift sees a call of a stub as a call
 //! of its target, found with the image as every switch has it); and a mod whose bytes another mod that is no switch
-//! writes too (its byte's place in the order would be the build's). At most [`SWITCH_MAX`] switches.
+//! writes too (its byte's place in the order would be the build's). Mods whose patch files write different values
+//! at a shared byte also take a build to switch. At most [`SWITCH_MAX`] switches.
 
 use crate::nso::Nso;
 use crate::patches::{Kind, PatchFile};
@@ -65,8 +66,14 @@ fn writes_stub(main: &Nso, files: &[PatchFile], m: &str) -> bool {
 /// Each mod with patches made a switch or not: a switch's files get its number ([`PatchFile::switch`]) and are applied
 /// whether it is on or off; a mod that is off and is no switch has its files left out as before (kind `off`). `files`
 /// are [`crate::patches::collect`]'s, every file classified, its mod on or off; `with_modules`, the mods with a code
-/// module ([`crate::modules::mods_with_modules`]). How many switches there are.
-pub fn plan(main: &Nso, files: &mut [PatchFile], with_modules: &BTreeSet<String>) -> usize {
+/// module ([`crate::modules::mods_with_modules`]); `overlapping`, those that write a disputed byte. How many switches
+/// there are.
+pub fn plan(
+    main: &Nso,
+    files: &mut [PatchFile],
+    with_modules: &BTreeSet<String>,
+    overlapping: &BTreeSet<String>,
+) -> usize {
     let mut mods: Vec<&str> = Vec::new();
     for f in files.iter() {
         if !mods.contains(&f.mod_name.as_str()) {
@@ -77,7 +84,7 @@ pub fn plan(main: &Nso, files: &mut [PatchFile], with_modules: &BTreeSet<String>
     let mut candidate: BTreeSet<String> = BTreeSet::new();
     for m in &mods {
         let code = of(files, m).any(|f| f.kind == Kind::Code);
-        if !of(files, m).any(|f| f.kind.applies()) {
+        if overlapping.contains(*m) || !of(files, m).any(|f| f.kind.applies()) {
             continue;
         }
         if code && (code_switches >= CODE_SWITCH_MAX || with_modules.contains(*m) || writes_stub(main, files, m)) {
@@ -100,7 +107,8 @@ pub fn plan(main: &Nso, files: &mut [PatchFile], with_modules: &BTreeSet<String>
         let mut dropped = Vec::new();
         for m in mods.iter().filter(|m| candidate.contains(**m)) {
             let bytes: usize = of(files, m).filter(|f| f.kind.applies()).map(|f| f.writes.len()).sum();
-            let shares = of(files, m).any(|f| f.writes.iter().any(|w| fixed.contains(&w.0)));
+            let shares =
+                of(files, m).filter(|f| f.kind.applies()).any(|f| f.writes.iter().any(|w| fixed.contains(&w.0)));
             if shares || numbers.len() >= SWITCH_MAX || listed + bytes > WRITES_MAX {
                 dropped.push((*m).to_string());
                 continue;
@@ -204,7 +212,8 @@ mod tests {
             files.push(file(&format!("c{i}"), Kind::Code, false, &[(0x100 + 4 * i as u64, 0)]));
         }
         let with_modules = BTreeSet::from(["module".to_string()]);
-        assert_eq!(plan(&n, &mut files, &with_modules), 2 + CODE_SWITCH_MAX, "data, later and eight with code");
+        let count = plan(&n, &mut files, &with_modules, &BTreeSet::new());
+        assert_eq!(count, 2 + CODE_SWITCH_MAX, "data, later and eight with code");
         let got: Vec<(&str, Kind, Option<u8>)> =
             files.iter().take(8).map(|f| (f.mod_name.as_str(), f.kind, f.switch)).collect();
         assert_eq!(

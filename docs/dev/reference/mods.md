@@ -45,7 +45,9 @@ type, and no host code runs from a mod.
   and the log say which files wait. A patch changes only the functions it writes, so the next build lifts and compiles
   only their units ([the builder](builder.md#the-lifts-cache)). A write outside `main`'s image or into the dynamic
   linker's tables makes the whole file unsupported; bytes into a relocated word are left out and counted in the file's
-  line. Where two files write the same byte, the later one in the list wins.
+  line. Where files write different values at the same place, the build log and their notes on the Mods tab name the
+  files and the range (a note names three overlaps and counts the others). The lowest file in the list wins every
+  byte it writes, including any it restores to the game's value.
 - **Cheats** (`cheats/<build id>.txt`, the first 8 bytes of the code's build id in hex, any case) are listed on their
   mod's page in the Mods tab and switched there. Data cheats run every presented frame in a VM after Atmosphere's (opcodes 0 to
   A and C0 to C3); `{Master}` cheats are always on. A cheat that writes the game's code is listed as not supported.

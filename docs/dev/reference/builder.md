@@ -365,6 +365,11 @@ switches' table (`exefs_switch.txt`) is given to the lift (`LiftOptions::switche
 - the places a version calls are entries: the game's own words' calls where a switch writes, before the discovery,
   and any further call a version's walk meets, the discovery done again with them (at most three times).
 
+After the hook-site check, the read stage compares the valid patch files, including those of mods that are off.
+If files write different values at one byte, all mods writing it need a build to switch. Among the files that are
+on, the lowest in the list supplies the byte even when it restores the game's value. The log and Mods tab name
+the writers in that build and its winner: the log every overlap, a file's note three and a count of the others.
+
 Which switch is on is in no key, so flipping one needs only a restart. The cost is the build's: each function a switch
 changes is translated and compiled once more (a function two switches change, three times more, and so on): a mod
 that changes a few functions adds a few functions to the build. A function changed by more than eight switches stops

@@ -322,7 +322,7 @@ pub struct Row {
     pub start_grants: Grants,
     /// Its content stage's outputs (`modcache/content/<key>/`), served as its own files.
     pub content_out: Option<PathBuf>,
-    /// Its ExeFS patch files against the build's list (a mod of the emulators' layout with an `exefs` folder).
+    /// Its ExeFS patch files against the build's list (a manifest mod with permission or an emulator-layout mod).
     pub exefs: Option<Exefs>,
     /// Its code modules (`exefs/subsdk*`) against the build's list (`exefs_modules.txt`): each file and its state.
     pub modules: Vec<ModuleState>,
@@ -3227,6 +3227,17 @@ impl Loader {
         let r = &self.rows[i];
         let removed = self.removed_later.contains(&r.id);
         const REMOVED: &str = "Removed while the game runs: it stays until the next start.";
+        let mut all = String::new();
+        if let Some(e) = &r.exefs {
+            for note in &e.built_notes {
+                all.push_str(note);
+                if !note.ends_with('.') {
+                    all.push('.');
+                }
+                all.push(' ');
+            }
+        }
+        all.push_str(&self.list_note());
         if let RowKind::Files { romfs, exefs, cheats } = r.kind {
             let mut has: Vec<String> = Vec::new();
             if romfs {
@@ -3256,27 +3267,26 @@ impl Loader {
             if cheats {
                 has.push("cheats (on its page)".into());
             }
-            let mut note = self.list_note();
             if let Some(e) = &r.exefs {
-                note.push_str(&exefs_note(e, r.enabled));
+                all.push_str(&exefs_note(e, r.enabled));
             }
             // (its code modules' states are a line of their own on its page: TabRow::modules)
             if removed {
-                note.push_str(REMOVED);
+                all.push_str(REMOVED);
             } else if self.stale_files.contains(&r.id) {
-                note.push_str(STILL_SERVED);
+                all.push_str(STILL_SERVED);
             } else if let Some(why) = r.deferred {
-                note.push_str(why.note());
+                all.push_str(why.note());
             } else if r.live {
                 if r.enabled {
-                    note.push_str("On: its files are served from their next load.");
+                    all.push_str("On: its files are served from their next load.");
                 }
             } else if r.late {
-                note.push_str("Added while the game runs: applies at the next start.");
+                all.push_str("Added while the game runs: applies at the next start.");
             } else if r.enabled != r.start_enabled {
-                note.push_str("Applies at the next start.");
+                all.push_str("Applies at the next start.");
             }
-            return (format!("A mod of the emulators' layout: {}.", has.join(", ")), note.trim_end().to_owned());
+            return (format!("A mod of the emulators' layout: {}.", has.join(", ")), all.trim_end().to_owned());
         }
         let f = r.chosen.map(|c| &self.found[c]).or_else(|| self.found.iter().find(|f| f.id == r.id));
         let mut detail = String::new();
@@ -3335,7 +3345,6 @@ impl Loader {
             State::Failed => format!("Did not start: {}.", r.why),
             State::Stopped => format!("Stopped for this session: {}.", r.why),
         };
-        let mut all = self.list_note();
         all.push_str(if removed {
             REMOVED
         } else if self.stale_files.contains(&r.id) {
