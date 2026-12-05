@@ -67,7 +67,8 @@ const char* hn_upscaler(int v, int variant) {
         "can trail for now.",
         "AMD's machine-learned upscaler, the 3D at full size with its edges smoothed; the slowest.",
         "No upscaler, not even the game's network: the 3D is stretched to the output with a plain linear filter. The "
-        "fastest choice and the roughest picture: no edge smoothing, and softer below 100%.",
+        "fastest choice and the roughest picture: only the game's own anti-aliasing smooths edges, and softer below "
+        "100%.",
         "Intel's machine-learned upscaler, from a smaller 3D, with Intel's libxess.dll beside the game. Things that move by "
         "themselves can trail for now.",
         "Intel's machine-learned upscaler, the 3D at full size with its edges smoothed; the slowest.",
@@ -195,7 +196,7 @@ const char* hn_resolution(int v, int variant) {
     if (up == ur::SGSR2 && p == 100) return "GSR 2's native AA: the 3D at the picture's full size. The sharpest, and the heaviest.";
     if (up == ur::OFF) {   // (no upscaler: the 3D stretched to the output as it is drawn)
         if (!p) return "The game lowers it when the GPU is busy; the 3D is stretched from whatever size it draws.";
-        if (p == 100) return "The 3D at the output's full size, not stretched: the sharpest, but its edges stay jagged.";
+        if (p == 100) return "The 3D at the output's full size, not stretched: the sharpest, with only the game's own anti-aliasing on its edges.";
         return "A steady size, stretched to the output: lower is faster, and blurrier.";
     }
     if (!p) return "The game lowers it when the GPU is busy.";

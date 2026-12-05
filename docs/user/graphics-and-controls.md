@@ -309,10 +309,13 @@ helper asks you to.
   when the card or the screen changes; `longshot_log.txt`'s `Auto (this PC)` lines say what it chose and why.
 - **The scaling rows**, in the picture's order: **Output resolution** is the size of the whole frame, HUD included. The
   **Upscaler** fills it from the 3D, whose share is the **Render resolution**. **Off** is no upscaler at all, not even
-  the game's own: the fastest choice, with jagged edges. **Sharpness** sharpens the 3D right after the Upscaler, before the
-  HUD is drawn, so never the HUD, menus or movies. The **Window scaling filter** then scales the frame to your window. For
-  the sharpest picture, set the Output resolution to your screen's size: the filter row then shows "Not needed (window = output)". NVIDIA DLSS, AMD FSR 4 and Intel XeSS need files of their
-  makers' ([optional upscalers](advanced.md#optional-upscalers)); AMD FSR 3.1 is in every build.
+  the game's own: the fastest choice and the roughest edges (only the game's own anti-aliasing smooths them). For DLAA
+  or an upscaler's native anti-aliasing, turn **Dynamic resolution** off and set **Render resolution** to 100%.
+  **Sharpness** sharpens the 3D right after the Upscaler, before the HUD is drawn, so never the HUD, menus or movies.
+  The **Window scaling filter** then scales the frame to your window. For the sharpest picture, set the Output
+  resolution to your screen's size: the filter row then shows "Not needed (window = output)". NVIDIA DLSS, AMD FSR 4 and
+  Intel XeSS need files of their makers' ([optional upscalers](advanced.md#optional-upscalers)); AMD FSR 3.1 is in every
+  build.
   For a non-AI alternative to the game's own upscaler, choose **Off** on the Upscaler row and select a smaller Render
   resolution. This stretches the picture with a linear filter; its appearance and performance differ from the game's network.
   On many graphics cards that are not NVIDIA's, the Steam Deck's among them, the game's networks for 67% and 50% cannot

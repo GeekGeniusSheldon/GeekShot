@@ -541,14 +541,14 @@ hints = [
   "AMD's, from a smaller 3D, on any GPU: built from AMD's own shaders. Things that move by themselves can trail for now.",
   "AMD's machine-learned upscaler, from a smaller 3D, with AMD's files beside the game. Things that move by themselves can trail for now.",
   "AMD's machine-learned upscaler, the 3D at full size with its edges smoothed; the slowest.",
-  "No upscaler, not even the game's network: the 3D is stretched to the output with a plain linear filter. The fastest choice and the roughest picture: no edge smoothing, and softer below 100%.",
+  "No upscaler, not even the game's network: the 3D is stretched to the output with a plain linear filter. The fastest choice and the roughest picture: only the game's own anti-aliasing smooths edges, and softer below 100%.",
   "Intel's machine-learned upscaler, from a smaller 3D, with Intel's libxess.dll beside the game. Things that move by themselves can trail for now.",
   "Intel's machine-learned upscaler, the 3D at full size with its edges smoothed; the slowest.",
   "Qualcomm's lightweight upscaler, from a smaller 3D, on any GPU. Things that move by themselves can trail for now.",
 ]
 choiceNeeds = ["", "dlss", "dlaa", "fsr3", "fsr4", "fsr4Aa", "", "xess", "xessAa", "sgsr2"]
 label = "Upscaler"
-help = "What scales the 3D up to the Output resolution."
+help = "What scales the 3D up to the Output resolution. DLSS, FSR, XeSS and GSR 2 also do anti-aliasing: for it at full size (DLAA, native AA), turn Dynamic resolution off and set Render resolution to 100%."
 store = "options"
 abi = ["renderer"]
 place = { tab = "graphics", after = "handheld_profile", order = 10 }
@@ -706,7 +706,7 @@ hintWhen = [
   { when = "dlss == 4 && (value == 7)" },
   { when = "dlss == 5", text = "FSR 4's native AA: the 3D at the picture's full size. The sharpest, and the heaviest." },
   { when = "dlss == 6 && (value == 0)", text = "The game lowers it when the GPU is busy; the 3D is stretched from whatever size it draws." },
-  { when = "dlss == 6 && (value == 1)", text = "The 3D at the output's full size, not stretched: the sharpest, but its edges stay jagged." },
+  { when = "dlss == 6 && (value == 1)", text = "The 3D at the output's full size, not stretched: the sharpest, with only the game's own anti-aliasing on its edges." },
   { when = "dlss == 6 && (value == 2 || value == 3 || value == 4 || value == 5 || value == 6 || value == 7 || value == 8 || value == 9)", text = "A steady size, stretched to the output: lower is faster, and blurrier." },
   { when = "dlss == 7 && (value == 0)", text = "The game lowers it when the GPU is busy, and XeSS follows." },
   { when = "dlss == 7 && (value == 1 || value == 7)" },
