@@ -183,7 +183,13 @@ starts the game whether the mods still match the build (the game makes the same 
 `game_files::code_mods::current_stamp(game, user, env)` is the stamp now; `mods_stamp::compare(built, now)` says what
 needs a build: a mod added or removed, its code or its parts changed, its place moved among the mods with `patches` or
 `subsdk` (a mod's own sites are placed apart), or the accepted set changed. A mod built in behind a switch switched, a sites mod
-switched, or mods of sites alone moved, is no change. A record of an earlier builder has no stamp.
+switched, or mods of sites alone moved, is no change. A record of an earlier builder has no stamp. Play's fast check
+(`build_driver::play::rebuild_reason`) compares the two before each start, in the folder the profile's mods name
+(`game_files::code_mods::mods_stamp`, which counts a mod's patches whether it is on or off, and leaves a mod of the
+emulators' layout to an accepted copy that brings its patches whether the copy is on or off), the name and the stamp
+now made from one reading of the mods (`game_files::code_mods::Scan`): a switched mod turned on or off is a restart in
+the same folder, and patches the last build fixed in, or such a copy (the build takes the original only while the
+copy is off), turned on or off, are built again there.
 
 There is no `romfs` folder: the game reads its romfs from the .nup. A game folder built from an unpacked dump (a
 developer's) has its `romfs` hard-linked in instead, and no index. What the game writes at run time (`cache/`,

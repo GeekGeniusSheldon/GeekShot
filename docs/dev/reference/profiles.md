@@ -184,7 +184,12 @@ profile's **mods stamp** (`build_driver::play::mods_stamp`) is its mods with cod
 acceptances (`profile_mods::stamp`, over [`mods-stamp`](../../../game/crates/mods-stamp): the stamp the game checks
 too, [mods](mods.md)). Only the mods and the
 trust: a mod switched that a build takes either way, or mods whose order does not matter moved, changes nothing; no
-mod with code is `builds/default`. When the Mods tab changes a mod whose code waits for a build, the menu's restart
+mod with code is `builds/default`. A mod's ExeFS patches count in the name whether it is on or off, so switching one
+keeps the folder: a switch's patches are in the build either way (the game sets them at its start), and patches the
+last build fixed in (no switch) are built again in the folder, as the fast check finds from its record
+([the mods' stamp](builder.md#the-game-folder)). A mod of the emulators' layout whose patches an accepted copy brings
+is left out of the name whether the copy is on or off: the build takes the original only while the copy is off, so
+turning the copy off or on is built again in the same folder. When the Mods tab changes a mod whose code waits for a build, the menu's restart
 asks the builder over the game's channel to build first (`restart` with `build`, [build](build.md#building-again-for-the-game))
 and exits 0, and the builder builds and starts it again ([using mods](../../user/using-mods.md)).
 
