@@ -39,20 +39,45 @@ pub fn path_for(cmd: &std::process::Command) -> Option<std::path::PathBuf> {
     Some(crate::game_env::cwd_of(cmd).join(p))
 }
 
+/// The builder's own controller drivers' switches (crate::switch2, crate::gamecube).
+const DRIVER_SWITCHES: [&str; 3] = ["HOS_SWITCH2", "HOS_SWITCH2_RUMBLE_TEST", "HOS_GAMECUBE"];
+
 /// The switches the builder's pads take from the game's (the game's pads are the builder's, crate::pads): the `SDL_*`
-/// ones the game's SDL would have, never `SDL_DYNAMIC_API`, which loads code, and the Switch 2 Pro Controller's driver's
-/// (`HOS_SWITCH2`, `HOS_SWITCH2_RUMBLE_TEST`: crate::switch2). Those the command sets (its file of switches' among
-/// them, [`crate::game_env::apply`]).
+/// ones the game's SDL would have, never `SDL_DYNAMIC_API`, which loads code, and the builder's own controller drivers'
+/// (`HOS_SWITCH2`, `HOS_SWITCH2_RUMBLE_TEST`: crate::switch2; `HOS_GAMECUBE`: crate::gamecube). Those the command sets
+/// (its file of switches' among them, [`crate::game_env::apply`]), and a driver's the game inherits from the builder's
+/// own environment ([`pad_switches_of`]).
 #[must_use]
 pub fn pad_switches(cmd: &std::process::Command) -> Vec<(String, String)> {
-    cmd.get_envs()
-        .filter_map(|(k, v)| Some((k.to_str()?, v?.to_str()?)))
-        .filter(|(k, _)| {
-            (k.starts_with("SDL_") && *k != "SDL_DYNAMIC_API")
-                || matches!(*k, "HOS_SWITCH2" | "HOS_SWITCH2_RUMBLE_TEST")
-        })
+    let set: Vec<(String, Option<String>)> = cmd
+        .get_envs()
+        .filter_map(|(k, v)| Some((k.to_str()?.to_owned(), v.and_then(|v| v.to_str()).map(str::to_owned))))
+        .collect();
+    pad_switches_of(&set, |k| std::env::var(k).ok())
+}
+
+/// [`pad_switches`] from the command's own changes (`None`: a switch it removes) and the environment the game would
+/// inherit (`inherited`): a driver's switch the command neither sets nor removes is the inherited one, as the game
+/// sees it. (An inherited `SDL_*` one the builder's SDL reads from that same environment itself.)
+#[must_use]
+pub fn pad_switches_of(
+    set: &[(String, Option<String>)],
+    inherited: impl Fn(&str) -> Option<String>,
+) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = set
+        .iter()
+        .filter_map(|(k, v)| Some((k.as_str(), v.as_deref()?)))
+        .filter(|(k, _)| (k.starts_with("SDL_") && *k != "SDL_DYNAMIC_API") || DRIVER_SWITCHES.contains(k))
         .map(|(k, v)| (k.to_owned(), v.to_owned()))
-        .collect()
+        .collect();
+    for k in DRIVER_SWITCHES {
+        if !set.iter().any(|(n, _)| n == k)
+            && let Some(v) = inherited(k)
+        {
+            out.push((k.to_owned(), v));
+        }
+    }
+    out
 }
 
 /// A client's connection, for the game: Linux its socket; Windows its pipe instance.
@@ -590,5 +615,41 @@ mod tests {
         assert_eq!(take_over(&mut c), None);
         assert!(c.get_envs().any(|(k, v)| k == "HOS_CONTROL" && v.is_none()), "off: the game is not told one");
         let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
+#[cfg(test)]
+mod pad_switch_tests {
+    use super::pad_switches_of;
+
+    fn set(pairs: &[(&str, Option<&str>)]) -> Vec<(String, Option<String>)> {
+        pairs.iter().map(|(k, v)| ((*k).to_owned(), v.map(str::to_owned))).collect()
+    }
+
+    #[test]
+    fn a_drivers_switch_the_game_inherits_reaches_the_builder() {
+        let env = |k: &str| match k {
+            "HOS_GAMECUBE" | "HOS_SWITCH2" => Some("0".to_owned()),
+            "SDL_JOYSTICK_HIDAPI" => Some("0".to_owned()),
+            _ => None,
+        };
+        let got = pad_switches_of(&set(&[]), env);
+        assert!(got.contains(&("HOS_GAMECUBE".to_owned(), "0".to_owned())), "inherited: {got:?}");
+        assert!(got.contains(&("HOS_SWITCH2".to_owned(), "0".to_owned())), "inherited: {got:?}");
+        assert!(!got.iter().any(|(k, _)| k.starts_with("SDL_")), "SDL reads its own environment: {got:?}");
+        // (the command's own value wins; one it removes is not inherited)
+        let got = pad_switches_of(&set(&[("HOS_GAMECUBE", Some("1")), ("HOS_SWITCH2", None)]), env);
+        assert!(got.contains(&("HOS_GAMECUBE".to_owned(), "1".to_owned())), "set: {got:?}");
+        assert!(!got.iter().any(|(k, _)| k == "HOS_SWITCH2"), "removed: {got:?}");
+        assert_eq!(got.iter().filter(|(k, _)| k == "HOS_GAMECUBE").count(), 1, "once: {got:?}");
+    }
+
+    #[test]
+    fn only_the_pads_switches_are_taken() {
+        let got = pad_switches_of(
+            &set(&[("SDL_JOYSTICK_HIDAPI", Some("0")), ("SDL_DYNAMIC_API", Some("x.dll")), ("PATH", Some("/usr/bin"))]),
+            |_| None,
+        );
+        assert_eq!(got, vec![("SDL_JOYSTICK_HIDAPI".to_owned(), "0".to_owned())]);
     }
 }

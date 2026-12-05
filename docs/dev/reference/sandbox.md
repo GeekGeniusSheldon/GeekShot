@@ -468,7 +468,8 @@ the builder then trusts: each op holds what it is given to its own rule.
   a confinement that failed: `build_core::sandbox_linux::pads_slot`, `sandbox_windows::pipes_unconfined`), the Steam
   Deck's own sensors with them; the game's SDL then opens no controller (`game_builder_pads_remote`: the slot there and
   the builder serving), so none is read twice. On Windows the builder also drives a Switch 2 Pro Controller over USB
-  itself (`build_core::switch2`, WinUSB and HID, `HOS_SWITCH2`), given to its SDL3 as a virtual gamepad, and the pads
+  itself (`build_core::switch2`, WinUSB and HID, `HOS_SWITCH2`), and the GameCube controller adapter on WinUSB
+  (`build_core::gamecube`, `HOS_GAMECUBE`), each given to its SDL3 as a virtual gamepad, and the pads
   connection carries that controller's NFC reader (type 15): a command of at most 32 bytes of data, of the reader's
   read-only subcommands alone (command 0x01's 0x03, 0x04, 0x05, 0x06 and 0x15, its header's other bytes as the game's
   reader sends them: `switch2::reader_command`; anything else `POLICY`), taken at once and sent to the controller from
@@ -844,6 +845,7 @@ other processes' named objects. To be checked by a run, each with the log's `san
 | **The drivers' shader caches** | a driver may put its cache under the container's own `%LOCALAPPDATA%\Packages\longshot.game\AC` instead of the folders granted | a second start compiles nothing (`vk:` cache lines); the cache folders' times |
 | **Pads through the builder's SDL3** (XInput, DualSense, Switch Pro, 8BitDo) | SDL3 must be beside the builder or the game; not yet run on Windows since the builder reads them | each pad opens and its buttons and sticks work; motion, ordinary rumble, hotplug and reconnect; `longshot: pads:` lines in the game's `longshot_log.txt` |
 | **Switch 2 Pro over USB** | the builder's driver (`build_core::switch2`) opens it through WinUSB and HID and gives it to the builder's SDL3 as a virtual pad; not yet run on Windows since it moved out of the game | the pad opens in the game, its buttons, sticks, motion and rumble; **Scan tag on controller** reads an amiibo; `longshot: switch2:` lines in the game's `longshot_log.txt`; a bridge program after `HOS_SWITCH2=0` |
+| **GameCube adapter over WinUSB** | the builder's driver (`build_core::gamecube`) opens Nintendo's adapter (WUP-028) on Zadig's WinUSB driver and gives each controller to the builder's SDL3 as a virtual pad; run with a player's official adapter (one controller's input, through the Launcher's build of #3245), not yet with several controllers, a WaveBird, rumble or replugging | each controller plugged in opens in the game, its buttons, sticks and triggers; rumble with the grey plug in; plugging and unplugging controllers and the adapter; `longshot: gamecube:` lines in the game's `longshot_log.txt`; Dolphin after `HOS_GAMECUBE=0` |
 | **WASAPI output** | should work | sound plays, the output device can be changed |
 | **The Steam overlay, Steam Input**, other injected overlays (Discord's, RTSS, the NVIDIA overlay) | they are injected into the process Steam started (the builder), may not follow into the game, and talk to their host through named objects a container cannot see | the overlay opens; Steam Input's layout applies to the builder's pads |
 | **A crash's minidump** (`HOS_CRASH_MINIDUMP`) | the builder writes it from outside; the game's exception address is the game's | `bug-reports\local-only\<record>.dmp` and its `.outcome.txt` after `HOS_CRASH_TEST` |

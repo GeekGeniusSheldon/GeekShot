@@ -581,6 +581,14 @@ With **DualSense game-aware triggers** (also on) R2 follows the item on ZR.
 rumble. Choose its own Layout preset for its buttons and icons; its Home button opens this menu (**Controller menu
 button**). Close Steam and any bridge program first: only one program can have the controller. Not over Bluetooth.
 
+**GameCube controllers through Nintendo's adapter (Windows):** the official Wii U / Switch adapter (WUP-028) works once
+Windows uses the WinUSB driver for it, the same one Dolphin asks for: in [Zadig](https://zadig.akeo.ie/), choose
+**Options → List All Devices**, pick **WUP-028**, choose **WinUSB** and press **Replace Driver**. Each controller in its
+four ports is a pad of its own; A, B, X and Y are the game's A, B, X and Y, Start is Plus, Z is R, and the L and R
+triggers are ZL and ZR. The controller has no L or Minus button: bind those to another input on the Controls page. A
+wired controller rumbles when the adapter's second (grey) plug is in too. Close Dolphin or any program that reads the
+adapter first: only one program can have it.
+
 **NFC tags:** where the game asks for a figure's tag, the menu's **NFC** tab gives it one. The tags are dumps of tags you
 own (`.bin`, or a Flipper Zero's `.nfc`) in `%LOCALAPPDATA%\Longshot\nfc` on Windows or `~/.local/share/longshot/nfc` on
 Linux; the Longshot Launcher's NFC page adds and removes them. Choose one in **NFC tag** and press **Tap tag**. A real

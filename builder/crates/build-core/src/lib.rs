@@ -36,6 +36,7 @@ pub mod fsx;
 pub mod game_env;
 pub mod game_layout;
 pub mod game_log;
+pub mod gamecube;
 pub mod jobs;
 pub mod key;
 pub mod lock;
@@ -56,6 +57,8 @@ pub mod settings_folder;
 pub mod switch2;
 pub mod user_folder;
 pub mod vulkan;
+#[cfg(windows)]
+pub mod winusb;
 
 mod error;
 mod sys;

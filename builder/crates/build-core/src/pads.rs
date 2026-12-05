@@ -698,14 +698,16 @@ pub fn shared(fallback: Option<&std::path::Path>, switches: impl FnOnce() -> Vec
         game = Some(s.clone());
         Sdl::load(fallback, s)
     });
-    // (the Switch 2 Pro Controller over USB, the builder's own driver: crate::switch2, which gives it to this SDL3
-    // as a virtual pad, so only with one that has the gamepads' and the virtual joysticks' calls)
+    // (the Switch 2 Pro Controller and the GameCube controller adapter over USB, the builder's own drivers:
+    // crate::switch2 and crate::gamecube, which give their controllers to this SDL3 as virtual pads, so only with one
+    // that has the gamepads' and the virtual joysticks' calls)
     #[cfg(windows)]
     if let Some(g) = game
         && sdl.available()
         && sdl.has_virtual_pads()
     {
         crate::switch2::start_driver(sdl, &g);
+        crate::gamecube::start_driver(sdl, &g);
     }
     #[cfg(not(windows))]
     let _ = game;
@@ -1032,10 +1034,12 @@ mod sdl {
         last: Option<i32>,
     }
 
-    /// SDL3's virtual joysticks (the builder's own pads: crate::switch2's controller), when this SDL3 has them.
+    /// SDL3's virtual joysticks (the builder's own pads: crate::switch2's and crate::gamecube's controllers), when
+    /// this SDL3 has them.
     macro_rules! virtual_calls {
         ($($field:ident : $name:literal : fn($($a:ty),*) $(-> $r:ty)?;)*) => {
-            /// SDL3's virtual joysticks (the builder's own pads: crate::switch2's controller), when this SDL3 has them.
+            /// SDL3's virtual joysticks (the builder's own pads: crate::switch2's and crate::gamecube's controllers),
+            /// when this SDL3 has them.
             struct Virtual { $($field: unsafe extern "C" fn($($a),*) $(-> $r)?,)* }
             impl Virtual {
                 fn load(m: *mut c_void) -> Option<Self> {
@@ -1145,8 +1149,9 @@ mod sdl {
 
     impl Sdl {
         /// A virtual gamepad attached to this SDL3 (vendor and product ids, its name, `buttons` of SDL's gamepad
-        /// buttons and `axes` axes, an accelerometer and a gyroscope at 250 Hz; `rumble` and `sensors` its callbacks),
-        /// its triggers let go. `None` until SDL3's gamepads are started (the pads' first session), or without the calls.
+        /// buttons and `axes` axes, with `motion` an accelerometer and a gyroscope at 250 Hz; `rumble` and `sensors`
+        /// its callbacks), its triggers let go. `None` until SDL3's gamepads are started (the pads' first session), or
+        /// without the calls.
         #[allow(clippy::too_many_arguments)]
         pub fn virtual_pad(
             &'static self,
@@ -1155,6 +1160,7 @@ mod sdl {
             name: &'static CStr,
             buttons: usize,
             axes: usize,
+            motion: bool,
             rumble: extern "C" fn(*mut c_void, u16, u16) -> bool,
             effect: extern "C" fn(*mut c_void, *const c_void, c_int) -> bool,
             sensors: extern "C" fn(*mut c_void, bool) -> bool,
@@ -1175,13 +1181,13 @@ mod sdl {
                 nballs: 0,
                 nhats: 0,
                 ntouchpads: 0,
-                nsensors: 2,
+                nsensors: if motion { 2 } else { 0 },
                 padding2: [0; 2],
                 button_mask: ((1u64 << buttons) - 1) as u32,
                 axis_mask: ((1u64 << axes) - 1) as u32,
                 name: name.as_ptr(),
                 touchpads: std::ptr::null(),
-                sensors: SENSORS.as_ptr(),
+                sensors: if motion { SENSORS.as_ptr() } else { std::ptr::null() },
                 userdata: std::ptr::null_mut(),
                 update: None,
                 set_player_index: None,
