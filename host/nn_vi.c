@@ -444,7 +444,7 @@ static void realtime_step(int64_t now) {
     game_presented(now, (uint32_t)fps_max());
 }
 /* HOS_PRESENT_TRACE=<csv>: native game present-call returns, not GPU completion or display times.
-   Uses the existing frame ID/clock; a forced stop can lose the last second of buffered present records. */
+   Uses the existing frame ID/clock; a kill without close work can lose buffered present records. */
 int hos_vi_present_trace_enabled(void) {
     static int enabled = -1;
     if (enabled < 0) {
@@ -453,33 +453,52 @@ int hos_vi_present_trace_enabled(void) {
     }
     return enabled;
 }
+static SRWLOCK present_trace_lock = SRWLOCK_INIT;
+static FILE *present_trace_file;
+static int present_trace_started;   /* tried to open, or the stop worker has sealed the stream */
+
 static void present_trace(int64_t frame, int64_t now, const int64_t phases[4]) {
-    static FILE *file;
     static char buffer[64 * 1024];
-    static int looked;
     static int64_t last, flushed;
-    if (!looked) {
+    if (!hos_vi_present_trace_enabled()) return;
+
+    AcquireSRWLockExclusive(&present_trace_lock);
+    if (!present_trace_started) {
         const char *path = getenv("HOS_PRESENT_TRACE");
-        looked = 1;
-        if (path && *path) {
-            file = fopen(path, "w");
-            if (!file) hos_log("vi: could not open present trace %s", path);
+        present_trace_started = 1;
+        present_trace_file = path && *path ? fopen(path, "w") : NULL;
+        if (!present_trace_file) {
+            ReleaseSRWLockExclusive(&present_trace_lock);
+            if (path && *path) hos_log("vi: could not open present trace %s", path);
+            return;
         }
-        if (file) {
-            setvbuf(file, buffer, _IOFBF, sizeof buffer);
-            fputs("frame,return_ns,interval_ns,present_begin_ns,renderer_begin_ns,renderer_end_ns,vcore_back_ns\n", file);
+        setvbuf(present_trace_file, buffer, _IOFBF, sizeof buffer);
+        fputs("frame,return_ns,interval_ns,present_begin_ns,renderer_begin_ns,renderer_end_ns,vcore_back_ns\n",
+              present_trace_file);
+        flushed = now;
+    }
+    if (present_trace_file) {
+        fprintf(present_trace_file, "%lld,%lld,%lld,%lld,%lld,%lld,%lld\n", (long long)frame, (long long)now,
+                (long long)(frame > 1 ? now - last : 0), (long long)phases[0], (long long)phases[1],
+                (long long)phases[2], (long long)phases[3]);
+        last = now;
+        if (now - flushed >= 1000000000LL) {
+            fflush(present_trace_file);
             flushed = now;
         }
     }
-    if (!file) return;
-    fprintf(file, "%lld,%lld,%lld,%lld,%lld,%lld,%lld\n", (long long)frame, (long long)now,
-            (long long)(frame > 1 ? now - last : 0), (long long)phases[0], (long long)phases[1],
-            (long long)phases[2], (long long)phases[3]);
-    last = now;
-    if (now - flushed >= 1000000000LL) {
-        fflush(file);
-        flushed = now;
+    ReleaseSRWLockExclusive(&present_trace_lock);
+}
+
+/* TerminateProcess skips CRT cleanup. Drain only this stream and reject late presents, even if none opened it. */
+void hos_vi_present_trace_end(void) {
+    AcquireSRWLockExclusive(&present_trace_lock);
+    present_trace_started = 1;
+    if (present_trace_file) {
+        fclose(present_trace_file);
+        present_trace_file = NULL;
     }
+    ReleaseSRWLockExclusive(&present_trace_lock);
 }
 void hos_vi_native_presented(const int64_t phases[4]) {
     static long long scan_n;

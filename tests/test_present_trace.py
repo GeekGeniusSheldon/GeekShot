@@ -1,4 +1,4 @@
-"""Native returned-frame tracing keeps stalls and leaves pacing unchanged.
+"""Native returned-frame tracing keeps stalls and drains before a Windows windowless stop.
 
 python -I -B tests/test_present_trace.py [--cxx clang++]
 For MSVC use --cxx cl in a configured developer prompt. No game or GPU.
@@ -7,20 +7,15 @@ import argparse
 import csv
 import os
 from pathlib import Path
-import re
 import subprocess
+import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 RUN_ALL_ARGS = ["--cxx", "{cxx}"]
 
-
-def block(source, marker):
-    start = source.index(marker)
-    match = re.search(r"^}", source[start:], re.M)
-    if not match:
-        raise SystemExit("source function has no closing brace")
-    return source[start:start + match.end()]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from srccut import between, block
 
 
 PREFIX = r'''
@@ -29,7 +24,20 @@ PREFIX = r'''
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#else
 typedef long long LONG64;
+static int64_t InterlockedIncrement64(volatile LONG64 *p) { return ++*p; }
+#ifdef TRACE_HAS_END
+#include <mutex>
+using SRWLOCK = std::mutex;
+#define SRWLOCK_INIT {}
+static void AcquireSRWLockExclusive(SRWLOCK *lock) { lock->lock(); }
+static void ReleaseSRWLockExclusive(SRWLOCK *lock) { lock->unlock(); }
+#endif
+#endif
 static volatile int present_interval = 1;
 static int movie_raised;   /* (no movie here) */
 static int menu_mhz;   /* (nor a menu) */
@@ -71,7 +79,6 @@ static void hos_vcore_back(void) { clock_now += back_work; }
 #define G32(a) guest32
 #define G64(a) ((uint64_t)0)
 #define GP(a) ((void *)(uintptr_t)(a))
-static int64_t InterlockedIncrement64(volatile LONG64 *p) { return ++*p; }
 static int64_t hos_now_ns(void) { ++reads; return clock_now; }
 static void hos_sleep_ns(int64_t ns) { (void)ns; ++sleeps; }
 static void scan_dt(long long frame) { (void)frame; ++scans; }
@@ -85,10 +92,39 @@ static uint64_t hos_ticks(void) { return 0; }
 static int fps_max(void) { return 60; }   /* (nn_vi.c's Frame rate cap: the console's 60 here) */
 '''
 
+WINDOWS_SHUTDOWN = r'''
+static HANDLE stop_requested;
+static volatile LONG stop_reason = 6;  /* WM_CLOSE already delivered to the stop worker */
+static bool os_ending(LONG) { return false; }
+static volatile LONG restart_asked;
+static int game_restart_via_builder() { abort(); }
+static void rx_close_asked() {}
+static void hos_input_movie_close() {}
+static void hos_pad_speaker_shutdown() {}
+static void hos_fs_wait_writes() {}
+static void hos_fs_hold_saves() {}
+static void hos_sdl_vibration_shutdown() {}
+static void hos_ab_end() {}
+static void game_shutdown() {}
+static void hos_net_finish() {}
+static void hos_log_flush() { fflush(stdout); }
+static void hos_crash_clean_end() { puts("CLOSE_FINISH"); fflush(stdout); }
+'''
+
 SUFFIX = r'''
 int main(int argc, char **argv) {
-    if (argc != 3) return 90;
+    if (argc != 4) return 90;
     const int enabled = !strcmp(argv[1], "enabled");
+    const char *route = argv[3];
+#ifdef TRACE_HAS_END
+    if (!strcmp(route, "end-first")) {
+        const int64_t phases[4] = {};
+        hos_vi_present_trace_end();
+        present_trace(1, 1000000000LL, phases);
+        hos_vi_present_trace_end();
+        return 0;
+    }
+#endif
     const int64_t times[] = {1000000000LL, 1016666667LL, 1066666667LL, 9066666667LL, 9083333334LL};
     for (int i = 0; i < 5; ++i) {
         has_vcore = i != 4;
@@ -113,6 +149,24 @@ int main(int argc, char **argv) {
         FILE *probe = fopen(argv[2], "rb");
         if (probe) { fclose(probe); return 4; }
     }
+#ifdef TRACE_HAS_END
+    if (!strcmp(route, "end-twice")) {
+        hos_vi_present_trace_end();
+        const int64_t phases[4] = {};
+        present_trace(6, times[4] + 1, phases);
+        hos_vi_present_trace_end();
+    }
+#endif
+#ifdef _WIN32
+    if (!strcmp(route, "window")) hos_window_closed_exit();
+    if (!strcmp(route, "bridge")) game_quit();
+    if (!strcmp(route, "windowless")) {
+        stop_requested = CreateEventW(NULL, TRUE, TRUE, NULL);
+        if (!stop_requested) return 5;
+        stop_worker(nullptr);
+        return 6;
+    }
+#endif
     return 0; /* normal CRT exit flushes the remaining buffered row */
 }
 '''
@@ -123,7 +177,8 @@ def check_csv(path):
     times = [1000000000, 1016666667, 1066666667, 9066666667, 9083333334]
     assert list(rows[0]) == ["frame", "return_ns", "interval_ns", "present_begin_ns",
                              "renderer_begin_ns", "renderer_end_ns", "vcore_back_ns"]
-    assert [int(r["frame"]) for r in rows] == [1, 2, 3, 4, 5]
+    frames = [int(r["frame"]) for r in rows]
+    assert frames == [1, 2, 3, 4, 5], f"{path.stem}: expected all five frame rows, got {frames}"
     assert [int(r["return_ns"]) for r in rows] == times
     assert [int(r["interval_ns"]) for r in rows] == [0, 16666667, 50000000, 8000000000, 16666667]
     assert sum(int(r["interval_ns"]) for r in rows) == times[-1] - times[0]
@@ -143,19 +198,27 @@ def main():
     args = parser.parse_args()
     source = (args.source / "host/nn_vi.c").read_text(encoding="utf-8")
     native = (args.source / "host/nvn_native.c").read_text(encoding="utf-8")
-    enable = block(source, "int hos_vi_present_trace_enabled(") if "int hos_vi_present_trace_enabled(" in source else ""
-    helper = block(source, "static void present_trace(") if "static void present_trace(" in source else ""
+    trace = between(source, "int hos_vi_present_trace_enabled(", "void hos_vi_native_presented(")
+    has_end = "void hos_vi_present_trace_end(" in trace
     actual = block(source, "void hos_vi_native_presented(")
     if "static int64_t present_period(" in source:   # (the presents' period and slack, beside the cap's code)
         start = source.index("static int64_t present_period(")
         end = source.index("\n", source.index("static int64_t present_slack(", start))
         actual = source[start:end] + "\n" + actual
     present = block(native, "NV(nvnQueuePresentTexture) {")
+    windows = ""
+    if os.name == "nt":
+        close = (args.source / "host/hos_close.c").read_text(encoding="utf-8")
+        control = (args.source / "host/control.c").read_text(encoding="utf-8")
+        stop = (args.source / "host/windows_stop.c").read_text(encoding="utf-8")
+        windows = "\n".join([WINDOWS_SHUTDOWN, block(close, "void hos_close_finish(void) {"),
+                             block(close, "void hos_window_closed_exit("),
+                             block(control, "static void game_quit("), block(stop, "static DWORD WINAPI stop_worker(")])
     states = []
     with tempfile.TemporaryDirectory(prefix="present-trace-") as tmp:
         folder = Path(tmp)
         cpp, exe = folder / "fixture.cpp", folder / "fixture.exe"
-        body = PREFIX + enable + "\n" + helper + "\n" + actual + "\n" + present + "\n" + SUFFIX
+        body = "\n".join(["#define TRACE_HAS_END" if has_end else "", PREFIX, trace, actual, present, windows, SUFFIX])
         cpp.write_text(body, encoding="utf-8")
         if Path(args.cxx).name.lower() in ("cl", "cl.exe", "clang-cl", "clang-cl.exe"):
             command = [args.cxx, "/nologo", "/std:c++17", "/EHsc", "/W4", "/WX", str(cpp),
@@ -172,21 +235,41 @@ def main():
                 env["HOS_PRESENT_TRACE"] = str(path)
             elif mode == "empty":
                 env["HOS_PRESENT_TRACE"] = ""
-            ran = subprocess.run([str(exe), mode, str(path)], env=env, cwd=folder,
-                                 capture_output=True, text=True, check=True)
+            ran = subprocess.run([str(exe), mode, str(path), "crt"], env=env, cwd=folder,
+                                 capture_output=True, text=True, check=True, timeout=15)
             states.append(ran.stdout)
             if mode == "enabled":
                 check_csv(path)
             else:
                 assert not path.exists(), "disabled trace created a file"
         assert states[0] == states[1] == states[2], "tracing changed pacing/counters"
+        routes = ["window", "bridge", "windowless"] if os.name == "nt" else []
+        if has_end:
+            routes += ["end-twice", "end-first"]
+        for route in routes:
+            for enabled in (True, False):
+                mode = "enabled" if enabled else "disabled"
+                path = folder / f"{route}-{mode}.csv"
+                env.pop("HOS_PRESENT_TRACE", None)
+                if enabled:
+                    env["HOS_PRESENT_TRACE"] = str(path)
+                ran = subprocess.run([str(exe), mode, str(path), route], env=env, cwd=folder,
+                                     capture_output=True, text=True, check=True, timeout=15)
+                if route in ("window", "bridge", "windowless"):
+                    assert ran.stdout == states[0] + "CLOSE_FINISH\n", route
+                if enabled and route != "end-first":
+                    check_csv(path)
+                else:
+                    assert not path.exists(), f"{route}-{mode} created a trace"
+            print(f"PASS: {route} present-trace shutdown with tracing enabled and disabled", flush=True)
         # A missing renderer-end timestamp loses the renderer/core-wait split.
         anchor = "phases[2] = hos_now_ns();"
         assert body.count(anchor) == 1, "missing renderer-end timestamp anchor"
         cpp.write_text(body.replace(anchor, "phases[2] = (hos_now_ns(), phases[1]);"), encoding="utf-8")
         subprocess.run(command, cwd=folder, check=True)
         env["HOS_PRESENT_TRACE"] = str(folder / "broken.csv")
-        subprocess.run([str(exe), "enabled", env["HOS_PRESENT_TRACE"]], env=env, cwd=folder, check=True)
+        subprocess.run([str(exe), "enabled", env["HOS_PRESENT_TRACE"], "crt"], env=env, cwd=folder,
+                       check=True, timeout=15)
         try:
             check_csv(folder / "broken.csv")
         except AssertionError:

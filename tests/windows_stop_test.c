@@ -42,7 +42,7 @@ typedef struct { UINT message; } MSG;
 static ULONGLONG now, rx_delay;
 static int requested, signals, changed, wakes, sleeps, work, flushes, closes, default_calls, windows, registrations;
 static int event_calls, thread_calls, closed_events, aborted_worker, ready_timeout, join_timeout;
-static int fail_event, fail_thread, force_code, in_handler, flood, messages_seen;
+static int fail_event, fail_thread, force_code, in_handler, flood, messages_seen, trace_drains;
 static int watchdog_alive, exit_process_calls, detach_blocked, scenario, promoted;
 static LONG inject_reason;
 static DWORD last_sleep;
@@ -96,6 +96,10 @@ void hos_close_finish(void) {
     hos_log("stop: close work done (a file the game was writing waited for, at most 3 s)");
     hos_log_flush();
 }
+void hos_vi_present_trace_end(void) {
+    assert(!in_handler && closes == 1 && flushes == 2);
+    trace_drains++;
+}
 /* ExitProcess kills the watchdog BEFORE entering a potentially stuck DLL detach. The old fixture just
    longjmp'ed from the close wrapper, which could not distinguish this lifetime from a safe termination. */
 void ExitProcess(UINT code) {
@@ -125,7 +129,8 @@ static HANDLE GetCurrentProcess(void) { return (HANDLE)(uintptr_t)5; }
 static BOOL TerminateProcess(HANDLE process, UINT code) {
     assert(!in_handler && process == GetCurrentProcess());
     assert(watchdog_alive);   /* a dead monitor cannot rescue ExitProcess's DLL detach */
-    if (!code) assert(work == 1 && closes == 1 && flushes == 2);
+    if (!code) assert(work == 1 && closes == 1 && flushes == 2 && trace_drains == 1);
+    else assert(trace_drains == 0);
     force_code = (int)code;
     longjmp(escaped, 2);
 }
@@ -176,7 +181,7 @@ static void reset(void) {
     requested = signals = changed = wakes = sleeps = work = flushes = closes = default_calls = windows = registrations = 0;
     event_calls = thread_calls = closed_events = aborted_worker = ready_timeout = join_timeout = 0;
     fail_event = fail_thread = in_handler = flood = messages_seen = exit_process_calls = detach_blocked = scenario = promoted = 0;
-    watchdog_alive = 1; force_code = -1; inject_reason = 0;
+    watchdog_alive = 1; force_code = -1; inject_reason = 0; trace_drains = 0;
     last_sleep = 0; logs[0] = 0;
 }
 
