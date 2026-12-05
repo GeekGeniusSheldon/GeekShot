@@ -38,6 +38,43 @@ fn the_walk_finds_folders_packages_and_switched_off_names() {
     std::fs::remove_dir_all(&d).unwrap();
 }
 
+/// The cases of the old atmosphere walk: the folder's name is `exefs_patches` in any case; a folder there with no
+/// patch file is not a mod; patch files in another folder are not; a name starting with `_` is off.
+#[test]
+fn a_patch_set_is_only_a_folder_of_patch_files_in_exefs_patches() {
+    let d = scratch("patch-set");
+    put(&d, "pack/atmosphere/exefs_patches/fps/e0.ips", b"P");
+    put(&d, "pack/atmosphere/exefs_patches/fps/more.pchtxt", b"@nsobid-e0\n");
+    put(&d, "pack/atmosphere/exefs_patches/fps/readme.txt", b"x");
+    put(&d, "pack/atmosphere/exefs_patches/notes/readme.txt", b"no patch files");
+    put(&d, "other/patches/x/e0.ips", b"P");
+    put(&d, "Upper/ATMOSPHERE/EXEFS_PATCHES/Cap/E0.IPS", b"P");
+    put(&d, "pack/atmosphere/exefs_patches/_off/e0.ips", b"P");
+    put(&d, "plain/romfs/a.txt", b"x");
+    let got: Vec<(String, What)> = walk(&Fs, &d, "", 0).into_iter().map(|s| (s.rel, s.what)).collect();
+    let rels: Vec<&str> = got.iter().map(|(r, _)| r.as_str()).collect();
+    assert_eq!(
+        rels,
+        [
+            "Upper/ATMOSPHERE/EXEFS_PATCHES/Cap",
+            "pack/atmosphere/exefs_patches/_off",
+            "pack/atmosphere/exefs_patches/fps",
+            "plain",
+        ],
+        "{got:?}"
+    );
+    assert!(matches!(got[0].1, What::Folder { patch_set: true, exefs: false, .. }));
+    assert_eq!(got[1].1, What::Off);
+    assert!(matches!(got[2].1, What::Folder { patch_set: true, .. }));
+    assert!(matches!(got[3].1, What::Folder { romfs: true, patch_set: false, .. }));
+    let files = patch_set_files(&InTree { tree: &Fs, dir: &d.join("pack/atmosphere/exefs_patches/fps") });
+    assert_eq!(
+        files,
+        [("exefs/e0.ips".to_owned(), b"P".to_vec()), ("exefs/more.pchtxt".to_owned(), b"@nsobid-e0\n".to_vec()),]
+    );
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
 #[test]
 fn a_folders_and_a_pins_exefs_is_code_a_packages_is_not() {
     let d = scratch("code");

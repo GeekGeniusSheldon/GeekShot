@@ -241,7 +241,8 @@ pub(crate) fn run(op: Op, args: &[OsString], cx: &BuilderCx<'_>, out: &mut Out) 
                 return Ok(());
             }
             for m in r.as_array().cloned().unwrap_or_else(|| vec![r.clone()]) {
-                out.line(format!("added {} ({})", s(&m, "id"), s(&m, "sha256")));
+                let replaced = if m["replaced"] == true { ", replacing the profile's mod of that id" } else { "" };
+                out.line(format!("added {} ({}){replaced}", s(&m, "id"), s(&m, "sha256")));
                 if let Some(l) = m["left_out"].as_array().filter(|l| !l.is_empty()) {
                     out.line(format!("  left out: {} (a manifest mod does not run cheats)", Value::Array(l.clone())));
                 }

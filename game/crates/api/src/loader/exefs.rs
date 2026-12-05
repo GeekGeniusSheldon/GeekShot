@@ -519,4 +519,61 @@ mod tests {
         assert!(note.contains("long earlier note"));
         assert!(!note.contains("stale") && !note.contains("switch 3"));
     }
+
+    /// An unconverted patch set is a row, and the row says to import it: the build does not read the folder.
+    #[test]
+    fn an_unconverted_patch_set_says_to_import() {
+        let disk = Arc::new(MemDisk::new());
+        disk.put("/p/mods/pack/atmosphere/exefs_patches/fps/e0.ips", "PATCHEOF");
+        disk.put("/p/mods/pack/atmosphere/exefs_patches/fps/readme.txt", "x");
+        disk.put("/p/mods/pack/atmosphere/exefs_patches/notes/readme.txt", "no patch files");
+        disk.put("/p/mods/other/patches/x/e0.ips", "PATCHEOF");
+        disk.put("/p/mods/contents/0100/Grass/romfs/a.bin", "a");
+        disk.put("/p/mods/pack/atmosphere/exefs_patches/_off/e0.ips", "PATCHEOF");
+        disk.put("/p/profile.json", "{\"mods\":[]}");
+        let mut l = Loader::new(config(&disk, &[]));
+        l.scan();
+        assert!(l.row("local/pack/atmosphere/exefs_patches/notes").is_none(), "no patch file: not a mod");
+        assert!(l.row("local/other/patches/x").is_none(), "not in exefs_patches");
+        assert!(l.row("local/pack/atmosphere/exefs_patches/_off").is_none(), "a name starting with _ is off");
+        let fps = l.row("local/pack/atmosphere/exefs_patches/fps").expect("the set is a row");
+        let (detail, note) = l.texts(fps, None);
+        assert_eq!(detail, "A mod of the emulators' layout: ExeFS patches.");
+        assert_eq!(
+            note,
+            "Import this folder once with `Longshot.exe mod import <folder>`: its code patches are not built in until then."
+        );
+        let grass = l.row("local/contents/0100/Grass").expect("the contents mod");
+        let (detail, note) = l.texts(grass, None);
+        assert_eq!(detail, "A mod of the emulators' layout: RomFS files.");
+        assert!(!note.contains("mod import"), "{note}");
+    }
+
+    /// Imported, the set left where it was: its row says so, and that the folder can go, not to import it again. The
+    /// copy is a manifest mod with the set's patch files in its `exefs/`, as `mod import` writes them, switched on or
+    /// not; once the copy's bytes differ it is not the set's copy.
+    #[test]
+    fn an_imported_patch_set_says_so_and_not_to_import_it() {
+        let disk = Arc::new(MemDisk::new());
+        disk.put("/p/mods/pack/atmosphere/exefs_patches/fps/e0.ips", "PATCHEOF");
+        disk.put("/p/mods/pack/atmosphere/exefs_patches/fps/readme.txt", "x");
+        disk.put(
+            "/p/mods/local~fps/mod.toml",
+            "id = \"local/fps\"\nname = \"fps\"\nversion = \"1.0.0\"\npermissions = [\"exefs\"]\n",
+        );
+        disk.put("/p/mods/local~fps/exefs/e0.ips", "PATCHEOF");
+        disk.put("/p/profile.json", "{\"v\":1,\"mods\":[{\"id\":\"local/fps\",\"on\":false}]}");
+        let note = |disk: &Arc<MemDisk>| {
+            let mut l = Loader::new(config(disk, &[]));
+            l.scan();
+            let set = l.row("local/pack/atmosphere/exefs_patches/fps").expect("the set is a row");
+            l.texts(set, None).1
+        };
+        assert_eq!(
+            note(&disk),
+            "Imported: another mod has these patch files (its converted copy). Check that mod's row for acceptance and build status. This folder can be removed."
+        );
+        disk.put("/p/mods/local~fps/exefs/e0.ips", "PATCHED2");
+        assert!(note(&disk).starts_with("Import this folder once"), "another patch: not its copy");
+    }
 }

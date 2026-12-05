@@ -461,7 +461,7 @@ operations](https://git.magicbean.dev/MagicBeanDev/Longshot/src/branch/main/docs
 | `installed` | Every mod the next start sees, as the game reads it, with its updates and pins ([below](#what-the-game-will-do)) |
 | `show <id>[@version]` | A version in the store: its files, source, hash and dates, and its other versions |
 | `add <file.lsmod \| file.zip \| folder> [--plan] [--replace]` | A mod of your own copied into the profile's `mods/`. Over a mod of the same id it is refused without `--replace`, and a replace with other files drops the old mod's grants. `--plan`: only what it would add |
-| `import <folder \| file.zip> [--name NAME]` | Emulator mods (bare `romfs/`, `exefs/`, up to four folders deep) converted once into mods in the profile's `mods/`. `--name`: the one mod's name |
+| `import <folder \| file.zip> [--name NAME]` | Emulator mods (bare `romfs/`, `exefs/`, or `atmosphere/exefs_patches/<name>/` patch files, up to four folders deep; a patch set inside another such mod too) converted once into mods `local/<name>` in the profile's `mods/`. Two that would be one id are refused before anything is written: import each folder alone, with `--name` for one. Over the profile's mod of the same id (an earlier import) it takes its place, and the result says so; one with other files drops the old mod's grants. `--name`: the one mod's name |
 | `emulators` | The emulators on this PC (Eden and its forks, yuzu, suyu, sudachi, citron, torzu, Ryujinx) and their mods for this game, for `import` |
 | `gc [--dry-run]` | The store's versions no profile uses removed (each mod's previous version kept 14 days) |
 
@@ -501,7 +501,8 @@ With `--output json` these are stable: keys are only ever added. `null` is a val
   written as the window's Accept writes it; `content_changed` when the files are not `HASH` now.
 - `add --plan`: `{"id", "version", "sha256", "replaces", "same_content", "code", "permissions"}`. `add`: `{"id",
   "version", "sha256", "replaced", "grants_dropped", "code", "restart"}`.
-- `import`: `[{"id", "sha256", "left_out", "code", "restart"}]`.
+- `import`: `[{"id", "sha256", "left_out", "code", "restart", "replaced"}]`; `replaced`: it took the place of the
+  profile's mod of that id.
 - `remove`: `{"id", "profiles", "deleted"}`; for a folder no entry names, `{"id": null, "path", "profiles": [],
   "deleted"}`.
 - `emulators`: `{"emulators": [{"name", "data_folder", "mod_folders", "problem"}], "mods": [{"emulator", "name",

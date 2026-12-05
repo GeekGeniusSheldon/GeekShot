@@ -1572,13 +1572,28 @@ fn import_found(
 ) -> Result<Value, OpError> {
     let dir = env.profile_dir()?;
     let mods = dir.join("mods");
+    // (every id before anything is written: two mods of one id would leave the last alone, both reported imported)
+    let ids: Vec<String> = found.iter().map(|src| crate::import::id_of(src, name_of(src).as_deref())).collect();
+    for (k, id) in ids.iter().enumerate() {
+        if let Some(j) = ids[..k].iter().position(|o| o == id) {
+            return Err(OpError::refused(format!(
+                "{} and {} would both be the mod {id}: nothing was imported. Import each folder alone, with --name to \
+                 give one another name",
+                found[j].display(),
+                found[k].display()
+            )));
+        }
+    }
     let mut out = Vec::new();
     let mut code = false;
     for src in found {
         env.check()?;
-        let made = crate::import::convert(src, name_of(src).as_deref())?;
+        let mut made = crate::import::convert(src, name_of(src).as_deref())?;
+        // (a patch set found in this mod's folder is a mod of its own: its files are not this one's left out)
+        made.left_out.retain(|l| !found.iter().any(|f| f != src && f.starts_with(src) && src.join(l).starts_with(f)));
         let to = mods.join(&made.folder);
         let before = present_hash(env, &dir, &made.id);
+        let replaced = before.is_some();
         let off = switched_off(&dir, src)?;
         write_files(&made.files, &to)?;
         let sha256 = crate::hash::of_dir(&to).map_err(|e| OpError::new("failed", e.to_string()))?;
@@ -1596,9 +1611,10 @@ fn import_found(
             forget_grants(&dir, &made.id)?;
         }
         code |= made.exefs;
-        // (code: ExeFS patches, which the next start builds in; restart: the game running must restart for it)
+        // (code: ExeFS patches, which the next start builds in; restart: the game running must restart for it;
+        // replaced: it took the place of the profile's mod of its id, an earlier import or the folder itself)
         out.push(json!({"id": made.id, "sha256": sha256, "left_out": made.left_out, "code": made.exefs,
-                        "restart": made.exefs}));
+                        "restart": made.exefs, "replaced": replaced}));
     }
     (env.events)(Event::ProfileChanged { code_changed: code });
     Ok(Value::Array(out))

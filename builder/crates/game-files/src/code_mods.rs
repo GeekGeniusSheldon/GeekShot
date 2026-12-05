@@ -5,7 +5,9 @@
 //!
 //! The game makes the same hash of the same files (`api::loader`'s `code_status`, through `code_mods` too), so a mod is
 //! taken by the build exactly when the game's Mods tab would hold it for a build: accepted as it is now, and not built
-//! in yet. A mod in the emulators' layout with code in its `exefs/` is one of them (`code_mods::plain_code`).
+//! in yet. A mod in the emulators' layout with code in its `exefs/` is one of them (`code_mods::plain_code`). A patch
+//! set (`atmosphere/exefs_patches/<name>/`, its files in the folder, no `exefs/`) is not, until `Longshot.exe mod
+//! import` copies its files into a manifest mod's `exefs/`.
 
 use crate::patches;
 use std::path::{Path, PathBuf};

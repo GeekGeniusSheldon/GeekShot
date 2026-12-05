@@ -925,6 +925,72 @@ fn import_names_one_mod_as_asked() {
     assert_eq!(e.unwrap_err().code, "bad_args", "one name, two mods");
 }
 
+/// A pack with a mod at its root (`romfs/`) and an Atmosphere patch set in it: both are imported, the set as a mod of
+/// its own with its patches in `exefs/`, whether the pack or the folder holding it is given. The root mod's left-out
+/// files do not name the set's.
+#[test]
+fn a_pack_with_a_root_romfs_and_a_patch_set_imports_both() {
+    let src = Scratch::new("import-root-set-src");
+    src.write("Pack/romfs/a.bin", "a");
+    src.write("Pack/atmosphere/exefs_patches/fps/e0.ips", "PATCHEOF");
+    src.write("Pack/readme.txt", "hi");
+    for (world, given) in
+        [("import-root-set", src.path().join("Pack")), ("import-root-set-up", src.path().to_path_buf())]
+    {
+        let w = World::new(world);
+        let dir = w.b.profile_dir.clone().unwrap();
+        let r = w.cli(Op::Import(PathArgs { path: given.to_string_lossy().into_owned(), ..PathArgs::default() }));
+        let ids: Vec<&str> = r.as_array().unwrap().iter().filter_map(|m| m["id"].as_str()).collect();
+        assert_eq!(ids, ["local/pack", "local/fps"], "{world}: the set inside the root mod is found");
+        assert_eq!(r[0]["left_out"], json!(["readme.txt"]), "{world}");
+        assert_eq!((r[0]["code"].as_bool(), r[1]["code"].as_bool()), (Some(false), Some(true)), "{world}");
+        assert_eq!(std::fs::read(dir.join("mods/local~fps/exefs/e0.ips")).unwrap(), b"PATCHEOF");
+        assert!(dir.join("mods/local~pack/romfs/a.bin").is_file());
+        assert!(!dir.join("mods/local~pack/atmosphere").exists(), "{world}: the set is not the root mod's too");
+    }
+}
+
+/// Two mods found in one import that would be one id (two packs' patch sets of one name) are refused before anything
+/// is written, naming both; one at a time with `--name`, each is a mod of its own. Imported again, a mod replaces the
+/// profile's mod of its id (an earlier import of it), and the result says so.
+#[test]
+fn two_sets_of_one_name_are_refused_before_anything_is_written() {
+    let w = World::new("import-collide");
+    let dir = w.b.profile_dir.clone().unwrap();
+    let src = Scratch::new("import-collide-src");
+    src.write("A/atmosphere/exefs_patches/fps/e0.ips", "PATCH-A");
+    src.write("B/atmosphere/exefs_patches/FPS/e0.ips", "PATCH-B");
+    src.write("B/contents/0100F2C0115B6000/Grass/romfs/a.bin", "a");
+    let path = |p: &std::path::Path| p.to_string_lossy().into_owned();
+    let r = w.op(Caller::Cli, Op::Import(PathArgs { path: path(src.path()), ..PathArgs::default() }));
+    assert_eq!(r.as_ref().map_err(|e| e.code.as_str()).err(), Some("refused"), "both would be local/fps: {r:?}");
+    let text = r.unwrap_err().text;
+    assert!(text.contains("local/fps") && text.contains("--name"), "{text}");
+    for set in ["A/atmosphere/exefs_patches/fps", "B/atmosphere/exefs_patches/FPS"] {
+        let at = set.split('/').fold(src.path().to_path_buf(), |p, c| p.join(c));
+        assert!(text.contains(&path(&at)), "names {set}: {text}");
+    }
+    assert!(
+        !dir.join("mods").exists() || std::fs::read_dir(dir.join("mods")).unwrap().next().is_none(),
+        "nothing written"
+    );
+    assert!(w.pin("local/fps").is_none() && w.pin("local/grass").is_none());
+    let one = |set: &str, name: Option<&str>| {
+        let path = path(&src.path().join(set));
+        w.cli(Op::Import(PathArgs { path, name: name.map(str::to_owned), ..PathArgs::default() }))
+    };
+    let a = one("A/atmosphere/exefs_patches/fps", None);
+    assert_eq!((a[0]["id"].as_str(), a[0]["replaced"].as_bool()), (Some("local/fps"), Some(false)));
+    let b = one("B/atmosphere/exefs_patches/FPS", Some("fps B"));
+    assert_eq!((b[0]["id"].as_str(), b[0]["replaced"].as_bool()), (Some("local/fps-b"), Some(false)));
+    assert_eq!(std::fs::read(dir.join("mods/local~fps/exefs/e0.ips")).unwrap(), b"PATCH-A");
+    assert_eq!(std::fs::read(dir.join("mods/local~fps-b/exefs/e0.ips")).unwrap(), b"PATCH-B");
+    // (the same id again: the profile's mod of that id is replaced, and the result says so)
+    let again = one("B/atmosphere/exefs_patches/FPS", None);
+    assert_eq!((again[0]["id"].as_str(), again[0]["replaced"].as_bool()), (Some("local/fps"), Some(true)));
+    assert_eq!(std::fs::read(dir.join("mods/local~fps/exefs/e0.ips")).unwrap(), b"PATCH-B");
+}
+
 #[test]
 fn removing_a_mod_of_ones_own_deletes_its_folder_unless_kept() {
     let w = World::new("remove-own");

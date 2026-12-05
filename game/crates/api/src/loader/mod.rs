@@ -8,7 +8,8 @@
 //!   now, as the builder's stamp has them.
 //! - [`Loader`]: at the start, every mod found ([`Loader::scan`], on the host's main thread from `game_init`, before
 //!   the guest's first instruction): folders of the emulators' layout (`romfs`, `exefs`, `cheats`, an `exefs_patches`
-//!   set), folders with `mod.toml`, packages (`.lsmod`, a `.zip` with `mod.toml` at its root), Longshot's system mods
+//!   set, whose row says to import it, or that it was), folders with `mod.toml`, packages (`.lsmod`, a `.zip` with
+//!   `mod.toml` at its root), Longshot's system mods
 //!   (native ones from the compile-time list, script ones from `system_mods/`), one row each, in the list's order
 //!   (system mods first); the manifests resolved, the ExeFS patches' state against the build's list, and the Mods
 //!   tab's first rows. At the first acquire phase ([`Loader::start`]) the services are told the mods and their grants,
@@ -330,7 +331,8 @@ pub struct Row {
     pub code_hash: Option<String>,
     /// Its code waits for the player to accept its warning (the Mods tab's [`Edit::Accept`]).
     pub asks: bool,
-    /// A mod of the emulators' layout whose code a manifest mod holds (its converted copy): built with that one.
+    /// A mod of the emulators' layout whose code a manifest mod holds (its converted copy): built with that one. A
+    /// patch set's: a manifest mod has its patch files, switched on or not (it was imported).
     pub copied: bool,
     /// Its code is observe-only (`mods_stamp::observe_only`): taken with no acceptance and no warning, never asked
     /// again when it changes.
@@ -664,6 +666,15 @@ pub fn folder_matches(rel: &str, id: &str) -> bool {
         && (rel.len() == id.len() || rel.as_bytes()[rel.len() - id.len() - 1] == b'/')
 }
 
+/// An unconverted patch set: its parent folder is `exefs_patches` (any case). The walk already required a patch file
+/// there, and the row has no `exefs/` of its own, so the build has not listed it.
+fn unconverted_patch_set(path: &Path) -> bool {
+    path.parent()
+        .and_then(Path::file_name)
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.eq_ignore_ascii_case("exefs_patches"))
+}
+
 impl Loader {
     /// Why a player's script is not started in this game: the sandbox's own reason when it gave one (what was not
     /// confined and what lets it), else the general one.
@@ -990,18 +1001,29 @@ impl Loader {
         let mut order: Vec<usize> = (0..self.rows.len()).collect();
         order.sort_by_key(|&i| !self.rows[i].is_manifest());
         let mut brought: Vec<String> = Vec::new();
+        // (every manifest mod's patches, on or not: an exefs_patches set one of them has is imported)
+        let mut converted: Vec<String> = Vec::new();
         for i in order {
             if self.rows[i].system || !(self.rows[i].is_manifest() || self.plain_code_row(i)) {
                 continue;
             }
             let files = self.code_files(i);
             if files.is_empty() {
+                // (a patch set has no exefs/: its files, named as `mod import` writes them, in a manifest mod)
+                if unconverted_patch_set(&self.rows[i].path) {
+                    let tree = exefs::DiskTree(&*self.cfg.disk);
+                    let set = code_mods::patch_set_files(&code_mods::InTree { tree: &tree, dir: &self.rows[i].path });
+                    self.rows[i].copied = code_mods::patch_hash(&set).is_some_and(|h| converted.contains(&h));
+                }
                 continue;
             }
             let hash = code_hash(&files);
             let id = self.rows[i].id.clone();
             let plain = !self.rows[i].is_manifest();
             let patches = code_mods::patch_hash(&files);
+            if !plain {
+                converted.extend(patches.clone());
+            }
             if plain && patches.as_ref().is_some_and(|h| brought.contains(h)) {
                 log(&format!("mods: {id}: another mod brings the same code (its converted copy): built with that one"));
                 self.rows[i].copied = true;
@@ -3278,6 +3300,13 @@ impl Loader {
             }
             if let Some(e) = &r.exefs {
                 all.push_str(&exefs_note(e, r.enabled));
+            } else if exefs && unconverted_patch_set(&r.path) {
+                // (no exefs/ of its own: the build does not read the folder; import copies the files into a mod's)
+                all.push_str(if r.copied {
+                    "Imported: another mod has these patch files (its converted copy). Check that mod's row for acceptance and build status. This folder can be removed."
+                } else {
+                    "Import this folder once with `Longshot.exe mod import <folder>`: its code patches are not built in until then."
+                });
             }
             // (its code modules' states are a line of their own on its page: TabRow::modules)
             if removed {

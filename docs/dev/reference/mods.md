@@ -18,6 +18,12 @@ game plays). A mod made for emulators keeps **their layout** (bare `romfs/`, `ex
   brings the code (switched on, accepted, the same patch files and modules byte for byte), so the patches are applied
   once. Off or not accepted, the original stays a mod of its own. A folder already named as its copy's slug shares the
   copy's id, and the copy alone is the mod.
+- **A patch set** (a console pack's `atmosphere/exefs_patches/<name>/`, its `.ips` and `.pchtxt` in the folder itself,
+  no `exefs/`) is the exception: it brings no code until it is imported. `Longshot.exe mod import <folder>` copies its
+  files into a manifest mod's `exefs/`, with the permission `exefs`; until then the game's loader takes it as a mod of
+  this layout, and its row in the Mods tab says to import the folder. Once a manifest mod has its patch files, byte for
+  byte under the names import gives them (`code_mods::patch_set_files`), on or not, the row says it was imported and
+  that the folder can be removed.
 
 | Code | What it does |
 |---|---|
@@ -31,12 +37,14 @@ game plays). A mod made for emulators keeps **their layout** (bare `romfs/`, `ex
 
 ## What a mod is (the game's loader, the emulators' layout)
 
-For the game's loader, a folder holding a `romfs`, `exefs` or `cheats` folder. Files under `romfs` replace or add to
+For the game's loader, a folder holding a `romfs`, `exefs` or `cheats` folder, or a patch set (`exefs_patches/<name>/`
+with `.ips` or `.pchtxt` in the folder). Files under `romfs` replace or add to
 the game's RomFS; the game still has to understand them. The loader reads no manifest and checks no format or file
 type, and no host code runs from a mod.
 
 - **ExeFS patches** (`exefs/*.ips`, IPS32, `exefs/*.pchtxt`) are applied when the game is built, since its code is
-  compiled ahead of time, once the player accepted them ([two mod formats](#two-mod-formats)). The build's read stage reads the patches of the mods that are on (and of mods off,
+  compiled ahead of time, once the player accepted them ([two mod formats](#two-mod-formats)); a patch set's once it
+  is imported. The build's read stage reads the patches of the mods that are on (and of mods off,
   behind a switch the game sets at its start: `exefs_switch.txt`, `game_files::switches`; a function a switched mod's
   code changes is translated for each state of its switches, [switching a code mod](builder.md#switching-a-code-mod))
   and writes them into `main` before it relocates it, the lift translates the patched code, and `exefs_patches.txt` in the game folder lists what

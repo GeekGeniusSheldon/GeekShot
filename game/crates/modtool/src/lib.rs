@@ -135,8 +135,9 @@ pub const USAGE: &str = "usage: Longshot.exe [--profile DIR] [--output text|json
                                         a mod of your own, copied into the profile's mods/ (--plan: only say
                                         what it adds; --replace: over a mod of the same id, its grants dropped)
     import <folder | file.zip> [--name NAME]
-                                        emulator mods (romfs, exefs; four folders deep) converted into the
-                                        profile's mods/ (--name: the one mod's name)
+                                        emulator mods (romfs, exefs, or atmosphere/exefs_patches/<name>;
+                                        four folders deep) converted into the profile's mods/
+                                        (--name: the one mod's name)
     emulators                           the emulators here and their mods for this game (mod import one)
     gc [--dry-run]                      the store's versions no profile uses, removed
 

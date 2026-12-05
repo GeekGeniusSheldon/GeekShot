@@ -85,6 +85,8 @@ hold:
   Most mods made for emulators already come in this layout: unpack them into `mods` as they are. Their deeper layouts
   work too, such as `mods/contents/<title id>/<name>/romfs`. One with an `exefs` folder changes the game's code, which
   you are asked to accept ([below](#mods-that-change-the-games-code)).
+- **a console patch set**: `atmosphere/exefs_patches/<name>/`, the `.ips` and `.pchtxt` files in that folder (no
+  `exefs/` of its own). Import it once first ([below](#mods-that-change-the-games-code)).
 
 **A mod you copy into `mods` yourself starts off**, whatever its layout: switch it on in the Mods tab
 ([below](#turn-a-mod-on-or-off)) and it stays on. The first time Longshot goes through a profile's mods, those already
@@ -188,6 +190,17 @@ Some mods have an `exefs` folder with patch files (`.ips`, `.pchtxt`): a new men
 rate patch. Longshot builds the game's code ahead of time, so such a patch is not read at a start: it goes in when the
 game is built. An emulator mod's patches need nothing converted: put its folder in your profile's `mods` folder as it
 is.
+
+Console packs often ship the same files in `atmosphere/exefs_patches/<name>/`, with no `exefs` folder. Such a patch set
+is imported once, which copies its files into a Longshot mod of its own (with an `exefs` folder):
+
+```text
+Longshot.exe mod import <the pack's or the patch set's folder>
+```
+
+Until then its page in the Mods tab says to import it, and its patches are not built in. Once it is imported, that page
+says so, and you can remove the patch set's own folder. The steps below are then the same for the imported mod, by the
+id `mod import` gave it.
 
 1. **Switch the mod on** and **accept its code** when asked (the Mods tab, the launcher's Mods page, or
    `Longshot.exe mod allow local/<its folder>`). You are asked again if its code files change. Its `romfs` files and

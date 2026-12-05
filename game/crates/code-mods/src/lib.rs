@@ -8,7 +8,11 @@
 //!   emulators' layout (`romfs`, `exefs`, `cheats`, or a patch set in `exefs_patches/`) is not, but the patch files
 //!   and code modules in its `exefs/` are code all the same: a mod `local/<its path>` ([`plain_id`]) with the
 //!   permission `exefs`, no `mod.toml` needed. One whose id a manifest mod has is left out (a
-//!   converted copy under another id takes its place only while it brings the code: [`patch_hash`]);
+//!   converted copy under another id takes its place only while it brings the code: [`patch_hash`]). A patch set has
+//!   no `exefs/`, so it brings no code until `mod import` copies it into a manifest mod. Its files
+//!   ([`patch_set_files`]) are the `.ips` and `.pchtxt` directly in that folder, named `exefs/<file>`: the same names
+//!   import writes, so the set and its converted copy have one [`patch_hash`] (the game's loader tells an imported set
+//!   by it);
 //! - **packages** there (`.lsmod`, a `.zip` with `mod.toml` at its root), read whole from the file (never from the
 //!   unpacked copy in `modcache/`, which the game may write);
 //! - **pins**: `profile.json`'s entries with a `"version"` and a `"hash"` and no `"path"` ([`pin_wanted`]), read in
@@ -219,11 +223,33 @@ fn walk_into(tree: &dyn Tree, dir: &Path, rel: &str, depth: usize, out: &mut Vec
     }
 }
 
-/// A folder in an `exefs_patches` folder (any case) holding `.ips` or `.pchtxt` files: Atmosphere's patch sets.
-fn is_patch_set(tree: &dyn Tree, dir: &Path) -> bool {
+/// A folder in an `exefs_patches` folder (any case) holding `.ips` or `.pchtxt` files directly in it: Atmosphere's
+/// patch sets. A folder of notes, or patch files whose parent is not `exefs_patches`, is not one. A link is not a file.
+#[must_use]
+pub fn is_patch_set(tree: &dyn Tree, dir: &Path) -> bool {
     let parent = dir.parent().and_then(Path::file_name).and_then(|n| n.to_str());
     parent.is_some_and(|p| p.eq_ignore_ascii_case("exefs_patches"))
         && tree.list(dir).iter().any(|(n, k)| *k == Kind::File && patch_name(n))
+}
+
+/// The `.ips` and `.pchtxt` files directly in a patch set, named `exefs/<file>`, in the order of the names' bytes.
+///
+/// Import copies a set into a manifest mod under those same names, so this and the converted `exefs/` share one path
+/// per file, and one [`patch_hash`] (the game's loader tells an imported set by it). This does not check that the
+/// folder is a patch set: [`is_patch_set`] does. A readme and any other file are left out, and so is a link. A file
+/// that cannot be read is left out.
+#[must_use]
+pub fn patch_set_files(m: &dyn ModRead) -> Vec<(String, Vec<u8>)> {
+    let mut names: Vec<String> =
+        m.list("").into_iter().filter(|(n, k)| *k == Kind::File && patch_name(n)).map(|(n, _)| n).collect();
+    names.sort();
+    let mut out = Vec::new();
+    for name in names {
+        if let Some(b) = m.read(&name, CODE_FILE_MAX) {
+            out.push((format!("exefs/{name}"), b));
+        }
+    }
+    out
 }
 
 /// Whether a folder at `rel` (from the mods folder) may be the mod `id`: one directly in the mods folder may hold any

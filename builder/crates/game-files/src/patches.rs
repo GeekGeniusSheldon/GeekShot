@@ -10,7 +10,8 @@
 //!
 //! The mods are the profile's code mods, manifest mods and mods in the emulators' layout alike: the Mod API's layer
 //! finds them, with their order and switches, and hands [`collect`] their folders; a mod's patch files are its
-//! `exefs/*.ips` and `*.pchtxt`. Where two files
+//! `exefs/*.ips` and `*.pchtxt`. A patch set in `atmosphere/exefs_patches/<name>/` has no `exefs/` and is not read here:
+//! `Longshot.exe mod import` copies its files into a manifest mod's `exefs/`. Where two files
 //! write different bytes at one place, the later file wins every byte, including a byte it restores to the game's.
 //! The build log and the files' Mods tab notes name the place and the writers. Such mods switch at the next build.
 //! A file is for the game when its build id is main's: an IPS
