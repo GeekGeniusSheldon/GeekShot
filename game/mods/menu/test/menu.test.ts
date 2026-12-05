@@ -2783,6 +2783,24 @@ export default {
     assert.equal(key().value, "RShift", "Delete on it: its default again");
   },
 
+  "the Upscaler row lists the engines, Off first and no native AA, however many upscalers are declared":
+  async (game: Game, assert: Assert) => {
+    // (the graphics mod's list, then one more: an upscaler added after must not turn the row back into the plain list)
+    const choices = ["Game's own", "NVIDIA DLSS", "NVIDIA DLAA", "AMD FSR 3.1", "AMD FSR 4", "AMD FSR 4 Native AA",
+      "Off (no upscaling)", "Intel XeSS", "Intel XeSS Native AA", "Snapdragon GSR 2"];
+    for (const list of [choices, [...choices, "One more"]]) {
+      await started(game, [
+        { page: "", kind: "tab", key: "graphics", label: "Graphics", opens: "" },
+        { page: "graphics", kind: "choice", key: "dlss", label: "Upscaler", opens: "", lo: 0, hi: list.length - 1, step: 1,
+          default: 0, choices: list, notPickable: [] },
+      ]);
+      await showTabOf(game, "graphics");
+      const options = input(game, "dlss").props.options as string[];
+      assert.deepEqual(options, ["Off (no upscaling)", "Game's own", "NVIDIA DLSS", "AMD FSR 3.1", "AMD FSR 4",
+        "Intel XeSS", "Snapdragon GSR 2", ...list.slice(10)], `${list.length} upscalers declared`);
+    }
+  },
+
   "Render resolution displayed choices and actions match renderer snap_render across all upscalers": async (game: Game, assert: Assert) => {
     const choices = ["Auto (dynamic)", "100%", "75%", "67%", "50%", "58%", "33%", "42%", "83%", "92%"];
     const dlssDecl = {
