@@ -933,7 +933,10 @@ mod os {
         let pads = match pipe_pair() {
             Ok(p) => p,
             Err(e) => {
-                tracing::warn!("pads: the game's pads' pipe could not be made ({e}): it sees no controllers");
+                tracing::warn!(
+                    target: crate::pads::TARGET,
+                    "pads: the game's pads' pipe could not be made ({e}): it sees no controllers"
+                );
                 return None;
             }
         };
@@ -1877,6 +1880,9 @@ mod os {
                             let caps = Caps { pads: self.sdl().available(), files: self.files.roots() > 0 };
                             let (r, back, wants_pads) = hello(&p, opening, slot, caps);
                             dedicated = wants_pads;
+                            if r == result::OK && wants_pads {
+                                crate::pads::greeted(caps.pads);
+                            }
                             reply(&mut pipe, ty, r, &back)
                         }
                         T_PADS => {

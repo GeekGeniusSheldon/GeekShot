@@ -350,7 +350,10 @@ the builder then trusts: each op holds what it is given to its own rule.
   writes to its standard error into it, a line at a time without your home folder and user name (`crash::redact`; the
   game logs raw, and a line is redacted whole even when it came in two writes), and to the standard error the
   builder was given (a terminal, the launcher's file, a pipe you chose; not `/dev/null` or Steam's own log pipe)
-  (`build_core::game_log`). A run's log is capped at 64 MiB: its first 48 MiB, a line saying how much was cut, and its
+  (`build_core::game_log`). The builder's own lines about the pads and the controllers its drivers read (`pads:`,
+  `switch2:`, `gamecube:`, `build_core::report::console::PLAY`) go to its standard error as text, with `--output json`
+  too, so they are in the log as `longshot: pads: ...`; build_core's other lines are not. A run's log is capped at
+  64 MiB: its first 48 MiB, a line saying how much was cut, and its
   last 8-16 MiB, kept on disk as it comes (`longshot_log.tail.txt` and `longshot_log.tail.old.txt` in the profile's `builder/logs`, a folder nothing grants the game, joined on when the game ends, or at
   the next start after a run that did not end cleanly). The game opens no log of its own, and is not told where it is.
 - **Opening a link or a folder** (the Insert menu's Save my pipeline list: its folder and its issue): the `open` op
@@ -839,8 +842,8 @@ other processes' named objects. To be checked by a run, each with the log's `san
 | **A FAT32 or exFAT drive** | whether an AppContainer may read a drive with no ACLs at all | the log's `WARNING: files on ... are not protected` and a confined run; else `cannot read` on the error output and no start |
 | **Vulkan**, per vendor (NVIDIA, AMD, Intel) | the loader finds the ICDs through the registry and the DriverStore; a driver may open a device or a registry key a container is not given. A layer registered under `HKCU` (OBS, RTSS) is not read in a container | the renderer starts; `vk:` lines name the device; the frame rate is the unconfined run's |
 | **The drivers' shader caches** | a driver may put its cache under the container's own `%LOCALAPPDATA%\Packages\longshot.game\AC` instead of the folders granted | a second start compiles nothing (`vk:` cache lines); the cache folders' times |
-| **Pads through the builder's SDL3** (XInput, DualSense, Switch Pro, 8BitDo) | SDL3 must be beside the builder or the game; not yet run on Windows since the builder reads them | each pad opens and its buttons and sticks work; motion, ordinary rumble, hotplug and reconnect; `pads:` lines in the builder's log |
-| **Switch 2 Pro over USB** | the builder's driver (`build_core::switch2`) opens it through WinUSB and HID and gives it to the builder's SDL3 as a virtual pad; not yet run on Windows since it moved out of the game | the pad opens in the game, its buttons, sticks, motion and rumble; **Scan tag on controller** reads an amiibo; `switch2:` lines in the builder's log; a bridge program after `HOS_SWITCH2=0` |
+| **Pads through the builder's SDL3** (XInput, DualSense, Switch Pro, 8BitDo) | SDL3 must be beside the builder or the game; not yet run on Windows since the builder reads them | each pad opens and its buttons and sticks work; motion, ordinary rumble, hotplug and reconnect; `longshot: pads:` lines in the game's `longshot_log.txt` |
+| **Switch 2 Pro over USB** | the builder's driver (`build_core::switch2`) opens it through WinUSB and HID and gives it to the builder's SDL3 as a virtual pad; not yet run on Windows since it moved out of the game | the pad opens in the game, its buttons, sticks, motion and rumble; **Scan tag on controller** reads an amiibo; `longshot: switch2:` lines in the game's `longshot_log.txt`; a bridge program after `HOS_SWITCH2=0` |
 | **WASAPI output** | should work | sound plays, the output device can be changed |
 | **The Steam overlay, Steam Input**, other injected overlays (Discord's, RTSS, the NVIDIA overlay) | they are injected into the process Steam started (the builder), may not follow into the game, and talk to their host through named objects a container cannot see | the overlay opens; Steam Input's layout applies to the builder's pads |
 | **A crash's minidump** (`HOS_CRASH_MINIDUMP`) | the builder writes it from outside; the game's exception address is the game's | `bug-reports\local-only\<record>.dmp` and its `.outcome.txt` after `HOS_CRASH_TEST` |

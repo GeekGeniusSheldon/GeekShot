@@ -9,6 +9,12 @@ use tracing_subscriber::{filter::Targets, prelude::*};
 /// The tracing target of what is said here.
 pub const TARGET: &str = "longshot::console";
 
+/// The targets of build_core's lines about the game's pads and the controllers the builder's drivers read (`pads:`,
+/// `switch2:`, `gamecube:`), said while the game plays: written by [`init`]'s sink as text on standard error, with
+/// `--output json` too, which the builder's relay copies into the game's `longshot_log.txt` (crate::game_log::
+/// StderrTee), the log a player sends. build_core's other lines are not written.
+pub const PLAY: [&str; 3] = [crate::pads::TARGET, "build_core::switch2", "build_core::gamecube"];
+
 /// Whether this run speaks JSON, once decided.
 static JSON: OnceLock<bool> = OnceLock::new();
 
@@ -23,7 +29,8 @@ pub fn json() -> bool {
 }
 
 /// The program's sink for its diagnostics, set once, first thing: those of target `own` (the program's crate) and of
-/// this module, as events with JSON, else as `<name>: <text>` on stderr.
+/// this module, as events with JSON, else as `<name>: <text>` on stderr; those of [`PLAY`]'s targets as `<name>: <text>`
+/// on stderr either way (while the game plays, its log's).
 pub fn init(name: &'static str, own: &'static str) {
     let events = Reporter::stdout(Format::Json);
     let sink = Diagnostics(move |event| {
@@ -34,7 +41,13 @@ pub fn init(name: &'static str, own: &'static str) {
         }
     });
     let wanted = Targets::new().with_target(own, tracing::Level::INFO).with_target(TARGET, tracing::Level::INFO);
-    tracing_subscriber::registry().with(sink.with_filter(wanted)).init();
+    let play = Diagnostics(move |event| {
+        if let Event::Log { text, .. } = event {
+            eprintln!("{name}: {text}");
+        }
+    });
+    let play_wanted = PLAY.iter().fold(Targets::new(), |t, target| t.with_target(*target, tracing::Level::INFO));
+    tracing_subscriber::registry().with(sink.with_filter(wanted)).with(play.with_filter(play_wanted)).init();
 }
 
 /// Whether the command requested JSON, including when another argument could not be parsed.
@@ -115,4 +128,75 @@ pub fn tool_status(command: &mut std::process::Command) -> std::io::Result<std::
         out?;
         status
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    /// The variable that makes [`play_lines_child`] run: the folder of its game log.
+    const CHILD: &str = "BUILD_CORE_TEST_PLAY_LINES";
+
+    /// Not a test alone: [`the_pads_and_controller_lines_reach_the_games_log`] starts this test's program on it, with
+    /// [`CHILD`], as a builder would be while the game plays: the program's sink set, its standard error relayed into
+    /// the game's log (crate::game_log::StderrTee), a line of the program's own, and lines said with the targets the pads and the controllers'
+    /// drivers say theirs with (build_core::pads, build_core::switch2, build_core::gamecube) and one other of
+    /// build_core's.
+    #[test]
+    #[ignore = "a helper: the_pads_and_controller_lines_reach_the_games_log runs it"]
+    fn play_lines_child() {
+        let Some(dir) = std::env::var_os(CHILD) else { return };
+        let dir = Path::new(&dir);
+        super::set_json(std::env::var_os("BUILD_CORE_TEST_JSON").is_some());
+        super::init("longshot", "longshot_builder");
+        let log = std::fs::File::create(dir.join(crate::game_log::NAME)).unwrap();
+        let tee = crate::game_log::StderrTee::new(Some(log), &dir.join("tails"), true, Box::new(|l| l.to_vec()))
+            .expect("the relay");
+        tracing::info!(target: super::TARGET, "the program's own line");
+        tracing::warn!(target: "build_core::pads", "pads: a line of the pads");
+        tracing::info!(target: "build_core::pads::sys", "pads: a line of SDL3's");
+        tracing::info!(target: "build_core::switch2", "switch2: a line of the Switch 2 Pro's driver");
+        tracing::info!(target: "build_core::gamecube", "gamecube: a line of the GameCube adapter's driver");
+        tracing::info!(target: "build_core::fsx", "fsx: a line of another part of build_core");
+        drop(tee);
+    }
+
+    /// The builder's lines about the game's pads and the controllers its drivers read (`pads:`, `switch2:`,
+    /// `gamecube:`, build_core's own) are in the game's `longshot_log.txt`, the log a player sends, with `--output
+    /// json` (the Launcher's) too; build_core's other lines are not. Run: `mise run dev -- cargo test -p build-core
+    /// --lib report::console`.
+    #[test]
+    fn the_pads_and_controller_lines_reach_the_games_log() {
+        for json in [false, true] {
+            let dir = std::env::temp_dir().join(format!("build-core-play-lines-{json}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+            child
+                .args(["report::console::tests::play_lines_child", "--exact", "--ignored", "--nocapture"])
+                .arg("--test-threads=1")
+                .env(CHILD, &dir)
+                .env_remove("BUILD_CORE_TEST_JSON");
+            if json {
+                child.env("BUILD_CORE_TEST_JSON", "1");
+            }
+            let out = child.output().unwrap();
+            assert!(out.status.success(), "the child: {out:?}");
+            let log = std::fs::read_to_string(dir.join(crate::game_log::NAME)).unwrap();
+            // (the relay works: without JSON the program's own lines are on its standard error, so in the log)
+            if !json {
+                assert!(log.contains("the program's own line"), "the relay into the game's log: {log:?}");
+            }
+            for line in [
+                "pads: a line of the pads",
+                "pads: a line of SDL3's",
+                "switch2: a line of the Switch 2 Pro's driver",
+                "gamecube: a line of the GameCube adapter's driver",
+            ] {
+                assert!(log.contains(line), "{line:?} in the game's log (json {json}): {log:?}");
+            }
+            assert!(!log.contains("fsx:"), "build_core's other lines are not (json {json}): {log:?}");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
 }

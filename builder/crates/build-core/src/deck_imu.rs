@@ -266,7 +266,10 @@ impl<H: Hid> Reader<H> {
                 }
                 None if !self.said => {
                     self.said = true;
-                    tracing::info!("pads: the Steam Deck's IMU mode cannot be read; left as it is, asked again later");
+                    tracing::info!(
+                        target: crate::pads::TARGET,
+                        "pads: the Steam Deck's IMU mode cannot be read; left as it is, asked again later"
+                    );
                 }
                 None => {}
             }

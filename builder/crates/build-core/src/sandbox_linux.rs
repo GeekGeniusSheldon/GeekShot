@@ -205,7 +205,10 @@ pub fn pads_slot(cmd: &mut std::process::Command) -> Option<PadsSlot> {
     let (ours, theirs) = match seqpacket_pair() {
         Ok(p) => p,
         Err(e) => {
-            tracing::warn!("pads: the game's pads' connection could not be made ({e}): it sees no controllers");
+            tracing::warn!(
+                target: crate::pads::TARGET,
+                "pads: the game's pads' connection could not be made ({e}): it sees no controllers"
+            );
             return None;
         }
     };
