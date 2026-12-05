@@ -20,6 +20,7 @@ def main():
     harness = r"""
 #include <algorithm>
 #include <cassert>
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <mutex>
@@ -40,6 +41,15 @@ static uint64_t linux_pressure_shortfall() { return shortfall; }
 static uint64_t cap_spare_max() { return budget; }
 static bool env_on(const char*) { return false; }
 static unsigned cap_usage() { return 1; }
+// (RX_VK_CAP_READY off: these checks are the buffers as before; tests/test_capture_buffers_ready.py runs it on)
+static bool cap_ready_on() { return false; }
+static void cap_pages_touch(const void*, uint64_t) {}
+static void cap_note_made(bool, uint64_t, double) {}
+static void cap_note_spare_taken() {}
+static bool cap_arena_on() { return false; }   // (RX_VK_CAP_ARENA_MB=0: tests/test_capture_buffers_ready.py runs the arena)
+static void cap_arena_start() {}
+static bool cap_arena_buffer(uint64_t, unsigned, VkBuffer&, VmaAllocation&, void**) { return false; }
+static void cap_note_arena(bool) {}
 static bool create_buffer_cached(uint64_t, unsigned, VkBuffer& b, VmaAllocation& a, void** m, bool) {
     ++driver_allocations;
     if (refuse) return false;
@@ -89,6 +99,14 @@ int main() {
     assert(cap_buf_size(16*MB) == 16*MB);
     budget = UINT64_MAX;
     assert(cap_buf_get(16*MB+1, b, a, m, size) && size == 32*MB);
+    // no spare of its class: the buffer is made at once, and one of the class made ahead for the next (the 256 MB one too)
+    cap_free.clear();
+    cap_free_bytes = 0;
+    warm.clear();
+    assert(cap_buf_get(200*MB, b, a, m, size) && size == 256*MB);
+    assert(std::count(warm.begin(), warm.end(), 256*MB) == 1);
+    warm.clear();
+    assert(cap_buf_get(8*MB, b, a, m, size) && size == 8*MB && warm.empty());   // (under 32 MB: none made ahead)
 
 }
 """
@@ -118,7 +136,7 @@ std::atomic<bool> cap_shutting_down{false};
 std::atomic<uint64_t> shortfall{0};
 uint64_t cap_reserved_bytes, cap_free_bytes;
 int cap_prewarm_busy;
-bool cap_prewarm_class_busy[4], entered, finish;
+bool cap_prewarm_class_busy[5], entered, finish;
 std::atomic<unsigned> destroyed{0};
 static uint64_t cap_spare_max() { return 64*MB; }
 static uint64_t linux_pressure_shortfall() { return shortfall.load(); }
@@ -126,8 +144,20 @@ static void destroy_buffer(VkBuffer, VmaAllocation) { ++destroyed; }
 static bool cap_free_async_on() { return false; }   // (RX_VK_CAP_FREE_ASYNC=0: destroyed here, counted; tests/test_cap_free_async.py runs it on)
 static void destroy_buffer_later(VkBuffer b, VmaAllocation a) { destroy_buffer(b, a); }
 static bool env_on(const char*) { return false; }
+static bool env_on_or(const char*, int) { return false; }   // (RX_VK_CAP_PREFAULT off: the fake buffers below have no pages to touch)
 static unsigned cap_usage() { return 1; }
 static void logf(const char*, ...) {}
+static bool cap_ready_on() { return false; }   // (RX_VK_CAP_READY off: the spares' places as before)
+static void cap_pages_touch(const void*, uint64_t) {}
+static void cap_note_made(bool, uint64_t, double) {}
+static void cap_note_let_go(uint64_t) {}
+static bool cap_arena_on() { return false; }
+static bool cap_arena_owns(VmaAllocation) { return false; }
+static void cap_note_arena(bool) {}
+static uint64_t cap_arena_give_back() { return 0; }
+static void cap_note_arena_given_back(uint64_t) {}
+static void* GetCurrentThread() { return nullptr; }
+static void SetThreadDescription(void*, const wchar_t*) {}
 static bool create_buffer_cached(uint64_t, unsigned, VkBuffer& b, VmaAllocation& a, void** m, bool) {
     std::unique_lock lk(gate);
     entered = true;
@@ -136,9 +166,10 @@ static bool create_buffer_cached(uint64_t, unsigned, VkBuffer& b, VmaAllocation&
     b = 2; a = *m = &gate; return true;
 }
 """ + "\n".join(block(source, marker) for marker in (
-        "void cap_buf_free(", "void cap_exit_note(", "int cap_prewarm_index(",
+        "bool cap_spare_place(", "void cap_buf_free(", "void cap_exit_note(", "int cap_prewarm_index(",
         "void cap_spare_make(", "void cap_prewarm_class(")) + r"""
 int main() {
+    assert(cap_prewarm_index(192*MB) == 3 && cap_prewarm_index(256*MB) == 4 && cap_prewarm_index(256*MB+1) == -1);
     {
         std::lock_guard lk(cap_free_mu);
         cap_prewarm_class(64*MB);

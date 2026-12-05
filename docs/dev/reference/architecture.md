@@ -354,6 +354,12 @@ protected; a speculative prewarm never displaces a returned spare. Displaced
 buffers are destroyed outside the spare-pool mutex, using the usual asynchronous
 release path unless `RX_VK_CAP_FREE_ASYNC=0` is set.
 
+With `RX_VK_CAP_READY` (on on Linux) the places are by size: the twelve are for the spares of 32 MB and more, and the
+smaller ones have 32 of their own, within the same byte allowance. A completed capture that finds its kind's places
+full replaces a spare of that kind (the most represented size among them first, as above), so a small return never
+lets a large spare go for a place; one that finds the bytes short replaces any spare, as above. With
+`RX_VK_CAP_ARENA_MB` a capture's buffer made in the arena goes back to it and is no spare.
+
 `unaccounted` is the driver's count less the VRAM sum. It is the memory the renderer did not allocate itself: the
 swapchain, the driver's pipelines and its own objects, memory the upscaler libraries allocate internally, two small
 buffers made outside the allocator, plus a few tens of MB of timing noise. It reads `n/a` without

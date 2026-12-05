@@ -1353,7 +1353,7 @@ std::atomic<bool> cap_shutting_down{false};     // (set under cap_free_mu when t
 std::mutex cap_free_mu;   // (the submitting threads take buffers from cap_free, the replay gives them back)
 // The worker owns its reservation until it has published or discarded its buffer.
 int cap_prewarm_busy = 0;   // (cap_free_mu, also the class flags and reserved bytes)
-bool cap_prewarm_class_busy[4]{};
+bool cap_prewarm_class_busy[5]{};
 uint64_t cap_reserved_bytes = 0;
 #ifndef _WIN32
 std::condition_variable cap_workers_done;
@@ -1369,6 +1369,82 @@ uint64_t cap_spare_max() {
         return policy_rule::cap_spare_max(vram_usage(&used, &allowed) ? allowed : 0);
     }();
     return v;
+}
+// (longshot, RX_VK_CAP_READY: on on Linux, off on Windows; =0 / =1 either way) Every capture buffer a capture gets has its pages
+// mapped before the copy writes it. On Linux a host-visible buffer's pages enter the process only as they are first touched, a
+// fault each through the driver (TTM: 16 pages forward a fault), and every such fault takes the process's one VM reservation,
+// which every submission, bind, buffer creation and the other copy threads' faults take too: a fault that finds it busy is
+// retried. On a Steam Machine 15 minutes of play took 731,837 of them, 580,265 by the capture copy threads and 98,564 by the
+// game's main thread, all in capture buffers, and the frames of 189-427 ms held 37,000-81,000 of them (about 27 us each on
+// each of the five copying threads). The buffers made at a capture were never touched (RX_VK_CAP_PREFAULT touched only the
+// spares made ahead), the spares under 32 MB had two of the twelve places and were destroyed and made again, and a large
+// capture made a new buffer while a larger spare was there. With this: a buffer made at a capture is touched at once by the
+// thread that made it, one read a page (forward, a fault per 16 pages, no other copier waiting on it); spares under 32 MB keep
+// places of their own (32) beside the 12 large ones, within the same byte limits; a capture of 32 MB or more takes a larger
+// spare before it makes one; and the first capture's four classes are all made ahead. Windows maps the pages its own way, and
+// nothing there measured it: off unless asked
+bool cap_ready_on() {
+    static const bool on = [] {
+#ifdef _WIN32
+        const bool v = env_on_or("RX_VK_CAP_READY", 0);
+#else
+        const bool v = env_on_or("RX_VK_CAP_READY", 1);
+#endif
+        logf("vk: capture buffers %s (RX_VK_CAP_READY)", v ? "ready before their copy: touched where made, the small spares kept, "
+                                                              "a larger spare taken before a new one"
+                                                            : "made as before");
+        return v;
+    }();
+    return on;
+}
+/// One read a page of a mapped capture buffer: the driver maps each page into the process, writable (a shared mapping), so the
+/// copy into it faults on none (RX_VK_CAP_PREFAULT's spares, RX_VK_CAP_READY's buffers made at a capture)
+void cap_pages_touch(const void* map, uint64_t size) {
+    const volatile uint8_t* p = static_cast<const volatile uint8_t*>(map);
+    for (uint64_t off = 0; off < size; off += 4096) (void)p[off];
+}
+// (RX_VK_CAP_READY's counts, for memory_capture_buffers_log: every 600 presents)
+std::atomic<int64_t> capb_inline{0}, capb_inline_bytes{0}, capb_ahead{0}, capb_ahead_bytes{0}, capb_spare_taken{0}, capb_let_go{0},
+    capb_let_go_bytes{0}, capb_touch_us{0}, capb_touch_longest_us{0};
+void cap_note_made(bool at_capture, uint64_t size, double touch_ms) {
+    (at_capture ? capb_inline : capb_ahead)++;
+    (at_capture ? capb_inline_bytes : capb_ahead_bytes) += (int64_t)size;
+    if (!at_capture) return;
+    const int64_t us = (int64_t)(touch_ms * 1000);
+    capb_touch_us += us;
+    int64_t was = capb_touch_longest_us.load();
+    while (us > was && !capb_touch_longest_us.compare_exchange_weak(was, us)) {}
+}
+void cap_note_spare_taken() { capb_spare_taken++; }
+void cap_note_let_go(uint64_t size) { capb_let_go++, capb_let_go_bytes += (int64_t)size; }
+// (longshot, RX_VK_CAP_ARENA_MB: 768 on Linux with RX_VK_CAP_READY, where the spares may hold 768 MB; 0: none, as before; at most
+// 2048) The captures' buffers made inside the capture arena (vk_vma.cpp cap_arena_make): blocks of 256 MB of host-cached memory
+// made once, on a thread of its own at the first capture, kept mapped and touched there. A capture's buffer is then a buffer in a
+// block: made and destroyed with no memory object made or freed, nothing mapped and no page faulted in, on Linux each of which
+// takes the process's one VM reservation (RX_VK_CAP_READY's note). It replaces the spares: no spare is made ahead while it is on,
+// and a capture's buffer goes back to it when retired. A capture with no room there (larger than a block, or the blocks full)
+// takes a spare or a buffer of its own, as before. Its RAM is about the spares' and the kept captures' together (~800 MB)
+uint64_t cap_arena_bytes_wanted() {
+    static const uint64_t v = [] {
+        const char* e = getenv("RX_VK_CAP_ARENA_MB");
+        uint64_t mb = e && *e ? (uint64_t)std::max(0ll, atoll(e)) : (cap_ready_on() ? 768 : 0);
+        if (!(e && *e) && cap_spare_max() < (768ull << 20)) mb = 0;   // (where the spares are held small: none)
+        return std::min<uint64_t>(mb, 2048) << 20;
+    }();
+    return v;
+}
+bool cap_arena_on() { return cap_arena_bytes_wanted() != 0; }
+std::atomic<int64_t> capb_arena_made{0}, capb_arena_back{0}, capb_arena_given_back{0};
+void cap_note_arena(bool made) { (made ? capb_arena_made : capb_arena_back)++; }
+void cap_note_arena_given_back(uint64_t bytes) { capb_arena_given_back += (int64_t)bytes; }
+/// Whether a spare of `size` has a place among the spares (cap_free_mu held): 12 places, the workers' buffers coming counted;
+/// with RX_VK_CAP_READY 12 for the buffers of 32 MB or more and 32 more for the smaller ones
+bool cap_spare_place(uint64_t size, int workers) {
+    if (!cap_ready_on()) return cap_free.size() + (size_t)workers < 12;
+    size_t large = 0;
+    for (const FreeBuf& f : cap_free) large += f.size >= (32ull << 20);
+    if (size >= (32ull << 20)) return large + (size_t)workers < 12;
+    return cap_free.size() - large < 32;
 }
 // (longshot, RX_VK_CAP_FREE_ASYNC, on; =0: as before) A capture buffer let go past the spares is destroyed on a thread of its
 // own, not on the thread that retired it (the replay's take, holding pools_mu): freeing a 64-256 MB host-cached memory object is
@@ -1394,6 +1470,7 @@ void destroy_buffer_later(VkBuffer buffer, VmaAllocation alloc) {
             cap_gone_started = true;
             try {
                 std::thread([] {
+                    SetThreadDescription(GetCurrentThread(), L"mkw_vk capture free");
                     std::vector<std::pair<VkBuffer, VmaAllocation>> batch;
                     for (;;) {
                         {
@@ -1417,7 +1494,15 @@ void destroy_buffer_later(VkBuffer buffer, VmaAllocation alloc) {
     cap_gone_cv.notify_one();
 }
 void cap_buf_free(VkBuffer buffer, VmaAllocation alloc, void* map, uint64_t size, bool from_worker = false) {
-    std::array<FreeBuf, 12> displaced;
+    if (cap_arena_owns(alloc)) {   // (RX_VK_CAP_ARENA_MB: back to its block; no memory freed)
+        cap_note_arena(false);
+        destroy_buffer(buffer, alloc);
+        // (under memory pressure, as the spares are held to 32 MB below: the blocks that hold no capture's buffer go)
+        if (linux_pressure_shortfall()) cap_note_arena_given_back(cap_arena_give_back());
+        return;
+    }
+    // (as many as the spares can be: 12, and RX_VK_CAP_READY's 32 places for the ones under 32 MB, cap_spare_place)
+    std::array<FreeBuf, 12 + 32> displaced;
     size_t displaced_n = 0;
     bool kept = false;
     {
@@ -1434,23 +1519,31 @@ void cap_buf_free(VkBuffer buffer, VmaAllocation alloc, void* map, uint64_t size
         // Count the incoming buffer too: it can replace its own class's last spare.
         // Reservations stay promised to workers;
         // speculative prewarming never displaces a buffer a real submission returned.
+        // (longshot, RX_VK_CAP_READY: the places are by size, cap_spare_place. Where a place is what is short, the spare
+        // displaced is one of the returned buffer's own kind, under 32 MB or not: the other kind's places are not its to
+        // take, and a small buffer's return would otherwise let every large spare go. Where the bytes are short it is any
+        // spare, as above. With RX_VK_CAP_READY off there is one kind, and this is the rule above as it was)
         if (!from_worker && size <= (256ull << 20) && workers < 12 &&
             pending <= limit && size <= limit - pending) {
-            while (!cap_free.empty() && (cap_free.size() + workers >= 12 ||
-                                        cap_free_bytes > limit - pending - size)) {
-                size_t victim = 0, most = 0;
+            const bool large = size >= (32ull << 20);
+            while (!cap_free.empty() && displaced_n < displaced.size() &&
+                   (!cap_spare_place(size, workers) || cap_free_bytes > limit - pending - size)) {
+                const bool own_kind = cap_ready_on() && !cap_spare_place(size, workers);
+                size_t victim = cap_free.size(), most = 0;
                 for (size_t i = 0; i < cap_free.size(); ++i) {
                     const uint64_t cls = cap_free[i].size;
+                    if (own_kind && (cls >= (32ull << 20)) != large) continue;
                     size_t copies = cls == size;
                     for (const FreeBuf& f : cap_free) copies += f.size == cls;
                     if (copies > most) victim = i, most = copies;
                 }
+                if (victim == cap_free.size()) break;   // (none of its kind: the places are the workers')
                 displaced[displaced_n++] = cap_free[victim];
                 cap_free_bytes -= cap_free[victim].size;
                 cap_free.erase(cap_free.begin() + (ptrdiff_t)victim);
             }
         }
-        if (!(from_worker && pressure) && cap_free.size() + workers < 12 && size <= (256ull << 20) &&
+        if (!(from_worker && pressure) && cap_spare_place(size, workers) && size <= (256ull << 20) &&
             cap_free_bytes + size + pending <= limit) {
             cap_free.push_back({buffer, alloc, map, size});
             cap_free_bytes += size;
@@ -1460,10 +1553,12 @@ void cap_buf_free(VkBuffer buffer, VmaAllocation alloc, void* map, uint64_t size
     // Even the synchronous kill-switch path must not destroy under cap_free_mu.
     for (size_t i = 0; i < displaced_n; ++i) {
         const FreeBuf& f = displaced[i];
+        cap_note_let_go(f.size);
         if (cap_free_async_on() && !cap_shutting_down.load()) destroy_buffer_later(f.buffer, f.alloc);
         else destroy_buffer(f.buffer, f.alloc);
     }
     if (kept) return;
+    cap_note_let_go(size);
     if (cap_free_async_on() && !cap_shutting_down.load()) return destroy_buffer_later(buffer, alloc);
     destroy_buffer(buffer, alloc);
 }
@@ -1537,17 +1632,27 @@ void cap_exit_note() {
     cap_workers_done.wait(lk, [] { return cap_prewarm_busy == 0; });
 #endif
 }
-int cap_prewarm_index(uint64_t size) { return size <= (32ull << 20) ? 0 : size <= (64ull << 20) ? 1 : size <= (128ull << 20) ? 2 : size <= (192ull << 20) ? 3 : -1; }
+int cap_prewarm_index(uint64_t size) { return size <= (32ull << 20) ? 0 : size <= (64ull << 20) ? 1 : size <= (128ull << 20) ? 2 : size <= (192ull << 20) ? 3 : size <= (256ull << 20) ? 4 : -1; }
 void cap_spare_make(uint64_t size, int index) {
+    SetThreadDescription(GetCurrentThread(), L"mkw_vk capture spare");   // (not the game's main thread's name, which it inherits)
     VkBuffer b = VK_NULL_HANDLE;
     VmaAllocation a = nullptr;
     void* m = nullptr;
     const auto t0 = std::chrono::steady_clock::now();
     if (!cap_shutting_down.load() && create_buffer_cached(size, cap_usage(), b, a, &m, !env_on("RX_VK_CAP_BLOCKS")) && m) {
+        // (longshot, RX_VK_CAP_PREFAULT, on; =0: not) its pages touched here, on the worker: on Linux the driver maps a host-visible
+        // buffer's pages into the process only as they are first touched, a fault each, so a spare made ahead still cost the first
+        // capture that took it those faults, on the threads the frame waits for. On a Steam Machine (RADV, 16 GB) a scene load's
+        // capture copying into fresh 128-256 MB buffers took ~100,000 of them in 10 s, in frames of 400-680 ms. One read a page maps
+        // it, writable (a shared mapping): the capture's copy then faults on none of them
+        static const bool prefault = env_on_or("RX_VK_CAP_PREFAULT", 1);
+        if (prefault) cap_pages_touch(m, size);
+        cap_note_made(false, size, 0);
         static std::atomic<int> told{0};
         if (told++ < 8)
-            logf("vk: a %llu MB capture buffer made ahead in %.1f ms, off the game's thread", (unsigned long long)(size >> 20),
-                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+            logf("vk: a %llu MB capture buffer made ahead in %.1f ms%s, off the game's thread", (unsigned long long)(size >> 20),
+                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(),
+                 prefault ? " (its pages touched, RX_VK_CAP_PREFAULT)" : "");
         // (a spare, within the same limits as any other: past them it is let go. Not once the process is exiting: the list and the device
         // may be going, and the memory goes with the process)
         cap_buf_free(b, a, m, size, true);
@@ -1563,13 +1668,16 @@ void cap_spare_make(uint64_t size, int index) {
 /// A spare of at least `size` (32, 64 or 128 MB classes only) is there, or one of its class is being made (cap_free_mu held)
 void cap_prewarm_class(uint64_t size) {
     const int index = cap_prewarm_index(size);
-    if (index < 0 || cap_shutting_down.load() || linux_pressure_shortfall()) return;
-    static const uint64_t kCls[4] = {32, 64, 128, 192};
+    // (RX_VK_CAP_ARENA_MB: the arena is the spares; none made ahead beside it)
+    if (index < 0 || cap_arena_on() || cap_shutting_down.load() || linux_pressure_shortfall()) return;
+    static const uint64_t kCls[5] = {32, 64, 128, 192, 256};
     const uint64_t cls = kCls[index];
     const uint64_t bytes = cls << 20;
     for (const FreeBuf& f : cap_free)
         if (f.size >= bytes) return;
-    if (cap_prewarm_class_busy[index] || cap_prewarm_busy >= 3 || cap_free.size() + cap_prewarm_busy >= 12) return;
+    // (RX_VK_CAP_READY: four at once, so the first capture's four classes are all made; the places counted among the large spares)
+    if (cap_prewarm_class_busy[index] || cap_prewarm_busy >= (cap_ready_on() ? 4 : 3) || !cap_spare_place(bytes, cap_prewarm_busy))
+        return;
     if (cap_free_bytes + cap_reserved_bytes + bytes > std::min<uint64_t>(cap_spare_max(), 768ull << 20)) return;
     static const bool exit_hook = [] { return std::atexit(cap_exit_note) == 0; }();
     if (!exit_hook) return;
@@ -1584,7 +1692,54 @@ void cap_prewarm_class(uint64_t size) {
         cap_reserved_bytes -= bytes;
     }
 }
+/// The arena made, once, on a thread of its own (cap_free_mu not held): counted as a worker, which the exit waits for
+void cap_arena_start() {
+    static std::once_flag once;
+    std::call_once(once, [] {
+        const uint64_t want = cap_arena_bytes_wanted();
+        const uint64_t block = std::min<uint64_t>(want, 256ull << 20);
+        const int blocks = (int)((want + block - 1) / block);
+        {
+            std::lock_guard lk(cap_free_mu);
+            static const bool exit_hook = [] { return std::atexit(cap_exit_note) == 0; }();
+            if (cap_shutting_down.load() || !exit_hook) return;
+            ++cap_prewarm_busy;
+        }
+        auto done = [] {
+            std::lock_guard lk(cap_free_mu);
+            --cap_prewarm_busy;
+#ifndef _WIN32
+            if (!cap_prewarm_busy) cap_workers_done.notify_all();
+#endif
+        };
+        try {
+            std::thread([block, blocks, done] {
+                SetThreadDescription(GetCurrentThread(), L"mkw_vk capture arena");
+                const auto t0 = std::chrono::steady_clock::now();
+                double touch_ms = 0;
+                const bool ok = cap_arena_make(block, blocks, cap_usage(), &cap_shutting_down, &touch_ms);
+                if (!cap_shutting_down.load())
+                    logf("vk: capture arena (RX_VK_CAP_ARENA_MB): %s %d blocks of %llu MB in %.0f ms (their pages touched in %.0f ms), off "
+                         "the game's threads", ok ? "made" : "not made:", blocks, (unsigned long long)(block >> 20),
+                         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(), touch_ms);
+                done();
+            }).detach();
+        } catch (...) {   // (no thread: no arena, the captures go on as before)
+            done();
+        }
+    });
+}
 bool cap_buf_get(uint64_t need, VkBuffer& buffer, VmaAllocation& alloc, void*& map, uint64_t& size) {
+    if (cap_arena_on()) {   // (RX_VK_CAP_ARENA_MB: a buffer inside the arena, its pages mapped already; in 64 KB steps)
+        cap_arena_start();
+        const uint64_t step = 64ull << 10, asize = (need + step - 1) & ~(step - 1);
+        map = nullptr;
+        if (cap_arena_buffer(asize, cap_usage(), buffer, alloc, &map)) {
+            size = asize;
+            cap_note_arena(true);
+            return true;
+        }
+    }
     const uint64_t wanted = cap_buf_size(need);
     auto take_spare = [&](bool any_size) {
         std::lock_guard lk(cap_free_mu);
@@ -1609,16 +1764,47 @@ bool cap_buf_get(uint64_t need, VkBuffer& buffer, VmaAllocation& alloc, void*& m
         return true;
     };
     // Reuse any suitable buffer immediately on a tight budget, including while Linux is reclaiming RAM.
-    if (take_spare(linux_pressure_shortfall() || cap_spare_max() <= (32ull << 20))) return true;
+    if (take_spare(linux_pressure_shortfall() || cap_spare_max() <= (32ull << 20))) return cap_note_spare_taken(), true;
+    // (RX_VK_CAP_READY) a large capture takes a larger spare, ready, rather than a new buffer it would fault in; one of its own
+    // class is made ahead for the next
+    if (cap_ready_on() && wanted >= (32ull << 20) && take_spare(true)) {
+        cap_note_spare_taken();
+        std::lock_guard lk(cap_free_mu);
+        cap_prewarm_class(wanted);
+        return true;
+    }
+    // (RX_VK_CAP_READY) a buffer made here has its pages touched here, before the copy threads write it: timed and counted
+    auto made_here = [&] {
+        double ms = 0;
+        if (cap_ready_on() && map) {
+            const auto t0 = std::chrono::steady_clock::now();
+            cap_pages_touch(map, size);
+            ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        }
+        cap_note_made(true, size, ms);
+    };
     size = wanted;
     map = nullptr;
     // Retirements can add a suitable spare while the driver is allocating.
     if (create_buffer_cached(size, cap_usage(), buffer, alloc, &map,
-                             size >= (16ull << 20) && !env_on("RX_VK_CAP_BLOCKS"))) return true;
-    if (take_spare(true)) return true;
+                             size >= (16ull << 20) && !env_on("RX_VK_CAP_BLOCKS"))) {
+        made_here();   // (before a worker's buffer is made below: its creation holds what the touch's faults take)
+        // (longshot) no spare of its class was there: one is made ahead for the next capture of this size. The 256 MB class is made
+        // only so, once a capture has needed it: on a Steam Machine a scene load's capture took a fresh 222 MB one, its pages faulting
+        // in on the capture's copy, while a session that never loads such a scene keeps no 256 MB spare. Within the spares' limits
+        // (cap_prewarm_class: 768 MB, 12 buffers, none under memory pressure)
+        if (wanted >= (32ull << 20)) {
+            std::lock_guard lk(cap_free_mu);
+            cap_prewarm_class(wanted);
+        }
+        return true;
+    }
+    if (take_spare(true)) return cap_note_spare_taken(), true;
     if (size == need) return false;
     size = need;
-    return create_buffer_cached(size, cap_usage(), buffer, alloc, &map, false);
+    if (!create_buffer_cached(size, cap_usage(), buffer, alloc, &map, false)) return false;
+    made_here();
+    return true;
 }
 std::vector<std::pair<uint64_t, uint64_t>> cap_ranges;   // (the mirrored pools the captures take, as of the last one)
 std::mutex cap_ranges_mu;
@@ -1786,6 +1972,8 @@ void publish_tex_spans(uint64_t frame) {
     cap_ranges_ver++;
 }
 } // namespace
+
+void memory_capture_arena_pressure() { cap_note_arena_given_back(cap_arena_give_back()); }
 
 void memory_note_texture_upload(uint64_t guest, uint64_t size) {
     if (!size || guest >= (1ull << 40) || size > (1ull << 40) || !tex_capture_on()) return;   // (longshot: no wrap below)
@@ -2457,6 +2645,32 @@ void copy_pairs(const CopyPair* pairs, int64_t n) {
     copy_split(w, n);
 }
 
+/// (longshot, RX_VK_CAP_READY) The capture buffers in the last 600 presents: made at a capture (and their pages' touch there),
+/// made ahead, taken from the spares, let go; and the spares now (the render thread, every 600 presents)
+void memory_capture_buffers_log() {
+    if (!capture_on()) return;
+    const int64_t made = capb_inline.exchange(0), made_b = capb_inline_bytes.exchange(0), ahead = capb_ahead.exchange(0),
+                  ahead_b = capb_ahead_bytes.exchange(0), taken = capb_spare_taken.exchange(0), gone = capb_let_go.exchange(0),
+                  gone_b = capb_let_go_bytes.exchange(0), touch_us = capb_touch_us.exchange(0),
+                  longest_us = capb_touch_longest_us.exchange(0);
+    size_t small = 0, large = 0;
+    uint64_t small_b = 0, large_b = 0;
+    {
+        std::lock_guard lk(cap_free_mu);
+        for (const FreeBuf& f : cap_free) (f.size >= (32ull << 20) ? large : small)++, (f.size >= (32ull << 20) ? large_b : small_b) += f.size;
+    }
+    uint64_t arena_b = 0, arena_used = 0;
+    int arena_blocks = 0;
+    cap_arena_usage(&arena_b, &arena_used, &arena_blocks);
+    logf("vk: capture buffers (600 presents): %lld in the arena and %lld back to it (%d blocks, %.0f of %.0f MB in use, %.0f MB given "
+         "back under memory pressure so far); %lld made at a capture (%.0f MB; their pages touched there in %.1f ms, the longest "
+         "%.1f), %lld made ahead (%.0f MB), %lld from the spares, %lld let go (%.0f MB); spares %zu under 32 MB (%.0f MB), %zu "
+         "larger (%.0f MB) (RX_VK_CAP_READY %s, RX_VK_CAP_ARENA_MB %llu)",
+         (long long)capb_arena_made.exchange(0), (long long)capb_arena_back.exchange(0), arena_blocks, arena_used / 1048576.0,
+         arena_b / 1048576.0, capb_arena_given_back.load() / 1048576.0, (long long)made, made_b / 1048576.0, touch_us / 1000.0, longest_us / 1000.0, (long long)ahead,
+         ahead_b / 1048576.0, (long long)taken, (long long)gone, gone_b / 1048576.0, small, small_b / 1048576.0, large,
+         large_b / 1048576.0, cap_ready_on() ? "on" : "off", (unsigned long long)(cap_arena_bytes_wanted() >> 20));
+}
 std::unique_ptr<Capture> capture_make();
 void shadow_free(Pool& p);
 void shadow_forget(Pool& p, uint64_t at, uint64_t len);   // (the write-back's diff, below: a range its shadow no longer knows)

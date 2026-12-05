@@ -39,6 +39,8 @@ FIXTURE = r'''
 #include <vector>
 #define CHECK(ok) do { if (!(ok)) { std::fprintf(stderr, "failed line %d: %s\n", __LINE__, #ok); std::exit(1); } } while (0)
 void logf(const char*, ...) {}
+static void* GetCurrentThread() { return nullptr; }   // (the queue's thread names itself: the shim's call, a stand-in)
+static void SetThreadDescription(void*, const wchar_t*) {}
 using VkBuffer = uintptr_t;
 struct VmaAllocationT {};
 using VmaAllocation = VmaAllocationT*;

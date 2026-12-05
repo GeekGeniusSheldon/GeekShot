@@ -1,4 +1,6 @@
 """Exercise retired capture admission with a full spare pool, using production get/free.
+(longshot) With RX_VK_CAP_READY the spares' places are by size (cap_spare_place: 12 of 32 MiB and up, 32 smaller): the
+last scenarios run the same admission with it on, where a return that finds no place displaces one of its own kind.
 
 python -I -B tests/test_capture_spare_admission.py [--cxx g++]
 """
@@ -26,6 +28,7 @@ def main():
 #include <cassert>
 #include <cstdint>
 #include <cstdio>
+#include <chrono>
 #include <cstdlib>
 #include <deque>
 #include <mutex>
@@ -63,6 +66,24 @@ static void release(VkBuffer b, std::vector<VkBuffer>& into) {
 static void destroy_buffer(VkBuffer b, VmaAllocation) { release(b, destroyed); }
 static void destroy_buffer_later(VkBuffer b, VmaAllocation) { release(b, queued); }
 static void cap_prewarm_class(uint64_t) {}
+// (longshot) What the get and the free ask of RX_VK_CAP_READY: the switch (off, as on Windows: every scenario of main's
+// below, twelve places for all sizes), its counts, and the pages' touch (no buffer here is mapped memory).
+static bool ready;
+static unsigned let_go;
+static bool cap_ready_on() { return ready; }
+static void cap_note_let_go(uint64_t) { ++let_go; }
+static void cap_note_spare_taken() {}
+static void cap_note_made(bool, uint64_t, double) {}
+static void cap_pages_touch(const void*, uint64_t) {}
+// (longshot) RX_VK_CAP_ARENA_MB=0: no arena, every buffer is the driver's or a spare (tests/test_capture_buffers_ready.py
+// runs the arena, whose buffers go back to it before the spares are asked).
+static bool cap_arena_on() { return false; }
+static void cap_arena_start() {}
+static bool cap_arena_buffer(uint64_t, unsigned, VkBuffer&, VmaAllocation&, void**) { return false; }
+static bool cap_arena_owns(VmaAllocation) { return false; }
+static void cap_note_arena(bool) {}
+static uint64_t cap_arena_give_back() { return 0; }
+static void cap_note_arena_given_back(uint64_t) {}
 static bool env_on(const char*) { return false; }
 struct StartSettings { int capture_min_mb = 0; };   // (the game's settings as the run started: Auto)
 static const StartSettings& settings_start() { static const StartSettings s; return s; }
@@ -74,11 +95,11 @@ static bool create_buffer_cached(uint64_t, unsigned, VkBuffer& b, VmaAllocation&
     return true;
 }
 """ + "\n".join(block(source, marker) for marker in (
-        "void cap_buf_free(", "uint64_t cap_buf_size(", "bool cap_buf_get(")) + r"""
+        "bool cap_spare_place(", "void cap_buf_free(", "uint64_t cap_buf_size(", "bool cap_buf_get(")) + r"""
 static void reset(std::initializer_list<uint64_t> sizes) {
     cap_free.clear(); cap_free_bytes = cap_reserved_bytes = cap_prewarm_busy = 0;
     destroyed.clear(); queued.clear(); allocations = 0;
-    budget = 768*MB; shortfall = 0; async_free = false;
+    budget = 768*MB; shortfall = 0; async_free = false; ready = false; let_go = 0;
     for (uint64_t size : sizes) {
         cap_free.push_back({next_buffer++, &allocations, &allocations, size*MB});
         cap_free_bytes += size*MB;
@@ -91,7 +112,9 @@ static void cycle(uint64_t need) {
     uint64_t bytes = 0;
     for (const auto& f : cap_free) bytes += f.size;
     assert(bytes == cap_free_bytes);
-    assert(cap_free.size() + cap_prewarm_busy <= 12);
+    if (!ready) assert(cap_free.size() + cap_prewarm_busy <= 12);
+    const size_t large = std::count_if(cap_free.begin(), cap_free.end(), [](const FreeBuf& f) { return f.size >= 32*MB; });
+    assert(large + cap_prewarm_busy <= 12 && cap_free.size() - large <= (ready ? 32u : 12u));
     assert(bytes + cap_reserved_bytes <= std::min<uint64_t>(budget, (shortfall ? 32ull : 768ull)*MB));
 }
 int main() {
@@ -201,6 +224,55 @@ int main() {
     budget = 32*MB;
     for (int i = 0; i < 16; ++i) cycle(17);
     assert(allocations == 1 && cap_free_bytes <= 32*MB);
+
+    // (longshot) RX_VK_CAP_READY: 32 places for the spares under 32 MiB beside the 12 larger ones. A small return that
+    // finds the small places full displaces a small spare, by the rule above among them: not the large spares, though
+    // their class is the most represented of all (ten 32 MiB ones; with the returned buffer, nine of 2 MiB).
+    const auto count = [](bool large) {
+        return (size_t)std::count_if(cap_free.begin(), cap_free.end(), [large](const FreeBuf& f) { return (f.size >= 32*MB) == large; });
+    };
+    reset({32,32,32,32,32,32,32,32,32,32});
+    ready = true;
+    for (int i = 0; i < 32; ++i) {
+        const uint64_t size = (2ull << (i % 4))*MB;   // (2, 4, 8, 16 MiB: eight of each)
+        cap_free.push_back({next_buffer++, &allocations, &allocations, size});
+        cap_free_bytes += size;
+    }
+    assert(cap_free_bytes == 560*MB && count(true) == 10 && count(false) == 32);
+    const auto oldest_small = cap_free[10].buffer;   // (the oldest 2 MiB one)
+    cap_buf_free(next_buffer++, &allocations, &allocations, 2*MB);
+    assert(destroyed.size() == 1 && destroyed.front() == oldest_small && let_go == 1);
+    assert(count(true) == 10 && count(false) == 32 && cap_free_bytes == 560*MB);
+    for (int i = 0; i < 64; ++i) cycle(3);   // (4 MiB: taken and returned, nothing made, nothing let go)
+    assert(allocations == 0 && destroyed.size() == 1 && count(true) == 10);
+
+    // A large return that finds the twelve large places full displaces a large spare (the oldest of the eight 32 MiB
+    // ones), not the twenty 2 MiB spares, the most represented class of all, which hold none of its places.
+    reset({32,32,32,32,32,32,32,32,64,64,64,64,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2});
+    ready = true;
+    const auto oldest_large = cap_free.front().buffer;
+    cap_buf_free(next_buffer++, &allocations, &allocations, 128*MB);
+    assert(destroyed.size() == 1 && destroyed.front() == oldest_large && let_go == 1);
+    assert(count(true) == 12 && count(false) == 20 && cap_free.back().size == 128*MB && cap_free_bytes == 648*MB);
+
+    // The bytes short with places free: any spare goes, the most represented class first, as with the switch off; and
+    // more than twelve of them at one return (the spares can be 44 then), each destroyed once, outside the lock.
+    reset({64,64,64,64});
+    ready = true;
+    for (int i = 0; i < 32; ++i) {
+        cap_free.push_back({next_buffer++, &allocations, &allocations, 16*MB});
+        cap_free_bytes += 16*MB;
+    }
+    assert(cap_free_bytes == 768*MB);
+    cap_buf_free(next_buffer++, &allocations, &allocations, 256*MB);
+    assert(destroyed.size() == 16 && let_go == 16 && cap_free_bytes == 768*MB);
+    assert(count(true) == 5 && count(false) == 16 && cap_free.back().size == 256*MB);
+
+    // A returned buffer that is not kept is counted once too.
+    reset({2,2});
+    ready = true;
+    cap_buf_free(next_buffer++, &allocations, &allocations, 300*MB);
+    assert(cap_free.size() == 2 && destroyed.size() == 1 && let_go == 1);
 }
 """
     with tempfile.TemporaryDirectory() as folder:

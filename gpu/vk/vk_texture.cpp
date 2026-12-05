@@ -7703,6 +7703,7 @@ void texture_frame(uint64_t completed) {
                 if (sampled_now) {
                     linux_shortfall_bytes.store(over, std::memory_order_relaxed);
                     linux_shortfall_seq.fetch_add(1, std::memory_order_release);
+                    if (over) memory_capture_arena_pressure();   // (empty capture blocks, including those idle before pressure)
                     held_cached = hold.step(total_bytes, cached_avail, cached_swap, avail_res, commit_res,
                                             linux_pressure::kClearMargin, linux_pressure::kBudgetFloor, cached_has_swap);
                 }
