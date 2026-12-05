@@ -853,6 +853,18 @@ static void xinput_read(int64_t now, uint64_t *raw, int32_t s[4], int *pads) {
 #endif
 }
 
+/* (longshot) The right stick pushed past half way, by its main axis, as an input of its own (HOS_PAD_RS_*), the way the
+   player holds it: the Invert camera rows undone, so up is up. Only the Ocarina controls row's N64 / GameCube plays them
+   (oc_notes); no control binds them */
+static uint64_t pad_right_stick_way(const int32_t s[4]) {
+    int32_t x = s[2], y = s[3];
+    if (HOS_SETTING(invert_camera_x, 0)) x = -x;
+    if (HOS_SETTING(invert_camera_y, 0)) y = -y;
+    const int32_t ax = x < 0 ? -x : x, ay = y < 0 ? -y : y;
+    if (ax <= 16384 && ay <= 16384) return 0;
+    return 1ULL << (ax > ay ? (x > 0 ? HOS_PAD_RS_RIGHT : HOS_PAD_RS_LEFT) : (y > 0 ? HOS_PAD_RS_UP : HOS_PAD_RS_DOWN));
+}
+
 static void pads_read(uint64_t *buttons, int32_t stick[4], int *deck_builtin_input) {
     static int64_t next_read;
     static uint64_t cached_buttons;
@@ -891,6 +903,9 @@ static void pads_read(uint64_t *buttons, int32_t stick[4], int *deck_builtin_inp
     int xinput_pads = 0;
     if (!sdl_pads || poll_xinput_env) xinput_read(now, &raw, s, &xinput_pads);
     if (!sdl_pads && xinput_pads > 0) controlled = xinput_pads;   /* (XInput-only: no SDL pad to count it) */
+    raw |= pad_right_stick_way(s);
+    /* (while the ocarina waits for a note and the stick plays them: the stick is the notes', not the camera's) */
+    if (oc_consumed_pads & HOS_PAD_RS_MASK) s[2] = s[3] = 0;
     InterlockedExchange(&pad_raw_now, (LONG)raw);
     __atomic_store_n(&pad_count_now, (LONG)controlled, __ATOMIC_RELEASE);
     /* Back and Start together open the Insert menu (gpu/vk/settings/, for pads whose Home button the system
@@ -1108,13 +1123,21 @@ static void oc_notes(void) {
         return;
     }
     const uint64_t raw = pad_raw_now & ~(pad_after_menu | hud_pad_mask());
+    /* (longshot) the Ocarina controls row's N64 / GameCube (kingo's, #1303): the right stick's way that plays each note
+       row (L, R, A, Y, X). The remake's notes rise L, R, A, Y, X (low D, F, A, B, high D: Saria's Song is R A Y), so as
+       the C buttons did: R (F) down, A (A) right, Y (B) left, X (high D) up; L (low D) is the A button's, as on the N64
+       (oc_pad_word). -1: none */
+    static const signed char oc_stick_note[5] = {-1, HOS_PAD_RS_DOWN, HOS_PAD_RS_RIGHT, HOS_PAD_RS_LEFT, HOS_PAD_RS_UP};
+    const int stick = HOS_SETTING(ocarina_controls, 0) == 1;
     for (int i = 0; i < 5; i++) {
         const int row = HOS_KEY_OC_NOTE_L + i;
         int held = bound_down(row, 0);
         for (int k = 0; k < 2 && !held; k++)
             if (sampled_pad(row, k) >= 0 && (raw >> sampled_pad(row, k) & 1)) held = 1;
+        if (!held && stick && oc_stick_note[i] >= 0 && (raw >> oc_stick_note[i] & 1)) held = 1;
         if (held) bits |= 1ULL << i;
     }
+    if (stick) oc_consumed_pads |= HOS_PAD_RS_MASK;   /* (the stick is the notes' while the ocarina waits: pads_read) */
     for (int i = 0; i < 5; i++) {
         const int row = HOS_KEY_OC_NOTE_L + i;
         for (int k = 0; k < 2; k++) {
@@ -1143,6 +1166,17 @@ static uint64_t oc_pad_word(uint64_t buttons) {
     if (hos_input_held() || !game_in_front()) return buttons;
     static const uint64_t note_to[5] = {1ULL << HOS_SW_L, 1ULL << HOS_SW_R, 1ULL << HOS_SW_A,
                                         1ULL << HOS_SW_Y, 1ULL << HOS_SW_X};
+    /* (longshot) the Ocarina controls row's N64 / GameCube (kingo's, #1303): only the N64's layout plays, in every wait,
+       the song lesson's too: the A button the low D (the L note), the right stick the other four (oc_notes), and the note
+       rows the player bound. The Switch 2 note buttons play nothing, so a lesson can't take an L, R, Y or X pressed for
+       something else */
+    if (HOS_SETTING(ocarina_controls, 0) == 1) {
+        uint64_t n64 = buttons & ~(note_to[0] | note_to[1] | note_to[2] | note_to[3] | note_to[4]);
+        if (buttons & note_to[2]) n64 |= note_to[0];
+        for (int i = 0; i < 5; i++)
+            if (hos_oc_note_bits & (1ULL << i)) n64 |= note_to[i];
+        return n64;
+    }
     uint64_t w = buttons;
     for (int i = 0; i < 5; i++) {
         const int row = HOS_KEY_OC_NOTE_L + i;

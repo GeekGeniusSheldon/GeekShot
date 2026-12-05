@@ -105,6 +105,15 @@ static int held[256];
 static int key(int vk) { return held[vk & 255]; }
 static int oc_menu, oc_front = 1;   /* (oc_pad_word shares read_input's gates: the Insert menu, the pads held after it, the window) */
 int rx_option(int id, int otherwise) { return id == 1 ? oc_menu : otherwise; }
+/* (the game's settings by field, as the host reads them: the Ocarina controls row, 1 N64 / GameCube; the Invert camera
+   rows, which the right stick's ways undo) */
+static int oc_stick, oc_invert_x, oc_invert_y;
+static int setting_value(const char *field, int otherwise) {
+    return !strcmp(field, "ocarina_controls") ? oc_stick : !strcmp(field, "invert_camera_x") ? oc_invert_x
+         : !strcmp(field, "invert_camera_y") ? oc_invert_y : otherwise;
+}
+/* (host/game_settings.h's reader: a field of the game's snapshot, game/settings_abi.h, or the compile stops) */
+#define HOS_SETTING(field, otherwise) ((void)sizeof(((const LsSettings *)0)->field), setting_value(#field, (otherwise)))
 static int hos_input_held(void) { return oc_menu; }   /* (host/game_settings.h: the Insert menu holds the input) */
 static int game_in_front(void) { return oc_front; }
 /* (game/game.h's note wait, as the game side answers it: hos_oc_wait set by the cases as the ocarina sites set it, a
@@ -270,6 +279,77 @@ int main(int argc, char **argv) {
     hos_oc_wait = 1, hos_oc_beat++;       /* and a live action re-arms the guard */
     oc_notes();
     CHECK((oc_pad_word(raw2) & (1ULL << HOS_SW_R)) && !(oc_pad_word(raw2) & (1ULL << HOS_SW_L)));
+    /* (l) the Ocarina controls row's N64 / GameCube (kingo's, #1303): the right stick plays R (F) down, A (A) right, Y (B)
+       left, X (high D) up, and the A button the low D (L), as the N64's A and C buttons did; the stick is the notes' while
+       the wait is on */
+    oc_stick = 1, hos_oc_wait = 1;
+    release();
+    static const int way[4] = {HOS_PAD_RS_DOWN, HOS_PAD_RS_RIGHT, HOS_PAD_RS_LEFT, HOS_PAD_RS_UP};
+    static const uint64_t row_sw[4] = {1ULL << HOS_SW_R, 1ULL << HOS_SW_A, 1ULL << HOS_SW_Y, 1ULL << HOS_SW_X};
+    for (int k = 0; k < 4; k++) {
+        hos_oc_beat++;
+        pad_raw_now = 1 << way[k];
+        oc_notes();
+        CHECK(hos_oc_note_bits == 1ULL << (k + 1));
+        CHECK((oc_consumed_pads & HOS_PAD_RS_MASK) == HOS_PAD_RS_MASK);   /* (pads_read gives the camera nothing) */
+        CHECK(oc_pad_word(0) == row_sw[k]);
+    }
+    hos_oc_beat++;
+    pad_raw_now = 0;
+    oc_notes();
+    const uint64_t a_word = oc_pad_word(1ULL << HOS_SW_A);   /* the A button: the low D, not the A note */
+    CHECK((a_word & (1ULL << HOS_SW_L)) && !(a_word & (1ULL << HOS_SW_A)));
+    /* the Switch 2 note buttons play nothing there (the numpad's bound rows above are let go), other buttons pass */
+    const uint64_t sw_notes = 1ULL << HOS_SW_L | 1ULL << HOS_SW_R | 1ULL << HOS_SW_Y | 1ULL << HOS_SW_X;
+    CHECK(oc_pad_word(sw_notes) == 0);
+    CHECK(oc_pad_word(1ULL << HOS_SW_B) == 1ULL << HOS_SW_B);
+    hos_oc_last_kind = 2;   /* the song lesson too: the N64's layout, A the low D, L R Y X nothing */
+    CHECK(oc_pad_word(1ULL << HOS_SW_A) == 1ULL << HOS_SW_L);
+    CHECK(oc_pad_word(sw_notes) == 0);
+    hos_oc_beat++;
+    pad_raw_now = 1 << HOS_PAD_RS_UP;
+    oc_notes();
+    CHECK(oc_pad_word(1ULL << HOS_SW_X) == 1ULL << HOS_SW_X);   /* (the high D from the stick only) */
+    hos_oc_last_kind = 1;
+    hos_oc_beat++;
+    pad_raw_now = 1 << HOS_PAD_RS_RIGHT;   /* the A note and the A button together: both notes */
+    oc_notes();
+    CHECK((oc_pad_word(1ULL << HOS_SW_A) & (1ULL << HOS_SW_A)) && (oc_pad_word(1ULL << HOS_SW_A) & (1ULL << HOS_SW_L)));
+    /* a note row the player bound still plays with it (the (R) row's NumPad 2) */
+    hos_oc_beat++;
+    pad_raw_now = 0;
+    held[VK_NUMPAD2] = 1;
+    oc_notes();
+    CHECK(oc_pad_word(0) == 1ULL << HOS_SW_R);
+    release();
+    /* the row on Switch 2: the stick plays nothing and stays the camera's, and the A button is no low D */
+    oc_stick = 0, hos_oc_beat++;
+    pad_raw_now = 1 << HOS_PAD_RS_DOWN;
+    oc_notes();
+    CHECK(!(hos_oc_note_bits & (1ULL << 1)) && !(oc_consumed_pads & HOS_PAD_RS_MASK));
+    CHECK(!(oc_pad_word(1ULL << HOS_SW_A) & (1ULL << HOS_SW_L)));
+    /* the ocarina put away: the stick is the camera's again */
+    oc_stick = 1, hos_oc_wait = 0;
+    oc_notes();
+    CHECK(hos_oc_note_bits == 0 && !(oc_consumed_pads & HOS_PAD_RS_MASK));
+    pad_raw_now = 0;
+    /* (m) the stick's ways as pads_read makes them: past half way by its main axis, as the player holds it (the
+       Invert camera rows, which pads_read's readers already applied, undone), nothing near the middle */
+    {
+        const int32_t up[4] = {0, 0, 0, 30000}, right[4] = {0, 0, 30000, -2000}, half[4] = {0, 0, 16000, 16000};
+        const int32_t down_left[4] = {0, 0, -20000, -25000}, left_up[4] = {0, 0, -25000, 20000};
+        CHECK(pad_right_stick_way(up) == 1ULL << HOS_PAD_RS_UP);
+        CHECK(pad_right_stick_way(right) == 1ULL << HOS_PAD_RS_RIGHT);
+        CHECK(pad_right_stick_way(half) == 0);
+        CHECK(pad_right_stick_way(down_left) == 1ULL << HOS_PAD_RS_DOWN);
+        CHECK(pad_right_stick_way(left_up) == 1ULL << HOS_PAD_RS_LEFT);
+        oc_invert_y = 1;   /* (read inverted: the player pushed it down) */
+        CHECK(pad_right_stick_way(up) == 1ULL << HOS_PAD_RS_DOWN);
+        oc_invert_y = 0, oc_invert_x = 1;
+        CHECK(pad_right_stick_way(right) == 1ULL << HOS_PAD_RS_LEFT);
+        oc_invert_x = 0;
+        CHECK((pad_right_stick_way(up) & ~(uint64_t)HOS_PAD_RS_MASK) == 0);   /* (bits no control binds) */
+    }
     if (!fails) printf("PASS\n");
     return fails != 0;
 }
@@ -282,11 +362,28 @@ class OcarinaNotesTests(unittest.TestCase):
         if not compiler:
             self.skipTest("no C compiler")
         hid = (ROOT / "host" / "nn_hid.c").read_text(encoding="utf-8")
+        # (the Ocarina controls row, kingo's #1303: system/controls' setting, saved by its key, read by the host from the
+        # game's snapshot; pads_read makes the stick's ways and holds the camera while the stick plays)
+        sys.path.insert(0, str(ROOT / "scripts"))
+        from devtools import mod_manifest
+        rows = {s["id"]: s for s in mod_manifest.read(ROOT / "game" / "mods" / "controls")["settings"]}
+        row = rows.get("ocarina_controls")
+        self.assertIsNotNone(row, "system/controls has no Ocarina controls row (key ocarina_controls)")
+        self.assertEqual(row["options"], ["Switch 2", "N64 / GameCube"], "the row's choices: Switch 2 first, the default")
+        self.assertEqual((row.get("store"), row.get("abi"), row.get("default", 0)), ("options", ["host"], 0),
+                         "the row is saved, in the host's snapshot, Switch 2 by default")
+        pads_read = block(hid, "static void pads_read(")
+        self.assertIn("raw |= pad_right_stick_way(s);", pads_read, "pads_read makes no right stick ways")
+        self.assertIn("if (oc_consumed_pads & HOS_PAD_RS_MASK) s[2] = s[3] = 0;", pads_read,
+                      "pads_read leaves the camera the stick while it plays the notes")
+        self.assertLess(pads_read.index("s[2] = s[3] = 0"), pads_read.index("memcpy(cached_stick, s, sizeof s)"),
+                        "the stick is held for the notes only after pads_read's cache took it")
         code = [block(hid, "static int kmap_down("),
                 between(hid, "static volatile LONG toggle_reset, hud_bind_generation;", "uint32_t hos_pad_raw("),
                 between(hid, "static int mouse_vk_slot(", "static int bound_down("),
                 block(hid, "static void oc_notes(void)"),
-                block(hid, "static uint64_t oc_pad_word(")]
+                block(hid, "static uint64_t oc_pad_word("),
+                block(hid, "static uint64_t pad_right_stick_way(")]
         code = "\n".join(code)
         self.assertIn("oc_pad_word(buttons)", block(hid, "static void npad_states("),
                       "npad_states does not substitute the note word")

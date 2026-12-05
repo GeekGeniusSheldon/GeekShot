@@ -3,7 +3,7 @@
 #pragma once
 #include <stdint.h>
 
-#define LS_SETTINGS_LAYOUT 0xc56f1a776346e0cbull   /* the fields' hash: a snapshot of another is refused */
+#define LS_SETTINGS_LAYOUT 0x1322378b7289acaaull   /* the fields' hash: a snapshot of another is refused */
 #define LS_SETTINGS_ID_BYTES 512
 
 /* The game's settings a native side reads, as the game holds them now: the renderer gets one at its start and at
@@ -34,6 +34,7 @@ typedef struct LsSettings {
     int32_t invert_mouse_horizontal;         /* invert_mouse_horizontal (controls: host) */
     int32_t invert_camera_x;                 /* invert_camera_x (controls: host) */
     int32_t invert_camera_y;                 /* invert_camera_y (controls: host) */
+    int32_t ocarina_controls;                /* ocarina_controls (controls: host) */
     int32_t camera_speed;                    /* camera_speed (controls: host) */
     int32_t controller_in_background;        /* controller_in_background (controls: host) */
     int32_t keyboard;                        /* keyboard (controls: host) */
@@ -333,6 +334,7 @@ typedef struct LsSettings {
     X(invert_mouse_horizontal, "invert_mouse_horizontal") \
     X(invert_camera_x, "invert_camera_x") \
     X(invert_camera_y, "invert_camera_y") \
+    X(ocarina_controls, "ocarina_controls") \
     X(camera_speed, "camera_speed") \
     X(controller_in_background, "controller_in_background") \
     X(keyboard, "keyboard") \

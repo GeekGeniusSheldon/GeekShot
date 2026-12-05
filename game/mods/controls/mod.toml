@@ -128,6 +128,21 @@ abi = ["host"]
 place = { tab = "controls", section = "controller", order = 50 }
 
 [[settings]]
+id = "ocarina_controls"
+type = "choice"
+options = ["Switch 2", "N64 / GameCube"]
+hints = [
+  "The ocarina's notes on L, R, A, Y and X, as the game has them.",
+  "A and the right stick play the notes, as A and the C buttons did: A plays the low D, and the stick pushed down plays F, right A, left B and up the high D. While the ocarina is out, the stick plays notes instead of turning the camera, and L, R, Y and X play none.",
+]
+label = "Ocarina controls"
+help = "Which buttons play the ocarina's notes. The Ocarina note rows of the Controls page still play theirs with either."
+store = "options"
+presetExempt = true
+abi = ["host"]
+place = { tab = "controls", section = "controller", order = 55 }
+
+[[settings]]
 id = "camera_speed"
 type = "slider"
 min = 50

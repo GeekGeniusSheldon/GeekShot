@@ -184,6 +184,7 @@ elements retain their usual placement, including the width limit on very wide sc
 | | Stick range | 70% to 100%, in steps of 5 | 100% |
 | | Invert camera X | Off, On | Off |
 | | Invert camera Y | Off, On | Off |
+| | Ocarina controls | Switch 2 (the notes on L, R, A, Y and X), N64 / GameCube (A plays the low D and the right stick the other four, as the C buttons did: down F, right A, left B, up the high D; while the ocarina is out the stick plays notes instead of turning the camera, and L, R, Y and X play none). The Ocarina note bindings still play with either | Switch 2 |
 | | Vibration | Auto, Basic, Off | Auto |
 | | Vibration strength | 25% to 200%, in steps of 25 | 100% |
 | | Test vibration | an action: Confirm buzzes the controller used last; the value says what plays it | Motors |
