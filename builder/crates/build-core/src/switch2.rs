@@ -1,4 +1,4 @@
-//! The Nintendo Switch 2 Pro Controller over USB, read by the builder (Windows), as the game's other pads are
+//! The Nintendo Switch 2 Pro Controller over USB and Bluetooth, read by the builder (Windows), as the game's other pads are
 //! ([`crate::pads`]).
 //!
 //! Windows gives this controller no driver a program can use: it is a HID device that reports nothing until it is told
@@ -15,16 +15,22 @@
 //! thread ([`Asker`], [`ask`]) so the polls never wait on the controller: nothing is ever written to a tag, nor anything
 //! else sent to the controller from the game.
 //!
-//! Windows only, and USB only: over Bluetooth the controller speaks a pairing and a link of Nintendo's own; on Linux
-//! the kernel and SDL have its driver. `HOS_SWITCH2=0` (the game's switches) turns it off, so a bridge program can have
-//! the controller; `HOS_SWITCH2_RUMBLE_TEST=1` (a test's) logs how far the controller's own accelerometer moved at rest
-//! and in 0.8 s of rumble.
+//! Over Bluetooth LE ([`ble`]) the controller speaks the same commands and reports on a GATT service of Nintendo's own,
+//! with a pairing of its own: the builder pairs it with this PC when its SYNC button is held, and from then on any button
+//! wakes it. Over Bluetooth it has its sticks, buttons, motion and rumble, not the NFC reader. One controller on each
+//! link at a time.
+//!
+//! Windows only: on Linux the kernel and SDL have its driver. `HOS_SWITCH2=0` (the game's switches) turns it off, so a
+//! bridge program can have the controller; `HOS_SWITCH2_RUMBLE_TEST=1` (a test's) logs how far the controller's own
+//! accelerometer moved at rest and in 0.8 s of rumble (USB).
 //!
 //! This module's core is the controller's protocol, tested on canned bytes: the commands, the calibration, a report
 //! made the pad's state, the rumble's reports and its fallback, the reader's commands let through. Its device is the
 //! Windows part ([`os`]).
 
 use crate::files_rules::result;
+
+pub mod ble;
 
 /// Nintendo's USB vendor id.
 pub const VID: u16 = 0x057e;
@@ -120,6 +126,8 @@ pub enum Fail {
     Timeout,
     /// It could not be sent, or read.
     Broken,
+    /// Answered no (over Bluetooth, which says so: [`ble::answer`]).
+    Refused,
 }
 
 /// The vendor interface's bulk pipes.
@@ -128,17 +136,29 @@ pub trait Pipe {
     fn write(&self, out: &[u8]) -> bool;
     /// A message read into `buf`: its length.
     fn read(&self, buf: &mut [u8]) -> Result<usize, Fail>;
+    /// Whether this is the controller's Bluetooth link ([`ble`]): its commands say so at byte 2, and its answers differ.
+    fn bluetooth(&self) -> bool {
+        false
+    }
 }
 
 /// A command and its answer into `inp` (its length). An answer left in the pipe by an earlier command whose answer came
 /// late is passed over: the answer starts with the command's number and has its subcommand at 3 (read one behind, the
-/// sticks' calibration was another block's).
-pub fn command(p: &impl Pipe, out: &[u8], inp: &mut [u8]) -> Result<usize, Fail> {
+/// sticks' calibration was another block's). Over Bluetooth ([`ble::answer`]) an answer has its status at 1, and one
+/// that is shorter than `want` (the acknowledgement before a flash block's data) is passed over too.
+fn command_for(p: &impl Pipe, out: &[u8], inp: &mut [u8], want: usize) -> Result<usize, Fail> {
     if out.len() < 4 || !p.write(out) {
         return Err(Fail::Broken);
     }
     for _ in 0..4 {
         let n = p.read(inp)?;
+        if p.bluetooth() {
+            match ble::answer(out, &inp[..n.min(inp.len())], want) {
+                Some(true) => return Ok(n),
+                Some(false) => return Err(Fail::Refused),
+                None => continue,
+            }
+        }
         if n >= 4 && inp[0] == out[0] && inp[3] == out[3] {
             return Ok(n);
         }
@@ -146,12 +166,21 @@ pub fn command(p: &impl Pipe, out: &[u8], inp: &mut [u8]) -> Result<usize, Fail>
     Err(Fail::Timeout)
 }
 
-/// The controller's flash block at `address`, 64 bytes (its address comes back at 12).
+/// A command and its answer into `inp` (its length): [`command_for`] taking any answer to it.
+pub fn command(p: &impl Pipe, out: &[u8], inp: &mut [u8]) -> Result<usize, Fail> {
+    command_for(p, out, inp, 0)
+}
+
+/// The controller's flash block at `address`, 64 bytes (its address comes back at 12). Over Bluetooth the same read is
+/// subcommand 4.
 pub fn read_flash(p: &impl Pipe, address: u32) -> Option<[u8; 0x40]> {
     let mut cmd = [0x02, 0x91, 0x00, 0x01, 0x00, 0x08, 0x00, 0x00, 0x40, 0x7e, 0x00, 0x00, 0, 0, 0, 0];
+    if p.bluetooth() {
+        (cmd[2], cmd[3]) = (0x01, 0x04);
+    }
     cmd[12..16].copy_from_slice(&address.to_le_bytes());
     let mut reply = [0u8; 0x50];
-    let n = command(p, &cmd, &mut reply).ok()?;
+    let n = command_for(p, &cmd, &mut reply, 0x50).ok()?;
     (n >= 0x50 && reply[12..16] == address.to_le_bytes()).then(|| reply[0x10..0x50].try_into().unwrap_or([0; 0x40]))
 }
 
@@ -197,10 +226,76 @@ pub const START: [&[u8]; 10] = [
     &[0x09, 0x91, 0x00, 0x07, 0x00, 0x08, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00],
 ];
 
-/// The controller started ([`START`]): whether every command could be sent (one not answered in time is no failure).
-pub fn start_controller(p: &impl Pipe) -> bool {
+/// The controller started ([`START`], over Bluetooth [`ble::start`]'s): how many of its commands went unanswered, `None`
+/// when one could not be sent. Two unanswered in a row and it is not listening (each costs the pipe's half second):
+/// the rest are counted unanswered unsent.
+fn start_counted(p: &impl Pipe) -> Option<usize> {
     let mut back = [0u8; 0x40];
-    START.iter().all(|c| !matches!(command(p, c, &mut back), Err(Fail::Broken)))
+    let cmds: Vec<Vec<u8>> = if p.bluetooth() { ble::start() } else { START.iter().map(|c| c.to_vec()).collect() };
+    let (mut unanswered, mut in_a_row) = (0, 0);
+    for (k, c) in cmds.iter().enumerate() {
+        match command(p, c, &mut back) {
+            Ok(_) => in_a_row = 0,
+            Err(Fail::Refused) => (unanswered, in_a_row) = (unanswered + 1, 0), // (it listens: it said no)
+            Err(Fail::Timeout) => {
+                (unanswered, in_a_row) = (unanswered + 1, in_a_row + 1);
+                if in_a_row == 2 {
+                    return Some(unanswered + cmds.len() - k - 1);
+                }
+            }
+            Err(Fail::Broken) => return None,
+        }
+    }
+    Some(unanswered)
+}
+
+/// The controller started ([`start_counted`]): whether every command could be sent (one not answered in time is no
+/// failure).
+pub fn start_controller(p: &impl Pipe) -> bool {
+    start_counted(p).is_some()
+}
+
+/// The controller started again, after `wait`, while some of its commands go unanswered, `tries` times at most: how
+/// many the last start left unanswered (`None`: one could not be sent). A controller a cable is plugged into while it
+/// is on Bluetooth is still leaving its air link: it drops the first commands, the features among them, and then
+/// reports with no motion and its trigger bits flickering, until it is started again.
+pub fn start_settled(p: &impl Pipe, tries: u32, mut wait: impl FnMut()) -> Option<usize> {
+    let mut left = start_counted(p)?;
+    for _ in 1..tries {
+        if left == 0 {
+            break;
+        }
+        wait();
+        left = start_counted(p)?;
+    }
+    Some(left)
+}
+
+/// The controller's own Bluetooth address, asked over the cable: command 0x15, subcommand 1 with no host given only
+/// answers it, at 3 in the answer's data (8 + 3), low byte first as Windows gives an address. `None` when it is not
+/// answered, or the address is none.
+pub fn bluetooth_address(p: &impl Pipe) -> Option<u64> {
+    let mut back = [0u8; 0x40];
+    let n = command(p, &[0x15, 0x91, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00], &mut back).ok()?;
+    if n < 17 {
+        return None;
+    }
+    let mut a = [0u8; 8];
+    a[..6].copy_from_slice(&back[11..17]);
+    let a = u64::from_le_bytes(a);
+    (a != 0 && a != 0xffff_ffff_ffff).then_some(a)
+}
+
+/// No controller on the cable ([`on_cable`]).
+pub const NO_CABLE: u64 = 0;
+/// A controller on the cable that did not say its Bluetooth address: every controller over Bluetooth may be it.
+pub const CABLE_UNKNOWN: u64 = u64::MAX;
+
+/// Whether the controller at Bluetooth `address` is the one on the cable, `cable` being its address ([`NO_CABLE`],
+/// [`CABLE_UNKNOWN`]): its air link is then let go, the cable has it. Another controller keeps its air link.
+#[must_use]
+pub fn on_cable(cable: u64, address: u64) -> bool {
+    cable == CABLE_UNKNOWN || (cable != NO_CABLE && cable == address)
 }
 
 /// The pad's state from one input report.
@@ -659,7 +754,7 @@ pub use os::start as start_driver;
 mod os {
     use super::{Calibration, Fail, Pipe, Play, Rumble, RumbleTest};
     use crate::winusb::{find_path, interface_class, open_file};
-    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
     use std::sync::{Arc, Mutex, PoisonError};
     use windows_sys::Win32::Devices::HumanInterfaceDevice::{
         HIDP_CAPS, HIDP_STATUS_SUCCESS, HidD_FreePreparsedData, HidD_GetHidGuid, HidD_GetPreparsedData, HidP_GetCaps,
@@ -798,7 +893,24 @@ mod os {
         }
         let (cal, started) = {
             let _l = dev.lock.lock().unwrap_or_else(PoisonError::into_inner);
-            (super::calibrate(&*dev), super::start_controller(&*dev))
+            // (which controller this is on Bluetooth, asked before the start-up, which changes what its air link sends:
+            // that link alone is let go, another controller's is kept; asked three times, as one still on the air
+            // can drop it)
+            let address = (0..3).find_map(|_| super::bluetooth_address(&*dev));
+            CABLED.store(address.unwrap_or(super::CABLE_UNKNOWN), Ordering::SeqCst);
+            match address {
+                Some(a) => tracing::info!("switch2: the controller on the cable is {a:012x} on Bluetooth"),
+                None => tracing::info!(
+                    "switch2: the controller on the cable did not say its Bluetooth address: no controller is taken \
+                     over Bluetooth while it is plugged in"
+                ),
+            }
+            // (a controller just off Bluetooth answers its start-up once it has left the air: started again till then)
+            let started = super::start_settled(&*dev, 4, || std::thread::sleep(std::time::Duration::from_millis(500)));
+            if let Some(n @ 1..) = started {
+                tracing::info!("switch2: the controller left {n} of its start-up commands unanswered");
+            }
+            (super::calibrate(&*dev), started.is_some())
         };
         if !started {
             // SAFETY: plain call.
@@ -910,29 +1022,45 @@ mod os {
         Err(true)
     }
 
-    /// What the rumble thread and the SDL callbacks share.
+    /// What a link's rumble thread and its pad's SDL callbacks share: the motors, the game's own report
+    /// (HOS_SWITCH2_HD) until the rumble thread writes it and when one last came (0: never), the sensors.
     struct Shared {
         low: AtomicU32,
         high: AtomicU32,
         changed: AtomicBool,
         sensors: AtomicBool,
+        game: Mutex<(Option<[u8; 64]>, u64)>,
     }
-    /// The game's own report (HOS_SWITCH2_HD), until the rumble thread writes it, and when one last came (0: never).
-    static GAME_REPORT: Mutex<(Option<[u8; 64]>, u64)> = Mutex::new((None, 0));
-    static SHARED: Shared = Shared {
-        low: AtomicU32::new(0),
-        high: AtomicU32::new(0),
-        changed: AtomicBool::new(false),
-        sensors: AtomicBool::new(false),
-    };
+    impl Shared {
+        const fn new() -> Self {
+            Self {
+                low: AtomicU32::new(0),
+                high: AtomicU32::new(0),
+                changed: AtomicBool::new(false),
+                sensors: AtomicBool::new(false),
+                game: Mutex::new((None, 0)),
+            }
+        }
+    }
+    /// The links' ([`USB`], [`BT`]): a controller on each at once is two pads.
+    static SHARED: [Shared; 2] = [Shared::new(), Shared::new()];
+    const USB: usize = 0;
+    const BT: usize = 1;
+    /// The Bluetooth address of the controller on the cable ([`super::on_cable`]; [`super::NO_CABLE`] none,
+    /// [`super::CABLE_UNKNOWN`] one that did not say it): that controller is not taken over Bluetooth, and let go
+    /// there. A controller on Bluetooth that a cable is plugged into goes on sending over the air too, in another form
+    /// once the cable's start-up has run (the triggers' bits flickering, the motion still): the cable has it, its air
+    /// link is dropped, and a button wakes it on Bluetooth again once the cable is pulled. Another controller keeps its
+    /// air link: one on each link is two players.
+    static CABLED: AtomicU64 = AtomicU64::new(super::NO_CABLE);
 
-    extern "C" fn v_rumble(_: *mut std::ffi::c_void, low: u16, high: u16) -> bool {
-        SHARED.low.store(u32::from(low), Ordering::Relaxed);
-        SHARED.high.store(u32::from(high), Ordering::Relaxed);
-        SHARED.changed.store(true, Ordering::Relaxed);
+    extern "C" fn v_rumble<const L: usize>(_: *mut std::ffi::c_void, low: u16, high: u16) -> bool {
+        SHARED[L].low.store(u32::from(low), Ordering::Relaxed);
+        SHARED[L].high.store(u32::from(high), Ordering::Relaxed);
+        SHARED[L].changed.store(true, Ordering::Relaxed);
         true
     }
-    extern "C" fn v_effect(_: *mut std::ffi::c_void, data: *const std::ffi::c_void, size: i32) -> bool {
+    extern "C" fn v_effect<const L: usize>(_: *mut std::ffi::c_void, data: *const std::ffi::c_void, size: i32) -> bool {
         if data.is_null() || size != 64 {
             return false;
         }
@@ -942,12 +1070,43 @@ mod os {
         if super::game_report(&report, 64).is_none() {
             return false;
         }
-        *GAME_REPORT.lock().unwrap_or_else(PoisonError::into_inner) = (Some(report), now_ns().max(1));
+        *SHARED[L].game.lock().unwrap_or_else(PoisonError::into_inner) = (Some(report), now_ns().max(1));
         true
     }
-    extern "C" fn v_sensors(_: *mut std::ffi::c_void, on: bool) -> bool {
-        SHARED.sensors.store(on, Ordering::Relaxed);
+    extern "C" fn v_sensors<const L: usize>(_: *mut std::ffi::c_void, on: bool) -> bool {
+        SHARED[L].sensors.store(on, Ordering::Relaxed);
         true
+    }
+
+    /// Where a link's rumble reports go.
+    trait Out: Send + Sync {
+        /// How often the motors' report is sent while they play (a report holds 15 ms of frames).
+        const EVERY_MS: u64 = 12;
+        /// The output report's length.
+        fn len(&self) -> usize;
+        /// An output report written (`ev` the thread's event): whether it was taken.
+        fn send(&self, report: &[u8], ev: &Event) -> bool;
+    }
+    impl Out for Hid {
+        fn len(&self) -> usize {
+            self.out_len.max(1)
+        }
+        fn send(&self, out: &[u8], ev: &Event) -> bool {
+            // SAFETY: the handle is open; out and the OVERLAPPED live until done or cancelled.
+            overlapped(self.h, ev, 40, |ov, got| unsafe { WriteFile(self.h, out.as_ptr(), out.len() as u32, got, ov) })
+                .is_ok()
+        }
+    }
+    impl Out for super::ble::os::Link {
+        /// (over the air one is lost now and then, unacknowledged: at 12 ms a loss left a gap felt in most of the
+        /// Test vibration's runs; at 8 ms the next report comes before the last one's 15 ms have played)
+        const EVERY_MS: u64 = 8;
+        fn len(&self) -> usize {
+            64
+        }
+        fn send(&self, out: &[u8], _: &Event) -> bool {
+            self.vibrate(out)
+        }
     }
 
     /// The driver started once, when the builder's SDL3 is loaded (crate::pads::shared): its controller thread and
@@ -958,7 +1117,7 @@ mod os {
         let (on, test) = super::switches(game_switches);
         if !on || !sdl.has_virtual_pads() {
             if on {
-                tracing::info!("switch2: the builder's SDL3 has no virtual joysticks: no Switch 2 Pro over USB");
+                tracing::info!("switch2: the builder's SDL3 has no virtual joysticks: no Switch 2 Pro Controller");
             }
             return;
         }
@@ -969,7 +1128,16 @@ mod os {
         let generation = Arc::new(AtomicU32::new(0));
         let (h, g) = (hid_now.clone(), generation.clone());
         let _ = std::thread::Builder::new().name("switch2".into()).spawn(move || main(sdl, &h, &g, test));
-        let _ = std::thread::Builder::new().name("switch2-rumble".into()).spawn(move || rumble(&hid_now, &generation));
+        let _ = std::thread::Builder::new()
+            .name("switch2-rumble".into())
+            .spawn(move || rumble(&SHARED[USB], &hid_now, &generation));
+        let ble_now: Arc<Mutex<Option<Arc<super::ble::os::Link>>>> = Arc::new(Mutex::new(None));
+        let generation = Arc::new(AtomicU32::new(0));
+        let (b, g) = (ble_now.clone(), generation.clone());
+        let _ = std::thread::Builder::new().name("switch2-ble".into()).spawn(move || ble_main(sdl, &b, &g));
+        let _ = std::thread::Builder::new()
+            .name("switch2-ble-rumble".into())
+            .spawn(move || rumble(&SHARED[BT], &ble_now, &generation));
     }
 
     fn now_ns() -> u64 {
@@ -987,6 +1155,7 @@ mod os {
                 std::thread::sleep(std::time::Duration::from_millis(500));
             }
             let Some((usb, hid, cal)) = open(&mut told_busy) else {
+                CABLED.store(super::NO_CABLE, Ordering::SeqCst);
                 std::thread::sleep(std::time::Duration::from_secs(2));
                 continue;
             };
@@ -997,9 +1166,9 @@ mod os {
                 super::button::COUNT,
                 super::AXES,
                 true,
-                v_rumble,
-                v_effect,
-                v_sensors,
+                v_rumble::<USB>,
+                v_effect::<USB>,
+                v_sensors::<USB>,
             ) else {
                 tracing::warn!("switch2: SDL3 did not take the controller's virtual pad: the controller let go");
                 drop((usb, hid));
@@ -1047,24 +1216,26 @@ mod os {
                 if let (Some(t), Some(x)) = (rumble_test.as_mut(), super::accel_x(d)) {
                     let (set, line) = t.report(now_ns(), x);
                     if let Some((lo, hi)) = set {
-                        v_rumble(std::ptr::null_mut(), lo, hi);
+                        v_rumble::<USB>(std::ptr::null_mut(), lo, hi);
                     }
                     if let Some(l) = line {
                         tracing::info!("{l}");
                     }
                 }
                 if let Some(s) = super::report(&cal, d) {
-                    pad.set(&s, SHARED.sensors.load(Ordering::Relaxed));
+                    pad.set(&s, SHARED[USB].sensors.load(Ordering::Relaxed));
                 }
             };
             tracing::info!("switch2: the controller: {why}");
+            CABLED.store(super::NO_CABLE, Ordering::SeqCst);
             *NOW.lock().unwrap_or_else(PoisonError::into_inner) = None;
             *hid_now.lock().unwrap_or_else(PoisonError::into_inner) = None;
             drop(pad);
         }
     }
 
-    fn rumble(hid_now: &Mutex<Option<Arc<Hid>>>, generation: &AtomicU32) {
+    /// A link's rumble (`link` its shared state, `now` where its reports go while a controller is there).
+    fn rumble<O: Out>(link: &Shared, now: &Mutex<Option<Arc<O>>>, generation: &AtomicU32) {
         let mut r = Rumble::new();
         let mut seen = u32::MAX;
         let ev = Event::new();
@@ -1072,22 +1243,19 @@ mod os {
         loop {
             // (4 ms while the game's own reports come, which RenHDrum paces 15 ms apart: none waits for the 12 ms)
             let own = {
-                let at = GAME_REPORT.lock().unwrap_or_else(PoisonError::into_inner).1;
+                let at = link.game.lock().unwrap_or_else(PoisonError::into_inner).1;
                 at != 0 && now_ns().saturating_sub(at) < super::GAME_REPORT_NS
             };
-            std::thread::sleep(std::time::Duration::from_millis(if own { 4 } else { 12 }));
-            let Some(hid) = hid_now.lock().unwrap_or_else(PoisonError::into_inner).clone() else { continue };
+            std::thread::sleep(std::time::Duration::from_millis(if own { 4 } else { O::EVERY_MS }));
+            let Some(out) = now.lock().unwrap_or_else(PoisonError::into_inner).clone() else { continue };
             let g = generation.load(Ordering::SeqCst);
             if g != seen {
                 (seen, r) = (g, Rumble::new());
             }
             if own {
-                let report = GAME_REPORT.lock().unwrap_or_else(PoisonError::into_inner).0.take();
-                if let Some(out) = report.and_then(|r| super::game_report(&r, hid.out_len.max(1))) {
-                    // SAFETY: the handle is open; out and the OVERLAPPED live until done or cancelled.
-                    let _ = overlapped(hid.h, &ev, 40, |ov, got| unsafe {
-                        WriteFile(hid.h, out.as_ptr(), out.len() as u32, got, ov)
-                    });
+                let report = link.game.lock().unwrap_or_else(PoisonError::into_inner).0.take();
+                if let Some(rep) = report.and_then(|r| super::game_report(&r, out.len())) {
+                    out.send(&rep, &ev);
                 }
                 was_own = true;
                 continue;
@@ -1099,29 +1267,20 @@ mod os {
             }
             if silence > 0 {
                 silence -= 1;
-                let out = super::rumble_report(0, 0, silence, hid.out_len.max(1));
-                // SAFETY: the handle is open; out and the OVERLAPPED live until done or cancelled.
-                let _ = overlapped(hid.h, &ev, 40, |ov, got| unsafe {
-                    WriteFile(hid.h, out.as_ptr(), out.len() as u32, got, ov)
-                });
+                out.send(&super::rumble_report(0, 0, silence, out.len()), &ev);
                 continue;
             }
-            let (lo, hi) = (SHARED.low.load(Ordering::Relaxed) as u16, SHARED.high.load(Ordering::Relaxed) as u16);
-            let changed = SHARED.changed.swap(false, Ordering::Relaxed);
-            match r.tick(now_ns(), lo, hi, changed, hid.out_len.max(1)) {
+            let (lo, hi) = (link.low.load(Ordering::Relaxed) as u16, link.high.load(Ordering::Relaxed) as u16);
+            let changed = link.changed.swap(false, Ordering::Relaxed);
+            match r.tick(now_ns(), lo, hi, changed, out.len()) {
                 Play::Nothing => {}
                 Play::Samples(ids) => {
                     for &id in ids {
                         let _ = ask_raw(&super::sample_command(id));
                     }
                 }
-                Play::Report(out) => {
-                    // SAFETY: the handle is open; out and the OVERLAPPED live until done or cancelled.
-                    let taken = overlapped(hid.h, &ev, 40, |ov, got| unsafe {
-                        WriteFile(hid.h, out.as_ptr(), out.len() as u32, got, ov)
-                    })
-                    .is_ok();
-                    if r.written(taken) {
+                Play::Report(rep) => {
+                    if r.written(out.send(&rep, &ev)) {
                         tracing::info!(
                             "switch2: the controller stopped taking rumble reports: its own buzz and click samples from \
                              here on (unplug it and plug it in again for the full rumble)"
@@ -1129,6 +1288,186 @@ mod os {
                     }
                 }
             }
+        }
+    }
+
+    /// The advertisements [`ble_main`] holds unread at most: those heard while it is busy are dropped past them.
+    const ADVERTS: usize = 16;
+
+    /// The Bluetooth link's thread: the controllers' advertisements watched, a Switch 2 Pro Controller pairing (SYNC
+    /// held) or paired with this PC connected, paired, started and calibrated, then its reports given to its virtual
+    /// pad until the link drops; one at a time.
+    fn ble_main(
+        sdl: &'static crate::pads::Sdl,
+        now: &Mutex<Option<Arc<super::ble::os::Link>>>,
+        generation: &AtomicU32,
+    ) {
+        use super::ble::{self, Take};
+        use std::collections::{HashMap, HashSet};
+        use std::time::{Duration, Instant};
+        // (the advertisements heard, a few at most: while a controller is connected none is read, and those heard
+        // meanwhile are let go)
+        let (tx, rx) = std::sync::mpsc::sync_channel(ADVERTS);
+        let mut watch = None;
+        let mut host = None;
+        let (mut told_watch, mut told_unwatched, mut told_adapter) = (false, false, false);
+        let mut told = HashSet::new();
+        let mut later: HashMap<u64, Instant> = HashMap::new();
+        loop {
+            while !sdl.started_ok() {
+                std::thread::sleep(Duration::from_millis(500));
+            }
+            if !watch.as_ref().is_some_and(ble::os::Watch::alive) {
+                watch = None; // (the radio stopped it: switched off, or reset)
+                // (the adapter looked for again: one plugged in after the start, or another one, with its address)
+                host = ble::os::adapter();
+                let Some(h) = host else {
+                    if !std::mem::replace(&mut told_adapter, true) {
+                        tracing::info!(
+                            "switch2: no Bluetooth LE adapter: a Switch 2 Pro Controller over USB only, until one is \
+                             plugged in or switched on"
+                        );
+                    }
+                    std::thread::sleep(Duration::from_secs(5));
+                    continue;
+                };
+                if std::mem::replace(&mut told_adapter, false) {
+                    tracing::info!("switch2: a Bluetooth LE adapter is there now ({h:012x})");
+                }
+                match ble::os::Watch::start(tx.clone()) {
+                    Ok(w) => {
+                        if !std::mem::replace(&mut told_watch, true) {
+                            tracing::info!(
+                                "switch2: looking for a Switch 2 Pro Controller over Bluetooth: hold its SYNC button to \
+                                 pair it with this PC; once paired, any button wakes it"
+                            );
+                        }
+                        watch = Some(w);
+                    }
+                    Err(e) => {
+                        if !std::mem::replace(&mut told_unwatched, true) {
+                            tracing::info!("switch2: Bluetooth's advertisements cannot be watched ({e}): retrying");
+                        }
+                        std::thread::sleep(Duration::from_secs(5));
+                        continue;
+                    }
+                }
+            }
+            let Some(host) = host else { continue };
+            let Ok((address, a)) = rx.recv_timeout(Duration::from_secs(5)) else { continue };
+            let pairing = match ble::take(&a, host) {
+                Take::No => continue,
+                Take::Elsewhere(other) => {
+                    if told.insert(address) {
+                        tracing::info!(
+                            "switch2: a Switch 2 Pro Controller ({address:012x}) is paired with another device \
+                             ({other:012x}): left to it. Hold its SYNC button to pair it with this PC"
+                        );
+                    }
+                    continue;
+                }
+                Take::Pair => true,
+                Take::Ours => false,
+            };
+            if super::on_cable(CABLED.load(Ordering::SeqCst), address)
+                || later.get(&address).is_some_and(|t| Instant::now() < *t)
+            {
+                continue;
+            }
+            let link = match ble::os::Link::connect(address) {
+                Ok(l) => Arc::new(l),
+                Err(e) => {
+                    tracing::info!(
+                        "switch2: the Switch 2 Pro Controller {address:012x} over Bluetooth: not connected ({e})"
+                    );
+                    later.insert(address, Instant::now() + Duration::from_secs(3));
+                    continue;
+                }
+            };
+            let (paired, started, cal) = link.locked(|l| {
+                let paired = pairing && ble::bond(host).iter().all(|c| super::command(l, c, &mut [0u8; 0x40]).is_ok());
+                (paired, super::start_controller(l), super::calibrate(l))
+            });
+            if pairing {
+                tracing::info!(
+                    "switch2: the Switch 2 Pro Controller {address:012x}: {}",
+                    if paired {
+                        "paired with this PC; from now on any of its buttons wakes it"
+                    } else {
+                        "not paired with this PC (it did not take the pairing): hold its SYNC button next time too"
+                    }
+                );
+            }
+            if !started || link.down() {
+                tracing::info!("switch2: the Switch 2 Pro Controller {address:012x} over Bluetooth did not start");
+                later.insert(address, Instant::now() + Duration::from_secs(3));
+                continue;
+            }
+            let Some(pad) = sdl.virtual_pad(
+                super::VID,
+                super::PID_PRO,
+                c"Nintendo Switch 2 Pro Controller",
+                super::button::COUNT,
+                super::AXES,
+                true,
+                v_rumble::<BT>,
+                v_effect::<BT>,
+                v_sensors::<BT>,
+            ) else {
+                tracing::warn!("switch2: SDL3 did not take the controller's virtual pad: the controller let go");
+                continue;
+            };
+            tracing::info!(
+                "switch2: Switch 2 Pro Controller over Bluetooth ({address:012x}{}): started (sticks calibrated at \
+                 {:.0} {:.0} / {:.0} {:.0})",
+                if link.fast() { "" } else { ", at Windows' default connection interval" },
+                cal.lx.neutral,
+                cal.ly.neutral,
+                cal.rx.neutral,
+                cal.ry.neutral
+            );
+            generation.fetch_add(1, Ordering::SeqCst); // (before the rumble thread sees the new controller)
+            *now.lock().unwrap_or_else(PoisonError::into_inner) = Some(link.clone());
+            let (mut silent, mut told_reports) = (0, false);
+            let (mut counted, mut since) = (0u32, Instant::now()); // (the reports' rate, said once: the link's interval)
+            let why = loop {
+                if super::on_cable(CABLED.load(Ordering::SeqCst), address) {
+                    break "it is on the cable now: the cable has it";
+                }
+                match link.next_report(std::time::Duration::from_secs(1)) {
+                    Ok(body) => {
+                        silent = 0;
+                        counted += 1;
+                        if counted == 1 {
+                            since = Instant::now();
+                        } else if counted == 1001 {
+                            tracing::info!(
+                                "switch2: its reports over Bluetooth: {:.0} a second",
+                                1000.0 / since.elapsed().as_secs_f64()
+                            );
+                        }
+                        if !told_reports {
+                            told_reports = true;
+                            tracing::info!("switch2: its reports arrive over Bluetooth ({} bytes)", body.len());
+                        }
+                        if let Some(s) = super::report(&cal, &ble::report(&body)) {
+                            pad.set(&s, SHARED[BT].sensors.load(Ordering::Relaxed));
+                        }
+                    }
+                    Err(Fail::Timeout | Fail::Refused) => {
+                        silent += 1;
+                        if silent >= 3 {
+                            break "it sent no reports for 3 s: let go";
+                        }
+                    }
+                    Err(Fail::Broken) => break "the link dropped (turned off, out of range, or a cable plugged in)",
+                }
+            };
+            tracing::info!("switch2: the Switch 2 Pro Controller over Bluetooth: {why}");
+            *now.lock().unwrap_or_else(PoisonError::into_inner) = None;
+            drop(pad);
+            drop(link);
+            while rx.try_recv().is_ok() {} // (advertisements heard while it was connected: none is news)
         }
     }
 
@@ -1154,8 +1493,13 @@ mod tests {
         answers: RefCell<VecDeque<Result<Vec<u8>, Fail>>>,
         /// (answer each command with its own header echoed, when nothing is queued)
         echo: bool,
+        /// (the Bluetooth link's)
+        bt: bool,
     }
     impl Pipe for Fake {
+        fn bluetooth(&self) -> bool {
+            self.bt
+        }
         fn write(&self, out: &[u8]) -> bool {
             self.written.borrow_mut().push(out.to_vec());
             true
@@ -1190,8 +1534,9 @@ mod tests {
         f.answers.borrow_mut().push_back(Err(Fail::Broken));
         assert_eq!(command(&f, &[0x02, 0x91, 0, 0x01], &mut back), Err(Fail::Broken));
         // (start: a command not answered is no failure, one that could not be sent is)
+        let before = f.written.borrow().len();
         assert!(start_controller(&f), "unanswered start-up commands");
-        assert!(f.written.borrow().iter().filter(|w| w[1] == 0x91).count() >= START.len());
+        assert_eq!(f.written.borrow().len() - before, 2, "two unanswered in a row end it");
     }
 
     #[test]
@@ -1379,6 +1724,103 @@ mod tests {
         };
         assert_eq!(answer, (result::OK, state[..4].to_vec()));
         assert_eq!(a.serve(&[]), (result::FAILED, vec![3]), "the answer taken once");
+    }
+
+    #[test]
+    fn over_bluetooth_the_calibration_is_read_past_each_block_s_acknowledgement() {
+        let f = Fake { bt: true, ..Fake::default() };
+        let ack = |a: &[u8]| Ok(vec![0x02, 0x01, a[2], a[3], 0, 0, 0, 0]);
+        let block = |address: u32, b: &[u8; 0x40]| {
+            let mut r = flash(address, b);
+            r[1] = 0x01; // (status: taken)
+            Ok(r)
+        };
+        let mut left = [0u8; 0x40];
+        left[0x28..0x31].copy_from_slice(&[0x00, 0x08, 0x81, 0xdc, 0xc5, 0x5d, 0xdc, 0xc5, 0x5d]);
+        let mut gyro = [0u8; 0x40];
+        gyro[4..8].copy_from_slice(&0.25f32.to_le_bytes());
+        f.answers.borrow_mut().extend([
+            ack(&[0, 0, 1, 4]),
+            block(0x13040, &gyro),
+            ack(&[0, 0, 1, 4]),
+            block(0x13080, &left),
+            Ok(vec![0x02, 0x03, 1, 4, 0, 0, 0, 0]), // (refused)
+            Err(Fail::Timeout),
+            Err(Fail::Timeout),
+            Err(Fail::Timeout),
+        ]);
+        let c = calibrate(&f);
+        assert_eq!(c.gyro_bias, [0.25, 0.0, 0.0], "the block after its acknowledgement");
+        assert_eq!((c.lx.neutral, c.ly.neutral), (2048.0, 2064.0));
+        assert_eq!(c.rx, Axis::default());
+        let w = f.written.borrow();
+        assert_eq!(w[0][..4], [0x02, 0x91, 0x01, 0x04], "a flash read over Bluetooth: transport 1, subcommand 4");
+        assert_eq!(w[0][12..16], 0x13040u32.to_le_bytes());
+        drop(w);
+        // (started with Bluetooth's commands; refused ones, which it answers, end nothing)
+        let f = Fake { bt: true, ..Fake::default() };
+        for (k, c) in ble::start().iter().enumerate() {
+            let mut a = vec![c[0], if k < 3 { 0x03 } else { 0x01 }, 0, 0, 0, 0, 0, 0];
+            a[3] = c[3];
+            f.answers.borrow_mut().push_back(Ok(a));
+        }
+        assert_eq!(start_settled(&f, 1, || {}), Some(3), "three refused");
+        assert_eq!(*f.written.borrow(), ble::start());
+    }
+
+    #[test]
+    fn a_controller_that_drops_its_start_up_is_started_again() {
+        // (just off Bluetooth: the first start's commands all unanswered, the second's answered)
+        // (two unanswered in a row end a start: the rest are not sent)
+        let f = Fake { echo: true, ..Fake::default() };
+        f.answers.borrow_mut().extend([Err(Fail::Timeout), Err(Fail::Timeout)]);
+        let mut waits = 0;
+        assert_eq!(start_settled(&f, 4, || waits += 1), Some(0));
+        assert_eq!((waits, f.written.borrow().len()), (1, 2 + START.len()), "started again after two");
+        // (one unanswered alone is passed: the others are sent)
+        let f = Fake { echo: true, ..Fake::default() };
+        f.answers.borrow_mut().push_back(Err(Fail::Timeout));
+        assert_eq!(start_settled(&f, 1, || {}), Some(1));
+        assert_eq!(f.written.borrow().len(), START.len());
+        // (one that never answers is started `tries` times, then played as it is)
+        let f = Fake::default();
+        assert_eq!(start_settled(&f, 3, || {}), Some(START.len()));
+        assert_eq!(f.written.borrow().len(), 3 * 2);
+        let f = Fake::default();
+        f.answers.borrow_mut().push_back(Err(Fail::Broken));
+        assert_eq!(start_settled(&f, 3, || {}), None, "one that could not be sent");
+    }
+
+    #[test]
+    fn the_cable_asks_the_controller_s_bluetooth_address_and_lets_go_of_that_controller_alone() {
+        // (ndeadly's example answer: 01 04 01, then the address 98:e2:55:c2:16:88 low byte first)
+        let f = Fake::default();
+        let mut answer = vec![0x15, 0x91, 0x00, 0x01, 0x00, 0x09, 0x00, 0x00];
+        answer.extend_from_slice(&[0x01, 0x04, 0x01, 0x88, 0x16, 0xc2, 0x55, 0xe2, 0x98]);
+        f.answers.borrow_mut().push_back(Ok(answer));
+        assert_eq!(bluetooth_address(&f), Some(0x98e2_55c2_1688));
+        assert_eq!(f.written.borrow()[0], [0x15, 0x91, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00], "no host given");
+        // (unanswered, or only its header echoed: none)
+        assert_eq!(bluetooth_address(&Fake::default()), None);
+        assert_eq!(bluetooth_address(&Fake { echo: true, ..Fake::default() }), None);
+        // (that controller's air link is let go, another's kept; one that did not say: every one)
+        let (cabled, other) = (0x98e2_55c2_1688, 0x98e2_55c2_1689);
+        assert!(on_cable(cabled, cabled));
+        assert!(!on_cable(cabled, other), "another controller keeps its air link");
+        assert!(!on_cable(NO_CABLE, cabled));
+        assert!(on_cable(CABLE_UNKNOWN, other));
+    }
+
+    #[test]
+    fn a_bluetooth_input_notification_is_the_usb_report_without_its_id() {
+        let c = Calibration::default();
+        let usb = canned([0x04, 0x00, 0x02, 0x00], 3548, 548, [0, 4096, 0], [100, 0, 0]);
+        let over_the_air = &usb[1..];
+        assert_eq!(report(&c, &ble::report(over_the_air)), report(&c, &usb));
+        let s = report(&c, &ble::report(over_the_air)).unwrap();
+        assert!(s.buttons[button::SOUTH] && s.buttons[button::UP]);
+        assert_eq!(s.axes[..2], [32767, 32767], "the left stick right and down");
+        assert!(s.motion.is_some_and(|(_, g)| g[0] > 0.0), "its motion");
     }
 
     #[test]
