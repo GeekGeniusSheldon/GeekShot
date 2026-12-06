@@ -292,6 +292,12 @@ fn only_known_hid_nodes_by_their_ids() {
     assert_eq!(hid_id("HID_NAME=x\n"), None);
     assert_eq!(hid_id("HID_ID=0003:0001000:00001205\n"), Some((0x1000, 0x1205)));
     assert_eq!(hid_id("HID_ID=0003:00010000:00001205\n"), None, "past 16 bits");
+    assert_eq!(
+        hid_uniq("HID_ID=0005:0000054C:00000CE6\nHID_UNIQ=a0:5a:5e:01:02:03\nHID_PHYS=x\n"),
+        "a0:5a:5e:01:02:03"
+    );
+    assert_eq!(hid_uniq("HID_ID=0003:000028DE:00001205\nHID_UNIQ=\n"), "", "a USB device without a serial");
+    assert_eq!(hid_uniq("HID_ID=0003:000028DE:00001205\n"), "");
     let usb = r"\\?\HID#VID_28DE&PID_1304&MI_02#8&2a3b&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}";
     assert_eq!((win_id(usb, "vid", true), win_id(usb, "pid", false)), (Some(0x28de), Some(0x1304)));
     let bt = r"\\?\HID#{00001124-0000-1000-8000-00805f9b34fb}_VID&0002054c_PID&0ce6#9&1&0000#{4d1e55b2}";
@@ -308,6 +314,8 @@ struct FakeNode {
     path: &'static str,
     vendor: u16,
     product: u16,
+    /// ([`Node::uniq`]: the device's own identity, empty for none)
+    uniq: &'static str,
     streams: bool,
     queue: VecDeque<Vec<u8>>,
     pkt: Vec<u8>,
@@ -384,7 +392,9 @@ impl Hid for &Fake {
     type Dev = (usize, bool);
     fn nodes(&self) -> Vec<Node> {
         let n = self.nodes.borrow();
-        n.iter().map(|n| Node { path: n.path.into(), vendor: n.vendor, product: n.product }).collect()
+        n.iter()
+            .map(|n| Node { path: n.path.into(), vendor: n.vendor, product: n.product, uniq: n.uniq.into() })
+            .collect()
     }
     fn open(&self, path: &str, writable: bool) -> Option<(usize, bool)> {
         let mut nodes = self.nodes.borrow_mut();
@@ -715,7 +725,7 @@ fn the_steam_controller_read_only() {
     let m = r.poll(t, SC_ONLY_READ).expect("a reading");
     assert!(present(&r, t) && one_g(&m.m));
     assert_eq!((*f.features.borrow(), m.family), (0, Family::Triton), "nothing was ever sent to it");
-    assert_eq!(m.device, device_id("sc", 1), "its device: its node's first");
+    assert_eq!(m.device, device_id("sc", "", 1), "its device: its node's first");
     assert_eq!((m.node, m.pad), (node_id("sc"), 0), "its node; the pad SDL opened on it is the pads' to fill in");
     assert_eq!(read(&r).map(|w| w.writable), Some(false));
     // (a turn: the gyroscope's x, read as SDL's x)
@@ -1245,7 +1255,7 @@ fn a_steam_controller_not_read_is_never_written() {
 /// stand-in pad's ids.
 #[test]
 fn the_hinted_controller_is_looked_for_first() {
-    let c = |p: &str, family| Cand { path: p.into(), family };
+    let c = |p: &str, family| Cand { path: p.into(), uniq: String::new(), family };
     let mut cs = vec![
         c("0", Family::Deck),
         c("1", Family::Triton),
@@ -1298,8 +1308,8 @@ fn only_the_families_wanted() {
 }
 
 /// A node's id: FNV-1a of its path (the published test vectors), stable, another for another path, never 0; Windows'
-/// paths case blind (SDL's hidapi and cfgmgr32 spell one node in other cases). A device's id: its node's and its count
-/// there, another for each.
+/// paths case blind (SDL's hidapi and cfgmgr32 spell one node in other cases). A device's id: its node's, its own
+/// identity and its count there, another for each; without an identity, the node's and the count's alone.
 #[test]
 fn a_node_s_id_is_its_path_s_hash_and_a_device_s_its_count_on_it() {
     assert_eq!(node_id(""), 0x811c_9dc5);
@@ -1310,10 +1320,17 @@ fn a_node_s_id_is_its_path_s_hash_and_a_device_s_its_count_on_it() {
     assert!((0..10_000).all(|i| node_id(&format!("/dev/hidraw{i}")) != 0));
     let (upper, lower) = (r"\\?\HID#VID_28DE&PID_1302&MI_02#8&1a2b", r"\\?\hid#vid_28de&pid_1302&mi_02#8&1a2b");
     assert_eq!(node_id(upper) == node_id(lower), cfg!(windows));
-    assert_eq!(device_id("/dev/hidraw3", 1), device_id("/dev/hidraw3", 1));
-    assert_ne!(device_id("/dev/hidraw3", 1), device_id("/dev/hidraw3", 2));
-    assert_ne!(device_id("/dev/hidraw3", 1), node_id("/dev/hidraw3"));
-    assert!((0..10_000).all(|i| device_id("/dev/hidraw3", i) != 0));
+    assert_eq!(device_id("/dev/hidraw3", "", 1), device_id("/dev/hidraw3", "", 1));
+    assert_ne!(device_id("/dev/hidraw3", "", 1), device_id("/dev/hidraw3", "", 2));
+    assert_ne!(device_id("/dev/hidraw3", "", 1), node_id("/dev/hidraw3"));
+    assert!((0..10_000).all(|i| device_id("/dev/hidraw3", "", i) != 0));
+    let (a, b) = ("a0:5a:5e:01:02:03", "a0:5a:5e:01:02:04");
+    assert_eq!(device_id("/dev/hidraw3", a, 1), device_id("/dev/hidraw3", a, 1));
+    assert_ne!(device_id("/dev/hidraw3", a, 1), device_id("/dev/hidraw3", b, 1));
+    assert_ne!(device_id("/dev/hidraw3", a, 1), device_id("/dev/hidraw3", "", 1));
+    assert_ne!(device_id("/dev/hidraw3", a, 1), device_id("/dev/hidraw3", a, 2));
+    // (no identity: the id the path and the count gave before there was one, so a device without one keeps it)
+    assert_eq!(device_id("/dev/hidraw3", "", 1), fnv(node_id("/dev/hidraw3"), 1u32.to_le_bytes()));
 }
 
 /// One controller unplugged and another given its node (Linux hands `/dev/hidrawN` on): another device id, so it
@@ -1336,7 +1353,7 @@ fn another_controller_on_a_node_reused_is_another_device() {
         m.expect("a reading")
     };
     let first = reading(&mut r, &mut t);
-    assert_eq!(first.device, device_id("/dev/hidraw5", 1));
+    assert_eq!(first.device, device_id("/dev/hidraw5", "", 1));
     // (Motion controls off and on: the same device)
     r.stop();
     t += 2000;
@@ -1363,6 +1380,46 @@ fn another_controller_on_a_node_reused_is_another_device() {
     assert_ne!(reading(&mut r, &mut t).device, third.device, "back on the node after a look missed it: another");
 }
 
+/// A controller unplugged and another given its node while the reader doesn't look (Motion controls off, #3276): the
+/// count can't tell them apart, the device's own identity (`HID_UNIQ`) does, so the second doesn't take the first one's
+/// learned bias. One that keeps its identity keeps its id across Motion controls off and on, and the first one back on
+/// the node is itself again.
+#[test]
+fn a_controller_swapped_onto_a_node_while_motion_is_off_is_another_device() {
+    let f = Fake::default();
+    let ds = f.add("/dev/hidraw5", 0x054c, 0x0ce6);
+    f.node(ds, |n| (n.pkt, n.uniq) = (ds_pkt(), "a0:5a:5e:01:02:03"));
+    let mut r = Reader::new(&f);
+    let (mut t, mut stamp) = (50_000u64, 1000u32);
+    let mut reading = |r: &mut Reader<&Fake>, t: &mut u64| {
+        let mut m = None;
+        for _ in 0..200 {
+            f.tick(&mut stamp);
+            m = r.poll(*t, all(0)).or(m);
+            *t += 4;
+        }
+        m.expect("a reading")
+    };
+    let first = reading(&mut r, &mut t);
+    assert_eq!(first.device, device_id("/dev/hidraw5", "a0:5a:5e:01:02:03", 1));
+    // (Motion controls off and on, the same controller: the same device)
+    r.stop();
+    t += 3000;
+    assert_eq!(reading(&mut r, &mut t).device, first.device, "kept across a stop");
+    // (Motion controls off; the controller unplugged and another given its node; Motion controls on)
+    r.stop();
+    f.node(ds, |n| n.uniq = "a0:5a:5e:0a:0b:0c");
+    t += 3000;
+    let second = reading(&mut r, &mut t);
+    assert_eq!(second.node, first.node, "the same node");
+    assert_ne!(second.device, first.device, "another device");
+    // (and the first one back the same way: itself)
+    r.stop();
+    f.node(ds, |n| n.uniq = "a0:5a:5e:01:02:03");
+    t += 3000;
+    assert_eq!(reading(&mut r, &mut t).device, first.device, "the first controller again");
+}
+
 // --- the reader on its own thread ---
 
 /// A Deck whose feature reports take 200 ms each (a device slow to answer, Windows' wait): its sensors off until set.
@@ -1375,7 +1432,7 @@ struct SlowHid {
 impl Hid for SlowHid {
     type Dev = ();
     fn nodes(&self) -> Vec<Node> {
-        vec![Node { path: "deck".into(), vendor: 0x28de, product: 0x1205 }]
+        vec![Node { path: "deck".into(), vendor: 0x28de, product: 0x1205, uniq: String::new() }]
     }
     fn open(&self, _: &str, _: bool) -> Option<()> {
         Some(())

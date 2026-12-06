@@ -323,12 +323,15 @@ pub fn node_id(path: &str) -> u32 {
     fnv(0x811c_9dc5, path.bytes().map(|b| if fold { b.to_ascii_lowercase() } else { b })).max(1)
 }
 
-/// A device's id: its node's ([`node_id`]) and the count of devices that node has had (`plugged`, from 1), hashed, 1
-/// where that comes out 0. Linux gives a node's number (`/dev/hidrawN`) to the next device plugged in, so the path alone
-/// would hand one controller's learned bias to the next.
+/// A device's id: its node's ([`node_id`]), the device's own identity where the system gives one (`uniq`, [`Node::uniq`])
+/// and the count of devices that node has had (`plugged`, from 1), hashed, 1 where that comes out 0. Linux gives a node's
+/// number (`/dev/hidrawN`) to the next device plugged in, so the path alone would hand one controller's learned bias to
+/// the next. The count catches that while the reader looks; `uniq` catches it while it doesn't (Motion controls off, a
+/// swap between two looks), for every controller that reports one. An empty `uniq` adds nothing: the id is the path's
+/// and the count's alone.
 #[must_use]
-pub fn device_id(path: &str, plugged: u32) -> u32 {
-    fnv(node_id(path), plugged.to_le_bytes()).max(1)
+pub fn device_id(path: &str, uniq: &str, plugged: u32) -> u32 {
+    fnv(fnv(node_id(path), uniq.bytes()), plugged.to_le_bytes()).max(1)
 }
 
 /// A read's outcome.
@@ -351,6 +354,10 @@ pub struct Node {
     pub vendor: u16,
     /// Its USB product.
     pub product: u16,
+    /// The device's own identity where the system gives one, empty where not: Linux's `HID_UNIQ` (a Bluetooth
+    /// controller's address, a USB device's serial where it has one). Empty on Windows, whose node path already holds the
+    /// device's instance id.
+    pub uniq: String,
 }
 
 /// The system's HID nodes, as the reader uses them. Reports come as Linux's hidraw hands them on every system: a
@@ -402,6 +409,7 @@ fn preferred(f: Family, pref: Option<Pref>) -> bool {
 #[derive(Clone, Debug)]
 struct Cand {
     path: String,
+    uniq: String,
     family: Family,
 }
 
@@ -623,7 +631,7 @@ impl<H: Hid> Reader<H> {
         self.plugged.retain(|(path, _)| nodes.iter().any(|n| n.path == *path));
         self.candidates = nodes
             .into_iter()
-            .filter_map(|n| family(n.vendor, n.product).map(|family| Cand { path: n.path, family }))
+            .filter_map(|n| family(n.vendor, n.product).map(|family| Cand { path: n.path, uniq: n.uniq, family }))
             .filter(|c| self.wanted(c.family))
             .take(CANDIDATES)
             .collect();
@@ -684,15 +692,17 @@ impl<H: Hid> Reader<H> {
             self.plugged.push((p.cand.path.clone(), self.plugs));
             self.plugs
         };
+        let device = device_id(&p.cand.path, &p.cand.uniq, plugged);
+        // (the device's id, not its identity: a Bluetooth address stays out of the log)
         tracing::info!(target: crate::pads::TARGET,
-            "pads: motion: {} found on {}, read from the controller beside Steam Input",
+            "pads: motion: {} found on {} (device {device:08x}), read from the controller beside Steam Input",
             p.cand.family.name(),
             p.cand.path
         );
         self.watched.push(Watch {
             dev: p.dev,
             family: p.cand.family,
-            device: device_id(&p.cand.path, plugged),
+            device,
             path: p.cand.path,
             id: self.ids,
             writable: p.writable,
@@ -1133,6 +1143,13 @@ pub fn hid_id(uevent: &str) -> Option<(u16, u16)> {
     Some((f.next()??, f.next()??))
 }
 
+/// A HID device's own identity from its uevent text (`HID_UNIQ=`, a Bluetooth address or a serial), empty where it has
+/// none.
+#[must_use]
+pub fn hid_uniq(uevent: &str) -> &str {
+    uevent.lines().find_map(|l| l.strip_prefix("HID_UNIQ=")).unwrap_or("").trim()
+}
+
 /// The system's hidraw nodes (`/sys/class/hidraw`, `/dev/hidraw*`).
 #[cfg(target_os = "linux")]
 #[derive(Clone, Copy, Debug, Default)]
@@ -1153,7 +1170,7 @@ impl Hid for Sys {
                 let t = std::fs::read_to_string(format!("/sys/class/hidraw/{n}/device/uevent")).ok()?;
                 let (vendor, product) = hid_id(&t)?;
                 family(vendor, product)?;
-                Some(Node { path: format!("/dev/{n}"), vendor, product })
+                Some(Node { path: format!("/dev/{n}"), vendor, product, uniq: hid_uniq(&t).to_owned() })
             })
             .collect();
         v.sort_by(|a, b| a.path.cmp(&b.path));
@@ -1411,7 +1428,7 @@ mod win {
                     let path = String::from_utf16(w).ok()?;
                     let (vendor, product) = (win_id(&path, "vid", true)?, win_id(&path, "pid", false)?);
                     family(vendor, product)?;
-                    Some(Node { path, vendor, product })
+                    Some(Node { path, vendor, product, uniq: String::new() })
                 })
                 .collect()
         }
