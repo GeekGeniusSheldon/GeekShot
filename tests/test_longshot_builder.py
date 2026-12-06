@@ -10,6 +10,8 @@ CARGO_ENCODED_RUSTFLAGS reach nothing.
 And strip_archive, what `game-rust --symbols` strips the game's Rust with: each object replaced, a short import left,
 the symbol table pointing at where the members are now.
 
+And problems(): the DLLs a Windows program may import.
+
     python -I -B tests/test_longshot_builder.py
 """
 import contextlib
@@ -174,6 +176,22 @@ class OfflineCargoHome(unittest.TestCase):
                 text = f.read()
         self.assertEqual(text, '[source.crates-io]\nreplace-with = "pinned"\n\n[source.pinned]\ndirectory = "%s"\n'
                          % os.path.join(work, "crates").replace("\\", "/"))
+
+
+class WindowsImportsTest(unittest.TestCase):
+    """problems(): a Windows program may import System32's DLLs, the windows' and the controllers' (cfgmgr32 among
+    them, beside setupapi and hid), and nothing a player would have to install"""
+
+    def problems(self, imports):
+        with mock.patch.object(lb.rust_toolchain, "pe_info", return_value=(0x8664, imports, None)):
+            return lb.problems(b"MZ", "windows")
+
+    def test_the_controllers_dlls_are_part_of_windows(self):
+        self.assertEqual(self.problems(["kernel32.dll", "hid.dll", "setupapi.dll", "cfgmgr32.dll", "winusb.dll"]), [])
+
+    def test_a_dll_windows_does_not_have_is_refused(self):
+        self.assertEqual(self.problems(["sdl2.dll"]),
+                         ["needs sdl2.dll, which is not part of Windows: a player would need it installed"])
 
 
 if __name__ == "__main__":

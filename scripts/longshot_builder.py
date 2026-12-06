@@ -76,10 +76,10 @@ TARGETS = {"linux": "x86_64-unknown-linux-gnu", "windows": "x86_64-pc-windows-gn
 # (what the Linux program may load: rust_toolchain.SYSTEM_NEEDED, glibc's own libraries and GCC's unwinder, which every Linux
 # system the game runs on has. X11, Wayland and xkbcommon are opened with dlopen by winit, never named here. Windows:
 # Windows' own DLLs, rust_toolchain.SYSTEM_IMPORT's and those the windows (builder/crates/ui: winit, rfd's file chooser) import,
-# and the game's controllers' (hid, setupapi, winusb: SDL's, in the program that is the game too), all in System32)
+# and the game's controllers' (hid, setupapi, cfgmgr32, winusb: SDL's, in the program that is the game too), all in System32)
 WINDOWS_UI_IMPORT = re.compile(r"^(gdi32|dwmapi|uxtheme|imm32|comctl32|comdlg32|shell32|ole32|oleaut32|shlwapi|"
                                r"propsys|uiautomationcore|winmm|dbghelp|version|opengl32|crypt32|secur32|psapi|combase|dwrite|"
-                               r"hid|setupapi|winusb)\.dll$", re.I)
+                               r"hid|setupapi|cfgmgr32|winusb)\.dll$", re.I)
 GLIBC_MAX = (2, 35)   # (Ubuntu 22.04's: the game's floor, tools.lock's sysroot)
 # (the platform names of the program's pack, build-driver's sources.rs, and of tools.lock)
 PLATFORMS = {"linux": "linux-x64", "windows": "windows-x64"}
