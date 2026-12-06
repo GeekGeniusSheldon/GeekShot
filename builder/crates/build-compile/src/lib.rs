@@ -1393,6 +1393,9 @@ fn link_renderer(
         cmd.extend(["-fuse-ld=lld".into(), "-shared".into(), "-o".into(), vdll.display().to_string()]);
         cmd.extend(tc.linker(&[format!("-Map={}.map", vdll.display())]));
         cmd.extend(["-Wl,-Bsymbolic", "-Wl,--gc-sections", "-static-libstdc++", "-static-libgcc"].map(String::from));
+        if plan::vk_lto() {
+            cmd.extend(["-flto=thin".to_string(), "-O2".to_string(), format!("-Wl,--thinlto-jobs={jobs}")]);
+        }
         cmd.extend(linux_file_wraps());
         cmd.push(format!("@{}", vrsp.display()));
         if let Some(sdk) = &p.ngx {

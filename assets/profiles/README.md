@@ -41,8 +41,21 @@ compiler that can't read it builds the renderer without it.
 One profile for every build for now. It ages rather than breaks: a function changed since the recording is compiled as
 if there were no profile, the rest keep theirs. Record it again before a release, and when the renderer has changed much.
 
-Recorded: three sessions of an `RX_VK_PGO=gen` renderer, merged with `llvm-profdata merge` (LLVM 23.1.5); 1,744 of the
-renderer's functions ran in at least one of them:
+Recorded: the 2026-11-14 profile below merged with a 2026-12-06 one, `llvm-profdata merge` (LLVM 23.1.5). A function
+keeps a record for each shape it had, so the build takes the one that matches its code: the new recording's for what
+changed since, the old one's for what did not (the compute fallback's draw path among them). One record of the old
+(`fg_start`, vk_dlss.cpp) conflicted and was left out.
+
+2026-12-06, main 7a014436, NVIDIA GeForce RTX 3090, Linux, Ryzen 9 7900X: seven `dev.py ab` scenes (market,
+hyrule-field, kakariko, kokiri-forest, deku-tree, lake-hylia, lost-woods), 1280x720 native, uncapped, each from the
+scene's save after the warm-up, 60 s measured, the counters written every 15 s (~3 min a scene). Against the 2026-11-14
+profile alone, the renderer of that day had changed under it: 410 functions' shapes differed, 4,709 had no record,
+31.6 % of the counted edges matched. Measured, the Market, `dev.py ab` A/B/A/B of 60 s against main: 720p 135.0 -> 143.0
+fps (+6.0 %), 1 % low +4.4 %; 4K 89.7 -> 93.9 fps (+4.7 %), 1 % low +4.5 %; the Fire Temple (not recorded), 720p, no
+difference (-0.1 %, within the spread).
+
+The 2026-11-14 profile: three sessions of an `RX_VK_PGO=gen` renderer; 1,744 of the renderer's functions ran in at least
+one of them:
 
 1. 2026-11-14, main 0caf0618, NVIDIA GeForce RTX 3090 (mesh shaders), Linux, Ryzen 9 7900X: one session, counters
    cleared once Kokiri Forest had loaded and written at the end of the Market walk (Kokiri Forest standing, the

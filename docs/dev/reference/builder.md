@@ -423,7 +423,8 @@ recompiler, sirit, ReShade's FX compiler and zbic's zstd. `cargo run -p build-co
 - **Levels**: lifted units at `-O1` (`LONGSHOT_IR_LEVEL`), hot units at `-O2` (`RX_HOT_OPT`), cold units (functions
   the guest profile saw never run) at `-O0` (`RX_COLD_OPT`), the runtime at `-O2`
   (`RX_A64_RT_O2=0`: at the lifted units' level). The renderer is built with its play profile,
-  `assets/profiles/longshot_vk.profdata.xz` (`RX_VK_PGO` overrides it).
+  `assets/profiles/longshot_vk.profdata.xz` (`RX_VK_PGO` overrides it), and on Linux with ThinLTO: its own files
+  optimised together at its link (`RX_VK_LTO=0`: each on its own).
 - **CPU level**: the game at `-march=native` (`RX_MARCH` sets another); the third-party code at x86-64-v3, so a
   player's keys are those of the release's prebuilt third-party objects. On a CPU without every feature of v3 as
   LLVM defines it (`toolchain::V3`: v2's, then AVX, AVX2, BMI1, BMI2, F16C, FMA, LZCNT, MOVBE, XSAVE) a release's build

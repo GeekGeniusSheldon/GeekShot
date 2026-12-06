@@ -750,6 +750,13 @@ fn plan_renderer(i: &Inputs, p: &mut Plan, tracy_flags: &[String]) -> Result<()>
             p.notes.push(format!("the Vulkan back end: built with the profile {}", prof.display()));
         }
     }
+    if linux && vk_lto() {
+        // (the renderer's own files as ThinLTO bitcode, optimised together at its link: draw's helpers in vk_memory.cpp,
+        // vk_texture.cpp and vk_bank.cpp inlined across files. Market, RTX 3090: +0.7 % fps at 720p, +1.2 % at 4K, 1 % lows
+        // +2 %; its link ~5 s longer on 24 threads. RX_VK_LTO=0: each file on its own, as before)
+        pgo_flags.push("-flto=thin".into());
+        p.notes.push("the Vulkan back end: ThinLTO (RX_VK_LTO=0: off)".into());
+    }
     if st.tracy {
         pgo_flags.extend(tracy_flags.iter().cloned());
         pgo_flags.push("-DTRACY_IMPORTS".into());
@@ -1147,3 +1154,8 @@ mod tests {
 #[cfg(test)]
 #[path = "host_sources_tests.rs"]
 mod host_sources_tests;
+
+/// The renderer's own files compiled to ThinLTO bitcode and optimised together at its link, unless RX_VK_LTO=0.
+pub(crate) fn vk_lto() -> bool {
+    std::env::var("RX_VK_LTO").map_or(true, |v| v.trim() != "0")
+}
