@@ -391,7 +391,7 @@ function tableRows(page: string, decls: ReadonlyMap<string, Decl>): string[] {
 const PLACED: Record<string, readonly string[]> = {
   graphics: [
     "quality_preset", "# resolution", "ultrawide", "output_res", "custom_output_size", "handheld_profile", "dlss",
-    "dlss_model", "fsr4_model", "dlss_pre_bloom", "game_aa", "skip_upscaler_wait", "dynamic_resolution", "drs_min_scale", "resolution", "sharpness", "dlss5",
+    "dlss_model", "fsr4_model", "dlss_pre_bloom", "game_aa", "dynamic_resolution", "drs_min_scale", "resolution", "sharpness", "dlss5",
     "> dlss5_settings", "# framegen", "frame_generation", "frame_generation_multiplier", "frame_generation_target",
     "frame_generation_by", "dlss_fg_through", "frame_rate_cap", "frame_rate_cap_custom", "nvidia_reflex", "amd_anti-lag_2", "# screen",
     "fullscreen",
@@ -447,7 +447,7 @@ const PLACED: Record<string, readonly string[]> = {
   ],
   developer: [
     "save_pipeline_list", "game_queue_priority", "frame_pacing", "threaded_rendering", "descriptor_reuse",
-    "sampler_cache", "robust_buffers", "present_queue", "astc_as_rgba8", "intel_shader_compiles",
+    "sampler_cache", "robust_buffers", "present_queue", "skip_upscaler_wait", "astc_as_rgba8", "intel_shader_compiles",
     "intel_quick_compute_builds", "overlay", "pause_menu_button",
   ],
   // (the cheats, on Debug's Cheats page, grouped; the inventory's pages after it)

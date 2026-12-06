@@ -372,6 +372,7 @@ enum class Sw : unsigned {
     replay_queue_priority,
     fetch_bounds, nan_bits, gather_offset,   // (the translation's three fixes)
     sparse_keep,
+    present_gate,
     count
 };
 
@@ -634,6 +635,13 @@ struct DevicePolicy {
     // window measured +3.8% fps by median. acquire_ahead: 0 off (#1458's order, each image asked for at its
     // present), anything else on. Read (vk_replay.cpp acquire_ahead_on)
     bool acquire_ahead = false;
+    // The present gate (vk_replay.cpp present_gate_wanted): each game frame's present made on a second queue of the replay's
+    // family, and the replay's next submit after its hand-over held on the GPU until that present is made. NVIDIA's driver on
+    // Linux does a present's own GPU work on the queue it is given and waits for it on the CPU: on the replay's queue, behind the
+    // next frame's work that Skip Upscaler Wait lets in first, it went out 0-9 ms late, a different amount each frame (Kokiri,
+    // 4K DLSS from 1080p, an RTX 3090: real present intervals p99 18.1 ms against 9.7 ms gated, 1% low 80 against 100 fps, fps
+    // the same). On there, measured; elsewhere off until measured. RX_VK_PRESENT_GATE over it
+    bool present_gate = false;
     // The replay's queue's global priority (VK_KHR_global_priority), asked once at the device's creation and kept for the
     // run (policy_rule::replay_queue_priority). None by default (0, the driver's own), on every PC. The Debug tab's Game
     // queue priority row at Low (DeviceFacts::game_queue_low) asks low with NVIDIA's driver on Windows and a fixed frame
@@ -828,6 +836,7 @@ inline DevicePolicy device_policy(const DeviceFacts& f) {
     p.gpu_clock_peak = f.amd() && f.deck_apu();
     p.readback_late_newest = f.handheld();
     p.acquire_ahead = true;   // (every driver; not under frame generation or FIFO: vk_replay.cpp acquire_ahead_wanted)
+    p.present_gate = !f.windows && f.driver_id == VK_DRIVER_ID_NVIDIA_PROPRIETARY;
     p.replay_queue_priority = policy_rule::replay_queue_priority(f.game_queue_low, f.windows, f.driver_id, f.framegen);
     p.pcache_small_pc = !f.windows && f.driver_id == VK_DRIVER_ID_NVIDIA_PROPRIETARY && (f.ram >> 20) && (f.ram >> 20) <= 20480;
     p.bc_small_runs = f.radv() || f.driver_id == VK_DRIVER_ID_NVIDIA_PROPRIETARY || f.amd_win();
@@ -949,6 +958,10 @@ template <class Get> void device_policy_env(DevicePolicy& p, const DeviceFacts& 
         p.set_by_switch |= 1u << (unsigned)s;
         note(name, value, "");
     };
+    if (const char* e = get("RX_VK_PRESENT_GATE"); e && *e) {
+        p.present_gate = !env_value_off(e);
+        mark(Sw::present_gate, "RX_VK_PRESENT_GATE", e);
+    }
     if (const char* e = get("RX_VK_ASTC_CPU"); e && *e) {
         p.astc_on_cpu = !env_value_off(e);
         mark(Sw::astc_on_cpu, "RX_VK_ASTC_CPU", e);
@@ -1076,6 +1089,7 @@ template <class Line> void device_policy_log(const DevicePolicy& p, const Device
         l.flag("gpu_clock_peak", p.gpu_clock_peak);
         l.flag("readback_late_newest", p.readback_late_newest);
         l.flag("acquire_ahead", p.acquire_ahead, p.set(Sw::acquire_ahead));
+        l.flag("present_gate", p.present_gate, p.set(Sw::present_gate));
         l.add(" replay_queue_priority=%s%s", policy_rule::queue_priority_name(p.replay_queue_priority),
               p.set(Sw::replay_queue_priority) ? "*" : "");
         l.flag("pcache_small_pc", p.pcache_small_pc);

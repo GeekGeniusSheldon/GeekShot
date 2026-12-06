@@ -190,11 +190,28 @@ On every PC since 2026-11-19 (`RX_VK_PRESENT_THREAD` is gone). With NVIDIA's dri
 on the CPU until the frame's copy into the window is done on the GPU, on the frame's critical path: ~2.4 ms a frame on an
 RTX 3090 in Kokiri Forest on Wayland (architecture.md, The frame pipeline), 4.5 ms of the copy's fence in [the frame
 pipeline](architecture.md#the-frame-pipeline)'s measurement. The presenter waits for the copy's fence itself, then presents on the presents' own queue:
-the replay's queue under `dev.present_mu`, or the Present queue row's queue under its own lock (`present_queue`).
+the replay's queue under `dev.present_mu`, or a queue of their own under its own lock (`present_queue`: the present gate's, below, or the Present queue row's).
 Elsewhere the call returns at once and the thread costs a hand-off.
 
-- No second queue. The presenter once had a queue of its own (a second queue of the replay's family, else a compute
-  family's); on the GPU it took turns with the replay, and presents came 2 to 4 ms later ([architecture.md, Frame generation's presents](architecture.md#frame-generations-presents)).
+- **The present gate** (on with NVIDIA's driver on Linux, `RX_VK_PRESENT_GATE=0` turns it off, `=1` on elsewhere;
+  `device_policy.h` `present_gate`): the game frames' presents go on a second queue of the replay's family, and the first
+  replay submit after each hand-over waits on the GPU (a timeline semaphore, `present_gate`) until the presenter has made
+  that present, which it signals on its queue right after `vkQueuePresentKHR` returns (before any wait for the frame to be
+  shown). NVIDIA's Linux driver does a present's own GPU work on the queue it is given and waits for it on the CPU: on the
+  replay's queue it came behind whatever of the next frame's work was submitted first, and with Skip Upscaler Wait the
+  game is a frame ahead, so each frame went out 0 to 9 ms late, a different amount each time (Kokiri Forest, 4K DLSS from
+  1080p, an RTX 3090: real present intervals p99 18.1 ms, 1% low 80 fps; gated 9.7 ms and 100 fps, the same fps). No CPU
+  thread waits for the gate: the next frame's work is submitted as before and starts on the GPU ~0.15 ms after the copy.
+  An idle-wait of the whole device (`device_wait_idle_locked`, which holds the presents' queue's lock the presenter would
+  signal under) signals every value handed over first (`present_gate_release_locked`), and the presenter skips a value already
+  signalled: for that one frame the next frame's work may start before its present. Every signal of the gate goes on the
+  presents' queue, so they run in increasing order; one refused is signalled from the CPU once that queue is idle, and the
+  gate's value for a present is armed before the replay's queue lock is let go after the copy (`present_gate_arm`), so no
+  submit slips in between.
+  Without the gate a second queue took turns with the replay on the GPU and presents came 2 to 4 ms later
+  ([architecture.md, Frame generation's presents](architecture.md#frame-generations-presents)); held still, the replay
+  leaves the GPU to the present. Frame generation's presents stay on the replay's queue (or the Present queue row's
+  compute queue). The log: `vk: the present gate: on, ...` at the first present, and `present_gate` in the policy block.
 - One present out at most: the next frame's acquire waits until it is made, so the swapchain is one thread's at a time;
   under V-Sync On (FIFO) with `VK_KHR_present_wait`, until it is shown. `VK_KHR_present_id` and `VK_KHR_present_wait`
   are enabled wherever the driver has them.

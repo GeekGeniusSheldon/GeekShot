@@ -665,7 +665,8 @@ help = "The game starts its next frame while the upscaler finishes the last one.
 store = "options"
 presetExempt = true
 abi = ["renderer"]
-place = { tab = "graphics", after = "handheld_profile", order = 34 }
+# (on the Debug tab's developer page: on by default, best left on, for a player to turn off only to compare)
+place = { tab = "debug", after = "save_pipeline_list", order = 65 }
 
 [[settings]]
 id = "dynamic_resolution"

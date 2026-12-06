@@ -625,6 +625,7 @@ bool create_device() {
     };
     queues(dev.queue_family, 1);
     if (compute_family != UINT32_MAX) queues(compute_family, 1);
+    bool gate_queue = false;   // (the present gate's own queue: the replay family's second, below once the policy is known)
     (void)q;
     // (the presenter thread's waits for its presents to be shown: VK_KHR_present_id + VK_KHR_present_wait, where the driver has them)
     const bool want_present_wait = has_extension(exts, VK_KHR_PRESENT_ID_EXTENSION_NAME) &&
@@ -949,6 +950,22 @@ bool create_device() {
              dev.driver.driverName, dev.driver.driverInfo, (int)dev.policy.fetch_bounds, (int)dev.policy.nan_bits,
              (int)dev.policy.gather_offset);
     }
+    // (longshot) The present gate (device_policy.h present_gate, vk_replay.cpp present_gate_wanted): the presents on a second
+    // queue of the replay's own family, which presents wherever the replay's queue does. It takes the place of the Present
+    // queue row's compute queue, which could not present to a Wayland window with NVIDIA's driver: one queue of the presents' own
+    if (dev.policy.present_gate) {
+        if (families[dev.queue_family].queueCount >= 2) {
+            gate_queue = true;
+            if (compute_family != UINT32_MAX)
+                logf("vk: the present gate presents on the replay family's second queue: the Present queue row's compute queue is not made");
+            compute_family = UINT32_MAX;
+            qs.clear();
+            queues(dev.queue_family, 2);
+        } else {
+            dev.policy.present_gate = false;
+            logf("vk: the present gate: off, the replay's queue family has one queue");
+        }
+    }
     // (longshot) The queues' global priority (VK_KHR_global_priority, else VK_EXT_global_priority): the replay's queue's is
     // the device policy's (device_policy.h replay_queue_priority: none by default; with the Debug tab's Game queue priority
     // row at Low, low with NVIDIA's driver on Windows and a fixed frame generation multiplier at the start; its switch over
@@ -1080,7 +1097,8 @@ bool create_device() {
     VkResult made = vkCreateDevice(dev.physical, &ci, nullptr, &dev.device);
     if (priority_ext) {   // (the queues' global priority, asked above)
         if (made == VK_SUCCESS) {
-            const std::string presents = compute_family == UINT32_MAX
+            const std::string presents = gate_queue ? std::string("the presents on the replay family's second queue, at its level (the present gate)")
+                                         : compute_family == UINT32_MAX
                                              ? std::string("the presents on the replay's queue (none of their own)")
                                              : std::string("the presents' own ") +
                                                    policy_rule::queue_priority_name((uint32_t)queue_priority[1].globalPriority);
@@ -1124,6 +1142,7 @@ bool create_device() {
     dev.present_queue = VK_NULL_HANDLE;
     dev.present_family = dev.queue_family;
     if (compute_family != UINT32_MAX) vkGetDeviceQueue(dev.device, compute_family, 0, &dev.present_queue), dev.present_family = compute_family;
+    if (gate_queue) vkGetDeviceQueue(dev.device, dev.queue_family, 1, &dev.present_queue), dev.present_family = dev.queue_family;
     {
         const VkPhysicalDevicePresentIdFeaturesKHR* pid = reflex_present_id_features();
         dev.present_wait = want_present_wait && (pid ? pid->presentId : present_id.presentId) && present_wait.presentWait;
@@ -2144,8 +2163,11 @@ static void choose_present_queue() {
         return;
     }
     dev.present_queue_supported = true;
-    logf("vk: presents on a queue of their own, of compute family %u (the Debug tab's Present queue row)",
-         dev.present_family);
+    if (dev.present_family == dev.queue_family)
+        logf("vk: presents on a queue of their own, the second of the replay's family %u (the present gate)", dev.present_family);
+    else
+        logf("vk: presents on a queue of their own, of compute family %u (the Debug tab's Present queue row)",
+             dev.present_family);
 }
 
 bool open_window_surface(bool log_failure) {

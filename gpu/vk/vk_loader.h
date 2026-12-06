@@ -66,6 +66,7 @@
     X(vkCreateSemaphore)                                                                                              \
     X(vkDestroySemaphore)                                                                                             \
     X(vkWaitSemaphores)                                                                                               \
+    X(vkSignalSemaphore)                                                                                              \
     X(vkGetSemaphoreCounterValue)                                                                                     \
     X(vkCreateImageView)                                                                                              \
     X(vkDestroyImageView)                                                                                             \
