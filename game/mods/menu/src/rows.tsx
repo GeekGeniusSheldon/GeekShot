@@ -283,7 +283,10 @@ function SettingLineOf(props: RowProps): UiNode {
       );
       if (fog) {
         const number = (s.value * (d.displayScale ?? 1)).toFixed(1);
-        const value = gamesValue ? (s.text || t("Game's")) : unit === "x" ? `x${number}` : `${number}${unit ?? ""}`;
+        // (a row whose values have texts of their own, a textWhen's (unit null, #2822): its value's text, unit and all, as
+        // its options show it; #3241's percentage rows showed "0.0", their "%" lost)
+        const value = gamesValue ? (s.text || t("Game's")) : unit === null ? textsOf(d, [s.value])[0]!
+          : unit === "x" ? `x${number}` : `${number}${unit}`;
         return <Field label={d.label}>
           <Row gap="$space.2" align="center">{slider}<Text style={st.fogValue}>{value}</Text></Row>
         </Field>;

@@ -95,7 +95,7 @@ fn the_lifted_hook_leaves_the_callers_epilogue_in_the_caller() {
     use lift::whole::{LiftOptions, discover};
 
     let d = scratch("bl-return");
-    write_image(&d);
+    write_image(&d, &[]);
     let mut image = image::Image::load(&d).unwrap();
     let n = bl_return_main(&d);
     let patch = BL_RETURN_PATCH;
@@ -150,7 +150,7 @@ fn two_mods_with_the_same_hook_return_in_every_switch_state() {
     // Identical copies of the hook dispute no byte, so each mod keeps its own switch, and the earlier one on alone
     // supplies the whole hook: every state's version of it returns.
     let d = scratch("bl-return-twice");
-    write_image(&d);
+    write_image(&d, &[]);
     let mut image = image::Image::load(&d).unwrap();
     let n = bl_return_main(&d);
     let mut mods = Vec::new();

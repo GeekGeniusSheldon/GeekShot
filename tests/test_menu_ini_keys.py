@@ -196,7 +196,7 @@ FROZEN = {   # (a key: the value its row saves, as players' files hold them)
     "pad_speaker_low_health": "&opts.pad_speaker[9]",
     "pad_speaker_fishing": "&opts.pad_speaker[10]",
     "pad_speaker_bottle": "&opts.pad_speaker[11]",
-    "mouse_aim_sensitivity": "game:CONTROLS",   # (new with the native mouse's aims, 2026-12-04)
+    "mouse_aim_sensitivity": "&opts.mouse_aim_sensitivity",   # (new with the native mouse's aims, 2026-12-04)
     "mouse_camera": "&opts.mouse_native",
     "mouse_sensitivity": "&opts.mouse_sens",
     "mute_in_background": "&opts.mute_background",
@@ -474,7 +474,8 @@ MOVED = {
 RETIRED = {
     "discord_status": "game:DISCORD",
     # The old Rayleigh keys did not drive the combined scattering control.
-    **{f"fog_{layer}_rayleigh": FROZEN[f"fog_{layer}_rayleigh"] for layer in ("ground", "sky")},
+    "fog_ground_rayleigh": FROZEN["fog_ground_rayleigh"],   # (a key a line: longshot-game's settings_now test reads them)
+    "fog_sky_rayleigh": FROZEN["fog_sky_rayleigh"],
 }
 # (the system mods' rows that save no line: the cheats mod's rows, which hold for the run only (game/mods/cheats
 # settings.rs PER_RUN), and the HUD's Reset button)

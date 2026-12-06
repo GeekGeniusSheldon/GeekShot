@@ -1939,10 +1939,15 @@ fog_sky_scattering_percent = 150
 
     /// The FROZEN keys of `tests/test_menu_ini_keys.py` (each `"key": ...` line of its FROZEN table).
     fn frozen() -> Vec<String> {
+        ini_keys("FROZEN")
+    }
+
+    /// The keys of a table of `tests/test_menu_ini_keys.py` (each `"key": ...` line of it): FROZEN, RETIRED.
+    fn ini_keys(table: &str) -> Vec<String> {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../tests/test_menu_ini_keys.py");
         let src = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-        let at = src.find("FROZEN = {").expect("FROZEN");
-        let body = &src[at..at + src[at..].find("\n}").expect("FROZEN's end")];
+        let at = src.find(&format!("\n{table} = {{")).unwrap_or_else(|| panic!("{table}"));
+        let body = &src[at..at + src[at..].find("\n}").unwrap_or_else(|| panic!("{table}'s end"))];
         body.lines().filter_map(|l| l.trim().strip_prefix('"')?.split_once("\":").map(|(k, _)| k.to_owned())).collect()
     }
 
@@ -1961,6 +1966,11 @@ fog_sky_scattering_percent = 150
             // (a text's line, Auto (this PC)'s fingerprints and steps, is kept as it is: written below)
             let text_kind = matches!(d.kind, api::settings::SettingKind::Text { .. });
             if d.store != Store::Options || !kept || text_kind || !frozen.iter().any(|k| *k == d.key) {
+                continue;
+            }
+            // (an old absolute fog value beside its percentage, which this file holds too: let go as the file is read,
+            // #3241's fog_profiles::discard_replaced, so never written back)
+            if fog_profiles::percent_key(&d.key).is_some() {
                 continue;
             }
             let saved = &options_store::read_values(&OptionsDoc::default(), std::slice::from_ref(d))[d.key.as_ref()];
@@ -1986,7 +1996,10 @@ fog_sky_scattering_percent = 150
             })
             .collect();
         let declared = |k: &str| manifests.iter().any(|m| api::manifest::native::declares(m, k));
-        let unknown: Vec<&String> = frozen.iter().filter(|k| !declared(k) && k.as_str() != "discord_status").collect();
+        // (a retired key, discord_status and the old Rayleigh fog keys (#3241): no mod declares it any more)
+        let retired = ini_keys("RETIRED");
+        assert!(retired.iter().any(|k| k == "discord_status"), "RETIRED's keys are read: {retired:?}");
+        let unknown: Vec<&String> = frozen.iter().filter(|k| !declared(k) && !retired.contains(k)).collect();
         assert!(unknown.is_empty(), "FROZEN keys no built-in mod declares: {unknown:?}");
         text.push_str(
             "audio_output_device_id={0.0.1.00000000}.{abc}\naudio_output_device_name=Speakers\nfullscreen_monitor_id=DISPLAY2\n\

@@ -196,7 +196,7 @@ def main():
         "static const signed char pad_default[HOS_SW_N] = {1, 0, 3, 2, 7, 8, 9, 10, 15, 16, 6, 4, 13, 11, 14, 12};",
         block(hid, "static void stick_max("), block(hid, "static uint64_t hud_pad_mask("),
         block(hid, "static uint64_t bound_pad_buttons("), state,
-        block(hid, "static int pad_sprint_down("),
+        block(hid, "enum { SPRINT_KEY = 1") + ";", block(hid, "static int pad_sprint_down("),
         block(hid, "void hos_filter_stick("),
         "static volatile LONG pad_left_raw[2];", block(hid, "void hos_stick_range("),
         hid[hid.index("static volatile LONG xinput_pads_now;"):hid.index("static void pads_read(")],

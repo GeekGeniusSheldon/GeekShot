@@ -292,8 +292,9 @@ pub fn set_row(services: &Services, main: &MainThread, a: &J) -> Result<J, Strin
     let mut settings = services.settings.borrow_mut();
     if let Some(v) = s.get("value").and_then(J::as_i64) {
         let rows = settings.menu().rows();
-        let binding = rows.iter().any(|r| r.mod_id == TEST_MOD && r.key == key
-            && matches!(r.kind, api::settings::SettingKind::Binding { .. }));
+        let binding = rows.iter().any(|r| {
+            r.mod_id == TEST_MOD && r.key == key && matches!(r.kind, api::settings::SettingKind::Binding { .. })
+        });
         let value = match settings.native_get(main, &services.storage.borrow(), TEST_MOD, &key) {
             Ok(SettingValue::Bool(_)) => SettingValue::Bool(v != 0),
             Ok(_) if binding => SettingValue::Bool(v != 0),

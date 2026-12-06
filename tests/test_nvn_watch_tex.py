@@ -302,7 +302,8 @@ def main():
     a = p.parse_args()
     cc = compiler(a.cc)
     nvn = (ROOT / "host" / "nvn_native.c").read_text(encoding="utf-8")
-    watch = between(nvn, "/* HOS_NVN_WATCH_TEX=<handle hex>", "NV(nvnCommandBufferBindTexture)")
+    # (up to bind_array, #2018's count and span check before the binds, which the watch's cases do not call)
+    watch = between(nvn, "/* HOS_NVN_WATCH_TEX=<handle hex>", "/* (longshot) a Bind*s call's handle array")
     thr = (ROOT / "host" / "hos_thread.c").read_text(encoding="utf-8")
     fibers = "\n".join((between(thr, "typedef struct HosFiber {", "static HosFiber *fiber_of_ft("),   # (and the list)
                         block(thr, "static HosFiber *fiber_of_ctx(Ctx *c) {"),

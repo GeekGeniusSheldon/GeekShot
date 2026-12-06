@@ -395,7 +395,7 @@ const PLACED: Record<string, readonly string[]> = {
     "> dlss5_settings", "# framegen", "frame_generation", "frame_generation_multiplier", "frame_generation_target",
     "frame_generation_by", "dlss_fg_through", "frame_rate_cap", "frame_rate_cap_custom", "nvidia_reflex", "amd_anti-lag_2", "# screen",
     "fullscreen",
-    "fullscreen_monitor", "crt_filter", "crt_lines", "ultrawide_menus", "fill_title_screen", "hud_layout", "hud_health_x", "hud_health_y",
+    "fullscreen_monitor", "fullscreen_mode", "crt_filter", "crt_lines", "ultrawide_menus", "fill_title_screen", "hud_layout", "hud_health_x", "hud_health_y",
     "hud_health_scale", "hud_buttons_x", "hud_buttons_y", "hud_buttons_scale", "hud_minimap_x", "hud_minimap_y",
     "hud_minimap_scale", "reset_hud_placement", "vsync", "upscaling", "# more", "> graphics_hdr", "> graphics_post",
     "> graphics_detail", "> graphics_accessibility", "> graphics_gpu",
@@ -452,7 +452,7 @@ const PLACED: Record<string, readonly string[]> = {
   ],
   // (the cheats, on Debug's Cheats page, grouped; the inventory's pages after it)
   cheats: [
-    "debug_tools", "> inventory", "# link", "heart_protection", "damage_taken", "movement_speed", "switch_age",
+    "debug_tools", "> inventory", "# link", "heart_protection", "damage_taken", "invincible", "movement_speed", "switch_age",
     "# movement", "no-clip_flight", "double-tap_to_fly", "free_camera", "mark_position", "return_to_mark", "# world", "set_time",
     "clock_hour", "teleport", "teleport_to",
   ],
@@ -750,9 +750,11 @@ export default {
     }
     assert.ok(texts(game).filter((value) => value === "Game's").length >= sliders.length);
 
+    // (the percentage rows' values have texts of their own, their textWhen's Previous value: each shown as the game
+    // words it, its options' "0%", never a number without its "%")
     for (const [key, step, zero] of [["fog_ground_near_density", 10, "x0.0"], ["fog_ground_noise", 1, "0.0%"],
-      ["fog_ground_scattering_percent", 10, "0.0%"], ["fog_ground_absorption", 1, "0.0"],
-      ["fog_ground_emission_percent", 10, "0.0%"]] as const) {
+      ["fog_ground_scattering_percent", 10, "0%"], ["fog_ground_absorption", 1, "0.0"],
+      ["fog_ground_emission_percent", 10, "0%"]] as const) {
       await focusOn(game, key);
       game.ui.nav("right");
       await drawn(game);

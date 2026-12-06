@@ -366,7 +366,10 @@ fn jobs(root: &Path, sets: &[Set], scratch: &Path) -> Result<(Vec<Job>, BTreeSet
                     });
                     inputs.extend([comp, notice]);
                 }
-                for file in files_under(&at(root, "gpu/vk/host_shaders"), |_| false)?.into_iter().filter(|f| f.extension().is_some_and(|e| e == "glsl")) {
+                for file in files_under(&at(root, "gpu/vk/host_shaders"), |_| false)?
+                    .into_iter()
+                    .filter(|f| f.extension().is_some_and(|e| e == "glsl"))
+                {
                     inputs.insert(rel_of(root, &file)?);
                 }
             }

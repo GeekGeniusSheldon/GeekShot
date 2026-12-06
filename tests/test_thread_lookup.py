@@ -42,6 +42,7 @@ typedef struct HosThread {
     uint64_t guest_tt, id;
     int tag;
     void *handle, *wake;
+    Ctx ctx;   /* (its guest context: hos_thread_destroy lets its setjmp slots go, host/hos_setjmp.c) */
 } HosThread;
 typedef struct { int unused; } SRWLOCK;
 
@@ -58,6 +59,8 @@ static void AcquireSRWLockExclusive(SRWLOCK *l) { (void)l; }
 static void ReleaseSRWLockExclusive(SRWLOCK *l) { (void)l; }
 static void CloseHandle(void *h) { (void)h; }
 static void hos_fatal(Ctx *c, const char *fmt, ...) { (void)c, (void)fmt; }
+static uintptr_t forgotten;   /* (the last context hos_setjmp_forget was given) */
+static void hos_setjmp_forget(const Ctx *c) { forgotten = (uintptr_t)c; }
 
 @TRACK@
 @LOOKUP@
@@ -127,8 +130,13 @@ int main(void) {
        is the one the address names, while the old one is still a thread the handle-based calls can find). */
     reset();
     HosThread *gone = create(0x3000, 8);
+    const uintptr_t gone_ctx = (uintptr_t)&gone->ctx;
     hos_thread_destroy(gone);
     want("removed address", hos_thread_of(0x3000), NULL);
+    if (forgotten != gone_ctx) {
+        fprintf(stderr, "FAIL: a destroyed thread's context keeps its setjmp slots (hos_setjmp_forget)\n");
+        return 1;
+    }
     reset();
     HosThread *old3 = create(0x1000, 9), *new3 = create(0x1000, 10);
     if (index_of(old3) < 0) {

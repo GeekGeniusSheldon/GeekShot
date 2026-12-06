@@ -38,7 +38,8 @@ fn output_device_switch_is_cached_for_the_run() {
     }
     for case in ["unforced", "forced"] {
         let mut child = std::process::Command::new(std::env::current_exe().unwrap());
-        child.args(["--exact", "services::devices::tests::output_device_switch_is_cached_for_the_run"])
+        child
+            .args(["--exact", "services::devices::tests::output_device_switch_is_cached_for_the_run"])
             .env(CHILD, case);
         if case == "forced" {
             child.env("HOS_AUDIO_DEVICE", "7");

@@ -502,9 +502,7 @@ impl MouseLook {
             layout::TARGET_VTABLE => "Target",
             _ => "unknown",
         };
-        h.log(&format!(
-            "mouse native: the lock-on node at {node:#x} ({which}, vtable {vtable:#x}) is in mode {mode}"
-        ));
+        h.log(&format!("mouse native: the lock-on node at {node:#x} ({which}, vtable {vtable:#x}) is in mode {mode}"));
     }
 
     /// `camera.lockOnYaw` (`axis` 0, the yaw's offset) and `camera.lockOnPitch` (1, the pitch) of f_8072da10: the

@@ -190,8 +190,8 @@ static void die(const char *fmt, ...) {
     exit(3);
 }
 static void hos_log(const char *fmt, ...) { (void)fmt; }
-static HosThread *hos_self(void) { return NULL; }   /* (no guest thread: the watch walks no frame) */
-static void hos_thread_stack(HosThread *t, uint64_t *a, uint64_t *n) { (void)t; *a = 0, *n = 0; }
+/* (no guest thread: the watch walks no frame. #1954: the stack the bind's context runs on, host/hos_thread.c) */
+static void hos_ctx_stack(Ctx *c, uint64_t *a, uint64_t *n) { (void)c; *a = 0, *n = 0; }
 static int hos_mem_region(uint64_t a, uint64_t n) { (void)a, (void)n; return 0; }
 
 /* ---- the allocator's lower level: a pool of malloc'd blocks ---- */

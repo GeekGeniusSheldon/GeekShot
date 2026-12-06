@@ -760,11 +760,16 @@ fn row_spec(m: &ModManifest, key: &str) -> Option<SettingSpec> {
 impl Settings {
     /// Hidden native settings may be facts for visible rows, although they have no menu row themselves.
     pub(crate) fn hidden_facts(&self, storage: &Storage) -> Vec<(String, SettingValue)> {
-        self.native.iter().filter(|(id, _)| !self.hidden.contains(*id)).flat_map(|(id, n)| {
-            n.decls.iter().filter(|d| d.native.hidden).filter_map(move |d| {
-                self.native_get_any(storage, id, &d.key).ok().map(|v| (d.key.to_string(), v))
+        self.native
+            .iter()
+            .filter(|(id, _)| !self.hidden.contains(*id))
+            .flat_map(|(id, n)| {
+                n.decls
+                    .iter()
+                    .filter(|d| d.native.hidden)
+                    .filter_map(move |d| self.native_get_any(storage, id, &d.key).ok().map(|v| (d.key.to_string(), v)))
             })
-        }).collect()
+            .collect()
     }
 
     /// A service over the options file. `setting_switch`: the build's table's switches of system mods' settings.

@@ -439,11 +439,15 @@ mod tests {
 
         let mut order = crate::nso::tests::synthetic(1, false);
         order[0x34..0x38].copy_from_slice(&0x30u32.to_le_bytes());
+        // (the image now ends at .rodata's 0x300: the header's bss made 0x80, so MOD0's bss 0x340..0x380 stays inside
+        // the module, #2533's check, and the order is all that is wrong)
+        order[0x3C..0x40].copy_from_slice(&0x80u32.to_le_bytes());
         let why = refusal("m", &order).expect("segments out of order are built in");
         assert!(why.contains("out of order"), "{why}");
 
         let mut over = crate::nso::tests::synthetic(1, false);
         over[0x34..0x38].copy_from_slice(&0x2C0u32.to_le_bytes());
+        over[0x3C..0x40].copy_from_slice(&0x80u32.to_le_bytes()); // (as above: the image ends at 0x300)
         let why = refusal("m", &over).expect("overlapping segments are built in");
         assert!(why.contains("overlap"), "{why}");
 
@@ -451,7 +455,12 @@ mod tests {
         let text = u32::from_le_bytes(long[0x10..0x14].try_into().unwrap()) as usize;
         long[text + 0x1C..text + 0x20].copy_from_slice(&0x4FF0u32.to_le_bytes());
         long[0xC] &= !8;
+        // (MOD0's bss past the header's: refused when it is read since #2533, the image never grown to it)
         let why = refusal("m", &long).expect("headers that disagree are built in");
+        assert!(why.contains("not a module the loader reads") && why.contains("0x5000"), "{why}");
+        let mut grown = Nso::parse("m".into(), &crate::nso::tests::synthetic(1, false)).unwrap();
+        grown.image.resize(0x5000, 0);
+        let why = refusal_parsed(&grown).expect("headers that disagree are built in");
         assert!(why.contains("disagree"), "{why}");
 
         let mut nso = Nso::parse("m".into(), &crate::nso::tests::synthetic(1, false)).unwrap();

@@ -118,13 +118,8 @@ mod tests {
     fn a_taker_opening_an_empty_lock_file_shares_the_same_lock() {
         let d = scratch("publishing");
         // Pause the first taker after opening the new, empty file and before locking it.
-        let first = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .read(true)
-            .write(true)
-            .open(d.join(EDIT_LOCK))
-            .unwrap();
+        let first =
+            OpenOptions::new().create(true).truncate(false).read(true).write(true).open(d.join(EDIT_LOCK)).unwrap();
         assert_eq!(first.metadata().unwrap().len(), 0);
         let second = EditGuard::take(&d, Duration::ZERO).unwrap();
         assert!(matches!(first.try_lock(), Err(TryLockError::WouldBlock)));

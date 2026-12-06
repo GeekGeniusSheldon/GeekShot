@@ -1175,7 +1175,8 @@ mod tests {
         let s = Scratch::new("profile-pins");
         let src = Pin::Source { version: "2.0.0".into(), hash: "h2".into() };
         edit(s.path(), |p| p.add("c/three", &src, false)).unwrap();
-        assert!(!s.path().join(LOCK_FILE).exists(), "the lock is let go");
+        // (#3020: an OS lock, its file left in place; let go, it is taken again at once)
+        assert!(EditGuard::take(s.path(), std::time::Duration::ZERO).is_ok(), "the lock is let go");
         let had =
             edit(s.path(), |p| p.move_pin("c/three", &Pin::Source { version: "1.0.0".into(), hash: "h1".into() }))
                 .unwrap();

@@ -253,13 +253,13 @@ struct {
 } dev;
 bool device_idle_for_probe_locked() { note("idle"); return true; }
 void present_probe_retire() {}
-// (the rows, the Insert menu, the FPS counter and the temporal chain's engine: vk_menu.h, vk_temporal.h)
+// (the rows, the Insert menu (vk_ui.h's ui_modal, #3208), the FPS counter and the temporal chain's engine: vk_temporal.h)
 struct { int framegen = 0, framegen_by = 0, dlss = 0, reflex = 0; } opts;
 // (the game's settings snapshot, settings_apply.h: the DLSS FG through setting as rows_now reads it)
 struct { int dlss_fg_through = 0; } settings_snapshot;
 const auto& settings_now() { return settings_snapshot; }
 bool menu_open = false, engine_runs = true;
-bool menu_is_open() { return menu_open; }
+bool ui_modal() { return menu_open; }
 void note_shown_frame(bool, int) {}
 // (the temporal chain's engines on an NVIDIA RTX GPU: DLSS and DLAA while engine_runs, AMD FSR 3.1 and Intel XeSS, not FSR 4.
 // vk_temporal.cpp's temporal_mode and vk_fsr3.cpp's choice of FSR 3.1 are their own, cut below)

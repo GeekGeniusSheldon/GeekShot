@@ -748,9 +748,13 @@ pub(crate) mod tests {
         let mut raw = synthetic(1, false);
         raw[0x124..0x128].copy_from_slice(&(0x2ebi32 - 0x10).to_le_bytes());
         raw[0x3e8..0x3ec].copy_from_slice(&0u32.to_le_bytes());
-        raw[0xC] &= !(8 << 1);
-        assert!(matches!(Nso::parse("m".into(), &raw), Err(Error::Format { detail, .. })
-            if detail.contains(".eh_frame_hdr header") && detail.contains("truncated")));
+        raw[0xC] &= !(8 | 8 << 1); // (MOD0's eh end is in .text, the count in .rodata: neither hash checked)
+        let e = Nso::parse("m".into(), &raw).err();
+        assert!(
+            matches!(&e, Some(Error::Format { detail, .. })
+            if detail.contains(".eh_frame_hdr header") && detail.contains("truncated")),
+            "{e:?}"
+        );
 
         let mut n = Nso::parse("m".into(), &synthetic(1, false)).unwrap();
         n.image[0x2e8..0x2ec].copy_from_slice(&0u32.to_le_bytes());

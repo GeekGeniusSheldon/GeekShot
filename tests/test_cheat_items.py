@@ -20,7 +20,16 @@ def rust_list(text, name):
     m = re.search(r"pub const %s: &\[&str\] = &\[(.*?)\];" % name, text, re.S)
     if not m:
         raise SystemExit("FAIL: travel.rs has no %s" % name)
-    return re.findall(r'"([^"]+)"', m.group(1))
+    names = []
+    # (an entry is a string, or a `pub const NAME: &str` of travel.rs by its name: RUPEE_ITEM, #2814)
+    for literal, const in re.findall(r'"([^"]+)"|\b([A-Z][A-Z0-9_]*)\b', re.sub(r"//[^\n]*", "", m.group(1))):
+        if const:
+            c = re.search(r'pub const %s: &str = "([^"]+)";' % const, text)
+            if not c:
+                raise SystemExit("FAIL: %s names %s, no `pub const %s: &str` of travel.rs" % (name, const, const))
+            literal = c.group(1)
+        names.append(literal)
+    return names
 
 
 def main():

@@ -128,6 +128,27 @@ bool swapchain_made_ready() { return present_thread_drain(); }   // (vk_replay.c
 void fg_latency_swapchain_gone() {}   // (RX_VK_FG_LATENCY_LOG unset: no waits for presents)
 std::atomic<bool> presenter_surface_lost{false};   // (and nothing found lost by it)
 std::atomic<bool> output_preview_path{false};
+// (#3247's Fullscreen mode row, vk_main.cpp: at Auto, and a driver without VK_EXT_full_screen_exclusive: the chain is made
+// as before, and the row's part of present_image's key never remakes it)
+struct { int fullscreen_mode=0; } settings_snapshot;
+const auto& settings_now() {return settings_snapshot;}
+int fullscreen_mode_key() {return 0;}
+#ifdef _WIN32
+using HWND=void*; using HMONITOR=void*;
+constexpr int MONITOR_DEFAULTTONEAREST=2;
+HMONITOR MonitorFromWindow(HWND,int) {return nullptr;}
+HWND app_window() {return nullptr;}
+bool fse_device=false;
+bool fse_window_front() {return false;}
+constexpr int VK_STRUCTURE_TYPE_SURFACE_FULL_SCREEN_EXCLUSIVE_INFO_EXT=1000255000,
+    VK_STRUCTURE_TYPE_SURFACE_FULL_SCREEN_EXCLUSIVE_WIN32_INFO_EXT=1000255001,
+    VK_FULL_SCREEN_EXCLUSIVE_DISALLOWED_EXT=2, VK_FULL_SCREEN_EXCLUSIVE_APPLICATION_CONTROLLED_EXT=3;
+constexpr VkResult VK_ERROR_EXTENSION_NOT_PRESENT=-7;
+struct VkSurfaceFullScreenExclusiveInfoEXT {int sType;void* pNext=nullptr;int fullScreenExclusive=0;};
+struct VkSurfaceFullScreenExclusiveWin32InfoEXT {int sType;void* pNext=nullptr;HMONITOR hmonitor=nullptr;};
+using PFN_vkAcquireFullScreenExclusiveModeEXT=VkResult(*)(int,VkSwapchainKHR);
+void* vkGetDeviceProcAddr(int,const char*) {return nullptr;}
+#endif
 int vkCreateSwapchainKHR(int,const CreateInfo* ci,void*,uint64_t* out) {
     if (require_retired_before_create && (ci->oldSwapchain || !chains.empty() || !live.empty() || views_live || !idle))
         created_too_early=true;

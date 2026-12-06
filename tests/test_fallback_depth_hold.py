@@ -84,7 +84,11 @@ def main():
     cxx = parser.parse_args().cxx
     src = (ROOT / "gpu/vk/vk_draw.cpp").read_text(encoding="utf-8")
     draw = src.index("void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {")
-    helpers = src[src.index("static bool writes_memory"):draw]
+    # (writes_memory to fallback_list_held's end: draw() comes after other helpers since, scene_takers_no_engine among them)
+    held = src.index("static bool fallback_list_held(")
+    helpers = src[src.index("static bool writes_memory"):src.index("\n}\n", held) + 3]
+    if held > draw:
+        raise SystemExit("FAIL: the fallback's hold is not before draw() in vk_draw.cpp")
     at = draw
     for step in STEPS:
         at = src.index(step, at)   # (ValueError: missing, or out of order)

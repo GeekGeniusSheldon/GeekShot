@@ -211,14 +211,16 @@ const SHARED: [&str; 22] = [
 ];
 
 /// The renderer's files in the cache folder that are the folder's own, never shared: its driver's faults (the programs
-/// that driver is not asked for there), its markers of a preparation or a load under way.
+/// that driver is not asked for there), its markers of a preparation or a load under way, the ASTC blocks' kinds its
+/// runs learned (#3259: kept by the folder, as before it was listed here).
 #[cfg_attr(not(test), allow(dead_code))]
-const OWN: [&str; 5] = [
+const OWN: [&str; 6] = [
     "longshot_driver_faults.txt",
     "longshot_prepare_skipped",
     "longshot_driver_env.txt",
     "longshot_load_start.txt",
     "longshot_load_start.txt.waited",
+    "longshot_astc_kinds.bin",
 ];
 
 /// Whether a file of this name directly in a game folder's `cache/` is a cache file to seed, publish or give back: one

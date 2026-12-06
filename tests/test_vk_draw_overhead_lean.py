@@ -58,8 +58,11 @@ MUST_FAIL = [
      'return env_fsr3_active || opts_dlss == fsr3_row_val || opts_framegen != 0;',
      'return (void)opts_framegen, env_fsr3_active || opts_dlss == fsr3_row_val;'),
     ("skin_check_ignore_framegen", "h",
-     'return env_skin_active || (opts_dlss != 0 && opts_dlss != off_row_val) || opts_framegen != 0;',
-     'return (void)opts_framegen, env_skin_active || (opts_dlss != 0 && opts_dlss != off_row_val);'),
+     'return env_skin_active || (opts_dlss != 0 && opts_dlss != off_row_val && opts_dlss != mako_row_val) || opts_framegen != 0;',
+     'return (void)opts_framegen, env_skin_active || (opts_dlss != 0 && opts_dlss != off_row_val && opts_dlss != mako_row_val);'),
+    ("skin_check_ignore_mako", "h",   # (#3211: MAKO Scaler is spatial, as Off: it takes nothing from the skinned draws)
+     'return env_skin_active || (opts_dlss != 0 && opts_dlss != off_row_val && opts_dlss != mako_row_val) || opts_framegen != 0;',
+     'return (void)mako_row_val, env_skin_active || (opts_dlss != 0 && opts_dlss != off_row_val) || opts_framegen != 0;'),
     ("hidden_depth_ignore_tracker", "h",
      'return hidden_mode != 0 && (has_skinned_depth || tracker_active);',
      'return (void)tracker_active, hidden_mode != 0 && has_skinned_depth;'),
@@ -258,12 +261,13 @@ static void test_parse_and_guards() {
         }
     }
     for (int e = 0; e < 2; ++e) {
-        for (int d : {0, 1, 3, 6}) {
+        for (int d : {0, 1, 3, 6, 10}) {
             for (int fg : {0, 1, 2}) {
                 const bool expect = (e != 0) || (d == 3) || (fg != 0);
                 CHECK(fsr3_note_scene_needed(e != 0, d, fg, 3) == expect);
-                const bool expect_skin = (e != 0) || (d != 0 && d != 6) || (fg != 0);
-                CHECK(skin_check_needed(e != 0, d, fg, 6) == expect_skin);
+                const bool expect_skin = (e != 0) || (d != 0 && d != 6 && d != 10) || (fg != 0);   // (10: MAKO Scaler's row)
+                CHECK(skin_check_needed(e != 0, d, fg, 6, 10) == expect_skin);
+                CHECK(skin_check_needed(e != 0, d, fg, 6) == (expect_skin || (d == 10 && e == 0 && fg == 0)));
             }
         }
     }

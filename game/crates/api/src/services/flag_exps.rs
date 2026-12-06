@@ -15,11 +15,16 @@ use game_core::flag_exp::{Op, Table};
 /// The decoded list's bytes, at most (the game's is 1.4 MB).
 const LIST_MAX: usize = 16 << 20;
 
+/// The real game's table, kept with the file's path and size it was read from.
+type Kept = Option<(String, u64, Option<Arc<Table>>)>;
+/// The fake game's table, kept with the decoded bytes it was read from.
+type FakeKept = Option<(Vec<u8>, Option<Arc<Table>>)>;
+
 /// The real game's table.
-static KEPT: Mutex<Option<(String, u64, Option<Arc<Table>>)>> = Mutex::new(None);
+static KEPT: Mutex<Kept> = Mutex::new(None);
 thread_local! {
     /// The fake game's table, keyed by the decoded bytes rather than the file's path or size.
-    static FAKE_KEPT: std::cell::RefCell<Option<(Vec<u8>, Option<Arc<Table>>)>> = const { std::cell::RefCell::new(None) };
+    static FAKE_KEPT: std::cell::RefCell<FakeKept> = const { std::cell::RefCell::new(None) };
 }
 /// The game's reading thread was started.
 static STARTED: AtomicBool = AtomicBool::new(false);
@@ -52,8 +57,7 @@ fn list_path() -> Option<String> {
 
 /// The list read and kept, by its path and size.
 fn load(path: String, size: u64) -> Option<Arc<Table>> {
-    let t = host_sys::romfs::read_zs(&path, LIST_MAX)
-        .and_then(|b| decode(&b));
+    let t = host_sys::romfs::read_zs(&path, LIST_MAX).and_then(|b| decode(&b));
     if t.is_none() {
         host_sys::log::warn(&format!("flags: {path} could not be read: flags.evaluate and enumValue answer nothing"));
     }
@@ -104,12 +108,16 @@ pub(crate) fn table() -> Lookup {
     let Some(bytes) = host_sys::romfs::read_zs(&path, LIST_MAX) else { return Lookup::Missing };
     FAKE_KEPT.with(|kept| {
         let mut kept = kept.borrow_mut();
-        if let Some((old, t)) = kept.as_ref() && *old == bytes {
+        if let Some((old, t)) = kept.as_ref()
+            && *old == bytes
+        {
             return t.clone().map_or(Lookup::Missing, Lookup::Ready);
         }
         let t = decode(&bytes);
         if t.is_none() {
-            host_sys::log::warn(&format!("flags: {path} could not be read: flags.evaluate and enumValue answer nothing"));
+            host_sys::log::warn(&format!(
+                "flags: {path} could not be read: flags.evaluate and enumValue answer nothing"
+            ));
         }
         *kept = Some((bytes, t.clone()));
         t.map_or(Lookup::Missing, Lookup::Ready)
@@ -160,7 +168,7 @@ pub(crate) fn read_table(root: &Node) -> Option<Table> {
 /// A whole number as a 32-bit word (the hashes are unsigned, a rule's numbers signed).
 fn word(n: &Node) -> Option<u32> {
     let f = n.as_f64()?;
-    (f.fract() == 0.0 && f >= f64::from(i32::MIN) && f <= f64::from(u32::MAX)).then(|| f as i64 as u32)
+    (f.fract() == 0.0 && f >= f64::from(i32::MIN) && f <= f64::from(u32::MAX)).then_some(f as i64 as u32)
 }
 
 #[cfg(test)]
@@ -249,13 +257,19 @@ mod tests {
         let step = game_core::flags::hash(b"Step");
         host_sys::fake::reset();
         host_sys::fake::put_romfs(path, &first);
-        assert!(matches!(table(), Lookup::Ready(t) if t.enum_values(step).unwrap().collect::<Vec<_>>() == ["A", "B", "C"]));
+        assert!(
+            matches!(table(), Lookup::Ready(t) if t.enum_values(step).unwrap().collect::<Vec<_>>() == ["A", "B", "C"])
+        );
         host_sys::fake::put_romfs(path, &second);
-        assert!(matches!(table(), Lookup::Ready(t) if t.enum_values(step).unwrap().collect::<Vec<_>>() == ["D", "E", "F"]));
+        assert!(
+            matches!(table(), Lookup::Ready(t) if t.enum_values(step).unwrap().collect::<Vec<_>>() == ["D", "E", "F"])
+        );
         std::thread::spawn(move || {
             host_sys::fake::put_romfs(path, &first);
             assert!(matches!(table(), Lookup::Ready(t) if t.enum_values(step).unwrap().collect::<Vec<_>>() == ["A", "B", "C"]));
         }).join().unwrap();
-        assert!(matches!(table(), Lookup::Ready(t) if t.enum_values(step).unwrap().collect::<Vec<_>>() == ["D", "E", "F"]));
+        assert!(
+            matches!(table(), Lookup::Ready(t) if t.enum_values(step).unwrap().collect::<Vec<_>>() == ["D", "E", "F"])
+        );
     }
 }

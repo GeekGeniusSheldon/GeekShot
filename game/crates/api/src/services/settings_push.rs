@@ -638,7 +638,9 @@ mod tests {
         assert!(d("frame_generation_by").keys.contains(&"frame_generation".to_owned()), "through fg.running");
         assert!(d("frame_generation_by").facts.contains(&Fact::DlssWhy));
         assert_eq!(d("sharpness").keys, ["dlss"]);
-        assert_eq!(d("test_microphone"), RowDeps { facts: vec![Fact::MicTesting], keys: vec!["microphone".into()] });
+        // (another row's key read: the hidden settings too, which may hold it since #3241)
+        let mic = RowDeps { facts: vec![Fact::HiddenSettings, Fact::MicTesting], keys: vec!["microphone".into()] };
+        assert_eq!(d("test_microphone"), mic);
         assert!(d("dlss5_preset").keys.contains(&"dlss5_detail".to_owned()), "dlss5.preset by its rows");
         assert!(d("dlss5_preset").keys.contains(&"dlss5_custom".to_owned()));
         assert_eq!(d("sim_turf_actor_preset").keys, crate::settings::sim_turf::ROWS);

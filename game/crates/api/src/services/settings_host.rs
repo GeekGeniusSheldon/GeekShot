@@ -1193,8 +1193,12 @@ impl Services {
         f: impl FnOnce(&mut crate::settings::facts::Ctx<'_>) -> R,
     ) -> R {
         let hidden = self.settings.borrow().hidden_facts(&self.storage.borrow());
-        let setting = |k: &str| index.placed(k).map(|r| int_of_value(&r.value) + r.native.first)
-            .or_else(|| hidden.iter().find(|(key, _)| key == k).map(|(_, v)| int_of_value(v)));
+        let setting = |k: &str| {
+            index
+                .placed(k)
+                .map(|r| int_of_value(&r.value) + r.native.first)
+                .or_else(|| hidden.iter().find(|(key, _)| key == k).map(|(_, v)| int_of_value(v)))
+        };
         let setting_text = |k: &str| {
             rows.iter().find(|r| r.key == k).and_then(|r| match &r.value {
                 SettingValue::Text(t) => Some(t.clone()),
@@ -2132,14 +2136,11 @@ mod tests {
         };
         let base = with(LsCapabilities::default());
         let mut changed: Vec<(&str, LsCapabilities)> = Vec::new();
-        let mut c = LsCapabilities::default();
-        c.n_sizes = 3;
+        let c = LsCapabilities { n_sizes: 3, ..Default::default() };
         changed.push(("an output size", c));
-        let mut c = LsCapabilities::default();
-        c.n_monitors = 2;
+        let c = LsCapabilities { n_monitors: 2, ..Default::default() };
         changed.push(("a monitor", c));
-        let mut c = LsCapabilities::default();
-        c.n_gpus = 2;
+        let c = LsCapabilities { n_gpus: 2, ..Default::default() };
         changed.push(("a GPU", c));
         let mut c = LsCapabilities::default();
         c.sizes[0].w = 1920;
@@ -2170,11 +2171,9 @@ mod tests {
             set_count(&mut c);
             changed.push((what, c));
         }
-        let mut c = LsCapabilities::default();
-        c.has = 1;
+        let c = LsCapabilities { has: 1, ..Default::default() };
         changed.push(("a capability", c));
-        let mut c = LsCapabilities::default();
-        c.refresh_mhz = 120_000;
+        let c = LsCapabilities { refresh_mhz: 120_000, ..Default::default() };
         changed.push(("the refresh rate", c));
         let mut c = LsCapabilities::default();
         c.reshade_files[0][0] = b'a';

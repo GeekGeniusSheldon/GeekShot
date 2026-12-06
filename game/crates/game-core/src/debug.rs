@@ -1060,7 +1060,9 @@ pub fn inventory_edit(g: &mut GuestCtx<'_>, item: usize, op: u32) {
             return;
         }
         // Queue through the game's Int adder so both live rupees and the save copy update (#2717).
-        if GameData::current().is_none_or(|m| m.add_int_queued(g, crate::layout::player::FLAG_RUPEES, target - have).is_err()) {
+        if GameData::current()
+            .is_none_or(|m| m.add_int_queued(g, crate::layout::player::FLAG_RUPEES, target - have).is_err())
+        {
             log::info("cheats: rupees: Int adder unavailable");
             return;
         }
@@ -1511,10 +1513,10 @@ mod tests {
 
         // Wallet caps: 99 (none), 200 (medium), 500 (large), clamped to [0, cap].
         for (med, lrg, start, delta, expected) in [
-            (0, 0, 80, 50, Some(19)),    // 80 + 50 -> clamped to 99 (+19)
-            (1, 0, 180, 50, Some(20)),   // 180 + 50 -> clamped to 200 (+20)
-            (1, 1, 480, 50, Some(20)),   // 480 + 50 -> clamped to 500 (+20)
-            (1, 1, 10, -50, Some(-10)),  // 10 - 50 -> clamped to 0 (-10)
+            (0, 0, 80, 50, Some(19)),   // 80 + 50 -> clamped to 99 (+19)
+            (1, 0, 180, 50, Some(20)),  // 180 + 50 -> clamped to 200 (+20)
+            (1, 1, 480, 50, Some(20)),  // 480 + 50 -> clamped to 500 (+20)
+            (1, 1, 10, -50, Some(-10)), // 10 - 50 -> clamped to 0 (-10)
         ] {
             let g = RupeeGame::new(start, Some(med), Some(lrg), true);
             g.edit(delta);

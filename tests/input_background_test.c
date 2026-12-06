@@ -163,6 +163,8 @@ static int item_choice_now;
 int hos_mouse_item_choice(void) { return item_choice_now; }
 void hos_mouse_native_free(int free) { native_free = free; }
 void hos_mouse_native_stick(int held) { (void)held; }
+static int native_zr, native_wheel;   /* (#352: ZR, the aim, and L, the item wheel, held as the native camera is told) */
+void hos_mouse_native_held(int zr, int wheel) { native_zr = zr, native_wheel = wheel; }
 static void mouse_setup(void) {}
 static void mouse_sens_keys(void) {}
 static int mouse_motion[2];   /* (mouse_stick's: Steam's Desktop layout drives the mouse with the right stick) */
@@ -348,8 +350,10 @@ static void hold_mouse_case(void) {
             physical_buttons = 0; packet(0, 0, 0, 0);
             physical_buttons = 1ULL << b; packet(physical_buttons, 0, 0, 0);
             physical_buttons = 0; packet(1ULL << b, 0, 0, 0);
-            if (mode == 1) CHECK(native_free == (b == B_ZL));
-            if (mode == 0 || (mode == 1 && b != B_ZL)) CHECK(mouse_pointing == (b == B_L));
+            /* (#352: ZR's aim keeps the native camera too, its nodes take the mouse; only L and R give it to the stick) */
+            const int game_stick = b == B_L || b == B_R;
+            if (mode == 1) CHECK(native_free == !game_stick && native_zr == (b == B_ZR) && native_wheel == (b == B_L));
+            if (mode == 0 || (mode == 1 && game_stick)) CHECK(mouse_pointing == (b == B_L));
             physical_buttons = 1ULL << b; packet(0, 0, 0, 0);
             physical_buttons = 0; packet(0, 0, 0, 0);
         }

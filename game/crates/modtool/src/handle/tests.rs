@@ -69,7 +69,8 @@ fn set_mods_reorders_switches_and_keeps_every_other_key() {
     assert!(text.contains(r#""granted": ["storage"]"#) && text.contains(r#""note": {"kept": true}"#), "{text}");
     assert!(text.contains(r#""game": "/g/game.nup""#));
     assert_eq!(std::fs::read(s.path().join(TRUST_FILE)).unwrap(), trust_before, "trust never touched");
-    assert!(!s.path().join(profile::LOCK_FILE).exists());
+    // (#3020: an OS lock, its file left in place; let go, it is taken again at once)
+    assert!(profile::EditGuard::take(s.path(), std::time::Duration::ZERO).is_ok(), "the edit lock is let go");
 
     // (only the plain mod moved back: no code changed)
     let (r, events) =

@@ -184,6 +184,7 @@ int hos_mouse_in_game_menu(void) { return 0; }
 int hos_mouse_item_choice(void) { return 0; }   /* (the item carousel not shown) */
 void hos_mouse_native_free(int free) { (void)free; }
 void hos_mouse_native_stick(int held) { (void)held; }
+void hos_mouse_native_held(int zr, int wheel) { (void)zr, (void)wheel; }   /* (#352: ZR and the item wheel, held) */
 static void mouse_setup(void) {}
 static void mouse_sens_keys(void) {}
 static int mouse_stick(int32_t *x, int32_t *y, int pointing) {
