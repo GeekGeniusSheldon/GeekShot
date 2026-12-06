@@ -1,0 +1,25 @@
+---
+// The News page's list: every page under news/, newest first, with its day and description.
+import { getCollection } from 'astro:content';
+
+const posts = (await getCollection('docs', ({ id, data }) => id.startsWith('news/') && data.date))
+  .sort((a, b) => b.data.date!.getTime() - a.data.date!.getTime());
+const day = new Intl.DateTimeFormat('en', { dateStyle: 'long', timeZone: 'UTC' });
+---
+<ul class="news-list">
+  {posts.map(({ id, data }) => (
+    <li>
+      <time datetime={data.date!.toISOString().slice(0, 10)}>{day.format(data.date)}</time>
+      <a href={`/${id}/`}>{data.title}</a>
+      {data.description && <p>{data.description}</p>}
+    </li>
+  ))}
+</ul>
+
+<style>
+  .news-list { list-style: none; padding: 0; display: grid; gap: 1.5rem; }
+  .news-list li { margin: 0; padding-block-end: 1.5rem; border-bottom: 1px solid var(--border); }
+  .news-list time { display: block; font-size: var(--text-label); color: var(--sl-color-gray-2); }
+  .news-list a { font-family: var(--heading-font); font-size: var(--text-xl); font-weight: 600; }
+  .news-list p { margin-block-start: .25rem; }
+</style>

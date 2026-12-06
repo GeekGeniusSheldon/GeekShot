@@ -1,0 +1,16 @@
+---
+// Starlight's page title, with the day under it on a news post (a page with a date).
+import Default from '@astrojs/starlight/components/PageTitle.astro';
+
+const { date } = Astro.locals.starlightRoute.entry.data;
+const day = new Intl.DateTimeFormat('en', { dateStyle: 'long', timeZone: 'UTC' });
+---
+<Default />
+{date && <p class="post-date"><time datetime={date.toISOString().slice(0, 10)}>{day.format(date)}</time></p>}
+
+<style>
+  .post-date { margin-top: .25rem; font-size: var(--text-label); color: var(--sl-color-gray-2); }
+  /* (the title's panel and the text's each pad 1.5rem: under a date, half that in all) */
+  :global(.content-panel:has(.post-date)) { padding-bottom: 0; }
+  :global(.content-panel:has(.post-date) + .content-panel) { padding-top: 1.5rem; }
+</style>

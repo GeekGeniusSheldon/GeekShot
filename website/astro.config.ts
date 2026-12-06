@@ -47,9 +47,9 @@ export default defineConfig({
     customCss: ['./src/styles/theme.css', './src/styles/content.css'],
     components: {
       Header: './src/components/Header.astro',
-      Sidebar: './src/components/Sidebar.astro',
       Hero: './src/components/LongshotHero.astro',
       Footer: './src/components/Footer.astro',
+      PageTitle: './src/components/PageTitle.astro',
       ThemeProvider: './src/components/ThemeProvider.astro',
       ThemeSelect: './src/components/ThemeSelect.astro',
     },
@@ -64,6 +64,10 @@ export default defineConfig({
         { label: 'Updates & saves', slug: 'saves' },
         { label: 'Mods', slug: 'mods' },
         { label: 'Advanced setup', slug: 'settings/advanced' },
+      ] },
+      { label: 'News', items: [
+        { label: 'All news', slug: 'news' },
+        { label: 'Longshot 4.0', slug: 'news/longshot-4-0-0' },
       ] },
       { label: 'Help', items: [
         { label: 'Common problems', slug: 'help' },

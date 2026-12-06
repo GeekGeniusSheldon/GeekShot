@@ -55,6 +55,8 @@
   .manual-guide table { display: block; max-width: 100%; overflow-x: auto; font-size: var(--text-sm); }
   .manual-guide :is(pre,code) { overflow-wrap: anywhere; }
   .install-hub { display: grid; gap: 1rem; }
+  /* (a grid's items grow to their widest line, such as a code block's, past a phone's screen: they may shrink) */
+  .install-hub > * { min-width: 0; }
   .install-hub > p { margin: 0; }
   .install-hub-card { margin: 0; padding: 1.4rem 1.6rem; border: 1px solid var(--border); border-left: 4px solid var(--ink-sage); border-radius: 10px; background: var(--panel); }
   .install-hub-card h2 { margin-top: 0; font-size: var(--text-xl); }

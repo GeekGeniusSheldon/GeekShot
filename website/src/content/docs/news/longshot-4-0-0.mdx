@@ -1,0 +1,96 @@
+---
+title: Longshot 4.0
+description: Longshot 4.0 rebuilds the launcher, the builder and the game side in Rust, with faster builds, a far smaller install, better performance and a new way to mod the game.
+date: 2026-12-05
+---
+
+Longshot 4.0 is out today, our biggest release since 3.0. We rebuilt most of Longshot in Rust: the launcher, the builder and the game side. It is faster to build, smaller on disk, runs better, and is moddable.
+
+## A new launcher and builder
+
+Longshot Launcher 2 is a rewrite in Rust. It is a fresh install that takes over the previous launcher's game file, language and cache folder. Your saves are kept.
+
+The builder is new too, and also in Rust:
+
+- Fresh builds are 3.5x faster, and a build after a small change can take 5 to 10 seconds.
+- The output went from 26 GB to 1.6 GB. The builder no longer copies all of the game's data: the game reads it directly from your .nup.
+- It caches far better and uses less disk and memory.
+
+The launcher shows build progress, lets you cancel a rebuild, warns when your graphics driver is old, saves every log in one zip for a bug report, and gives the Steam tile the game's own banner.
+
+## Performance and graphics
+
+In the busy town market, v3.2.0 against 4.0:
+
+| Setup | Average fps | 1% low |
+|---|---|---|
+| RTX 3090, 1080p | +18% | +30% |
+| RTX 3090, 4K with DLSS | +15% | |
+| RX 580, 720p low | +12% | +13% |
+| RX 580, 1440p with FSR 3.1 | +13% | |
+
+On the RTX 3090 at 1080p, the big open field gains 9% (12% on the 1% low) and the forest village 2%. At native 4K, every area gains 4 to 6%.
+
+Longshot also uses 2.7 GB less VRAM on textures, render targets and buffers.
+
+New upscalers and frame generation:
+
+- DLSS 5 neural rendering, which also runs on RTX 20, 30 and 40 cards with the community FP16 file (Windows).
+- DLSS Frame Generation, through NVIDIA Streamline.
+- FSR 4 model selection, Snapdragon GSR 2, MAKO Scaler, and DLSS quality modes.
+
+Ray tracing is here as an experimental feature, off by default: ambient occlusion, sun shadows, global illumination, reflections, lamp shadows and lantern lights. One Ray tracing row sets it (Off, Low, Medium, High), with a page for each part and no restart. It is offered only on GPUs that can ray trace, is heavy at the top settings, and still has rough edges. It is built from the work of community contributors winterelfeas and Drommedhar.
+
+Other new options: AMD's RCAS sharpening, volumetric fog controls, an Anti-aliasing row, a Fullscreen mode row (Borderless or Exclusive on Windows), more frame rate caps (45 FPS, presets, a custom 30–240 slider), and a higher floor for Dynamic resolution.
+
+## A Rust core, and Longshot Mods
+
+The game side, the core package, was rebuilt in Rust. It uses less memory, and it has a modding API.
+
+Existing mods keep working: RomFS and ExeFS mods, and Atmosphere patch sets import too.
+
+New in 4.0 are Longshot Mods: scripts, written in TypeScript, that hot-reload while the game runs. They can do anything a RomFS or ExeFS mod can and a lot more, including a UI framework; a mod's window can even pop out of the game into its own window. Longshot Mods are still experimental.
+
+Texture packs, game-file mods, ReShade presets and menu themes also load while the game runs.
+
+You install and manage mods in the launcher: its Mods page has Discover, repositories and reviews, installs Longshot Mods and mods from GameBanana, and sets load order by drag and drop.
+
+For mod makers, the launcher can export the original RomFS, and new modding guides come with a template and examples.
+
+## The new menu, built as a system mod
+
+The in-game menu (Insert) is now a system mod, built with the same UI framework every Longshot Mod gets.
+
+Many features moved into system mods too: text speed, cheats, the FPS counter, widescreen, save slots and more. That let us test the modding API on real features, and gives one consistent way to change the game.
+
+Menu search finds a row by its options and hints, the game's own button prompts are clickable, and mods can add pause menu buttons.
+
+## Steam Deck and handhelds
+
+- In the big open field, the Steam Deck ran 17% faster, with a 22% better 1% low, against v3.2.0 in our runs. Gains vary by area.
+- The upscaler's network is 38% cheaper on the Deck's GPU (RDNA 2).
+- Gyro aiming works with the Deck's own gyro even when Steam Input hides it, and through Steam Input on the Steam Controller and DualSense.
+
+## Controls and other additions
+
+- Native mouse look for aiming, lock-on, riding and cutscene cameras. Mouse 4 and 5 can be bound.
+- GameCube controller adapter support, and N64/GameCube-style controls for playing songs.
+- A stick range setting for controllers that don't reach full tilt, and hold to fast-forward.
+- Save slots: Save as New, a save list, 50 slots per quest, and a set number of autosaves.
+- Pause in background (the game stops when its window is behind another or minimised), and an Invincible cheat.
+- A screen narrower than 16:9 shows more above and below instead of cutting the sides, and the title screen's movies can fill a wide screen.
+
+## Fixes
+
+- A dungeon fence behind a warp stays in the fog, as it should.
+- Torch flames no longer vanish, and lock-on arrows no longer go missing.
+- Fast text no longer cuts off the sages' voice.
+- Above 60 fps, the cloth moves at the frame's own pace, and the Lens of Truth's sounds are no longer lost.
+- A 20-second stall on AMD when the window changed is gone.
+- Shaders are no longer prepared again at every start on AMD and Intel.
+
+## Thank you
+
+54 people contributed to this release, and testers on the Test Farm tried changes on hardware we don't own. Thank you, all of you.
+
+To get started, read the [Install guide](/install/) and the [Mods guide](/mods/). If something goes wrong, see [Common problems](/help/).

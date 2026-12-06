@@ -74,6 +74,13 @@ release list is a `502` page. Error pages are never cached. The channels follow 
 (`Core/ReleaseManifest.cs`, `scripts/release.py newest`): `src/lib/launcher-releases.ts`. The launcher's and the
 game's release lists are read at once, through git-cdn.magicbean.dev, and kept 60 seconds in Cloudflare's cache.
 
+## News
+
+A post is a page in `src/content/docs/news/` with a `date` in its front matter (`date: 2026-12-05`): it shows under
+the post's title, and `/news/` lists every dated post, newest first. Add a line for it to the sidebar's News group in
+`astro.config.ts` (Starlight's generated groups cannot read this site's pages). `/news.json` lists the posts for
+Longshot Launcher's News panel: each one's title, date, description and page.
+
 ## Pages from the repository's documents
 
 `src/content-pages.ts` lists the pages made from the repository's own documents (`docs/user/*.md`), each site path

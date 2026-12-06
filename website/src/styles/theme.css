@@ -129,6 +129,21 @@ header.header::before { content: ''; position: absolute; inset: 0 0 auto; height
   }
 }
 
+/* A page with both sidebars: Starlight gives "On this page" half the room left over beside the text; it gets a quarter
+   here, so the line before it and the text move right. And room on both sides of that line, which Starlight sets close
+   to the text on its left and to the list on its right. */
+@media (min-width: 72rem) {
+  [data-has-sidebar][data-has-toc] {
+    --toc-width: max(var(--sl-sidebar-width),
+      calc(var(--sl-sidebar-width) + (100% - var(--sl-content-width) - var(--sl-sidebar-width)) / 4));
+    .right-sidebar-container { width: var(--toc-width); }
+    .main-pane { width: calc(100% - var(--toc-width)); }
+    .main-pane .content-panel { padding-inline-end: calc(var(--sl-content-pad-x) + 2.5rem); }
+    .right-sidebar-panel { padding-block-start: 2.25rem; padding-inline-start: calc(var(--sl-sidebar-pad-x) + 1.5rem); }
+    .right-sidebar-panel .sl-container { width: calc(var(--sl-sidebar-width) - 2 * var(--sl-sidebar-pad-x) - 1.5rem); }
+  }
+}
+
 /* The front page: wide, without Starlight's own footer */
 :root[data-has-hero] { --sl-content-width: 78rem; }
 [data-has-hero] main { padding-top: 1.5rem; }
