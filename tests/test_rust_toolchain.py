@@ -2,7 +2,7 @@
 Rust, nothing loaded or run). Over made-up PE and ELF images the readers give the machine, what is needed and what is
 exported, and a file that is neither stops with a message, not a traceback. A Rust download whose SHA-256 is not the
 pinned one is refused and not kept; a locked crate comes from the cache when it holds it, and only crates.io's, with
-their checksums.
+their checksums; a crate whose server is unreachable for a moment is asked again after a growing wait.
 
     python -I -B tests/test_rust_toolchain.py
 """
@@ -176,6 +176,41 @@ class Downloads(unittest.TestCase):
         self.assertTrue(os.path.isfile(os.path.join(into, "x-1.0.0", "Cargo.toml")))
         with open(os.path.join(into, "x-1.0.0", ".cargo-checksum.json"), encoding="utf-8") as f:
             self.assertIn('"package":"%s"' % sha, f.read())
+
+    def test_a_crate_through_a_short_outage(self):
+        # (Tiki's release runner, 2026-12-06: crates.io unreachable for a few seconds, mid-way through the crates)
+        crate = os.path.join(self.dir, "made")
+        os.makedirs(os.path.join(crate, "x-1.0.0"))
+        with open(os.path.join(crate, "x-1.0.0", "Cargo.toml"), "w") as f:
+            f.write("[package]\n")
+        made = os.path.join(self.dir, "x-1.0.0.crate")
+        with tarfile.open(made, "w:gz") as t:
+            t.add(os.path.join(crate, "x-1.0.0"), "x-1.0.0")
+        data = open(made, "rb").read()
+        sha = hashlib.sha256(data).hexdigest()
+
+        class Body(io.BytesIO):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+        asked, waits = [], []
+
+        def flaky(req, timeout=0):
+            asked.append(req.full_url)
+            if len(asked) < 3:
+                raise OSError(101, "Network is unreachable")
+            return Body(data)
+        into = os.path.join(self.dir, "crates")
+        with mock.patch.object(rt, "locked_crates", lambda lock: [("x", "1.0.0", sha)]), \
+                mock.patch.object(rt.helpers.urllib.request, "urlopen", flaky), \
+                mock.patch("time.sleep", waits.append), \
+                contextlib.redirect_stdout(io.StringIO()):
+            rt.vendor_crates(self.cache, into, "Cargo.lock")
+        self.assertEqual(len(asked), 3)
+        self.assertEqual(waits, [5, 10])
+        self.assertTrue(os.path.isfile(os.path.join(into, "x-1.0.0", "Cargo.toml")))
 
     def test_every_part_is_pinned(self):
         triples = {"linux": "x86_64-unknown-linux-gnu", "windows": "x86_64-pc-windows-gnullvm"}

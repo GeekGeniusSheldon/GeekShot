@@ -32,6 +32,8 @@ SYSTEM_IMPORT = re.compile(r"^(kernel32|ntdll|advapi32|user32|bcrypt|bcryptprimi
 # (every Linux system's own: the C library's parts, and GCC's unwinder, which every desktop system carries)
 SYSTEM_NEEDED = re.compile(r"^(libc|libm|libdl|libpthread|librt|libgcc_s|ld-linux-x86-64)\.so\.\d+$")
 CRATES = "https://static.crates.io/crates/"
+# (each download: 5 tries, 5, 10, 20 and 40 s apart: a release runner can lose its route to the server for a moment)
+TRIES, WAIT = 5, 5
 
 
 def fail(message):
@@ -137,7 +139,7 @@ def fetch(part, cache):
     if not (os.path.isfile(path) and helpers.sha256_file(path) == want):
         print("downloading %s.tar.xz" % name, flush=True)
         try:
-            helpers.download(urls, path, want, size=size, timeout=300)
+            helpers.download(urls, path, want, size=size, timeout=300, tries=TRIES, wait=WAIT)
         except (OSError, ValueError) as e:
             fail(str(e))
     return path
@@ -219,7 +221,8 @@ def vendor_crates(cache, into, lock):
             print("downloading the %s %s crate" % (name, version), flush=True)
             os.makedirs(os.path.dirname(archive), exist_ok=True)
             try:
-                helpers.download("%s%s/%s-%s.crate" % (CRATES, name, name, version), archive, want, timeout=300)
+                helpers.download("%s%s/%s-%s.crate" % (CRATES, name, name, version), archive, want, timeout=300,
+                                 tries=TRIES, wait=WAIT)
             except (OSError, ValueError) as e:
                 fail(str(e))
         helpers.extract(archive, into)   # (a gzipped tar of <name>-<version>/; checked by its SHA-256 above)

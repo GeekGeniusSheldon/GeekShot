@@ -12,6 +12,7 @@ import os
 import subprocess
 import sys
 import tarfile
+import time
 import urllib.request
 import zipfile
 
@@ -35,10 +36,11 @@ def read_url(url, timeout=120):
         return r.read()
 
 
-def download(urls, dest, sha256, size=None, timeout=600, tries=1, opener=None, progress=None):
+def download(urls, dest, sha256, size=None, timeout=600, tries=1, wait=0, opener=None, progress=None):
     """The first of urls (one URL or a list) that gives bytes with this SHA-256, into dest through dest.part, which is
     removed whatever happens: True when downloaded, False when dest has those bytes already. A URL whose connection fails
-    is asked again, tries times in all; more than size bytes are refused. Raises OSError (no answer) or ValueError (other
+    is asked again, tries times in all, wait seconds after the first failure and twice as long after each next one (a
+    server unreachable for a moment); more than size bytes are refused. Raises OSError (no answer) or ValueError (other
     bytes) for the last URL. opener(url, timeout=...): a file-like answer in place of urllib's (the tests);
     progress(bytes so far) after each block."""
     if os.path.isfile(dest) and sha256_file(dest) == sha256:
@@ -46,7 +48,9 @@ def download(urls, dest, sha256, size=None, timeout=600, tries=1, opener=None, p
     os.makedirs(os.path.dirname(dest) or ".", exist_ok=True)
     part, error = dest + ".part", OSError("no URL")
     for url in [urls] if isinstance(urls, str) else urls:
-        for _ in range(tries):
+        for attempt in range(tries):
+            if attempt and wait:
+                time.sleep(wait * 2 ** (attempt - 1))
             try:
                 _fetch(url, part, sha256, size, timeout, opener or urlopen, progress)
                 os.replace(part, dest)
