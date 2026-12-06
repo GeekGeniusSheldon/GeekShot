@@ -196,6 +196,9 @@ pub(crate) struct MouseLook {
     target_pitch: f32,
     /// Whether the target holds (else it starts again from the camera's angles).
     target_ok: bool,
+    /// Whether the game's own stick turned the camera at the last update: the game turned the angles after that
+    /// update's start was taken, so the target is one turn behind the camera's angles.
+    was_held: bool,
     /// Updates left in which the game's angles are the mouse's start after a map's load ([`SETTLE_UPDATES`]); while a
     /// map loads or its arrival's events play it stays at the full count.
     settle: u32,
@@ -222,6 +225,7 @@ impl MouseLook {
             target_yaw: 0.0,
             target_pitch: 0.0,
             target_ok: false,
+            was_held: false,
             settle: 0,
             after_load: false,
             map: None,
@@ -321,7 +325,11 @@ impl MouseLook {
             self.cameras_seen = self.cameras_seen.saturating_add(1);
         }
         // (a new camera, one the game's own stick turned, or a new map's: its angles now are where the mouse starts from)
-        if !self.target_ok || self.own_camera != cam || held || settling {
+        // (the update after the stick's last one too: the game turned the camera after this look took its start, so the
+        // target is a turn behind, and putting it back would snap the view back for a frame as the stick is let go)
+        let stick = held || self.was_held;
+        self.was_held = held;
+        if !self.target_ok || self.own_camera != cam || stick || settling {
             let (Some(yaw), Some(pitch)) = (layout::PLAYER_CAMERA_YAW.read(cam), layout::PLAYER_CAMERA_PITCH.read(cam))
             else {
                 end(h, movie, &mc);

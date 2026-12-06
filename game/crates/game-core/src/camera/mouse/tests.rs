@@ -347,6 +347,26 @@ fn the_games_stick_and_another_camera_are_new_starts() {
     assert!(t.h.move_x == 50 && getf(OTHER + 0x18c).is_nan(), "not a camera: nothing taken or written");
 }
 
+/// The update takes the start before the game's stick turns the camera, so the update the stick is let go at starts from
+/// the angles the stick's last turn left, not from the target a turn behind (the view snapped back for a frame).
+#[test]
+fn letting_go_of_the_stick_does_not_snap_the_view_back() {
+    let mut t = T::new();
+    state(CAM, 4);
+    putf(CAM + 0x1a4, 70.0);
+    putf(CAM + 0x18c, 30.0);
+    for turn in 1..=3 {
+        t.h.stick_held = true;
+        t.frame(0, 0);
+        putf(CAM + 0x1a4, 70.0 - 2.0 * turn as f32); // (the game's stick turns the camera after the look)
+    }
+    t.h.stick_held = false;
+    t.frame(0, 0);
+    assert!(near(yaw(), 64.0), "the stick's last turn stays: {}", yaw());
+    t.frame(0, 0);
+    assert!(near(yaw(), 64.0), "and holds after: {}", yaw());
+}
+
 #[test]
 fn off_or_not_free_leaves_the_camera_to_the_game() {
     let mut t = T::new();
