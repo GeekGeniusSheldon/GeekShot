@@ -382,6 +382,7 @@ FROZEN = {   # (a key: the value its row saves, as players' files hold them)
     "readback_early_gap": "&env:RX_VK_READBACK_EARLY_GAP",   # (a switch that became a hidden setting, 2026-11-30)
     "retire_min_seconds": "&env:RX_VK_RETIRE_MIN_SECS",   # (a switch that became a hidden setting, 2026-11-30)
     "retire_seconds": "&env:RX_VK_RETIRE_SECS",   # (a switch that became a hidden setting, 2026-11-30)
+    "mirror_small": "&env:RX_VK_MIRROR_SMALL",
     "sparse_keep": "&env:RX_VK_SPARSE_KEEP",   # (a switch for a week, a hidden setting with its policy)
     "sparse_spare_mb": "&env:RX_VK_SPARSE_SPARE_MB",   # (a switch that became a hidden setting, 2026-11-30)
     "target_pool_idle_presents": "&env:RX_VK_POOL_IDLE",   # (a switch that became a hidden setting, 2026-11-30)

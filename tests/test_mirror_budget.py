@@ -41,6 +41,12 @@ def check_source():
     # (no preset or row: the options do not reach it)
     if "opts." in budget or "preset_caps_memory" in mem:
         raise SystemExit("vk_memory.cpp: mirror_budget() reads the options again (a preset's or a row's mirrors)")
+    # (device_policy.h mirror_small: AMD's Windows driver on GCN, which stopped the system paging memory in with 2 GB of mirrors)
+    small = 'if (dev.policy.mirror_small) return 256ull << 20;'
+    if small not in budget or budget.index(small) < budget.index("settings_start().mirror_budget_mb"):
+        raise SystemExit("vk_memory.cpp: mirror_budget()'s Auto is no longer 256 MB under mirror_small, after the setting")
+    if mem.count('env_on("RX_VK_MIRROR_TIGHT") || dev.policy.mirror_small') != 2:
+        raise SystemExit("vk_memory.cpp: RX_VK_MIRROR_TIGHT's rule (the mirrors and their trims) no longer on under mirror_small")
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)

@@ -331,6 +331,7 @@ Each, and the setting it sets:
 | `RX_VK_MIRROR_HEAT_CAP_KB` | `system/memory-settings:mirror_heat_cap_kb` |
 | `RX_VK_MIRROR_HOT_MB` | `system/memory-settings:mirror_hot_mb` |
 | `RX_VK_MIRROR_MB` | `system/memory-settings:mirror_budget_mb` |
+| `RX_VK_MIRROR_SMALL` | `system/memory-settings:mirror_small` |
 | `RX_VK_MIRROR_SMALL_PCT` | `system/memory-settings:mirror_small_pct` |
 | `RX_VK_MMA_STAGE_B` | `system/renderer-settings:mma_stage_b` |
 | `RX_VK_MMA_UNROLL` | `system/renderer-settings:mma_unroll` |

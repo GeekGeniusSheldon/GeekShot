@@ -372,6 +372,7 @@ enum class Sw : unsigned {
     replay_queue_priority,
     fetch_bounds, nan_bits, gather_offset,   // (the translation's three fixes)
     sparse_keep,
+    mirror_small,
     present_gate,
     count
 };
@@ -426,13 +427,20 @@ struct DevicePolicy {
     // restored the foliage (the graphics pipeline library, RX_VK_GPL, needs the dynamic state and is off by default).
     // a2c_in_pipeline. Read (vk_main.cpp create_device, which then leaves dev.eds3_a2c off)
     bool a2c_in_pipeline = false;
-    // AMD's Windows driver on GCN: a sparse mirror's blocks stay bound once they have memory (vk_memory.cpp sparse_release
-    // gives none back). Each give-back was an unbind, and the block wanted again a new allocation and a bind: page-table
-    // updates, and that driver stopped the system in one (SYSTEM_THREAD_EXCEPTION_NOT_HANDLED in amdkmdag.sys, building
-    // the update for Windows' VIDMM_PAGE_TABLE::Convert64K_4K while it paged an allocation in; RX 580, driver 0x800106,
-    // ~8,800 give-backs in the two minutes before). system/memory-settings's sparse_keep (RX_VK_SPARSE_KEEP). Read
-    // (vk_memory.cpp sparse_release)
+    // A sparse mirror's blocks stay bound once they have memory (vk_memory.cpp sparse_release gives none back). On by its
+    // setting alone (system/memory-settings's sparse_keep, RX_VK_SPARSE_KEEP): Auto was on with AMD's Windows driver on GCN
+    // (#3256), and that driver still stopped the system with it, and it cost frames there (an RX 580 2048SP). mirror_small
+    // is what kept that driver up. Read (vk_memory.cpp sparse_release)
     bool sparse_keep = false;
+    // AMD's Windows driver on GCN: the pool mirrors' budget is 256 MB (vk_memory.cpp mirror_budget, where the
+    // mirror_budget_mb setting is Auto) and no mirror is made while VRAM is over 90% of what the driver allows (as
+    // RX_VK_MIRROR_TIGHT=1). That driver stops the system (amdkmdag.sys, 0x50 or 0x7E) building a page-table update for
+    // Windows' VIDMM_PAGE_TABLE::Convert64K_4K as it pages an allocation in; two kernel dumps, an RX 580 on 0x800106. Each
+    // mirror made, freed, bound or evicted is a page-in or a page-table change; with 2 GB of mirrors it crashed with
+    // sparse_keep on, and with these two it did not, on that RX 580 and an RX 580 2048SP on AMD's current driver, the latter
+    // at no frame-rate cost. system/memory-settings's mirror_small (RX_VK_MIRROR_SMALL). Read (vk_memory.cpp mirror_budget,
+    // mirror_make_parts, mirror_trim)
+    bool mirror_small = false;
     // AMD's Windows driver on GCN: a BC-compressed ordinary 2D array whose layer count is not a multiple of 6 is made
     // without VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT. With it that driver sampled such arrays wrong (the speckles and the missing
     // Kakariko canopy, issue 2520: three 128 x 128 arrays of 88 layers). A cube view of one is then refused (and logged), which
@@ -761,7 +769,7 @@ inline DevicePolicy device_policy(const DeviceFacts& f) {
     p.bc_copy_per_layer = f.amd_win();
     p.a2c_in_pipeline = f.amd_win() && f.arch() == GpuArch::AmdGcn;
     p.bc_array_no_cube = p.a2c_in_pipeline;
-    p.sparse_keep = f.amd_win() && f.arch() == GpuArch::AmdGcn;
+    p.mirror_small = f.amd_win() && f.arch() == GpuArch::AmdGcn;
     switch (f.driver_id) {
     case VK_DRIVER_ID_AMD_PROPRIETARY:
     case VK_DRIVER_ID_AMD_OPEN_SOURCE:
@@ -929,6 +937,7 @@ inline void device_policy_settings(DevicePolicy& p, const DeviceFacts& f, const 
     choice(Sw::bc_copy_per_layer, "bc_copy_per_layer", s.bc_copy_per_layer, p.bc_copy_per_layer);
     choice(Sw::a2c_in_pipeline, "a2c_in_pipeline", s.a2c_in_pipeline, p.a2c_in_pipeline);
     choice(Sw::sparse_keep, "sparse_keep", s.sparse_keep, p.sparse_keep);
+    choice(Sw::mirror_small, "mirror_small", s.mirror_small, p.mirror_small);
     off_only(Sw::fsr4_tune, "fsr4_tune", s.fsr4_tune, p.fsr4_tune);   // (the tuning rewrites AMD's shaders for AMD's GPUs)
     off_only(Sw::position_invariant, "position_invariant", s.position_invariant, p.position_invariant);
     // (the two sizes are n + 1, so 0 MB can be chosen: 1 the switch's old 0, no limit for the spares, none kept of the staging)
@@ -1040,7 +1049,8 @@ template <class Line> void device_policy_log(const DevicePolicy& p, const Device
         l.flag("bc_copy_per_layer", p.bc_copy_per_layer, p.set(Sw::bc_copy_per_layer), "0x800161");
         l.flag("a2c_in_pipeline", p.a2c_in_pipeline, p.set(Sw::a2c_in_pipeline), "0x800117");
         l.flag("bc_array_no_cube", p.bc_array_no_cube);
-        l.flag("sparse_keep", p.sparse_keep, p.set(Sw::sparse_keep), "0x800106");
+        l.flag("sparse_keep", p.sparse_keep, p.set(Sw::sparse_keep));
+        l.flag("mirror_small", p.mirror_small, p.set(Sw::mirror_small), "0x800106");
         l.flag("gather_offset", p.gather_offset, p.set(Sw::gather_offset));
         l.flag("frag_shuffle_fallback", p.frag_shuffle_fallback);
         l.flag("position_invariant", p.position_invariant, p.set(Sw::position_invariant));
