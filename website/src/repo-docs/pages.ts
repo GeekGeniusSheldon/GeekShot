@@ -59,11 +59,12 @@ export async function renderPage(slug: string): Promise<RepoPage> {
   text = rewriteRepoLinks(text, source);
   if (source === 'docs/user/getting-started.md') text = formatInstallHub(text);
   if (source === 'docs/user/common-issues.md') text = formatCommonIssues(text);
-  if (source === 'docs/user/saves.md') text = '\n<div class="save-transfer-guide">\n\n' + text.trim() + '\n\n</div>\n';
+  if (source === 'docs/user/updates-and-saves.md') text = '\n<div class="save-transfer-guide">\n\n' + text.trim() + '\n\n</div>\n';
   if (source === 'docs/user/graphics-and-controls.md') {
     const manifests = readManifests(await Promise.all(gameMenu.map(file => readFile(repoFile(file), 'utf8'))));
     text = await formatGraphicsSettings(text, manifests, await createMarkdownProcessor());
   }
   return { title, markdown: text, editUrl: editUrl(source),
-    ...(source === 'docs/user/common-issues.md' ? { tableOfContents: false as const } : {}) };
+    // (pages read top to bottom, or with their own way round: no table of contents)
+    ...(['docs/user/common-issues.md', 'docs/user/getting-started.md'].includes(source) ? { tableOfContents: false as const } : {}) };
 }

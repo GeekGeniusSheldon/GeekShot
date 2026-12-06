@@ -13,18 +13,18 @@ Longshot sends nothing about you until you say so. You choose each of these, and
 
 | What | When | What it holds | Who can read it | How long |
 |---|---|---|---|---|
-| **Crash report** | After a crash, when you press **Send** in the crash window, or every time if you ticked **Send crash reports automatically** in the launcher | The version, your GPU and driver, CPU, OS, the map, your settings, the crash's lines and the 150 log lines before it | The team only | A year, then deleted |
-| **Failed build report** | When a build fails and you press **Send to the team** on the launcher's problem page | The launcher's and the game's versions, your CPU, memory and graphics cards, the build's settings and how far it got, and the last 200 lines of its log | The team only | A year, then deleted |
-| **Performance statistics** | Only while **Send performance statistics** is ticked in the launcher (off by default) | How frames, hitches and movies went on each map (Link's position rounded to 100 units), how each build ended and how long its steps took, with your GPU, driver, CPU, OS and settings | The team, as totals on our dashboards | Totals, 30 days |
+| **Crash report** | After a crash, when you press **Report automatically** in the crash window and then **Send**, or every time if you ticked **Send crash reports automatically** in the launcher | The version, your GPU and driver, CPU, OS, the map, your settings, the crash's lines and the 150 log lines before it | The team only | A year, then deleted |
+| **Failed build report** | When a build fails and you press **Send report** (in the launcher, after **Preview report**) | The launcher's and the game's versions, your CPU, memory and graphics cards, the build's settings and how far it got, and the last 200 lines of its log | The team only | A year, then deleted |
+| **Performance statistics** | Only while **Send performance statistics** is ticked in the launcher (off by default) | How frames, hitches and movies went on each map (your character's position rounded to 100 units), how each build ended and how long its steps took, with your GPU, driver, CPU, OS and settings | The team, as totals on our dashboards | Totals, 30 days |
 
 Every report has your user name and home folder taken out, on your PC and again on our server. None of them holds a
 user name, an account, an ID, your saves or game files, your key or pad bindings, device names or hardware serials.
-Before you press **Send**, the crash window and the problem page show the whole report as it will be sent. With the
-performance statistics ticked, **Keep a copy of what was sent** keeps each summary in `perf_sent` in the game folder,
-so you can read exactly what went.
+Before you press **Send** or **Send report**, the report is shown as it will be sent. With the
+performance statistics ticked, **Keep a copy of what was sent** keeps each summary in `perf_sent` in the
+[game folder](updates-and-saves.md#where-the-files-go), so you can read exactly what went.
 
 **Stopping:** untick **Send crash reports automatically** or **Send performance statistics** in the launcher's
-Settings. Unticking the statistics also deletes what is waiting to be sent and the copies kept in `perf_sent`.
+**Settings → Launcher**, under **Sharing with the team**. Unticking the statistics also deletes what is waiting to be sent and the copies kept in `perf_sent`.
 
 ### Why we use it
 
@@ -40,8 +40,9 @@ server code never reads or stores your IP address, and none of it is in a report
 
 ### Things you send yourself
 
-**Report manually** in the crash window, the in-game **Bug report** and **Save my pipeline list** send nothing: they
-make files and a filled-in form for you to post yourself. What you post on an issue at git.magicbean.dev is public, like
+**Report manually** and **Save diagnostics** in the crash window, **Save local diagnostics** after a failed build, the
+launcher's **Save report** and **Save all logs**, the in-game **Bug report** and **Save my pipeline list** send
+nothing: they make files, and some a filled-in form, for you to post yourself. What you post on an issue at git.magicbean.dev is public, like
 any issue there.
 
 ## The Test Farm
@@ -54,8 +55,13 @@ to remove your PC and your data.
 
 ## What else Longshot connects to
 
-See [what Longshot connects to](updates-and-saves.md#what-longshot-connects-to): downloads from git.magicbean.dev, your
-Discord status, and the reports above. That's all.
+Besides the reports above:
+
+- **Downloads** from git.magicbean.dev (each checked against the release's signed checksums), and from the makers'
+  GitHub for DLSS, FSR 4, XeSS or NVIDIA Streamline when you turn them on and accept their licences.
+- **Discord status** through the Discord app, while it runs. Turn it off with **Gameplay → Discord status**.
+
+That's all.
 
 ## Your rights
 

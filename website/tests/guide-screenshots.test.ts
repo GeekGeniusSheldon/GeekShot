@@ -11,7 +11,7 @@ import { rehypeKeyboardScroll } from '../src/repo-docs/keyboard-scroll.ts';
 
 test('guide tables retain headers and are keyboard reachable without JavaScript', async () => {
   const processor = await createMarkdownProcessor({ rehypePlugins: [rehypeKeyboardScroll] });
-  for (const page of ['settings', 'saves/transfer']) {
+  for (const page of ['settings', 'saves']) {
     const { markdown } = await renderPage(page);
     const { code } = await processor.render(markdown);
     for (const [block] of code.matchAll(/<pre\b[^>]*>/g)) assert.match(block, /tabindex="0"/);
@@ -39,8 +39,9 @@ test('guide images copy unchanged into a public directory containing spaces', as
 
 test('canonical guide images resolve to this site, with descriptive alt text', async () => {
   for (const [page, files] of Object.entries({
-    install: ['launcher-home.png', 'launcher-game-files.png'],
-    'saves/transfer': ['launcher-manage-saves.png', 'launcher-saves.png', 'launcher-import.png', 'launcher-import-confirm.png'],
+    install: ['launcher-welcome.png', 'launcher-build.png'],
+    mods: ['launcher-mods.png'],
+    saves: ['launcher-manage-saves.png', 'launcher-saves.png', 'launcher-import.png', 'launcher-import-confirm.png'],
   })) {
     const { markdown } = await renderPage(page);
     const { code } = await (await createMarkdownProcessor()).render(markdown);
@@ -56,14 +57,14 @@ test('canonical guide images resolve to this site, with descriptive alt text', a
 });
 
 test('transfer illustrations remain within the action they explain', async () => {
-  const { markdown } = await renderPage('saves/transfer');
+  const { markdown } = await renderPage('saves');
   const { code } = await (await createMarkdownProcessor()).render(markdown);
   const items = [...code.matchAll(/<li>([\s\S]*?)<\/li>/g)].map(match => match[1]);
   const chooser = items.find(item => item.includes('launcher-import.png'));
   const confirmation = items.find(item => item.includes('launcher-import-confirm.png'));
-  assert.ok(chooser?.includes('Another folder') && chooser?.includes('Continue'));
-  assert.ok(confirmation?.includes('FROM') && confirmation?.includes('TO'));
+  assert.ok(chooser?.includes('Open folder') && chooser?.includes('Open file'));
+  assert.ok(confirmation?.includes('backed up first'));
   assert.ok(confirmation?.includes('When the source and destination are correct'));
   assert.ok(!chooser?.includes('launcher-import-confirm.png'));
-  assert.ok(!confirmation?.includes('Start Longshot and load your slot'));
+  assert.ok(!confirmation?.includes('Start Longshot and load your save'));
 });

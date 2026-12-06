@@ -1179,7 +1179,7 @@ class RepoSaves(unittest.TestCase):
         self.assertEqual(saves.repo_save_problems(saves.REPO_SAVES), [])
 
 class WindowsDefault(Case):
-    """The Windows default for Longshot is the launcher's %APPDATA%\\Longshot\\save (docs/user/saves.md); the old game folder
+    """The Windows default for Longshot is the launcher's %APPDATA%\\Longshot\\save (docs/user/updates-and-saves.md); the old game folder
     (%USERPROFILE%\\Games\\Longshot\\user\\save, the 2.x Builder's and a build started on its own) is still found and said."""
 
     def setUp(self):

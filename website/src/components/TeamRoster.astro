@@ -1,16 +1,16 @@
 ---
 import { buildContributors } from '../lib/contributors.ts';
 import { repository } from '../site.ts';
+import { DISCORD_URL, discordIcon } from '../lib/discord.ts';
 
 const contributors = await buildContributors();
 const shown = contributors?.slice(0, 30) ?? [];
 ---
 <div class="team not-content">
-  <section class="intro" aria-labelledby="team-title">
+  <section class="intro" aria-label="Team MagicBean">
     <div>
-      <p class="eyebrow">THE PEOPLE BEHIND LONGSHOT</p>
-      <h2 id="team-title">A very human bean team.</h2>
-      <p>Longshot is made by everyone who sends a change. These are the people with the most commits in Longshot, Hookshot’s history included.</p>
+      <p class="lead">We're the volunteers who build Longshot: code, guides, testing and support, in our spare time. Here are the people
+        who have written the most of it, Hookshot's history included. Send a change, and you'll be here too.</p>
     </div>
     <img src="/branding/magicbean-team-logo.webp" alt="Team MagicBean logo" width="512" height="512" />
   </section>
@@ -22,8 +22,11 @@ const shown = contributors?.slice(0, 30) ?? [];
           {(() => {
             const Tag = person.profile ? 'a' : 'div';
             return <Tag class="card" href={person.profile ?? undefined}>
-              {person.avatar ? <img src={person.avatar} alt="" width="56" height="56" loading="lazy" decoding="async" referrerpolicy="no-referrer" />
-                : <span class="initial" aria-hidden="true">{Array.from(person.name)[0]?.toUpperCase()}</span>}
+              {/* (the initial always, under the avatar: it shows while the avatar loads, and if it never does) */}
+              <span class="avatar" aria-hidden="true">
+                <span class="initial">{Array.from(person.name)[0]?.toUpperCase()}</span>
+                {person.avatar && <img src={person.avatar} alt="" width="56" height="56" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.remove()" />}
+              </span>
               <strong>{person.name}</strong>
               <small>{person.commits} {person.commits === 1 ? 'commit' : 'commits'}</small>
             </Tag>;
@@ -36,7 +39,7 @@ const shown = contributors?.slice(0, 30) ?? [];
   <section class="join" aria-labelledby="join-title">
     <h2 id="join-title">Join them.</h2>
     <p>Every merged change counts: your commits put you on this page at the next build. Say hi on Discord first, where the team talks.</p>
-    <p class="actions"><a class="button primary" href="/contributing/">How to contribute <span aria-hidden="true">→</span></a><a class="button discord" href="https://discord.gg/magicbean">Join the Discord <span aria-hidden="true">↗</span></a><a class="button" href="/about/#credits-and-licensing">Credits <span aria-hidden="true">→</span></a></p>
+    <p class="actions"><a class="button primary" href="/contributing/">How to contribute <span aria-hidden="true">→</span></a><a class="button discord" href={DISCORD_URL}><Fragment set:html={discordIcon(20)} />Join the Discord <span aria-hidden="true">↗</span></a><a class="button" href="/about/#credits">Credits <span aria-hidden="true">→</span></a></p>
   </section>
 </div>
 
@@ -46,8 +49,9 @@ const shown = contributors?.slice(0, 30) ?? [];
   h2 { font-size: var(--text-heading); color: var(--sl-color-white); letter-spacing: -.025em; line-height: 1.15; margin: .5rem 0 .8rem; }
   p { color: var(--sl-color-gray-2); margin: 0; }
 
-  .intro { display: grid; grid-template-columns: minmax(0, 1fr) 140px; gap: 2rem; align-items: center; margin: 1.5rem 0 2.5rem; }
+  .intro { display: grid; grid-template-columns: minmax(0, 1fr) 140px; gap: 2rem; align-items: center; margin: 0 0 2.5rem; }
   .intro img { width: 140px; height: auto; }
+  .lead { margin: 0; font-size: var(--text-lg); }
 
   .grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: .75rem; margin: 0; padding: 0; list-style: none; }
   .card {
@@ -56,12 +60,14 @@ const shown = contributors?.slice(0, 30) ?? [];
     transition: background .18s, border-color .18s;
   }
   a.card:hover { background: var(--panel-hover); border-color: var(--sl-color-text-accent); }
-  .card img, .initial { width: 56px; height: 56px; border-radius: 50%; margin-bottom: .45rem; background: var(--sl-color-gray-5); }
-  .initial { display: grid; place-items: center; font: 600 1.5rem var(--heading-font); color: var(--sl-color-text-accent); }
+  .avatar { display: grid; width: 56px; height: 56px; margin-bottom: .45rem; border-radius: 50%; overflow: hidden; background: var(--sl-color-gray-5); }
+  .avatar > * { grid-area: 1 / 1; width: 100%; height: 100%; }
+  .avatar img { position: relative; border-radius: 50%; object-fit: cover; }
+  .initial { display: grid; place-items: center; font: 900 1.5rem var(--heading-font); color: var(--sl-color-text-accent); }
   .card strong { font-size: var(--text-sm); line-height: 1.3; overflow-wrap: anywhere; }
   .card small { margin-top: .3rem; font-size: var(--text-label); color: var(--sl-color-text-accent); }
 
-  .join { margin-top: 3rem; padding: 2rem; border: 1px solid var(--border); border-left: 4px solid var(--sl-color-text-accent); border-radius: 12px; background: var(--panel); }
+  .join { margin-top: 3rem; padding: 2rem; border: 1px solid var(--border); border-left: 4px solid var(--ink-sage); border-radius: 12px; background: var(--panel); }
   .actions { display: flex; flex-wrap: wrap; gap: .75rem; margin-top: 1.2rem; }
 
   @media (max-width: 70rem) { .grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }

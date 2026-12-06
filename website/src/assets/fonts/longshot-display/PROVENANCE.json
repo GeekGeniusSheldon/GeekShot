@@ -1,0 +1,12 @@
+{
+  "description": "Longshot Display Black, the Longshot Launcher's heading font: a static instance of Encode Sans (weight 900, width 95), renamed to respect its Reserved Font Name. Copied from MagicBeanDev/LongshotLauncher assets/fonts/LongshotDisplay-Black.ttf (see its LongshotDisplay-SOURCE.md) and encoded as WOFF2 with no subsetting.",
+  "encoder": "Google woff2_compress 1.0.2 (CachyOS package woff2 1.0.2-7.1)",
+  "license": "SIL Open Font License 1.1; see website/public/fonts/longshot-display/OFL.txt",
+  "files": {
+    "LongshotDisplay-Black.woff2": {
+      "source": "LongshotLauncher assets/fonts/LongshotDisplay-Black.ttf",
+      "sourceSha256": "5b1532b8d54fc59d20f8a2d6ef1fdd62737ba634372202e65b1cb13e01564e5d",
+      "sha256": "7c746a75a350435119880fd2f0a1639280c0ffd2d69c176c1e94f5e23a126fe6"
+    }
+  }
+}

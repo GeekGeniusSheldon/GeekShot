@@ -8,8 +8,11 @@ links to those public files.
 ## Provenance
 
 `manifest.json` records each image's dimensions, SHA-256, capture conditions, application release and reviewed UI
-source hashes. All six launcher images are UI-only captures built from Launcher nightly-52-b1d9f7a9 source
-`b1d9f7a9b19fa99b91ec3e8cd24455d4703d6d25`; they replace the earlier official-AppImage and rc.3 fixture captures.
+source hashes. The install guide's two (`launcher-welcome.png`, `launcher-build.png`, kind `launcher-capture`) are
+captures of the Rust launcher's window, run from its source with an empty throwaway profile on a virtual display; their
+`capture_notes` say how, and what was staged for the coming release. The four save-transfer images are UI-only captures
+of the earlier launcher, built from Launcher nightly-52-b1d9f7a9 source `b1d9f7a9b19fa99b91ec3e8cd24455d4703d6d25`
+with `scripts/screenshots/`, which drives that launcher only.
 The Graphics tab's image was removed with the menu's rewrite as a script system mod (#2434): its game-free capture
 helper drew the old menu. A new capture waits for a game-free way to draw the new one. Earlier images and their source
 reviews remain in repository history.
@@ -178,10 +181,10 @@ small screens. These placements implement the independent UI and documentation r
 |---|---|---|---|
 | Install | Welcome | Press **Build**, before later build/Play instructions | Where do I start? |
 | Install | Game files | **Browse…**, drag/drop or **romfs and exefs folders** | What should I select next? |
-| Transfer a save | Home with Manage saves | Opening navigation instruction | How do I reach the Saves page? |
-| Transfer a save | Empty Saves page | After preparation, before the import/export procedures | Which action brings saves in or sends them out? |
-| Transfer a save | Import chooser | Inside emulator-import step 3, before confirmation | What if my emulator is not listed? |
-| Transfer a save | Import confirmation | Inside step 4, before pressing **Import** | What will be replaced, and where is the backup? |
+| Updates & saves | Home with Manage saves | Opening navigation instruction | How do I reach the Saves page? |
+| Updates & saves | Empty Saves page | After preparation, before the import/export procedures | Which action brings saves in or sends them out? |
+| Updates & saves | Import chooser | Inside emulator-import step 3, before confirmation | What if my emulator is not listed? |
+| Updates & saves | Import confirmation | Inside step 4, before pressing **Import** | What will be replaced, and where is the backup? |
 
 The two import images and their captions must stay inside their numbered list items. The site test checks that they
 remain with the relevant action. The updates overview links to the transfer guide; do not duplicate this sequence

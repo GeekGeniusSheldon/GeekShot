@@ -1,6 +1,6 @@
 ---
 import { Image } from 'astro:assets';
-import icon from '../../../assets/branding/longshot.png';
+import icon from '../../../assets/branding/longshot-hero.png';
 const { size = 40, loading = 'lazy' } = Astro.props;
 ---
 <Image src={icon} alt="" width={size} height={size} widths={[size, size * 2]} sizes={`${size}px`} format="webp" quality={90} loading={loading} decoding="async" />

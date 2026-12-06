@@ -39,6 +39,10 @@ export const BADGES = [
   { test: /\bshown with a CRT filter on\b/i, label: 'With a CRT filter on', shown: true },
   { test: /\bshown while Test microphone runs\b/i, label: 'While Test microphone runs', shown: true },
   { test: /\bnot shown in the menu for now\b/i, label: 'Not in the menu for now', shown: true },
+  { test: /\bshown unless the Upscaler is Off\b/i, label: 'Unless the Upscaler is Off', shown: true },
+  { test: /\bshown only on a GPU with ray tracing\b/i, label: 'GPUs with ray tracing', shown: true },
+  { test: /\bshown while DualSense HD Haptics is On\b/i, label: 'While DualSense HD Haptics is On', shown: true },
+  { test: /\bshown while Xbox direct rumble is On\b/i, label: 'While Xbox direct rumble is On', shown: true },
   { test: /\bused with HUD layout set to Custom\b/i, label: 'With HUD layout set to Custom', shown: true },
   { test: /while HDR is on/i, label: 'While HDR is on', shown: true },
   { test: /\bwith HDR set to Native\b/i, label: 'With HDR on Native', shown: true },
@@ -208,48 +212,53 @@ export async function formatGraphicsSettings(text, manifests, processor) {
   const groups = readGraphicsSettings(text, manifests);
   const count = groups.reduce((sum, group) => sum + group.settings.length, 0);
   const inline = async value => (await processor.render(publicGameText(value))).code.trim().replace(/^<p>([\s\S]*)<\/p>$/, '$1');
-  const rendered = [];
-  for (const group of groups) {
-    const cards = [];
-    for (const setting of group.settings) {
-      const badges = [...(setting.restart ? [RESTART_BADGE] : []), ...setting.badges];
-      const choices = await inline(setting.choices);
-      const short = setting.choices.length <= SHORT_CHOICES;
-      // (one row a setting: its name and badges, what it does with its choices, then its default)
-      cards.push(`<article class="graphics-row" data-setting>
-<div class="graphics-name"><h4 id="${setting.id}"><a href="#${setting.id}">${escape(publicGameText(setting.name))}</a></h4>
-${badges.length ? `<ul class="graphics-badges" aria-label="Conditions">${badges.map(badge => `<li${badge === RESTART_BADGE ? ' class="graphics-badge-restart"' : ''}>${escape(badge)}</li>`).join('')}</ul>` : ''}</div>
-<div class="graphics-about">${setting.summary ? `<p class="graphics-summary">${escape(publicGameText(setting.summary))}</p>` : ''}
-${short ? `<p class="graphics-choices"><span>Choices</span> ${choices}</p>` : `<details><summary>Choices and requirements</summary><p>${choices}</p></details>`}</div>
-<p class="graphics-default"><span>Default</span> ${await inline(setting.defaultValue)}</p>
-</article>`);
-    }
-    rendered.push(`<section class="graphics-group" data-settings-group="${group.id}">
-<p class="graphics-tab">${escape(group.tab.toUpperCase())} TAB</p>
-<h3 id="${group.id}">${escape(group.name)}</h3>
-<div class="graphics-head" aria-hidden="true"><span>Setting</span><span>What it does</span><span>Default</span></div>
-<div class="graphics-list">${cards.join('\n')}</div>
-</section>`);
-  }
-  // (a jump list: each tab, and the Graphics tab's sections, with how many settings each has)
+  // (the tabs in the menu's order, each with its groups: the Graphics tab's sections, one group for each other tab)
   const tabs = [];
   for (const group of groups) {
     if (tabs.at(-1)?.name !== group.tab) tabs.push({ name: group.tab, groups: [] });
     tabs.at(-1).groups.push(group);
   }
-  const jump = `<nav class="graphics-jump" aria-label="Jump to a tab or section">${tabs.map(tab => `<div>
-<p>${escape(tab.name)} tab</p>
-<ul>${tab.groups.map(group => `<li><a href="#${group.id}">${escape(tab.groups.length > 1 ? group.name : `${group.settings.length} settings`)}</a>${tab.groups.length > 1 ? ` <span>${group.settings.length}</span>` : ''}</li>`).join('')}</ul>
-</div>`).join('\n')}</nav>`;
+  // (a tab of one group takes that group's id, so links to it keep working; the Graphics tab has its own)
+  const tabId = tab => tab.groups.length === 1 && tab.groups[0].name === tab.name ? tab.groups[0].id : `settings-${slug(tab.name)}`;
+  const rendered = [];
+  for (const tab of tabs) {
+    const sections = [];
+    for (const group of tab.groups) {
+      const titled = group.name !== tab.name;
+      const level = titled ? 5 : 4;
+      const cards = [];
+      for (const setting of group.settings) {
+        const badges = [...(setting.restart ? [RESTART_BADGE] : []), ...setting.badges];
+        const choices = await inline(setting.choices);
+        const short = setting.choices.length <= SHORT_CHOICES;
+        // (one row a setting: its name and badges, what it does with its choices, then its default)
+        cards.push(`<article class="graphics-row" data-setting>
+<div class="graphics-name"><h${level} id="${setting.id}"><a href="#${setting.id}">${escape(publicGameText(setting.name))}</a></h${level}>
+${badges.length ? `<ul class="graphics-badges" aria-label="Conditions">${badges.map(badge => `<li${badge === RESTART_BADGE ? ' class="graphics-badge-restart"' : ''}>${escape(badge)}</li>`).join('')}</ul>` : ''}</div>
+<div class="graphics-about">${setting.summary ? `<p class="graphics-summary">${escape(publicGameText(setting.summary))}</p>` : ''}
+${short ? `<p class="graphics-choices"><span>Choices</span> ${choices}</p>` : `<details><summary>All choices and details</summary><p>${choices}</p></details>`}</div>
+<p class="graphics-default"><span>Default</span> ${await inline(setting.defaultValue)}</p>
+</article>`);
+      }
+      sections.push(`<section class="graphics-group" data-settings-group="${group.id}">
+${titled ? `<h4 class="graphics-section-title" id="${group.id}">${escape(group.name)}</h4>\n` : ''}<div class="graphics-list">${cards.join('\n')}</div>
+</section>`);
+    }
+    rendered.push(`<section class="graphics-tab-block" data-settings-tab="${tabId(tab)}">
+<h3 class="graphics-tab-title" id="${tabId(tab)}">${escape(tab.name)} <span>tab</span></h3>
+${sections.join('\n')}
+</section>`);
+  }
+  // (a row of links, one a tab, to its part of the list)
+  const jump = `<nav class="graphics-tabs" aria-label="Settings tabs"><ul>${tabs.map(tab => `<li><a href="#${tabId(tab)}">${escape(tab.name)}</a></li>`).join('')}</ul></nav>`;
+  const icon = '<svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>';
   return text.slice(0, table.index) + `<div class="graphics-settings" data-graphics-settings>
 ${jump}
-<form class="graphics-filters" data-settings-filters hidden role="search" aria-label="Settings">
-<label>Find a setting<input type="search" name="query" placeholder="Try DLSS, HDR, rumble or restart" aria-controls="graphics-results" /></label>
-<label>Section<select name="group" aria-controls="graphics-results"><option value="">Everything</option>${groups.map(group => `<option value="${group.id}">${escape(group.tab === group.name ? group.name : `${group.tab}: ${group.name}`)}</option>`).join('')}</select></label>
-<button type="reset">Clear filters</button>
+<form class="graphics-search" data-settings-filters hidden role="search" aria-label="Settings">
+<label>${icon}<span class="sr-only">Find a setting</span><input type="search" name="query" placeholder="Find a setting: DLSS, HDR, rumble, restart…" autocomplete="off" spellcheck="false" aria-controls="graphics-results" /></label>
 </form>
 <p class="graphics-count" data-settings-count role="status" aria-live="polite">${count} settings.</p>
-<p data-settings-empty hidden>No settings match. Try another term or clear the filters.</p>
+<p class="graphics-empty" data-settings-empty hidden>No settings match. Try another word.</p>
 <div id="graphics-results">${rendered.join('\n')}</div>
 </div>
 ` + text.slice(table.index + table[0].length);

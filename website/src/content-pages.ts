@@ -7,13 +7,11 @@ export const contentPages: Record<string, string> = {
   'settings': 'docs/user/graphics-and-controls.md',
   'settings/advanced': 'docs/user/advanced.md',
   'saves': 'docs/user/updates-and-saves.md',
-  'saves/transfer': 'docs/user/saves.md',
   'mods': 'docs/user/using-mods.md',
   'help': 'docs/user/common-issues.md',
   'help/report': 'docs/user/reporting-and-contributing.md',
   'help/performance': 'docs/user/performance-report.md',
   'privacy': 'docs/user/privacy.md',
-  'contributing': 'CONTRIBUTING.md',
 };
 
 // The other way round, for rewriting a document's links to other published documents. docs/README.md is the docs

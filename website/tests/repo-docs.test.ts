@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { sectionsAt, formatInstallHub, launcherChannels } from '../src/repo-docs/format-install.ts';
-import { launcherHref } from '../src/lib/launcher-channel.ts';
+import { sectionsAt, formatInstallHub } from '../src/repo-docs/format-install.ts';
+import { CHANNELS } from '../src/lib/launcher-view.ts';
 import { formatCommonIssues, headingId, legacyAnchors } from '../src/repo-docs/format-common-issues.ts';
 import { revealManualTarget } from '../src/lib/manual-navigation.ts';
 
@@ -20,30 +20,40 @@ test('installation hub retains source sections and links', () => {
   assert.equal((formatted.match(/class="install-hub-card"/g) || []).length, 2);
 });
 
-test('the launcher download buttons get a channel picker, hidden until a script runs it', async () => {
+test('the launcher download buttons get a channel picker, hidden until a script runs it, and places to fill in', async () => {
   const source = await readFile(new URL('../../docs/user/getting-started.md', import.meta.url), 'utf8');
   const page = source.replace(/https:\/\/longshot\.magicbean\.dev\//g, '/');
   const formatted = formatInstallHub(page);
   assert.equal((formatted.match(/data-launcher-channel /g) || []).length, 1);
   assert.match(formatted, /<div class="launcher-channel" role="radiogroup" aria-labelledby="launcher-channel-label" data-launcher-channel hidden>[\s\S]*<\/p>\n<\/div>\n<p class="launcher-version">[\s\S]*<\/p>\n<div class="download-buttons">/);
   assert.match(formatted, /data-launcher-version role="status"/);
-  assert.match(formatted, /This is the launcher's own version\. The game it builds is numbered as a Longshot version/);
-  assert(!formatted.includes('See all versions'));
-  for (const c of launcherChannels) assert(formatted.includes(`value="${c.value}"`), `Missing channel: ${c.name}`);
+  assert.match(formatted, /The launcher builds Longshot on your PC from your own copy of the game/);
+  for (const c of CHANNELS) assert(formatted.includes(`value="${c}"`), `Missing channel: ${c}`);
   assert.equal((formatted.match(/ checked>/g) || []).length, 0);
-  assert(formatted.includes('The recommended channel is chosen when you download.'));
-  assert(formatted.includes('value="stable" data-note="For playing."> Stable <small></small>'));
+  assert(!formatted.includes('data-note'));
+  assert(formatted.includes('Stable is the recommended way to play.'));   // (one note, whichever channel is chosen)
+  // (both buttons main ones as built, each naming its kind for the Worker and the script)
+  assert.match(formatted, /<a class="button primary" href="\/download\/launcher\/windows" data-launcher-kind="windows">/);
+  assert.match(formatted, /<a class="button primary" href="\/download\/launcher\/linux" data-launcher-kind="linux">/);
   // (no blank line inside, so Markdown keeps it one HTML block)
   assert(!/data-launcher-channel[\s\S]*\n\n[\s\S]*class="download-buttons"/.test(formatted));
   assert(!formatInstallHub('## Elsewhere\n- [Other](/download/other)\n').includes('launcher-channel'));
+  // (the SHA-256s' place, at the end of the download card)
+  assert.match(formatted, /data-launcher-hashes>[\s\S]*?<\/div>\n\n<\/div>/);
 });
 
-test('a channel moves the launcher links, and only them', () => {
-  assert.equal(launcherHref('/download/launcher/windows', 'nightly'), '/download/launcher/nightly/windows');
-  assert.equal(launcherHref('/download/launcher/nightly/windows-portable', 'stable'), '/download/launcher/stable/windows-portable');
-  assert.equal(launcherHref('/download/launcher/stable/linux', ''), '/download/launcher/linux');
-  assert.equal(launcherHref('/download', 'stable'), '/download');
-  assert.equal(launcherHref('/download/launcher/nightly', 'stable'), '/download/launcher/nightly');
+test('each OS\'s notes are a fold of their own, open as built; the Linux command is a code block', async () => {
+  const source = await readFile(new URL('../../docs/user/getting-started.md', import.meta.url), 'utf8');
+  const formatted = formatInstallHub(source.replace(/https:\/\/longshot\.magicbean\.dev\//g, '/'));
+  assert.match(formatted, /<details class="install-os" data-os="windows" open>\n<summary>Windows<\/summary>\n\n[A-Z]/);
+  assert.match(formatted, /<details class="install-os" data-os="linux" open>\n<summary>Linux[^<]*<\/summary>\n\n[A-Z]/);
+  // (a pattern matching the AppImage's current name and its old one)
+  assert.match(formatted, /\n```sh\nchmod \+x LongshotLauncher-\*\.AppImage\n```\n/);
+  // (the notes' links kept)
+  const notes = source.match(/\*\*Windows:\*\*[\s\S]*?(?=\n## )/)![0];
+  for (const link of notes.matchAll(/\]\(([^)]+)\)/g)) assert(formatted.includes(link[1].replace('https://longshot.magicbean.dev/', '/')), link[1]);
+  const sample = '## Get it\n- [Download for Windows](/download/launcher/windows)\n\n**Linux:** open it, or run\n`chmod +x LongshotLauncher-*-x86_64.AppImage`. **Then** go.\n';
+  assert.match(formatInstallHub(sample), /Open it, or run this in the folder you downloaded it to:\n\n```sh\nchmod \+x LongshotLauncher-\*\.AppImage\n```\n\n\*\*Then\*\* go\./);
 });
 
 test('symptom cards keep every line of the help page, its anchors and the old topic anchors', async () => {

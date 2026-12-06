@@ -1,128 +1,103 @@
 ---
 import BrandIcon from './BrandIcon.astro';
-import { repository, sourceUrl } from '../site.ts';
-import { buildFeed } from '../lib/progress-feed.ts';
+import { repository } from '../site.ts';
+import { launcherRepository } from '../lib/forge.ts';
+import { buildFrontPage, formatCount, withinBudget } from '../lib/front-page.ts';
+import { buildContributors } from '../lib/contributors.ts';
 
-// The front page works without project activity; the feed is collected when the site is built.
-const feed = await buildFeed();
-const stable = feed?.stableRelease;
+// The project's facts, read from Forgejo when the site is built (lib/front-page.ts): the page leaves out what couldn't be.
+const { stable, merged, recent, generatedAt } = await buildFrontPage();
 const date = (value: string) => new Date(value).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
-// The game's newest version for the release section: the stable one, else the newest published v-tag.
-// Kept apart from the launcher's, which has version numbers of its own (MagicBeanDev/LongshotLauncher#135).
-const tagOf = (url: string) => decodeURIComponent(url.split('/').at(-1) || '');
-const preview = (feed?.items || []).filter(i => i.kind === 'release' && /^v\d/.test(tagOf(i.url)))
-  .sort((a, b) => Date.parse(b.publishedAt) - Date.parse(a.publishedAt))[0];
-const game = stable ? { ...stable, stable: true } : preview ? { tag: tagOf(preview.url), url: preview.url, publishedAt: preview.publishedAt, stable: false } : null;
-const activity = (feed?.items || []).filter(i => i.kind === 'pull' && i.status === 'merged' && i.mergedAt)
-  .sort((a, b) => Date.parse(b.mergedAt) - Date.parse(a.mergedAt)).slice(0, 4);
 
 // What Longshot does, from the README's project status and the player guide (settings, mods).
 const features = [
-  { title: 'Native on your PC', text: 'Your own copy, built for Windows or Linux. The launcher handles building, starting and updating it.' },
-  { title: 'Your screen, your settings', text: 'High resolutions, ultrawide layouts, HDR and upscaling, with quality presets for your graphics card.' },
+  { title: 'Native on your PC', text: 'Your own copy, built for Windows or Linux. The launcher handles building, starting and updating it, including mods.' },
+  { title: 'Your screen, your settings', text: '60+ FPS, high resolutions, ultrawide layouts, HDR and upscaling, with quality presets for your graphics card.' },
   { title: 'Play your way', text: 'Controller, keyboard or mouse camera, motion controls, adjustable field of view and faster text.' },
-  { title: 'Make it yours', text: 'In-game graphics and control settings, plus support for RomFS mods in the familiar mods-folder layout.' },
+  { title: 'Make it yours', text: 'Add mods from the launcher: Longshot mods written in TypeScript, texture packs and file mods.' },
 ];
-const steps = [
-  ['Lift', 'The game’s ARM64 code is translated to C.'],
-  ['Build', 'That C is compiled with Longshot’s host, which plays the part of the console’s system.'],
-  ['Replay', 'The game’s graphics calls are recorded and replayed on Vulkan, its shaders translated to SPIR-V.'],
-];
+// The project in numbers, from the same build-time collections as the team page and the list of merged changes.
+// (the team page waits for them; this page doesn't wait longer than for its own facts)
+const contributors = await withinBudget(buildContributors());
+const stats = [
+  merged !== null && [formatCount(merged), 'changes merged', `${repository}/pulls?state=closed`],
+  contributors && [formatCount(contributors.length), 'people have contributed', '/about/team/'],
+].filter(Boolean) as [string, string, string][];
 ---
-<aside class="launcher-start not-content" aria-label="Download and requirements">
-    <div><p><strong>Bring your own copy of the game.</strong> Longshot never includes the game, its keys or an executable.</p>
-      <p>Windows and Linux · <a href="/requirements/">Check your PC’s compatibility</a></p>
-      <p data-launcher-status><a href="https://git.magicbean.dev/MagicBeanDev/LongshotLauncher/releases">Latest launcher releases</a></p></div>
-    <a class="button primary" href="/download">Download launcher <span aria-hidden="true">↓</span></a>
-</aside>
 <div class="home not-content">
-  <section class="section" id="features" aria-labelledby="features-title">
-    <p class="eyebrow">WHAT YOU GET</p>
-    <h2 id="features-title">The whole adventure, on your PC.</h2>
-    <p class="lead">Longshot isn’t a port or an emulator: it is the game itself, built for your PC from your copy, with the options a PC game should have.</p>
-    <div class="features">{features.map(f => <article><h3>{f.title}</h3><p>{f.text}</p></article>)}</div>
-    <p class="more"><a href="/settings/">Every graphics and control setting <span aria-hidden="true">→</span></a><a href="/requirements/">System requirements <span aria-hidden="true">→</span></a></p>
-  </section>
-
-  <section class="release" aria-labelledby="release-title">
+  <aside class="official" aria-label="Where to download">
+    <strong>Beware of fake websites.</strong> Only download Longshot from this site (<a href="/install/">here</a>) or our{' '}<a href={`${launcherRepository}/releases`}>Git</a>. A copy from anywhere else may not be ours, and may contain malware.
+  </aside>
+  <section class="release striped" aria-labelledby="release-title">
     <span class="brand-icon"><BrandIcon size={88} loading="lazy" /></span>
     <div>
       <p class="eyebrow">DOWNLOAD</p>
-      <h2 id="release-title">Get the Longshot Launcher.</h2>
-      <p>It builds the game from your copy, starts it, and keeps it up to date. <strong>No game files are included:</strong> we don't host or distribute game files, assets or keys.</p>
-      <dl class="versions" aria-label="Version numbers">
-        <div><dt>Launcher</dt><dd><span data-launcher-status><a href="https://git.magicbean.dev/MagicBeanDev/LongshotLauncher/releases">Longshot Launcher</a></span>: the app you download. It has its own version numbers.</dd></div>
-        <div><dt>Game</dt><dd>{game ? <a href={game.url}>Longshot {game.tag}</a> : 'Longshot'}{game && `, ${game.stable ? 'released' : 'a preview released'} ${date(game.publishedAt)}`}: what the launcher builds from your copy. It downloads that version's builder for you.</dd></div>
-      </dl>
-      <p class="release-files"><a href="/download/launcher/windows">Windows</a><a href="/download/launcher/windows-portable" data-launcher-portable>Windows, portable</a><a href="/download/launcher/linux">Linux</a><a href="https://git.magicbean.dev/MagicBeanDev/LongshotLauncher/releases">Launcher release notes ↗</a><a href={stable?.url || `${repository}/releases`}>Game &amp; build release notes ↗</a></p>
+      <h2 id="release-title">Get Longshot.</h2>
+      <p class="release-lead">Download the Longshot Launcher to build Longshot on your PC.</p>
+      <p class="release-version">
+        <strong>Current stable version:</strong> {stable ? <>Longshot {stable.tag} (<time datetime={stable.publishedAt}>{date(stable.publishedAt)}</time>)</> : 'Longshot'} · <span data-launcher-status>Launcher</span>{' · '}<a href={stable?.url || `${repository}/releases`}>Release notes <span aria-hidden="true">↗</span></a>
+      </p>
     </div>
     <div class="release-actions">
-      <a class="button primary" href="/download">Download <span aria-hidden="true">↓</span></a>
-      <a class="text-link" href="/install/">Installation guide <span aria-hidden="true">→</span></a>
+      <a class="button primary" href="/install/">Download <span aria-hidden="true">→</span></a>
     </div>
+  </section>
+
+  <section class="section" id="features" aria-labelledby="features-title">
+    <p class="eyebrow">WHAT YOU GET</p>
+    <h2 id="features-title">The whole adventure, on your PC.</h2>
+    <p class="lead">Longshot isn’t an emulator: it’s a native PC build of your own copy of the game, with the options a PC game should have.</p>
+    <div class="features">{features.map(f => <article><h3>{f.title}</h3><p>{f.text}</p></article>)}</div>
   </section>
 
   <section class="section development" id="development" aria-labelledby="development-title">
     <div>
       <p class="eyebrow">DEVELOPMENT</p>
       <h2 id="development-title">Built in the open.</h2>
-      <p>Longshot is free software under the GPL, developed on Team MagicBean’s Forgejo. It continues Hookshot, the recompilation NotRexed made.</p>
-      <ol class="steps">{steps.map(([name, text]) => <li><strong>{name}</strong> {text}</li>)}</ol>
-      <p class="links"><a class="text-link" href={repository}>Longshot on Forgejo <span aria-hidden="true">↗</span></a><a class="text-link" href={sourceUrl('docs/dev/README.md')}>Development guide <span aria-hidden="true">↗</span></a></p>
+      <p class="dev-lead">Longshot is free and open source software under the GPL, developed by Team MagicBean.</p>
+      {stats.length > 0 && <dl class="stats">{stats.map(([n, label, href]) => <a href={href}><dt>{n}</dt><dd>{label}</dd></a>)}</dl>}
+      <div class="dev-actions"><a class="button primary" href={repository}>Source code <span aria-hidden="true">↗</span></a><a class="button" href="/contributing/">Contribute <span aria-hidden="true">→</span></a></div>
     </div>
     <div class="feed">
       <h3>Recently merged</h3>
       <p class="feed-note">A merge is not a release: changes reach players in the next build.</p>
-      {activity.length ? (
-        <ol class="activity">{activity.map(item => <li><div><span class="merged">Merged</span><time datetime={item.mergedAt}>{date(item.mergedAt)}</time><span>#{item.number}</span></div><a href={item.url}>{item.title}</a></li>)}</ol>
+      {recent.length ? (
+        <ol class="activity">{recent.map(pull => <li><a href={pull.url}>{pull.title}</a><span class="meta"><span>#{pull.number}</span> · <time datetime={pull.mergedAt}>{date(pull.mergedAt)}</time></span></li>)}</ol>
       ) : <p>Activity is unavailable right now. <a href={`${repository}/pulls`}>Browse the pull requests on Forgejo</a>.</p>}
-      {feed && <p class="snapshot">As of {new Date(feed.generatedAt).toISOString().replace('T', ' ').slice(0, 16)} UTC · <a href="/progress/">All progress</a></p>}
+      <p class="snapshot">As of {generatedAt.replace('T', ' ').slice(0, 16)} UTC · <a href={`${repository}/pulls?state=closed`}>All changes</a></p>
     </div>
   </section>
 
   <section class="section help" id="help" aria-labelledby="help-title">
     <div>
       <p class="eyebrow">HELP</p>
-      <h2 id="help-title">Stuck? Someone may have been there.</h2>
-      <p>Start with the troubleshooting guide, or search what other players have reported.</p>
+      <h2 id="help-title">Stuck?</h2>
+      <p>Most problems have a known fix. Start with the troubleshooting guide, or see whether someone has reported yours.</p>
       <img class="help-bean" src="/branding/magicbean-green.png" alt="" width="1024" height="1024" loading="lazy" />
     </div>
     <div class="help-tools">
-      <a class="help-guide" href="/help/"><span><strong>Troubleshooting guide</strong><small>Common problems and what to check first</small></span><span aria-hidden="true">→</span></a>
-      <form data-frontpage-search role="search" aria-label="Search reported issues" action="/progress/#problem-search">
-        <label for="frontpage-query">Has someone reported your issue?</label>
-        <div class="search-row"><input id="frontpage-query" type="search" placeholder="Black screen, controller, stutter…" maxlength="300" /><button type="submit">Search reports <span aria-hidden="true">→</span></button></div>
+      <a class="help-link" href="/help/"><span><strong>Troubleshooting guide</strong><small>Common problems and what to check first</small></span><span aria-hidden="true">→</span></a>
+      <a class="help-link" href={`${repository}/issues`}><span><strong>Reported issues</strong><small>What other players have run into, and what's being fixed</small></span><span aria-hidden="true">→</span></a>
+      <form role="search" aria-label="Search reported issues" action={`${repository}/issues`} method="get">
+        <label for="frontpage-query">Search the reported issues</label>
+        <div class="search-row"><input id="frontpage-query" name="q" type="search" placeholder="Black screen, controller, stutter…" maxlength="300" /><button type="submit">Search <span aria-hidden="true">→</span></button></div>
       </form>
-      <div class="topics"><span>Try:</span>{['Black screen', 'Controller', 'Stutter'].map(q => <a href={`/progress/#problem-search?q=${encodeURIComponent(q)}`}>{q}</a>)}</div>
-      <noscript><p>Enable JavaScript to carry your search to the report board, or use the guide above.</p></noscript>
     </div>
   </section>
 
-  <a class="team" href="/about/team/" aria-labelledby="team-title">
+  <section class="team striped" aria-labelledby="team-title">
     <img src="/branding/magicbean-team-logo.webp" alt="" width="512" height="512" loading="lazy" />
     <div><p class="eyebrow">THE PEOPLE BEHIND THE BEANS</p><h2 id="team-title">Made by Team MagicBean.</h2><p>Serious about the details. Less serious about ourselves.</p></div>
-    <span class="button primary">Meet the team <span aria-hidden="true">→</span></span>
-  </a>
+    <a class="button primary" href="/about/team/">Meet the team <span aria-hidden="true">→</span></a>
+  </section>
 </div>
 
 <script>
   import { installLauncherStatus } from '../lib/launcher-channel.ts';
   void installLauncherStatus(document);
-  import { problemSearchHash } from '../lib/problem-search.ts';
-  const form = document.querySelector<HTMLFormElement>('[data-frontpage-search]');
-  form?.addEventListener('submit', event => {
-    event.preventDefault();
-    const url = new URL(form.action);
-    url.hash = problemSearchHash(document.querySelector<HTMLInputElement>('#frontpage-query')!.value);
-    location.assign(url.href);
-  });
 </script>
 
 <style>
-  .launcher-start { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1rem 2rem; padding: 1.5rem; margin-top: 2rem; border: 1px solid var(--border); border-radius: .75rem; background: var(--panel); }
-  .launcher-start p { margin: .25rem 0; }
-  .launcher-start a:not(.button) { color: var(--sl-color-text-accent); }
-
   .brand-icon { display: block; flex-shrink: 0; }
   .brand-icon :global(img) { display: block; width: 100%; height: auto; }
   .home { font-size: var(--text-base); line-height: 1.65; }
@@ -132,67 +107,60 @@ const steps = [
   p { color: var(--sl-color-gray-2); }
   [id] { scroll-margin-top: calc(var(--sl-nav-height) + 1.5rem); }
   .section { margin-top: 5rem; }
-  .text-link { display: inline-flex; align-items: center; gap: .6rem; min-height: 44px; color: var(--sl-color-text-accent); }
 
-  .lead { max-width: 44rem; margin: 1rem 0 2rem; font-size: var(--text-base); }
+  .lead { max-width: none; margin: 1rem 0 2rem; font-size: var(--text-base); }
   .features { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1rem; }
   .features article { padding: 1.4rem; border: 1px solid var(--border); border-radius: 10px; background: var(--panel); }
   .features h3 { font-size: var(--text-base); }
   .features p { margin: .6rem 0 0; font-size: var(--text-sm); }
-  .more { display: flex; flex-wrap: wrap; gap: .5rem 2rem; margin-top: 1rem; }
-  .more a { display: inline-flex; align-items: center; gap: .6rem; min-height: 44px; color: var(--sl-color-text-accent); }
 
   .release, .team {
     display: grid; grid-template-columns: 88px minmax(0, 1fr) auto; gap: 1.8rem; align-items: center; margin-top: 4rem; padding: 2rem;
-    border: 1px solid var(--sl-color-gray-4); border-left: 4px solid var(--sl-color-text-accent); border-radius: 12px; background: var(--panel);
+    border: 1px solid var(--border); border-radius: 12px; background: var(--panel);
   }
   .release .brand-icon, .team img { display: block; width: 88px; height: auto; }
   .release h2, .team h2 { font-size: var(--text-heading); margin: .4rem 0 .5rem; }
   .release p, .team p { margin: 0; }
+  .release-lead { font-size: var(--text-lg); color: var(--ink-text) !important; }
+  .release-version { margin-top: .5rem !important; font-size: var(--text-sm); }
+  .release-version strong { color: var(--ink-text); }
+  .release-version a { color: var(--sl-color-text-accent); }
+  .official { margin: 3rem 0 0; padding: 1rem 1.2rem; border: 1px solid var(--border); border-left: 4px solid var(--ink-russet); border-radius: 10px; background: var(--panel); font-size: var(--text-sm); color: var(--sl-color-gray-2); }
+  .official strong { color: var(--ink-text); }
+  .official + .release { margin-top: 2.75rem; }
+  .official a { color: var(--sl-color-text-accent); }
   .release-actions { display: flex; flex-direction: column; gap: .4rem; align-items: stretch; }
-  .versions { display: grid; gap: .3rem; margin: .7rem 0 0; font-size: var(--text-sm); }
-  .versions div { display: grid; grid-template-columns: 5.5rem minmax(0, 1fr); gap: .75rem; }
-  .versions dt { font-weight: 700; color: var(--sl-color-white); }
-  .versions dd { margin: 0; color: var(--sl-color-gray-2); }
-  .versions a { color: var(--sl-color-text-accent); }
-  .release-files { display: flex; flex-wrap: wrap; gap: .25rem 1.2rem; margin-top: .6rem !important; }
-  .release-files a { display: inline-flex; align-items: center; min-height: 44px; color: var(--sl-color-text-accent); }
-  .release-files a[hidden] { display: none; }
-  .release-actions .text-link { justify-content: center; }
-  .team { color: var(--sl-color-white); text-decoration: none; transition: background .18s; }
-  .team:hover { background: var(--panel-hover); }
-  .team:hover .button { background: var(--button-hover); }
 
   .help { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 4rem; align-items: center; padding: 2.5rem; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); }
   .help-bean { display: block; width: 6rem; height: auto; margin-top: 1rem; }
-  .help-tools { min-width: 0; }
-  .help-guide { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding-block: 1rem; margin-bottom: 1.4rem; border-block: 1px solid var(--border); color: var(--sl-color-white); text-decoration: none; }
-  .help-guide small { display: block; font-size: var(--text-xs); color: var(--sl-color-gray-2); }
-  .help-guide:hover strong { text-decoration: underline; }
-  label { display: block; font-size: var(--text-base); font-weight: 700; margin-bottom: .8rem; }
+  .help-tools { min-width: 0; display: grid; gap: .75rem; }
+  .help-link { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 1rem 1.2rem; border: 2px solid var(--border); border-radius: 10px; background: var(--ink-well); color: var(--sl-color-white); text-decoration: none; transition: background .15s; }
+  .help-link small { display: block; font-size: var(--text-xs); color: var(--sl-color-gray-2); }
+  .help-link:hover { background: var(--ink-selected); }
+  .help-tools form { margin-top: .75rem; }
+  label { display: block; font-size: var(--text-sm); font-weight: 700; margin-bottom: .6rem; }
   .search-row { display: flex; flex-wrap: wrap; gap: .5rem; }
-  .search-row input { flex: 1 1 14rem; min-width: 0; padding: .85rem; background: var(--sl-color-bg); border: 1px solid var(--sl-color-gray-3); border-radius: 6px; color: var(--sl-color-white); font: inherit; }
+  .search-row input { flex: 1 1 14rem; min-width: 0; padding: .85rem; border: 2px solid #f2e3c666; border-radius: 10px; background: var(--ink-black); color: var(--sl-color-white); font: inherit; }
   .search-row input::placeholder { color: var(--sl-color-gray-2); opacity: 1; }
-  .search-row button { display: flex; flex: 1 1 auto; align-items: center; justify-content: center; gap: .6rem; min-height: 48px; padding: .85rem 1rem; border: 1px solid var(--button); border-radius: 6px; background: var(--button); color: var(--button-text); font: 700 1rem var(--sl-font); cursor: pointer; }
+  .search-row button { display: flex; flex: 1 1 auto; align-items: center; justify-content: center; gap: .6rem; min-height: 48px; padding: .85rem 1rem; border: 2px solid transparent; border-radius: 10px; background: var(--button); color: var(--button-text); font: 800 1rem var(--sl-font); cursor: pointer; }
   .search-row button:hover { background: var(--button-hover); }
-  .topics { display: flex; flex-wrap: wrap; gap: .25rem .6rem; align-items: center; margin-top: .6rem; font-size: var(--text-xs); color: var(--sl-color-gray-2); }
-  .topics a { display: inline-flex; align-items: center; min-height: 44px; padding-inline: .3rem; color: var(--sl-color-text-accent); }
 
   .development { display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1.3fr); gap: 4rem; padding-top: 3.5rem; border-top: 1px solid var(--border); }
-  .steps { margin: 1.4rem 0; padding-left: 1.3rem; color: var(--sl-color-gray-2); }
-  .steps li { margin-block: .5rem; }
-  .steps strong { color: var(--sl-color-white); }
-  .links { display: flex; flex-wrap: wrap; gap: .25rem 1.5rem; }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: .75rem; margin: 1.6rem 0; }
+  .stats a { display: block; padding: .9rem 1rem; border: 1px solid var(--border); border-radius: 10px; background: var(--panel); text-decoration: none; transition: background .15s; }
+  .stats a:hover { background: var(--ink-selected); }
+  .stats dt { font: 900 var(--text-2xl)/1.1 var(--heading-font); color: var(--ink-text); }
+  .stats dd { margin: .3rem 0 0; font-size: var(--text-xs); color: var(--sl-color-gray-3); }
+  #development-title { margin-bottom: 1.2rem; }
+  .dev-actions { display: flex; flex-wrap: wrap; gap: .75rem; margin-top: 1.5rem; }
+  .activity { margin: 0; padding: 0; list-style: none; }
+  .activity li { display: flex; align-items: baseline; gap: .4rem 1rem; padding: .6rem 0; border-top: 1px solid var(--border); }
+  .activity a { flex: 1; min-width: 0; color: var(--sl-color-white); font-weight: 600; font-size: var(--text-sm); line-height: 1.4; text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .activity a:hover { text-decoration: underline; }
+  .activity .meta { flex-shrink: 0; color: var(--sl-color-gray-3); font-size: var(--text-xs); }
   .feed { min-width: 0; padding: 1.6rem 1.8rem; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; }
   .feed h3 { font-size: var(--text-xl); }
   .feed-note { font-size: var(--text-xs); margin: .4rem 0 1rem; }
-  .activity { margin: 0; padding: 0; list-style: none; }
-  .activity li { padding: 1.1rem 0; border-top: 1px solid var(--border); }
-  .activity div { display: flex; flex-wrap: wrap; gap: .6rem; color: var(--sl-color-gray-2); font-size: var(--text-label); }
-  .activity div > span:last-child { margin-left: auto; }
-  .merged { color: var(--sl-color-text-accent); }
-  .activity a { display: block; margin-top: .4rem; color: var(--sl-color-white); font-weight: 600; text-decoration: none; overflow-wrap: anywhere; }
-  .activity a:hover { text-decoration: underline; }
   .snapshot { font-size: var(--text-label); border-top: 1px solid var(--border); padding-top: 1rem; margin: 0; }
   .snapshot a { color: var(--sl-color-text-accent); }
 

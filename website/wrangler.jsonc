@@ -1,18 +1,15 @@
-// The Worker serving longshot.magicbean.dev: the built site (dist/), with worker/index.ts answering /download (the
-// Longshot Launcher's permanent download links). Deployed from main by MagicBeanAdmin/Release's longshot-website.yml; a pull
-// request's preview (its longshot-website-preview.yml) uploads a version without deploying it. Release checks this file as
-// data before a deploy: the Worker's name, route and assets folder below, no `build`, `site` or `env` (its scripts/website.py).
+// The Worker serving longshot.magicbean.dev. `astro build` (Astro's Cloudflare adapter) builds the site into dist/: the
+// pages and files in dist/client, which Cloudflare serves as they are, and the Worker (src/worker.ts) in dist/server,
+// with the configuration to deploy in dist/server/wrangler.json (`wrangler deploy` from website/ finds it). The Worker
+// runs for /install/, to fill in the launcher's live versions, and for what has no file (src/pages/download/).
+// Deployed from main by MagicBeanAdmin/Release's longshot-website.yml; a pull request's preview (its
+// longshot-website-preview.yml) uploads a version without deploying it.
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "longshot-website",
-  "main": "worker/index.ts",
+  "main": "./src/worker.ts",
   "compatibility_date": "2026-11-11",
-  "assets": {
-    "directory": "./dist",
-    "binding": "ASSETS",
-    "not_found_handling": "404-page",
-    "run_worker_first": ["/download", "/download/*"]
-  },
+  "assets": { "binding": "ASSETS", "run_worker_first": ["/install/"] },
   "workers_dev": false,
   "preview_urls": true,
   "routes": [{ "pattern": "longshot.magicbean.dev", "custom_domain": true }]

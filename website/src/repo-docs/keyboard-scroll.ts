@@ -8,6 +8,19 @@ interface HtmlNode {
   children?: HtmlNode[];
 }
 
+/** Each body cell gets its column's header as `data-label`, so narrow screens can show rows as labelled cards. */
+function labelCells(table: HtmlNode, text: (node: HtmlNode) => string) {
+  const rows = (tag: string) => (table.children || []).filter(c => c.tagName === tag).flatMap(s => s.children || [])
+    .filter(r => r.tagName === 'tr');
+  const cells = (row: HtmlNode) => (row.children || []).filter(c => c.tagName === 'td' || c.tagName === 'th');
+  const head = rows('thead')[0];
+  if (!head) return;
+  const names = cells(head).map(c => text(c).trim());
+  for (const row of rows('tbody')) cells(row).forEach((cell, i) => {
+    if (i > 0 && names[i]) cell.properties = { ...cell.properties, 'data-label': names[i] };
+  });
+}
+
 export function rehypeKeyboardScroll() {
   return (tree: HtmlNode) => {
     let heading = '';
@@ -16,6 +29,7 @@ export function rehypeKeyboardScroll() {
       if (node.type === 'element' && /^h[1-6]$/.test(node.tagName || '')) heading = text(node).trim();
       if (node.type === 'element' && (node.tagName === 'table' || node.tagName === 'pre')) {
         node.properties = { ...node.properties, tabIndex: 0 };
+        if (node.tagName === 'table') labelCells(node, text);
         if (!node.properties.ariaLabel && !node.properties.ariaLabelledBy) {
           const kind = node.tagName === 'table' ? 'data table' : 'code example';
           const label = heading ? `${heading} — ${kind}` : `Scrollable ${kind}`;

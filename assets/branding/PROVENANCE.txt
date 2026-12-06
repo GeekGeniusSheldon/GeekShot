@@ -13,3 +13,6 @@ Game window and desktop icons, November 28, 2026. Artwork approved by the brand 
 Longshot - Stand-Alone.svg SHA-256 23fd574582c5403331641cfec59667e0681c7d1724c371a930c7195602cd5156 produces assets/longshot-window.png (256 px) and assets/longshot-window.ico.
 Longshot - Hero.svg SHA-256 7d4ea689fd98590fb055b4414bd7a5c182079f2f0c61d82488757037ed50ba0f produces assets/longshot-desktop.ico.
 Rendered as transparent PNGs directly from the SVG viewBox with resvg 2.6.2 at 16, 20, 24, 32, 40, 48, 64, 128 and 256 px and packed as PNG ICO frames. No game files used. Existing longshot.png and longshot.ico remain the startup art and legacy fallback assets.
+
+longshot-standalone.png added December 5, 2026: the stand-alone Longshot hookshot (no leaf), as the launcher shows in its header, supplied by the user as Longshot_Stand-alone.png (619x619 RGBA), copied unchanged; SHA-256 0274ecbacc6bceafd60a40cd2867daac50ebd0a59f69f9572b7c56ba90bad5df. The website shows it in its header and on the front page.
+longshot-hero.png added December 5, 2026: the Longshot logo with its leaf, without the faint seams of longshot.png, supplied by the user as Longshot_Hero.png (619x619 RGBA), copied unchanged; SHA-256 cb9f2815cf004ad01df7f1385d88782bc35c75db39ef91d61f5b8339cc5606e5. The website shows it on the front page (the hero, the launcher card) and in its footer.

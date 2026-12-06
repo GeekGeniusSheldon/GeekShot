@@ -1,33 +1,40 @@
 ---
 import Search from '@astrojs/starlight/components/Search.astro';
-import ThemeSelect from '@astrojs/starlight/components/ThemeSelect.astro';
 import { Icon } from '@astrojs/starlight/components';
 
 const { hasSidebar } = Astro.locals.starlightRoute;
-const links = [
-  ['Get started', '/install/'],
-  ['Help', '/help/'],
-  ['Development', '/progress/'],
-  ['About', '/about/'],
+// Each tab and the paths in its part of the site (astro.config.ts's sidebar groups): the current one is marked as the
+// launcher marks its page, with a mustard bar under it.
+const links: [string, string, string[]][] = [
+  ['Get started', '/install/', ['/install/', '/requirements/', '/settings/', '/saves/', '/mods/', '/download/']],
+  ['Help', '/help/', ['/help/']],
+  ['Contributing', '/contributing/', ['/contributing/', '/saves/scrub/']],
+  ['About', '/about/', ['/about/', '/privacy/']],
 ];
+const path = Astro.url.pathname;
+// (the longest match wins: /saves/scrub/ is Contributing's, /saves/ Get started's)
+const match = (prefix: string) => path === prefix || path.startsWith(prefix);
+const best = Math.max(0, ...links.flatMap(([, , ps]) => ps.filter(match).map(p => p.length)));
+const current = links.find(([, , ps]) => ps.some(p => match(p) && p.length === best))?.[0];
+
 ---
 <div class:list={['header', { 'has-mobile-nav': !hasSidebar }]}>
   <div class="brand">
     <a class="brand-home" href="/" aria-label="Longshot home">
-      <img src="/branding/longshot.png" alt="" width="512" height="512" decoding="async" />
+      <img src="/branding/longshot-standalone.png" alt="" width="619" height="619" decoding="async" />
       <span>Longshot</span>
     </a>
     <small>by <a href="https://magicbean.dev/">Team MagicBean</a></small>
   </div>
-  <nav class="links" aria-label="Main navigation">{links.map(([label, href]) => <a href={href}>{label}</a>)}</nav>
+  <nav class="links" aria-label="Main navigation">{links.map(([label, href]) => <a href={href} aria-current={label === current ? 'page' : undefined}>{label}</a>)}</nav>
   {!hasSidebar && <details class="mobile-menu">
     <summary aria-label="Main navigation">
       <Icon name="bars" class="open-menu" />
       <Icon name="close" class="close-menu" />
     </summary>
-    <nav aria-label="Main navigation">{links.map(([label, href]) => <a href={href}>{label}</a>)}</nav>
+    <nav aria-label="Main navigation">{links.map(([label, href]) => <a href={href} aria-current={label === current ? 'page' : undefined}>{label}</a>)}</nav>
   </details>}
-  <div class="tools"><Search /><ThemeSelect /></div>
+  <div class="tools"><Search /></div>
 </div>
 
 <script>
@@ -56,28 +63,36 @@ const links = [
   .brand { display: flex; align-items: center; gap: .5rem; flex-shrink: 0; }
   .brand-home { display: inline-flex; align-items: center; gap: .7rem; color: var(--sl-color-white); text-decoration: none; }
   .brand-home img { display: block; width: 40px; height: 40px; object-fit: contain; }
-  .brand-home span { font-family: var(--heading-font); font-weight: 600; font-size: var(--text-xl); line-height: 1; letter-spacing: -.035em; }
+  .brand-home span { font-family: var(--heading-font); font-weight: 900; font-size: var(--text-xl); line-height: 1; letter-spacing: -.015em; }
   /* On the line of "Longshot": its baseline sits a little below the centre of the logo. */
   .brand small { margin-top: .45rem; font-size: var(--text-label); color: var(--sl-color-gray-2); white-space: nowrap; }
-  .brand small a { color: inherit; text-decoration: none; }
+  .brand small a { color: var(--ink-sand); text-decoration: none; font-weight: 600; }
   .brand small a:hover { color: var(--sl-color-white); text-decoration: underline; }
 
-  .links { display: flex; align-items: center; gap: 1.6rem; margin-left: auto; }
-  .links a { display: inline-flex; align-items: center; min-height: 44px; color: var(--sl-color-gray-1); text-decoration: none; font-weight: 600; }
-  .links a:hover { color: var(--sl-color-text-accent); text-decoration: underline; }
+  /* The launcher's tabs (ui/main.slint, Tab): 42px tall, 8px corners, the page's brown when selected with a mustard
+     bar along its foot, the well's brown on hover. */
+  .links { display: flex; align-items: center; gap: .25rem; margin-left: auto; }
+  .links a {
+    position: relative; display: inline-flex; align-items: center; height: 42px; min-height: 42px; padding-inline: 14px;
+    border-radius: 8px; color: var(--ink-sand); text-decoration: none; font-weight: 600; font-size: .95rem;
+    transition: background .15s, color .15s;
+  }
+  .links a:hover { background: var(--ink-well); color: var(--ink-text); }
+  .links a[aria-current='page'] { background: var(--ink-page); color: var(--ink-text); }
+  .links a[aria-current='page']::after { content: ''; position: absolute; inset: auto 8px 0; height: 3px; border-radius: 1.5px; background: var(--ink-mustard); }
 
   .tools { display: flex; align-items: center; gap: 1.5rem; min-width: 0; }
-  .tools :global(button[data-open-modal]) { border: 1px solid var(--border); border-radius: 8px; background: var(--panel); min-height: 44px; }
-  .tools :global(select) { font-size: var(--text-xs); min-height: 44px; }
+  .tools :global(button[data-open-modal]) { border: 2px solid var(--ink-field-line); border-radius: 8px; background: var(--ink-field); color: var(--ink-sand); min-height: 44px; }
+  .tools :global(button[data-open-modal]:hover) { border-color: var(--ink-line); color: var(--ink-text); }
   @media (min-width: 50rem) {
-    .tools :global(site-search) { width: 22rem; }
+    .tools :global(site-search) { width: 25rem; }
     .tools :global(button[data-open-modal]) { width: 100%; max-width: none; }
   }
 
   .mobile-menu { display: none; }
 
   @media (min-width: 50rem) and (max-width: 70rem) {
-    .tools :global(site-search) { width: clamp(8rem, 20vw, 16rem); }
+    .tools :global(site-search) { width: clamp(8rem, 22vw, 18rem); }
   }
   @media (max-width: 70rem) {
     .header { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-content: center; gap: .5rem; }
@@ -94,18 +109,16 @@ const links = [
     }
     .mobile-menu nav a { display: block; min-height: 44px; padding: .6rem .8rem; color: var(--sl-color-white); font-weight: 600; text-decoration: none; border-radius: 4px; }
     .mobile-menu nav a:hover { background: var(--panel-hover); text-decoration: underline; }
+    .mobile-menu nav a[aria-current='page'] { background: var(--ink-page); box-shadow: inset 3px 0 var(--ink-mustard); }
   }
   @media (max-width: 49.99rem) {
     .brand small { display: none; }
     .brand-home span { font-size: var(--text-xl); }
-    .tools :global(select) { max-width: 6rem; }
   }
   @media (max-width: 25rem) {
     .brand-home img { width: 32px; height: 32px; }
     .brand-home span { font-size: var(--text-lg); }
     .tools { gap: .4rem; }
-    .tools :global(starlight-theme-select .label-icon) { display: none; }
-    .tools :global(starlight-theme-select select) { width: 4.5rem; max-width: none; margin-inline: 0; padding-inline: .25rem 1.4rem; }
   }
   @media (max-width: 21.99rem) {
     .brand-home span { display: none; }

@@ -2,6 +2,7 @@
 import BrandIcon from './BrandIcon.astro';
 import ManualNavigation from './ManualNavigation.astro';
 import { issueUrl, repository } from '../site.ts';
+import { DISCORD_URL } from '../lib/discord.ts';
 import DefaultFooter from '@astrojs/starlight/components/Footer.astro';
 ---
 <DefaultFooter />
@@ -15,7 +16,7 @@ import DefaultFooter from '@astrojs/starlight/components/Footer.astro';
     <nav aria-label="Footer">
       <a href="/about/team/">Team</a>
       <a href="/about/">About</a>
-      <a href="https://discord.gg/magicbean">Discord</a>
+      <a href={DISCORD_URL}>Discord</a>
       <a href={issueUrl}>Report a problem</a>
       <a href="/privacy/">Privacy</a>
       <a href={repository}>Source</a>
@@ -39,7 +40,7 @@ import DefaultFooter from '@astrojs/starlight/components/Footer.astro';
   .row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1.5rem; }
   .credit { display: flex; align-items: center; gap: .5rem; margin: 0; }
   .credit img { display: block; width: 24px; height: 24px; object-fit: contain; }
-  .credit strong { color: var(--sl-color-white); font-family: var(--heading-font); font-weight: 600; font-size: var(--text-sm); }
+  .credit strong { color: var(--sl-color-white); font-family: var(--heading-font); font-weight: 900; font-size: var(--text-sm); }
   nav { display: flex; flex-wrap: wrap; gap: .25rem 1.1rem; }
   a { color: var(--sl-color-gray-2); text-decoration: none; }
   a:hover { color: var(--sl-color-white); text-decoration: underline; }

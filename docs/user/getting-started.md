@@ -5,62 +5,59 @@ Longshot is built on your PC, from your own copy of the game, by the Longshot La
 
 ## 1. Check your PC
 
-Your copy of the game must be the supported version, and your PC needs a Vulkan 1.3 graphics card with 4 GB of video
-memory (12 GB and mesh shaders recommended), 16 GB of system memory (32 GB recommended) and about 5 GB free for the
-build ([system requirements](requirements.md)).
+Your copy of the game must be the supported version, as a `.nup` or `.nx` file, or a folder with its `romfs` and
+`exefs` folders. Your PC needs a **Vulkan 1.3** graphics card with **6 GB** of video memory (8 GB and mesh shaders
+recommended), **12 GB** of system memory (16 GB recommended) and **10 GB** free for the build
+([system requirements](requirements.md)).
 
 ## 2. Download the launcher
 
 - [Download for Windows](https://longshot.magicbean.dev/download/launcher/windows)
 - [Download for Linux](https://longshot.magicbean.dev/download/launcher/linux)
-- [Windows, portable zip](https://longshot.magicbean.dev/download/launcher/windows-portable)
 
-**Windows:** run the download. It asks once: **Install** (for you, no administrator rights, with a Start menu shortcut)
-or **Run portable**, which keeps the launcher's data beside it, so it can live on an external SSD. The nightly launcher
-has only this one download. The 1.x launcher also has a portable zip: unzip it and run `LongshotLauncher.exe`; it keeps
-its data in `LongshotLauncher-data` beside it. Windows may flag the launcher, which isn't code-signed yet: see
+**Windows:** run the download. Windows may flag the launcher, which isn't code-signed: see
 [antivirus warnings](https://longshot.magicbean.dev/help/antivirus/).
 
 **Linux and SteamOS:** before opening the `.AppImage`, open its **Properties** in your file manager and enable
 **Allow executing file as program** (the wording differs between desktops), or run
-`chmod +x LongshotLauncher-*-x86_64.AppImage`. **On a Steam Deck,** read [Playing on the Steam Deck](steam-deck-playbook.md)
+`chmod +x LongshotLauncher-*.AppImage`. **On a Steam Deck,** read [Playing on the Steam Deck](steam-deck-playbook.md)
 before your first build.
 
-Download the launcher, not the builder: the files on Longshot's releases page are what the launcher installs for you.
+On its first start the launcher asks where it should live. **Install (Recommended)** puts it in your user folder, with a
+Start menu shortcut on Windows or an applications menu entry on Linux; it needs no administrator rights. **Run
+portable** keeps it where you downloaded it, with its data and cache in a `Longshot` folder beside it: move the two
+together. Then it asks you to **Create profile**: a profile keeps your saves and game settings together.
 
 ## 3. Build and play
 
-Press **Build** on the launcher's welcome screen and choose the **Stable** channel.
+On the launcher's welcome page, press **Get started**.
 
-<a href="images/guide/launcher-home.png">
+<a href="images/guide/launcher-welcome.png">
 
-![Longshot Launcher welcome screen with the Build button and selected build version.](images/guide/launcher-home.png)
-
-</a>
-
-*Launcher nightly-52-b1d9f7a9 on Linux, UI-only example. The selected game build is illustrative; your version may differ.*
-
-On **Game files**, choose your game from the list: the launcher finds `.nup` files in your Downloads, Desktop and
-Documents folders. If yours isn't listed, use **Browse…** to point at the file, or at the `romfs` and `exefs` folders.
-The game reads its files from your `.nup` where it is: keep it there after the build (moved or deleted, the game asks
-you to build again). Choose **Next** once the launcher has checked your selection; if it reports a different game build, compare its
-message with the [supported version](requirements.md).
-
-<a href="images/guide/launcher-game-files.png">
-
-![Launcher Game files step with an empty file list, Browse and romfs and exefs folders choices, and Next disabled.](images/guide/launcher-game-files.png)
+![Longshot Launcher welcome screen: Welcome to Longshot, how to build and play, and the Get started button.](images/guide/launcher-welcome.png)
 
 </a>
 
-*Same Launcher example, with illustrative requirements and tools-ready results. Your PC is checked when you use the launcher.*
+Then:
 
-Choose where the game goes (`Games\Longshot` in your user folder on Windows, `~/Games/Longshot` on Linux, by
-default), its language and the options ([build options](advanced.md#build-options)). The launcher downloads this
-version's builder (one file, with everything it builds with inside), checks it against the release's signed
-checksums, and builds the game: about 3 minutes
-on a 12-core desktop, then a few more to prepare the shaders, longer on a slower PC. Then press **Play**. The first start prepares the game's shaders, so it's
-slower than the next ones. The launcher can also add desktop and Start menu shortcuts (on Linux, an applications menu
-entry).
+1. **Choose your game.** The launcher looks for your copy in your Downloads, Desktop and Documents folders. If it isn't
+   listed, use **Choose file** for a `.nup` or `.nx` file, or **Choose folder** for a folder with `romfs` and `exefs`.
+   The launcher checks it is the [supported version](requirements.md). Keep the file where it is after the build: the
+   game reads from it.
+2. **Optional modules:** add NVIDIA DLSS, AMD FSR 4 or Intel XeSS (Windows) to your build if you want them. They're off
+   unless you turn them on ([optional upscalers](advanced.md#optional-upscalers)).
+3. **Press Build Longshot.** The launcher downloads the builder, checks its signature, and builds the game on your PC.
+   It takes about 10 minutes on a fast PC, longer on a slower one; you can keep using your PC meanwhile.
+4. **Press Play.**
+
+<a href="images/guide/launcher-build.png">
+
+![Launcher Build step: Your copy of the game with a copy found in Downloads, optional modules, and Your build ready with the Stable channel.](images/guide/launcher-build.png)
+
+</a>
+
+*Before it builds, the launcher checks your game file, the free disk space and your PC against the
+[requirements](requirements.md): **Your build** shows what it found.*
 
 Next: the [settings](graphics-and-controls.md), and [updates and saves](updates-and-saves.md). If something goes
 wrong, see [common problems](common-issues.md).

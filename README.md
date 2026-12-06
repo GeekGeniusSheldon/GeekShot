@@ -14,7 +14,7 @@
 
 <p align="center">
   <a href="https://longshot.magicbean.dev/"><b>Website</b></a> |
-  <a href="https://longshot.magicbean.dev/download"><b>Download</b></a> |
+  <a href="https://longshot.magicbean.dev/install/"><b>Download</b></a> |
   <a href="https://discord.gg/magicbean"><b>Discord</b></a> |
   <a href="#features">Features</a> |
   <a href="#install-and-play">Install and play</a> |
@@ -45,16 +45,16 @@ project.
 
 ### [🐧 &nbsp;Download for Linux (AppImage)](https://longshot.magicbean.dev/download/launcher/linux)
 
-Windows without installing: choose **Run portable** on the first start (the 1.x launcher also has a
-[portable zip](https://longshot.magicbean.dev/download/launcher/windows-portable)) · Not sure? [longshot.magicbean.dev/download](https://longshot.magicbean.dev/download) picks for your computer.
+Without installing: choose **Run portable** on the first start · Not sure? [longshot.magicbean.dev/install](https://longshot.magicbean.dev/install/) picks for your computer.
 
 Longshot doesn't come ready to play: the **Longshot Launcher** builds it on your PC, from your own copy of the game, and
 keeps it up to date. Download the launcher, not the builder: the files on
 [Longshot's releases](https://git.magicbean.dev/MagicBeanDev/Longshot/releases) are what the launcher installs for you.
 
 **You need** your own copy of the game (program `0400486024DEC000`, update v131072, build `e0f3ccfa`), 64-bit Windows
-10/11 or Linux, a Vulkan 1.3 graphics card with 4 GB of video memory (mesh shaders and 12 GB recommended), 16 GB of RAM
-and about 5 GB free for the build ([requirements](docs/user/requirements.md)). The game reads its files from your copy of the game where it is, so keep it there.
+10/11 or Linux, a Vulkan 1.3 graphics card with 6 GB of video memory (mesh shaders and 8 GB recommended), 12 GB of RAM (16 GB
+recommended)
+and 10 GB free for the build ([requirements](docs/user/requirements.md)). The game reads its files from your copy of the game where it is, so keep it there.
 The [system requirements](docs/user/requirements.md) have the details.
 
 The player guide, also at [longshot.magicbean.dev](https://longshot.magicbean.dev/):
@@ -66,8 +66,7 @@ The player guide, also at [longshot.magicbean.dev](https://longshot.magicbean.de
 | [Playing on the Steam Deck](docs/user/steam-deck-playbook.md) | The build, the settings and the switches that help on the Deck |
 | [Settings](docs/user/graphics-and-controls.md) | The in-game menu: every row, and the controls |
 | [Advanced setup](docs/user/advanced.md) | Build options, DLSS, FSR 4 and XeSS, `longshot_env.txt`, the command line |
-| [Updates and saves](docs/user/updates-and-saves.md) | Updates, channels, where the files go, what Longshot connects to |
-| [Moving your saves](docs/user/saves.md) | Saves from and to emulators, Hookshot and other builds |
+| [Updates and saves](docs/user/updates-and-saves.md) | Updates, profiles, moving saves to and from emulators and Hookshot, where the files go, what Longshot connects to |
 | [Mods](docs/user/using-mods.md) | Installing, ordering and checking mods |
 
 ## Features

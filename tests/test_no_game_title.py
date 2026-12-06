@@ -25,6 +25,7 @@ ALLOWED_FILES = {
     "README.md": "the trademark notice names the game's owner's marks",
     "website/src/lib/public-copy.ts": "the website's scrubber: it finds the title in forge text to replace it",
     "website/tests/public-copy.test.ts": "the scrubber's tests feed it the title",
+    "website/tests/publication.test.ts": "the site check's test feeds it the title, to see it rejected",
     "builder/crates/game-files/src/title.rs": "the game's own name by title id, for the window's title (a .nup's name "
                                               "drops the colon the game shows)",
     "game/mods/cheats/mod.toml": "the cheats' item and song names, as the game shows them to the player",

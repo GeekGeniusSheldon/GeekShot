@@ -1,0 +1,52 @@
+---
+title: Contribute
+description: How players, developers and mod makers can help Longshot.
+---
+
+import { CardGrid, LinkCard } from '@astrojs/starlight/components';
+import { DISCORD_URL, discordCallout } from '../../lib/discord.ts';
+
+Longshot is made by volunteers, and there is a way to help whoever you are. Pick yours.
+
+<Fragment set:html={discordCallout("It's where the team talks: say hello, ask where to start, and find others working on the same thing.")} />
+
+## Players
+
+You help just by playing.
+
+- **Report problems.** A crash, a glitch or something that looks wrong: [report it](/help/report/). Slow somewhere?
+  [Report slow performance](/help/performance/). Reports from AMD and Intel cards, other drivers and the Steam Deck
+  help even when everything works.
+- **Play further.** Reaching new areas, cutscenes, menus and items finds problems nobody has seen.
+- **Try changes early on Nightly.** Choose the **Nightly** channel in the [launcher](/install/): it gets changes first,
+  for testing, so tell us what breaks.
+- **Lend your PC to Beanstalk.** [Beanstalk](https://beanstalk.magicbean.dev/) is Longshot's test farm: volunteers'
+  PCs build each approved change, play the same scenes before and after it, and post the numbers back to the pull
+  request. Install the Beanstalk app, sign in with your git.magicbean.dev account, pick your game files and when it may
+  test (when you're away, always, or on a schedule), and it tests in the background. You need a PC that plays Longshot
+  and about 100 GB free (150 GB on Windows). Tests run in a sandbox, and your game files never leave your PC: only
+  results do. [How it works](https://beanstalk.magicbean.dev/how).
+
+## Developers
+
+Fixes and features come as pull requests on our Forgejo. Start with the
+[developer guide](https://git.magicbean.dev/MagicBeanDev/Longshot/src/branch/main/CONTRIBUTING.md), then the
+[developer docs](https://git.magicbean.dev/MagicBeanDev/Longshot/src/branch/main/docs/dev/README.md) for setup, building
+and the standards. The one rule with no exceptions: **no game files, keys, or anything made from them leave your PC.**
+
+<CardGrid>
+  <LinkCard title="Developer guide" description="The rules, getting started and how a change gets merged." href="https://git.magicbean.dev/MagicBeanDev/Longshot/src/branch/main/CONTRIBUTING.md" />
+  <LinkCard title="Developer docs" description="Setup, building, testing and how each part works." href="https://git.magicbean.dev/MagicBeanDev/Longshot/src/branch/main/docs/dev/README.md" />
+  <LinkCard title="Source code" description="The Longshot repository on git.magicbean.dev." href="https://git.magicbean.dev/MagicBeanDev/Longshot" />
+  <LinkCard title="Open issues" description="Bugs and ideas waiting for someone to take them." href="https://git.magicbean.dev/MagicBeanDev/Longshot/issues" />
+</CardGrid>
+
+## Mod makers
+
+Texture packs, file mods and script mods in TypeScript: the
+[modding docs](https://git.magicbean.dev/MagicBeanDev/Longshot/src/branch/main/docs/modding/README.md) show how to make
+them.
+
+## Talk to the team
+
+Questions, ideas, or want to get involved? Join us on <a href={DISCORD_URL}>Discord</a>.

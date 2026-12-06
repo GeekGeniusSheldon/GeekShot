@@ -22,8 +22,8 @@ export const legacyAnchors = new Map([
   ['an-update-or-save-transfer-failed', 'a-save-is-missing-or-a-save-transfer-or-update-went-wrong'],
   ['a-download-is-flagged', 'windows-defender-or-the-browser-flags-the-download'],
 ]);
-// A problem ends with one line of searches of the reports: [Search ...](.../progress/#problem-search?q=...) · ...
-const searchLink = String.raw`\[Search [^\]]+\]\((?:https://longshot\.magicbean\.dev)?/progress/#problem-search\?q=[^)\s]+\)`;
+// A problem ends with one line of searches of the reports: [Search ...](https://git.magicbean.dev/MagicBeanDev/Longshot/issues?q=...) · ...
+const searchLink = String.raw`\[Search [^\]]+\]\(https://git\.magicbean\.dev/MagicBeanDev/Longshot/issues\?q=[^)\s]+\)`;
 const searchLine = new RegExp(`^${searchLink}(?: · ${searchLink})*$`);
 
 const escape = text => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');

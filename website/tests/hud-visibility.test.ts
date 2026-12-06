@@ -10,8 +10,8 @@ const menu = readManifests(await Promise.all((await readdir(modsDir, { withFileT
   .map(name => readFile(new URL(`${name}/mod.toml`, modsDir), 'utf8'))));
 
 test('custom HUD sliders and reset are published with their visibility condition', () => {
-  const names = ['Hearts and magic horizontal', 'Hearts and magic vertical', 'Hearts and magic size',
-    'Action and item buttons horizontal', 'Action and item buttons vertical', 'Action and item buttons size',
+  const names = ['Hearts and magic X', 'Hearts and magic Y', 'Hearts and magic size',
+    'Item buttons X', 'Item buttons Y', 'Item buttons size',
     'Minimap horizontal', 'Minimap vertical', 'Minimap size', 'Reset HUD placement'];
   const settings = readGraphicsSettings(page, menu).filter(group => group.tab === 'Graphics').flatMap(group => group.settings);
   assert.deepEqual(settings.filter(setting => setting.badges.includes('With HUD layout set to Custom'))

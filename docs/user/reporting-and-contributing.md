@@ -10,13 +10,13 @@ too.
 
 Open a [new report](https://git.magicbean.dev/MagicBeanDev/Longshot/issues/new) and include:
 
-- **The version:** the first line of `longshot_log.txt`, in the game folder's `logs` folder.
+- **The version:** the first line of `longshot_log.txt` (in the launcher, **Settings → Troubleshooting → Open logs**).
 - **Your PC:** the operating system, the graphics card and its driver version.
 - **What happened,** and where in the game, with the steps to make it happen again if you can.
 - **`longshot_log.txt`** from the run, and a screenshot or a short video.
 
-**Gameplay → Bug report** in the in-game menu gathers all of it in one press, into a new folder
-`bug-reports/<date>_<time>` in the game folder, and opens that folder:
+**Gameplay → Bug report** in the menu (<kbd>F1</kbd>) gathers all of it in one press, into a new folder
+`bug-reports/<date>_<time>` in the [game folder](updates-and-saves.md#where-the-files-go), and opens that folder:
 
 - `report.txt`, with the report form's answers (the version, where you are, your graphics card and driver, CPU, RAM and
   system, the menu options and switches you changed) and a link that opens the form with them filled in;
@@ -33,10 +33,10 @@ have the game measure itself first.
 
 ## Send your pipeline list
 
-The first time the game meets a pipeline it builds it on the spot, which stutters. Releases prepare a list of known
-pipelines, and every player's play adds to it. To send yours:
+The build prepares every pipeline on the game's list of known ones. One not on the list yet is built the first time the
+game needs it, which stutters. Every player's list adds to it. To send yours:
 
-1. In the game, open the menu, go to the **Debug** tab, open **Developer** and choose **Save my pipeline list**.
+1. In the game, open the menu (<kbd>F1</kbd>), go to the **Debug** tab, open **Developer** and choose **Save my pipeline list**.
 2. It saves `longshot-pipelines-<date>.zip` in your Downloads folder, copies a filled-in report to the clipboard and
    opens the [Submit your pipelines](https://git.magicbean.dev/MagicBeanDev/Longshot/issues/14) issue.
 3. Attach the zip to a comment there, paste the report and say where you played.
@@ -56,5 +56,4 @@ Playing further into the game than anyone has, and saying what works on your gra
 ## Improve the documentation or the code
 
 Read the [contribution guide](../../CONTRIBUTING.md) and the [developer docs](../dev/README.md), then send a pull request
-on [Forgejo](https://git.magicbean.dev/MagicBeanDev/Longshot). For this site, see the
-[website instructions](../../website/README.md). Questions are welcome on Discord.
+on [Forgejo](https://git.magicbean.dev/MagicBeanDev/Longshot). Questions are welcome on Discord.

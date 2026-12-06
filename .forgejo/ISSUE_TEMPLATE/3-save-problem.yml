@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        The [saves guide](https://git.magicbean.dev/MagicBeanDev/Longshot/src/branch/main/docs/user/saves.md) has where saves are and a troubleshooting table: check it first. Every copy made by the launcher or `scripts/longshot_saves.py` keeps a backup of the save it replaced, in `oot-save-backups`. **Never attach your save files**: describe them instead.
+        The [saves guide](https://git.magicbean.dev/MagicBeanDev/Longshot/src/branch/main/docs/user/updates-and-saves.md) has where saves are and how to move them: check it first. Every copy made by the launcher or `scripts/longshot_saves.py` keeps a backup of the save it replaced, in `oot-save-backups`. **Never attach your save files**: describe them instead.
   - type: dropdown
     id: kind
     attributes:

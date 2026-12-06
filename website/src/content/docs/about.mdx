@@ -1,53 +1,59 @@
 ---
 title: About Longshot
-description: A native recompilation project by Team MagicBean, built on Hookshot and a shared community effort.
+description: What Longshot is, who makes it, and the projects it builds on.
 ---
 
 import { CardGrid, LinkCard } from '@astrojs/starlight/components';
-import AboutIntro from '../../components/AboutIntro.astro';
+import { DISCORD_URL } from '../../lib/discord.ts';
 
-<AboutIntro />
+Longshot turns your own copy of the game into a native Windows or Linux program: no emulator, and better than the
+original, with high frame rates, upscaling, ultrawide, ray tracing and mods. It is free and open source software,
+made by Team MagicBean.
 
-## A new branch. Shared roots.
+**Longshot was started by the active developers of Hookshot to accelerate its development.**
+Team MagicBean continues that work in Longshot, with its own development, fixes and community. The original project and
+its contributors made this possible; their history and acknowledgements remain part of Longshot.
 
-**Longshot is a fork of [Hookshot](https://github.com/NotRexed/Hookshot), created by NotRexed.**
-Team MagicBean is continuing that work in Longshot, with its own development, fixes and community.
-The original project and its contributors made this possible; their history and acknowledgements remain part of Longshot.
+## How it works
 
-Longshot turns your own supported copy of the game into a native Windows or Linux program.
-That process is called **static recompilation**. The build happens on your PC, and your game files stay with you.
+Longshot is a **static recompilation**: rather than imitating the console while you play, it translates the game into
+a PC program once, before you play.
 
-## Made by Team MagicBean
+1. **Lift.** The game's ARM64 code is translated to C.
+2. **Build.** That C is compiled with Longshot's host, which plays the part of the console's system.
+3. **Replay.** The game's graphics calls are recorded and replayed on Vulkan, its shaders translated to SPIR-V.
 
-We're here for the code, the details and the people who play. Help us make Longshot easier to use:
-share a useful bug report, improve a guide, test a change or contribute a fix.
-No bean expertise required.
+The [Longshot Launcher](/install/) does all of this for you, on your PC, from your copy. Your game files never leave
+your computer, and we never host or send any of them.
+
+## The team
+
+Team MagicBean is a group of volunteers who care about the details: the code, the frame rate, and the people who play.
+Anyone can help, and no bean expertise is required: a good bug report, a clearer guide or a test on your hardware
+counts as much as a fix.
 
 <CardGrid>
-  <LinkCard title="Meet the beans" description="Get to know the team through their Git profiles." href="/about/team/" />
-  <LinkCard title="Meet us on Discord ↗" description="Say hello, ask a question or compare notes with other players." href="https://discord.gg/magicbean" />
+  <LinkCard title="Meet the team" description="Everyone who has made Longshot, by their commits." href="/about/team/" />
+  <LinkCard title="Join us on Discord ↗" description="Say hello, ask a question or compare notes with other players." href={DISCORD_URL} />
+  <LinkCard title="Contribute" description="Report a problem, improve a guide, test a change or send a fix." href="/contributing/" />
+  <LinkCard title="Follow the work ↗" description="Reported issues and the changes being made, on our Forgejo." href="https://git.magicbean.dev/MagicBeanDev/Longshot/issues" />
 </CardGrid>
 
-## Find your next step
+## Credits
 
-<CardGrid>
-  <LinkCard title="Start playing" description="Check your setup and follow the installation guide." href="/install/" />
-  <LinkCard title="Get a hand" description="Check common issues and find practical troubleshooting steps." href="/help/" />
-  <LinkCard title="Follow the project" description="See development updates and the latest release information." href="/progress/" />
-  <LinkCard title="Make a contribution" description="Report a problem, improve the docs or help with the code." href="/help/report/" />
-</CardGrid>
+Thank you to the **Hookshot contributors**, and to everyone building on that foundation. Longshot also draws on work
+from **Eden, Eglantine, suyu, EvilBoyce / evilmfkr** and many other projects and people. The
+[full project credits](https://git.magicbean.dev/MagicBeanDev/Longshot/src/branch/main/README.md#credits) list them
+all in one place.
 
-## Credits and licensing
+## Licence
 
-Thank you to **NotRexed and the Hookshot contributors**, and to everyone building on that foundation.
-Longshot also draws on work from **Eden, Eglantine, suyu, EvilBoyce / evilmfkr** and many other projects and contributors.
-The [full project credits](https://git.magicbean.dev/MagicBeanDev/Longshot/src/branch/main/README.md#credits) record those contributions in one maintained place.
+Longshot is free software under the
+[GNU GPL version 3 or later](https://git.magicbean.dev/MagicBeanDev/Longshot/src/branch/main/LICENSE); third-party
+components keep their own licences and notices. It is an independent fan project, not affiliated with or endorsed by
+game publishers or platform holders. We don't provide game files or keys: you need your own copy.
 
-Longshot is free software under the [GNU GPL version 3 or later](https://git.magicbean.dev/MagicBeanDev/Longshot/src/branch/main/LICENSE).
-Third-party components retain their own licences and notices.
-It is an independent fan project, not affiliated with or endorsed by game publishers or platform holders.
-We don't provide game files or keys; you'll need your own supported copy.
-
-The bean illustrations and Longshot icon are supplied project artwork; the team logo comes from [magicbean.dev](https://magicbean.dev/).
-This site uses Atkinson Hyperlegible Next for readable text and Libertinus Serif for headings, with fonts served locally.
-[Atkinson font licence](/fonts/atkinson/OFL.txt).
+The bean illustrations and the Longshot logo are the project's own artwork; the team logo is from
+[magicbean.dev](https://magicbean.dev/). This site uses the Longshot Launcher's fonts, served from this site:
+Atkinson Hyperlegible Next for text ([licence](/fonts/atkinson/OFL.txt)) and Longshot Display, from Encode Sans, for
+headings ([licence](/fonts/longshot-display/OFL.txt)).

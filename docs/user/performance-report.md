@@ -6,15 +6,16 @@ to build anything again or install any tools.
 
 ## 1. Turn on the profiling mode
 
-In the game folder (the folder with `image.bin` in it: `Games\Longshot` in your user folder on Windows, `~/Games/Longshot`
-on Linux, unless you chose another one), create a text file named **`longshot_env.txt`** that contains this line:
+In your profile's folder (`%LOCALAPPDATA%\Longshot\data\profiles\<profile>` on Windows,
+`~/.local/share/longshot/profiles/<profile>` on Linux: [where the files go](updates-and-saves.md#where-the-files-go)),
+create a text file named **`longshot_env.txt`**, next to `profile.json`, that contains this line:
 
 ```
 HOS_PROFILE=1
 ```
 
 While it's on, the game records what each part of it is doing all the time, how long each frame takes and what each
-stutter was spent on, into a new folder in the game folder's `logs` folder, named after the time you started the game
+stutter was spent on, into a new folder in the [game folder](updates-and-saves.md#where-the-files-go)'s `logs` folder, named after the time you started the game
 (for example `logs/profile-20261116-190312`). Each start makes a new folder. It makes the game a little slower while it
 is on, and the folder grows by roughly 10 to 30 MB a minute.
 
@@ -26,9 +27,8 @@ File name extensions**.
 1. Start the game. If it was already running, close it and start it again, because it only reads the file at startup.
 2. Go to the place where it runs badly and stay there for **60 to 90 seconds**. Do the same thing the whole time, for
    example stand still, turn the camera or walk one route. Write down what you did.
-3. While it's still slow, open the menu (<kbd>F1</kbd>), go to **Gameplay** and choose **Bug report**. This saves a
-   folder in `bug-reports` in the game folder with the log, a screenshot and your PC's details, with your user name
-   taken out.
+3. While it's still slow, open the menu (<kbd>F1</kbd>), go to **Gameplay** and choose **Bug report**
+   ([what it saves](reporting-and-contributing.md#report-a-bug)).
 4. Quit the game normally.
 
 ## 3. Send it

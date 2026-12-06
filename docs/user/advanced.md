@@ -1,177 +1,182 @@
 # Advanced setup
 
-What the [settings](graphics-and-controls.md) don't cover: the build's options, the upscalers whose files come from
-their makers, switches in `longshot_env.txt`, and the game and the builder from the command line.
+For what the [settings](graphics-and-controls.md) don't cover: build options, upscalers from NVIDIA, AMD and Intel, a
+headset, switches, the command line, and the sandbox. Most players never need this page.
 
 ## Build options
 
-These are in the launcher's build settings.
+The launcher's build screen has these, besides the version to build:
 
-- **Compile shaders:** what the build prepares at its end. **Most** (the default) prepares every shader and the
-  pipelines the game is known to use; **All** adds about 50,000 predicted pipelines that play almost never uses, for
-  about 40% more preparation time. A preparation the game runs at a start (after an update or a new graphics driver)
-  follows the same choice, kept as `compile_shaders` in `longshot_options.ini` (0 Most, 1 All).
-- **Prepare shaders now:** off, the first start prepares them instead. A build whose preparation stopped ("the GPU driver
-  stopped responding") leaves `longshot_prepare_skipped` in the game folder's `cache` folder, and the game then builds
-  each shader when it is first drawn, with stutter, until you delete that file or build again.
-- **Build files:** the compiled files (about 2 GB) are kept, so an update rebuilds only what
-  changed: a new version that changes little takes seconds to build. The builder keeps its files within 12 GB by
-  itself, the ones used longest ago let go first. The launcher keeps them in its own folder; its **Storage** page shows them and **Remove**
-  deletes them. A build from the command line keeps them in `~/.cache/longshot-builder` (Linux) or
-  `%LOCALAPPDATA%\Longshot\Builder` (Windows), or the folder a launcher gives `LONGSHOT_CACHE`. Deleting them is safe: the next build then takes as
-  long as the first.
+- **Optional modules:** extras you add to a build yourself, such as NVIDIA Streamline's Frame Generation (RTX 40 series
+  and later) or AMD's FSR 4 library. Each shows its licence before you enable it; see
+  [Optional upscalers](#optional-upscalers).
+- **Advanced → Game language:** the language the game is built in.
+- **Data and cache folders:** where the launcher keeps each build, its downloaded tools and the files that make the next
+  build faster.
+
+The launcher keeps the compiled files from each build, so an update rebuilds only what changed and usually takes a
+fraction of the first build. **Settings → Storage** shows what it keeps and removes what you no longer need. Removing
+them is safe: the next build just takes as long as the first.
 
 ## Optional upscalers
 
-AMD FSR 3.1 is in every build. NVIDIA DLSS, AMD FSR 4 and Intel XeSS run their makers' own files, under their makers'
-licenses: Longshot never includes them, and you never share a game folder built with them. Choose them in the
-**Upscaler** row once they are there; the log's `vk: NVIDIA DLSS:`, `vk: AMD FSR 4:` and `vk: Intel XeSS:` lines say
-whether each started, and why not.
+AMD FSR 3.1 is in every build. NVIDIA DLSS, AMD FSR 4 and Intel XeSS use their makers' own files, under their makers'
+licences, so Longshot never ships them. Turn one on under **Optional modules** on the build screen: it shows the licence,
+and the build fetches the files. **Never share a game folder built with them.** Then pick it in the **Upscaler** row.
+If one doesn't start, the log's `vk: NVIDIA DLSS:`, `vk: AMD FSR 4:` or `vk: Intel XeSS:` line says why.
 
-- **NVIDIA DLSS** (RTX cards): turn on **DLSS** in the launcher's build settings. It shows NVIDIA's license first; the
-  build then downloads NVIDIA's SDK and puts DLSS's and DLSS Frame Generation's runtimes in the game folder's `ngx`
-  folder. An update keeps them. A Windows build with DLSS also has NVIDIA Streamline's headers (MIT, in Longshot), and with
-  Streamline's files put beside `longshot-game.exe` by `scripts/fetch.py streamline --game` (a developer's tool, in a
-  checkout of Longshot's sources: [setup](../dev/setup.md#upscaler-sdks-optional)) it shows DLSS Frame Generation's
-  frames through Streamline. To have NVIDIA's NGX make them instead, set the Graphics tab's **DLSS FG through** row to
-  NGX (after a restart; the row shows where both Streamline's files and NGX's `nvngx_dlssg.dll` are there);
-  `RX_VK_DLSSG=0` in `longshot_env.txt` leaves Streamline out for a run, whatever the row says. A launcher that offers
-  Streamline has the build put its files there itself, once you accepted NVIDIA's licenses for them ([the
-  build](../dev/reference/build.md#the-upscalers-runtimes)): they stay on your PC; never share that game folder. On
-  Linux, NVIDIA's library loads the `ngx` folder's runtimes only from a folder whose whole path is plain ASCII: for a
-  game folder such as `~/Games/Longshot-Café`, the menu says so; copy `libnvidia-ngx-dlss*.so.*` from its `ngx` folder
-  into `~/.local/share/longshot/ngx`.
-- **AMD FSR 4** (Windows): turn on **FSR 4** in the launcher's build settings. It shows AMD's license first, then
-  fetches AMD's two DLLs into the game folder. On Linux, put a Vulkan FSR 4 library (`amd_fidelityfx_upscaler_vk.so`)
-  beside the game yourself: AMD publishes none for Linux.
-  **FSR 4 model** (`fsr4_model`, `auto-amd-s` or `lite-int8`) chooses AMD's network: **Auto**
-  keeps AMD's own pick for the GPU (FP8 on RDNA 4, full INT8 on RDNA 3 and Strix Halo, the RDNA 2 model on RX 6000, Lite
-  on Strix Point and Van Gogh). **Lite (INT8)** forces the Lite network, on Windows with an AMD GPU and the
-  `amd_fidelityfx_upscaler_vk.dll` the build fetches (FSR SDK 2.4's: the game checks the file's SHA-256 before it looks
-  inside, and leaves any other file to AMD's own pick, with the row hidden). On a GPU AMD's library lists no FSR 4 model
-  for (an NVIDIA or Intel GPU, a Radeon AMD names for none) the Lite network stands in, so FSR 4 is offered there too,
-  with nothing to choose; `RX_VK_FSR4_STANDIN=0` leaves FSR 4 off there. Linux can retain the saved Lite value but
-  cannot force it, so Auto is used.
-- **Intel XeSS** (Windows): turn on **XeSS** in the launcher's build settings. It shows Intel's license first, then
-  fetches Intel's `libxess.dll` into the game folder; a newer one from a recent
-  [Intel XeSS SDK](https://github.com/intel/xess/releases) release, put beside `longshot-game.exe` by hand, is kept. It
-  runs on Intel Arc and Iris Xe GPUs, and on other GPUs whose Vulkan driver has what XeSS needs. There is no XeSS for
-  Linux.
+### NVIDIA DLSS (RTX cards)
+
+The build puts DLSS's and DLSS Frame Generation's runtimes in the game folder's `ngx` folder; an update keeps them.
+
+- **Frame Generation on Windows** goes through NVIDIA Streamline when the launcher offers it: accept Streamline's
+  licence after DLSS's and the build adds its files. To have NVIDIA's NGX make the frames instead, set the Graphics
+  tab's **DLSS FG through** row to NGX (it applies after a restart). `RX_VK_DLSSG=0` in
+  [`longshot_env.txt`](#switches-longshot_envtxt) leaves Streamline out, whatever the row says.
+- **Linux:** NVIDIA's library loads the runtimes only from a folder whose whole path is plain ASCII. If your
+  [game folder](updates-and-saves.md#where-the-files-go)'s path has other characters (such as an accent in your user
+  name), the menu tells you; copy `libnvidia-ngx-dlss*.so.*` from its
+  `ngx` folder into `~/.local/share/longshot/ngx`.
+
+### AMD FSR 4
+
+- **Windows:** the build fetches AMD's two DLLs into the game folder.
+- **Linux:** AMD publishes no Linux library. Put a Vulkan FSR 4 library (`amd_fidelityfx_upscaler_vk.so`) beside the
+  game yourself.
+- **Other GPUs:** on an NVIDIA or Intel GPU, or a Radeon AMD lists no FSR 4 model for, FSR 4's Lite network stands in,
+  so FSR 4 is offered there too. `RX_VK_FSR4_STANDIN=0` turns that off.
+
+The **FSR 4 model** row picks AMD's network:
+
+- **Auto** keeps AMD's pick for your GPU (FP8 on RDNA 4, full INT8 on RDNA 3 and Strix Halo, the RDNA 2 model on
+  RX 6000, Lite on Strix Point and Van Gogh).
+- **Lite (INT8)** forces the lighter network. It works only on Windows, with an AMD GPU and the DLL the build fetched
+  (the game checks the file; with any other file the row is hidden). On Linux the saved choice is kept but Auto is used.
+
+### Intel XeSS (Windows)
+
+The build fetches Intel's `libxess.dll` into the game folder. A newer one from an
+[Intel XeSS SDK](https://github.com/intel/xess/releases) release, put there by hand, is kept. XeSS runs on Intel Arc and
+Iris Xe GPUs, and on other GPUs whose Vulkan driver supports what it needs. There is no XeSS for Linux.
 
 ## Headset
 
-The **Headset** row needs your headset's OpenXR runtime (SteamVR, Meta Quest Link, Monado, WiVRn), set as the active one,
-and Khronos' OpenXR loader, which Longshot does not include:
+The **Headset** row needs two things Longshot doesn't include:
 
-- **Windows:** put `openxr_loader.dll` (x64, from an [OpenXR-SDK](https://github.com/KhronosGroup/OpenXR-SDK-Source/releases)
-  release) in the game folder.
-- **Linux:** install your distribution's OpenXR loader package, which has `libopenxr_loader.so.1` (Debian and Ubuntu:
-  `libopenxr-loader1`).
+1. **Your headset's OpenXR runtime** (SteamVR, Meta Quest Link, Monado, WiVRn), set as the active one.
+2. **Khronos' OpenXR loader:**
+   - **Windows:** put `openxr_loader.dll` (x64, from an
+     [OpenXR-SDK](https://github.com/KhronosGroup/OpenXR-SDK-Source/releases) release) in the game folder.
+   - **Linux:** install your distribution's OpenXR loader package, which has `libopenxr_loader.so.1` (Debian and
+     Ubuntu: `libopenxr-loader1`).
 
-The game's sandbox (off by default) limits what the runtime can reach. If you turned it on (`HOS_SANDBOX=1`):
+Start your headset's runtime (SteamVR, Monado, WiVRn) before the game. With [the sandbox](#the-sandbox) on, the game
+cannot start other programs, so a runtime that would start itself from the game (SteamVR does when it is not running)
+does not.
 
-- **Windows:** the sandbox lets no headset runtime through yet. Start the game without `HOS_SANDBOX`.
-- **Linux:** with the row on, the sandbox lets the active runtime through from the next start: after turning the row on,
-  quit the game and start it again (a restart from the Insert menu keeps the sandbox's rules of the run before). Start the
-  runtime's service (Monado's, WiVRn's) before the game. A runtime other than Monado or WiVRn may not be reached with the
-  sandbox on.
+If you turned the sandbox on:
 
-Start your headset's runtime (SteamVR, Monado, WiVRn) before the game: with the sandbox on the game cannot start
-other programs, so a runtime that would start itself from the game (SteamVR does when it is not running) does not.
+- **Windows:** it lets no headset runtime through yet. Start the game without `HOS_SANDBOX`.
+- **Linux:** it lets the active runtime through from the next start: after turning the row on, quit the game and start
+  it again (a restart from the menu keeps the previous run's rules). Start the runtime's service (Monado's,
+  WiVRn's) first. Runtimes other than Monado and WiVRn may not be reachable.
 
 The log's `vk: headset:` lines say whether it started, and why not.
 
-## The sandbox
-
-Longshot can run the game in a sandbox. It is **off by default**: the game, and every mod, can do anything your account
-can. To turn it on, start the game with the environment variable `HOS_SANDBOX=1` (`longshot_env.txt` cannot set it).
-With it on, the game can read its own folder and write its own folders and files
-(saves, settings, caches, logs), and nothing else of yours, and it has no network of its own. Longshot itself (the program you start) does for the game what the sandbox keeps it from, with its own checks:
-
-- **Controllers.** Longshot reads your pads and passes the game their buttons, sticks, motion and rumble. It needs SDL3:
-  `SDL3.dll` in the game's `bin\` folder or beside Longshot on Windows, `libSDL3.so.0` on Linux (beside Longshot, or the
-  system's). Every kind of vibration goes through it too: HD rumble, a DualSense's fine haptics, speaker and trigger
-  kicks, an Xbox controller's trigger motors and a Steam Controller (2026)'s grips; Longshot sends each controller only
-  what its kind takes, and tells the game whether headphones are in a DualSense. A Steam Deck's own motion sensors
-  still work under Steam Input.
-- **Your files.** Longshot opens the game's files in your folders (saves, settings, caches, mods) for the game, on
-  Windows and Linux alike: the system lets the game itself into none of your folders, and no permission is changed on
-  them.
-- **Settings, crash reports, links and downloads** are written, published or opened by Longshot.
-- **Mods' network** (a mod you allowed to reach a server) is Longshot's, held to what each mod's own manifest declares.
-
-When something stops working only with the sandbox on, start the game once without `HOS_SANDBOX` to compare, and report
-both logs: their `sandbox:` lines say what was allowed. Details: [the sandbox](../dev/reference/sandbox.md).
-
 ## Switches: longshot_env.txt
 
-To apply a workaround to every build you play with a profile, create `longshot_env.txt` next to its `profile.json`.
-Put one `NAME=VALUE` switch on each line and restart the game. If the profile has no such file, Longshot reads
-`config/longshot_env.txt` in the build folder. Older builds keep the file at the root of that folder. An empty
-profile file skips all build-specific switches. The file takes only the game's own switches (names starting `RX_`, `HOS_`, `LONGSHOT_`, `EDEN_`,
-`NVN_` or `SDL_`) and no paths; the log names any line it left out. A menu row's setting is not a switch: set it
-for one start with `LONGSHOT_SET=<mod id>:<key>=<value>` (`longshot --list-settings` lists them), which wins over the
-row while the line is there, and `settings.toml` keeps your menu choice. Delete the line to undo it. On Windows, check
-that the file isn't really called `longshot_env.txt.txt` (File Explorer: **View → Show → File name extensions**).
+Switches change how the game runs, mostly to work around a problem. The pages that need one tell you which:
+[common problems](common-issues.md), [the Steam Deck](steam-deck-playbook.md),
+[slow performance](performance-report.md). The full list is for developers: [switches](../dev/reference/switches.md).
 
-The switches worth knowing as a player are on the pages that need them ([common problems](common-issues.md),
-[the Steam Deck](steam-deck-playbook.md), [slow performance](performance-report.md)). The full list is for developers:
-[switches](../dev/reference/switches.md).
+To set one:
+
+1. Create `longshot_env.txt` next to your profile's `profile.json`, in the profile's folder
+   ([where the files go](updates-and-saves.md#where-the-files-go)). It applies to every version you play with that
+   profile. (Without it, Longshot reads `config/longshot_env.txt` in the build folder, or that folder's root in older
+   builds. An empty profile file turns all the build's switches off.)
+2. Put one `NAME=VALUE` per line, then restart the game. Delete the line to undo it.
+
+Only the game's own switches are read (names starting `RX_`, `HOS_`, `LONGSHOT_`, `EDEN_`, `NVN_` or `SDL_`), and no
+paths; the log names any line it skipped. On Windows, make sure the file isn't really `longshot_env.txt.txt` (File
+Explorer: **View → Show → File name extensions**).
+
+A menu row's setting is not a switch. To override one for a while, add
+`LONGSHOT_SET=<mod id>:<key>=<value>` (`longshot --list-settings` lists them): it wins over the row while the line is
+there, and your menu choice stays saved.
 
 ## Start the game from the command line
 
-The game itself is `longshot-game.exe` on Windows and `longshot-game` on Linux, in the game folder
-(`builds/default/` beside `Longshot.exe`), and only `Longshot.exe` starts it: `Longshot.exe` checks the game is up to
-date and starts it with your profile. Start `Longshot.exe` (`Longshot` on Linux), with the game's arguments after
-`--` (`Longshot.exe -- --romfs D:\romfs`). When the game needs a build (a mod with code was turned on), it asks `Longshot.exe` to build it again and `Longshot.exe` starts it again ([updates and saves](updates-and-saves.md#the-folder-you-start-longshot-from)).
+Always start the game through `Longshot.exe` (`Longshot` on Linux), in the version's folder (**Versions**, select the
+version, **Open folder**): it checks the game is up to date and starts it with the profile you give it. The game itself
+(`longshot-game.exe`, `longshot-game` on Linux, in `builds/default/`) is started only by it. Put the game's arguments after `--`. When the game needs a new build (a mod with code was turned on), Longshot
+builds it and starts it again ([updates and saves](updates-and-saves.md#the-folder-you-start-longshot-from)).
 
 | Argument | What it does |
 |---|---|
-| `--user <folder>` | Where the game keeps your recordings, the mouse's sensitivity and its temporary files. Default: `%APPDATA%\Longshot` on Windows, `~/.local/share/longshot` on Linux; with a portable launcher, the profile's `user` folder (an old `user` folder in the game folder is moved there once). Your saves and settings are your profile's, wherever `--user` points |
-| `--romfs <folder>` | A folder of the game's files (an unpacked RomFS) to read instead of your `.nup` |
-| `--prepare-shaders` | Prepare the shaders as the first start does, then exit |
-| `--compile-shaders all` or `most` | What this run's preparation builds ([build options](#build-options)) |
+| `--user <folder>` | Where the game keeps your recordings, the mouse's sensitivity and its temporary files. Default: `%APPDATA%\Longshot` on Windows, `~/.local/share/longshot` on Linux; with a portable launcher, the profile's `user` folder. Your saves and settings stay with your profile either way |
+| `--romfs <folder>` | Read the game's files from an unpacked RomFS folder instead of your `.nup` |
 
 ```sh
-cd ~/Games/Longshot
-./Longshot -- --user "$HOME/longshot-data"
+cd ~/.local/share/longshot/versions/<version>
+./Longshot --profile ~/.local/share/longshot/profiles/default -- --user "$HOME/longshot-data"
 ```
 
 ## The builder from the command line
 
-Build through the launcher. Its builder is one file per version, `longshot-builder`, which also runs on its own from the
-command line, over SSH or in a script: each version's (`longshot-builder-<version>-linux-x64`,
-`longshot-builder-<version>-windows-x64.exe`) is on [Longshot's releases](https://git.magicbean.dev/MagicBeanDev/Longshot/releases).
-It needs nothing else: what it builds with is inside, unpacked into its cache the first time (about 2 s).
+The launcher is the easy way to build. Its builder, `longshot-builder`, also runs on its own (over SSH, in a script).
+Each version is a single file with everything it needs, on [Longshot's
+releases](https://git.magicbean.dev/MagicBeanDev/Longshot/releases): `longshot-builder-<version>-linux-x64` or
+`longshot-builder-<version>-windows-x64.exe` (same arguments).
 
 ```sh
 ./longshot-builder-<version>-linux-x64 build --game ~/your-game.nup --out ~/Games/Longshot   # build
-./longshot-builder-<version>-linux-x64 update ~/Games/Longshot                              # build again with this version
+./longshot-builder-<version>-linux-x64 update ~/Games/Longshot                              # rebuild with this version
 ./longshot-builder-<version>-linux-x64 check --game ~/your-game.nup                         # only check your game's version
 ```
 
-On Windows, run `longshot-builder-<version>-windows-x64.exe` with the same arguments ([all its
-options](../dev/reference/build.md#build-a-game-folder)). An upscaler's
-files need its maker's license: `--upscaler dlss,fsr4,xess --accept-licenses nvidia,amd,intel`. `--log <file>` saves the
-build's output; `--jobs <n>` (or `LONGSHOT_JOBS=<n>`) limits how many files compile at once, and how many CPU threads
-every other step of the build uses (translating, the button prompts, preparing the shaders), so the PC stays usable
-while it builds. Keep the `.nup` where it was when you built: the game reads its files from it. To build from a clone of this repository, see the
-[developer setup](../dev/setup.md).
+Useful options ([all of them](../dev/reference/build.md#build-a-game-folder)):
+
+- `--upscaler dlss,fsr4,xess --accept-licenses nvidia,amd,intel` adds the [optional upscalers](#optional-upscalers).
+- `--jobs <n>` (or `LONGSHOT_JOBS=<n>`) limits how many CPU threads the build uses, so the PC stays usable.
+- `--log <file>` saves the build's output.
+
+Keep the `.nup` where it was when you built: the game reads its files from it. To build from Longshot's sources, see
+the [developer setup](../dev/setup.md).
 
 ## Linux: faster GPU memory (/dev/udmabuf)
 
-Longshot imports GPU memory fastest through the kernel's `udmabuf` device. Without access to it the game warns, on
-stderr and in `longshot_log.txt`, and imports more slowly, much more on AMD (RADV). On NVIDIA's driver you can ignore the
-warning.
+Longshot imports GPU memory fastest through the kernel's `udmabuf` device. Without access to it, the game warns (on
+stderr and in `longshot_log.txt`) and imports more slowly, much more on AMD (RADV). On NVIDIA's driver you can ignore
+the warning.
 
 Check with `ls -l /dev/udmabuf` and `id`. If the device is missing, load it with `sudo modprobe udmabuf`. Then give
-your user access in one of these ways:
+your user access with a rule in `/etc/udev/rules.d/70-longshot-udmabuf.rules`, one of:
 
-1. **On a desktop:** put `SUBSYSTEM=="misc", KERNEL=="udmabuf", TAG+="uaccess"` in
-   `/etc/udev/rules.d/70-longshot-udmabuf.rules`. It grants the device to the user at the screen.
+1. **On a desktop:** `SUBSYSTEM=="misc", KERNEL=="udmabuf", TAG+="uaccess"` grants the device to the user at the screen.
 2. **Over SSH or as a service:** create a `udmabuf` group with only the game's user in it, and use
-   `SUBSYSTEM=="misc", KERNEL=="udmabuf", GROUP="udmabuf", MODE="0660"` in that file instead.
+   `SUBSYSTEM=="misc", KERNEL=="udmabuf", GROUP="udmabuf", MODE="0660"`.
 
-Apply the rule with `sudo udevadm control --reload-rules` and
+Apply it with `sudo udevadm control --reload-rules` and
 `sudo udevadm trigger --action=add /sys/class/misc/udmabuf`, then log out and back in after a group change. Never run
 the game as root or make the device writable for everyone.
+
+## The sandbox
+
+The sandbox is **off by default**: the game, and every mod, can do anything your account can. To turn it on, start
+the game with the environment variable `HOS_SANDBOX=1` (`longshot_env.txt` can't set it).
+
+With it on, the game can read its own folder and write its own files (saves, settings, caches, logs), nothing else of
+yours, and has no network. Longshot (the program you start) does the rest for it, with its own checks:
+
+- **Controllers:** Longshot reads your pads and passes the game their buttons, sticks, motion and rumble (including HD
+  rumble, DualSense haptics and Xbox trigger motors). It needs SDL3: `SDL3.dll` in the game's `bin\` folder or beside
+  Longshot on Windows, `libSDL3.so.0` on Linux (beside Longshot, or the system's).
+- **Your files:** Longshot opens the game's files in your folders (saves, settings, caches, mods) for it; no
+  permission on them changes.
+- **Settings, crash reports, links and downloads** are handled by Longshot.
+- **Mods' network:** a mod you allowed to reach a server goes through Longshot, limited to what its manifest declares.
+
+If something breaks only with the sandbox on, start once without `HOS_SANDBOX` to compare and report both logs: their
+`sandbox:` lines say what was allowed. Headsets: see [Headset](#headset). Details: [the
+sandbox](../dev/reference/sandbox.md).

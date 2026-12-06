@@ -1,6 +1,6 @@
 # ReShade FX presets
 
-Open **Graphics → Post-processing** in the Insert menu. The **ReShade preset** row offers Off, User, Longshot's own
+Open **Graphics → Post-processing** in the menu (<kbd>F1</kbd>). The **ReShade preset** row offers Off, User, Longshot's own
 presets (Warm, Cool, HDR Vibrance, Depth View, Depth Haze and twenty Clarity presets) and the presets of the
 [mods](../modding/reshade.md) that are on. Adding, removing or switching a mod of presets changes the list at once,
 with no restart. The renderer prepares an

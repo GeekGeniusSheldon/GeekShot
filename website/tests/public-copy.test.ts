@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { GAME_BRANDING, publicGameText, publicProgressItem } from '../src/lib/public-copy.ts';
+import { GAME_BRANDING, publicGameText } from '../src/lib/public-copy.ts';
 
 test('public descriptions use neutral game, platform, place and character wording', () => {
   for (const text of ['The Legend of Zelda: Ocarina of Time', 'Nintendo Switch 2', 'OoT',
@@ -18,20 +18,6 @@ test('archived world-name shorthand stays neutral without changing the specific 
     'the game world, then the main outdoor area and the castle');
   assert.equal(publicGameText('hyrule'), 'the game world');
   assert.equal(publicGameText('Hyrulean'), 'Hyrulean');
-});
-
-test('activity exports neutralize title and search copy without altering source records or identifiers', () => {
-  const item = { title: 'fix: OoT crashes in Kokiri Forest', originalTitle: 'fix: OoT crashes in Kokiri Forest',
-    summary: 'Zelda on Nintendo Switch 2', workaround: 'Try outside Hyrule Field', labels: ['Ocarina of Time', 'Graphics'],
-    id: 'pull:12', url: 'https://git.magicbean.dev/MagicBeanDev/Longshot/pulls/12', report: { version: '3.0.0' } };
-  const result = publicProgressItem(item);
-  for (const text of [result.title, result.originalTitle, result.summary, result.workaround, ...result.labels]) {
-    assert.doesNotMatch(text, /\boot\b|kokiri|zelda|nintendo|switch|hyrule|ocarina/i);
-  }
-  assert.equal(result.id, item.id);
-  assert.equal(result.url, item.url);
-  assert.equal(result.report, item.report);
-  assert.match(item.originalTitle, /OoT/);
 });
 
 test('players\' issue titles come out with no name the site check rejects', () => {

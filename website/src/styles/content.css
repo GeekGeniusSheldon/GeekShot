@@ -9,7 +9,40 @@
   :is(table, pre):focus-visible { outline: 2px solid var(--sl-color-text-accent); outline-offset: 2px; }
   th { background: var(--panel); }
   :is(th, td) { border-color: var(--border); padding: .8rem 1rem; }
+  /* (a table's first column is its rows' names: kept on one line) */
+  :is(th, td):first-child { white-space: nowrap; }
   code:not(pre code) { border: 1px solid var(--border); border-radius: 4px; padding: .08em .3em; }
+}
+
+/* Tables on a phone. A table of two columns (a name and what it is), or one whose cells carry their column's name
+   (td[data-label]), becomes a card a row: the row's name its title, each other cell under it with its column's name.
+   Any other table stays a table: tighter, its names column wrapping and held at the left edge while the rest scrolls
+   under it, with a pale glow on the right edge while there's more to see (a shadow wouldn't show on the dark page). */
+@media (max-width: 40rem) {
+  .sl-markdown-content table:not(:where(.not-content *)) {
+    :is(th, td) { padding: .6rem .7rem; }
+    :is(th, td):first-child { white-space: normal; min-width: 6.5rem; }
+  }
+  .sl-markdown-content table:is(:has(td[data-label]), :not(:has(tr > :nth-child(3)))):not(:where(.not-content *)) {
+    display: grid; gap: .6rem; overflow: visible;
+    thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+    tbody { display: grid; gap: .6rem; }
+    tr { display: block; margin: 0; padding: .85rem 1rem; border: 1px solid var(--border); border-radius: 10px; background: var(--panel); }
+    td { display: block; margin: 0; padding: .2rem 0; border: 0; }
+    td:first-child { padding-bottom: .35rem; color: var(--ink-text); font-weight: 700; font-size: var(--text-base); }
+    td[data-label]:not(:first-child)::before {
+      content: attr(data-label); display: block; color: var(--sl-color-text-accent); font-size: var(--text-label);
+      font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
+    }
+    td:not(:first-child) + td { margin-top: .4rem; }
+  }
+  .sl-markdown-content table:has(tr > :nth-child(3)):not(:has(td[data-label])):not(:where(.not-content *)) {
+    background:
+      linear-gradient(to left, var(--sl-color-bg) 40%, transparent) right / 2.5rem 100% no-repeat local,
+      radial-gradient(farthest-side at 100% 50%, #f2e3c640, transparent) right / .8rem 100% no-repeat scroll;
+    :is(th, td):first-child { position: sticky; left: 0; z-index: 1; box-shadow: 1px 0 0 var(--border); }
+    td:first-child { background: var(--sl-color-bg); }
+  }
 }
 
 /* Sections that open and close (the help page) */
@@ -21,20 +54,34 @@
   .manual-guide summary::marker { color: var(--sl-color-text-accent); }
   .manual-guide table { display: block; max-width: 100%; overflow-x: auto; font-size: var(--text-sm); }
   .manual-guide :is(pre,code) { overflow-wrap: anywhere; }
-  .install-hub { display: grid; gap: 1rem; max-width: 46rem; }
+  .install-hub { display: grid; gap: 1rem; }
   .install-hub > p { margin: 0; }
-  .install-hub-card { margin: 0; padding: 1.4rem 1.6rem; border: 1px solid var(--border); border-left: 4px solid var(--sl-color-text-accent); border-radius: 10px; background: var(--panel); }
+  .install-hub-card { margin: 0; padding: 1.4rem 1.6rem; border: 1px solid var(--border); border-left: 4px solid var(--ink-sage); border-radius: 10px; background: var(--panel); }
   .install-hub-card h2 { margin-top: 0; font-size: var(--text-xl); }
+  /* (each card in turn takes the next colour of the bar along the top of the page, sand left out: russet, mustard, sage,
+     olive) */
+  .install-hub-card:nth-child(4n + 1 of .install-hub-card) { border-left-color: var(--ink-russet); }
+  .install-hub-card:nth-child(4n + 2 of .install-hub-card) { border-left-color: var(--ink-mustard); }
+  .install-hub-card:nth-child(4n + 3 of .install-hub-card) { border-left-color: var(--ink-sage); }
+  .install-hub-card:nth-child(4n + 4 of .install-hub-card) { border-left-color: var(--ink-olive); }
   .install-hub-card p { color: var(--sl-color-gray-2); font-size: var(--text-sm); }
-  .download-buttons { display: flex; flex-wrap: wrap; gap: .75rem; margin: 1.2rem 0; }
+  /* (the two downloads side by side, half the width each; one above the other on a narrow screen) */
+  .download-buttons { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: .75rem; margin: 1.2rem 0; }
   .launcher-version { margin: .9rem 0 0; font-size: var(--text-sm); }
   .launcher-version [data-launcher-version] { font-weight: 600; color: var(--sl-color-white); }
   .download-buttons a[aria-disabled='true'] { opacity: .65; cursor: default; }
   .download-buttons a[hidden] { display: none; }
+  .launcher-hashes { margin: 1rem 0; font-size: var(--text-xs); }
+  .launcher-hashes summary { cursor: pointer; color: var(--sl-color-gray-2); }
+  .launcher-hashes ul { list-style: none; padding: 0; }
+  .launcher-hashes li { margin: .5rem 0; overflow-wrap: anywhere; }
+  .launcher-hashes .sum { color: var(--ink-text); background: var(--ink-black); }
+  .launcher-hashes-note { font-size: var(--text-xs); }
   .launcher-channel:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .5rem; margin: 1.2rem 0 0; }
   .launcher-channel > :is(span, label) { margin-block: 0; }  /* (not the content's flow spacing between them) */
   .launcher-channel > span { margin-right: .25rem; font-weight: 600; font-size: var(--text-sm); color: var(--sl-color-white); }
-  .launcher-channel label { padding: .3rem .85rem; border: 1px solid var(--border); border-radius: 999px; font-size: var(--text-sm); cursor: pointer; }
+  /* (an unchosen channel's outline the launcher's, 3:1 against the page) */
+  .launcher-channel label { padding: .3rem .85rem; border: 1px solid var(--ink-outline); border-radius: 999px; font-size: var(--text-sm); cursor: pointer; }
   .launcher-channel label:has(:checked) { border-color: var(--sl-color-text-accent); background: var(--sl-color-accent-low); color: var(--sl-color-white); }
   .launcher-channel label:has(:disabled) { border-style: dashed; color: var(--sl-color-gray-3); cursor: default; }
   .launcher-channel label small { font-size: .8em; }
@@ -64,7 +111,7 @@
   .issue-finder-group li a { position: relative; display: block; padding: .4rem 0 .4rem 1.1rem; color: var(--sl-color-gray-2); text-decoration: none; }
   .issue-finder-group li a::before { content: '›'; position: absolute; left: .1rem; color: var(--sl-color-text-accent); font-weight: 700; }
   .issue-finder-group li a:hover { color: var(--sl-color-text-accent); text-decoration: underline; }
-  .issue-finder-stuck { border-color: var(--sl-color-text-accent); background: var(--sl-color-accent-low); }
+  .issue-finder-stuck { grid-column: 1 / -1; border-color: var(--sl-color-text-accent); background: var(--sl-color-accent-low); }
   .issue-finder-stuck p { margin: .6rem 0 0; color: var(--sl-color-gray-2); font-size: var(--text-sm); line-height: 1.5; }
   .issue-category { display: block; color: var(--sl-color-text-accent); font-family: var(--sl-font); font-size: var(--text-label); font-weight: 700; letter-spacing: .08em; line-height: 1.5; text-transform: uppercase; }
   /* The groups and their problems. */
@@ -107,58 +154,59 @@
 
 /* Graphics settings */
 .sl-markdown-content {
-  .graphics-settings { margin-block: 2rem; }
-  .graphics-settings [hidden] { display: none !important; }
-  .graphics-filters { display: flex; align-items: end; flex-wrap: wrap; gap: 1rem; padding: 1.25rem; border: 1px solid var(--border); border-radius: 10px; background: var(--panel); }
-  .graphics-filters label { flex: 1 1 14rem; font-weight: 600; margin: 0; min-width: 0; }
-  .graphics-filters :is(input,select,button) { min-height: 44px; padding: .65rem .8rem; border: 1px solid var(--border); border-radius: 6px; font: inherit; color: var(--sl-color-white); background: var(--panel); }
-  .graphics-filters :is(input,select) { display: block; width: 100%; margin-top: .5rem; }
-  .graphics-filters button { cursor: pointer; margin: 0; }
-  .graphics-settings :is(input,select,button,summary,a):focus-visible { outline: 2px solid var(--sl-color-text-accent); outline-offset: 4px; }
-  .graphics-count { color: var(--sl-color-gray-2); font-size: var(--text-xs); }
-  .graphics-jump { display: grid; grid-template-columns: 2fr repeat(3, minmax(0, 1fr)); gap: 1rem 1.5rem; margin-bottom: 1.5rem; padding: 1.25rem; border: 1px solid var(--border); border-radius: 10px; }
-  .graphics-jump > div { margin: 0; min-width: 0; }
-  .graphics-jump p { margin: 0 0 .4rem; color: var(--sl-color-text-accent); font-size: var(--text-label); font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }
-  .graphics-jump ul { margin: 0; padding: 0; list-style: none; columns: 2 12rem; column-gap: 1.5rem; }
-  .graphics-jump li { margin: 0 0 .3rem; font-size: var(--text-xs); break-inside: avoid; }
-  .graphics-jump li span { color: var(--sl-color-gray-3); font-size: var(--text-label); }
-  .graphics-jump > div:not(:first-child) ul { columns: 1; }
-  .graphics-group { margin-top: 2.5rem; }
-  .graphics-tab { margin: 0 0 -.4rem !important; color: var(--sl-color-text-accent); font-size: var(--text-label); font-weight: 700; letter-spacing: .1em; }
-  .graphics-group h3 { font-size: var(--text-xl); }
-  /* one row a setting, read down a tab like a table: name and badges | what it does and its choices | default */
-  .graphics-head, .graphics-row { display: grid; grid-template-columns: minmax(0, 12rem) minmax(0, 1fr) minmax(0, 9.5rem); gap: .4rem 1.5rem; }
-  .graphics-head { margin-top: .75rem; padding-bottom: .5rem; border-bottom: 1px solid var(--border); color: var(--sl-color-gray-3); font-size: var(--text-label); font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
-  .graphics-head > *, .graphics-row > *, .graphics-about > *, .graphics-name > * { margin: 0; }
+  .graphics-settings { margin-block: 1.5rem 2rem; }
+  .graphics-settings [hidden] { display: none; }  /* (above every display below: more specific) */
+  .graphics-settings :is(input,summary,a):focus-visible { outline: 2px solid var(--sl-color-text-accent); outline-offset: 3px; }
+  /* the row of tabs: the launcher's pill buttons, one a tab */
+  .graphics-tabs ul { display: flex; flex-wrap: wrap; gap: .5rem; margin: 0; padding: 0; list-style: none; }
+  .graphics-tabs li { margin: 0; }
+  .graphics-tabs a { display: inline-flex; align-items: center; min-height: 40px; padding: .35rem 1.1rem; border: 2px solid var(--ink-outline); border-radius: 999px; color: var(--sl-color-white); font-size: var(--text-sm); font-weight: 600; text-decoration: none; background: var(--panel); }
+  .graphics-tabs a:hover { border-color: var(--ink-mustard); background: var(--panel-hover); }
+  /* one search field, kept in view while the list scrolls */
+  .graphics-search { margin-top: 1rem; }
+  .graphics-search label { position: relative; display: block; margin: 0; }
+  .graphics-search svg { position: absolute; left: 1rem; top: 50%; translate: 0 -50%; color: var(--sl-color-gray-3); pointer-events: none; }
+  .graphics-search input { display: block; width: 100%; min-height: 52px; margin: 0; padding: .75rem 1rem .75rem 2.9rem; border: 2px solid var(--border); border-radius: 999px; font: inherit; font-size: var(--text-base); color: var(--sl-color-white); background: var(--ink-well); box-shadow: 0 6px 18px rgb(0 0 0 / .35); }
+  .graphics-search input::placeholder { color: var(--sl-color-gray-3); opacity: 1; }
+  .graphics-search input:focus { border-color: var(--ink-mustard); outline: none; }
+  .graphics-search label:focus-within svg { color: var(--ink-mustard); }
+  .graphics-count { margin: .6rem 0 0 1.1rem; color: var(--sl-color-gray-3); font-size: var(--text-xs); }
+  .graphics-empty { margin-top: 1.5rem; padding: 1.25rem; border: 1px dashed var(--border); border-radius: 10px; color: var(--sl-color-gray-2); text-align: center; }
+  /* a tab: its name, then its sections (Graphics) or its rows */
+  .graphics-tab-block { margin-top: 3rem; }
+  .graphics-tab-title { padding-bottom: .5rem; border-bottom: 2px solid var(--ink-mustard); font-size: var(--text-2xl); scroll-margin-top: calc(var(--sl-nav-height) + 5.5rem); }
+  .graphics-tab-title span { color: var(--sl-color-gray-3); font-size: var(--text-base); font-weight: 400; }
+  .graphics-group { margin-top: 1.75rem; }
+  .graphics-tab-title + .graphics-group { margin-top: .5rem; }
+  .graphics-section-title { margin: 0 0 .25rem; color: var(--sl-color-text-accent); font-size: var(--text-sm); font-weight: 700; letter-spacing: .08em; text-transform: uppercase; scroll-margin-top: calc(var(--sl-nav-height) + 5.5rem); }
+  /* one row a setting: name and tags | what it does and its choices | default */
+  .graphics-row { display: grid; grid-template-columns: minmax(0, 13rem) minmax(0, 1fr) minmax(0, 9rem); gap: .4rem 1.5rem; }
+  .graphics-row > *, .graphics-about > *, .graphics-name > * { margin: 0; }
   .graphics-list { margin: 0; }
-  .graphics-row { margin: 0; padding-block: 1rem; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
-  .graphics-row h4 { font-family: var(--sl-font); font-size: var(--text-base); font-weight: 600; line-height: 1.45; }
-  .graphics-row h4 a { color: var(--sl-color-white); text-decoration: none; }
-  .graphics-row h4 a:hover { text-decoration: underline; }
+  .graphics-row { margin: 0; padding-block: 1rem; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; scroll-margin-top: calc(var(--sl-nav-height) + 5.5rem); }
+  .graphics-row :is(h4,h5) { font-family: var(--sl-font); font-size: var(--text-base); font-weight: 600; line-height: 1.45; scroll-margin-top: calc(var(--sl-nav-height) + 5.5rem); }
+  .graphics-row :is(h4,h5) a { color: var(--sl-color-white); text-decoration: none; }
+  .graphics-row :is(h4,h5) a:hover { text-decoration: underline; }
   .graphics-row:target, .graphics-row:has(:target) { background: var(--panel); box-shadow: -.75rem 0 0 var(--panel), .75rem 0 0 var(--panel); }
-  .graphics-badges { display: flex; flex-wrap: wrap; gap: .3rem; margin-top: .4rem !important; padding: 0; list-style: none; }
-  .graphics-badges li { margin: 0; padding: 0 .5rem; border: 1px solid var(--border); border-radius: 999px; color: var(--sl-color-gray-2); font-size: var(--text-label); font-weight: 600; line-height: 1.7; }
+  .graphics-badges { display: flex; flex-wrap: wrap; gap: .3rem; margin-top: .4rem; padding: 0; list-style: none; }
+  /* (a badge that wraps to two lines keeps its shape: rounded corners, not a pill) */
+  .graphics-badges li { margin: 0; padding: .1rem .5rem; border: 1px solid var(--border); border-radius: 6px; color: var(--sl-color-gray-2); font-size: var(--text-label); font-weight: 600; line-height: 1.45; }
   .graphics-badges .graphics-badge-restart { color: var(--sl-color-text-accent); border-color: var(--sl-color-text-accent); }
   .graphics-summary { color: var(--sl-color-gray-1); font-size: var(--text-sm); line-height: 1.55; }
-  .graphics-choices, .graphics-row details p { margin-top: .35rem !important; color: var(--sl-color-gray-2); font-size: var(--text-xs); line-height: 1.55; }
-  .graphics-choices > span, .graphics-default > span { color: var(--sl-color-gray-3); font-size: var(--text-label); font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
-  .graphics-choices > span { margin-right: .35rem; }
-  .graphics-default > span { display: none; }
+  .graphics-choices, .graphics-row details p { margin-top: .35rem; color: var(--sl-color-gray-2); font-size: var(--text-xs); line-height: 1.55; }
+  .graphics-choices > span, .graphics-default > span { display: block; color: var(--sl-color-gray-3); font-size: var(--text-label); font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+  .graphics-choices > span { display: inline; margin-right: .35rem; }
   .graphics-default { font-size: var(--text-xs); color: var(--sl-color-white); line-height: 1.55; }
-  .graphics-row details { margin-top: .25rem !important; padding: 0; border: 0; background: none; }
+  .graphics-row details { margin-top: .25rem; padding: 0; border: 0; background: none; }
   .graphics-row summary { display: inline-flex; align-items: center; min-height: 32px; padding: 0; color: var(--sl-color-text-accent); cursor: pointer; font-weight: 600; font-size: var(--text-xs); }
 }
-@media (max-width: 50rem) { .sl-markdown-content .graphics-jump { grid-template-columns: repeat(3, minmax(0, 1fr)); } .sl-markdown-content .graphics-jump > div:first-child { grid-column: 1 / -1; } }
-@media (max-width: 30rem) { .sl-markdown-content .graphics-jump { gap: .75rem 1rem; padding: 1rem; } .sl-markdown-content .graphics-jump > div:first-child ul { display: flex; flex-wrap: wrap; gap: .1rem .9rem; } }
 @media (max-width: 48rem) {
-  .sl-markdown-content .graphics-head { display: none; }
-  .sl-markdown-content .graphics-row { grid-template-columns: minmax(0, 1fr); border-top: 0; }
-  .sl-markdown-content .graphics-list { margin-top: .75rem; border-top: 1px solid var(--border); }
+  .sl-markdown-content .graphics-row { grid-template-columns: minmax(0, 1fr); }
   .sl-markdown-content .graphics-default { order: 3; }
   .sl-markdown-content .graphics-default > span { display: inline; margin-right: .35rem; }
 }
 @media print {
-  .graphics-filters, .graphics-count, .graphics-jump { display: none !important; }
+  .graphics-search, .graphics-count, .graphics-tabs { display: none; }
   .graphics-row { break-inside: avoid; }
   .graphics-row details::details-content { display: block; content-visibility: visible; }
   .graphics-row details > :not(summary) { display: block; }
@@ -194,6 +242,24 @@
   width: 100%;
 }
 .sl-markdown-content .save-transfer-guide :is(th, td) { vertical-align: top; }
-/* File details share the same button treatment on installation and downloads. */
+/* (a download's name over its file details, here and on the front page) */
 .download-buttons .button { flex-direction: column; gap: .15rem; }
-.download-buttons .button small { font-size: var(--text-xs); font-weight: 400; }
+.download-buttons .button small { display: block; font-size: var(--text-xs); font-weight: 400; }
+
+/* Screenshots in the guides: set apart from the text around them, with a soft shadow so their dark edges read on the
+   dark page */
+.sl-markdown-content :is(a, p):has(> img):not(.not-content, .not-content *) { display: block; margin-block: 1rem 1.25rem; }
+.sl-markdown-content img:not(.not-content img, .not-content) {
+  display: block; border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 8px 24px #0009, 0 2px 6px #0006;
+}
+
+/* Install step 2: each OS's notes, the visitor's open and first (lib/launcher-channel.ts), the other folded. */
+.install-hub details.install-os {
+  margin-block: 0.75rem; border: 1px solid var(--ink-line); border-radius: 10px; background: var(--ink-well);
+  > summary { cursor: pointer; padding: 0.6rem 0.9rem; font-weight: 700; color: var(--ink-text); }
+  > :not(summary) { margin-inline: 0.9rem; }
+  > :last-child { margin-bottom: 0.9rem; }
+  &[data-visitor-os] { border-color: var(--ink-outline); }
+}
+/* a download button's size and format, under its label */
+.download-buttons .button small { display: block; font-weight: 600; font-size: 0.8em; color: inherit; opacity: 0.8; }
