@@ -436,7 +436,11 @@ pub fn output_text_line(text: &str) -> Result<String, String> {
 
 /// The lines a value is written as (key, text), by its declaration's codec as [`options_value`] reads them; `Err` for a
 /// value the file cannot hold here (an output size or a device not in the lists the game knows).
-fn options_lines(s: &SettingSpec, v: &J) -> Result<Vec<(String, String)>, String> {
+fn options_lines(
+    s: &SettingSpec,
+    v: &J,
+    sampled: Option<&host_sys::settings_link::LsCapabilities>,
+) -> Result<Vec<(String, String)>, String> {
     let n = &s.native;
     let choice = matches!(s.kind, SettingType::Choice { .. });
     let index = || v.as_i64().unwrap_or(0);
@@ -461,7 +465,13 @@ fn options_lines(s: &SettingSpec, v: &J) -> Result<Vec<(String, String)>, String
             let (id, name) = match usize::try_from(index() - 1) {
                 Err(_) => (String::new(), String::new()),
                 Ok(i) => {
-                    let caps = host_sys::settings_link::capabilities().ok_or("no devices known yet")?;
+                    let live;
+                    let caps = if let Some(caps) = sampled {
+                        caps
+                    } else {
+                        live = host_sys::settings_link::capabilities().ok_or("no devices known yet")?;
+                        &live
+                    };
                     let (ids, names) = if n.codec == Codec::Monitor {
                         (caps.monitor_ids(), caps.monitors())
                     } else {
@@ -485,7 +495,7 @@ fn options_lines(s: &SettingSpec, v: &J) -> Result<Vec<(String, String)>, String
         Codec::Int | Codec::Aspect | Codec::Mic | Codec::Gpu if choice => {
             let mut out = vec![(s.id.clone(), index().saturating_add(n.first).to_string())];
             // (a card or a microphone kept by its id too, so it is found again wherever this PC lists it: gpu_choice.h)
-            let caps = || host_sys::settings_link::capabilities();
+            let caps = || sampled.cloned().or_else(host_sys::settings_link::capabilities);
             if n.codec == Codec::Gpu {
                 let card = usize::try_from(index() - 1).ok().and_then(|i| caps()?.gpu_ids().get(i).cloned());
                 out.push(("gpu_device_id".to_owned(), card.unwrap_or_default()));
@@ -658,7 +668,7 @@ pub struct MenuRow {
 #[derive(Default)]
 struct MenuShared {
     rows: Mutex<Arc<Vec<MenuRow>>>,
-    edits: Mutex<Vec<(String, String, SettingValue)>>,
+    edits: Mutex<Vec<(String, String, SettingValue, Option<Arc<host_sys::settings_link::LsCapabilities>>)>>,
 }
 
 /// The game's settings as the menu's thread reaches them: the rows' snapshot, and a setter.
@@ -676,10 +686,22 @@ impl MenuHandle {
 
     /// A row's value set by the player; made at the next acquire phase (and told to its mod then). Any thread.
     pub fn set(&self, mod_id: &str, key: &str, value: SettingValue) {
+        self.set_sampled(mod_id, key, value, None);
+    }
+
+    /// Queue a menu edit with the capabilities that supplied its displayed device choices.
+    pub(crate) fn set_sampled(
+        &self,
+        mod_id: &str,
+        key: &str,
+        value: SettingValue,
+        caps: Option<Arc<host_sys::settings_link::LsCapabilities>>,
+    ) {
         self.shared.edits.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push((
             mod_id.to_owned(),
             key.to_owned(),
             value,
+            caps,
         ));
     }
 }
@@ -910,6 +932,21 @@ impl Settings {
         json: Option<&J>,
         now: bool,
     ) -> ApiResult<bool> {
+        self.put_sampled(storage, id, ver, s, kept, json, now, None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn put_sampled(
+        &mut self,
+        storage: &mut Storage,
+        id: &str,
+        ver: Version,
+        s: &SettingSpec,
+        kept: Kept,
+        json: Option<&J>,
+        now: bool,
+        sampled: Option<&host_sys::settings_link::LsCapabilities>,
+    ) -> ApiResult<bool> {
         let before = setting::json_of(s, &self.value_of(storage, id, ver, s, kept).0);
         let v = match json.filter(|v| !v.is_null()) {
             None => None,
@@ -921,13 +958,21 @@ impl Settings {
         };
         if kept == Kept::Options {
             let v = v.unwrap_or_else(|| s.default.clone());
-            let lines = options_lines(s, &v)
+            let lines = options_lines(s, &v, sampled)
                 .map_err(|why| ApiError::argument(format!("setting \"{}\" (a {}): {why}", s.id, s.kind.name())))?;
+            // A live index can still be the same after a device list changes while its saved id is different.
+            let changed = if sampled.is_some() {
+                lines.iter().any(|(key, text)| {
+                    self.options.line(key).as_deref().map(str::trim_end) != Some(text.as_str())
+                })
+            } else {
+                setting::json_of(s, &v) != before
+            };
             for (key, text) in lines {
                 self.options.owned_by(&key, id);
                 self.options.set_line(&key, &text);
             }
-            return Ok(setting::json_of(s, &v) != before);
+            return Ok(changed);
         }
         if kept == Kept::Run {
             let v = v.unwrap_or_else(|| s.default.clone());
@@ -1395,7 +1440,7 @@ impl Settings {
     ) -> Vec<(String, &'static str, Value)> {
         let edits =
             std::mem::take(&mut *self.menu.shared.edits.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
-        for (id, key, v) in edits {
+        for (id, key, v, sampled) in edits {
             let Some((i, n)) = self.native_spec(&id, &key) else { continue };
             // (a locked row shows but takes no change: an edit made before it locked comes to nothing; its mod's lock
             // or its "lockedBy")
@@ -1405,7 +1450,7 @@ impl Settings {
                 continue;
             }
             let (s, ver, kept) = (n.specs[i].clone(), n.ver, Kept::of(n.decls[i].store));
-            match self.put(storage, &id, ver, &s, kept, Some(&to_json(&v)), true) {
+            match self.put_sampled(storage, &id, ver, &s, kept, Some(&to_json(&v)), true, sampled.as_deref()) {
                 // (a button has no value to change: each press is told to its mod)
                 Ok(changed) if changed || matches!(s.kind, SettingType::Button) => {
                     self.queue(&id, &key, Source::Player);
