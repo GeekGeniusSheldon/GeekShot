@@ -42,6 +42,9 @@ no window. Crash records and logs themselves are covered in [developing](../deve
    run's settings file (the profile's `settings/settings.toml`, else the game folder's `settings/settings.toml`,
    `config/` in an organized folder), and the game folder's `longshot_defaults.ini` and `longshot_version.txt`. A crash before the block is mapped is an
    unclean record only, as a kill is.
+   A crash (not an unclean end) with a ray tracing row on in the run's settings file takes those rows and the preset out
+   of it (`crash::safe`: a setting at its default has no line), so the next start has ray tracing off; the player turns
+   it on again in the menu. A row set only for the run (`--set`, `LONGSHOT_SET`, `RX_VK_RT`) is not in the file.
 4. The verdict, the cause and the stage are decided as the game's own crash window decided them before, rule for rule.
    These are not crashes, and the builder says nothing for them: a normal exit (0) and a quit (the record's
    `quit_asked: yes`, from the block's `quit` word).

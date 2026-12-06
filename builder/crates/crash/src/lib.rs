@@ -27,6 +27,7 @@ pub mod post;
 pub mod record;
 pub mod redact;
 pub mod report;
+pub mod safe;
 pub mod store;
 
 pub use facts::{Cause, Exit, Stage, Verdict};
@@ -100,6 +101,10 @@ pub fn after_run(paths: &Paths, run: &Run) -> Option<Shown> {
     }
     let r = Record::parse(record.as_ref().map_or("", |(_, t)| t));
     let verdict = facts::verdict(&r, &log.facts, run.exit, false);
+    // (a crash with ray tracing on: it is off at the next start)
+    if verdict == Verdict::Crash && safe::turn_off_ray_tracing(&paths.options_file()) {
+        eprintln!("longshot: the game crashed with ray tracing on: it is turned off for the next start");
+    }
     if verdict == Verdict::Quiet {
         if let Some((name, _)) = &record {
             store::ledger_add(paths, Some(name), false);
