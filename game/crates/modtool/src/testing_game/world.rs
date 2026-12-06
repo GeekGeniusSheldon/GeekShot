@@ -591,6 +591,17 @@ impl World {
 
     /// What the next hit is dealt with, as the game's external damage records it: its kinds of damage, a bit each
     /// (game_core::rules::DAMAGE_TYPES; 0 none).
+    /// A blocked hit handed to the life component of the actor that blocked, as the game's guard function takes it: a hit
+    /// with its guard type and flags, through the core's site (`actors.guard`).
+    pub fn guard(&mut self, component: u64, guard_type: u32, nayrus_love: bool) {
+        use game_core::layout::guard as gl;
+        let hit = self.alloc(0x100);
+        host_sys::fake::write_u32(hit + gl::HIT_GUARD_TYPE.offset(), guard_type);
+        host_sys::fake::write_u32(hit + gl::HIT_GUARDED.offset(), 2);
+        host_sys::fake::write(hit + gl::HIT_GUARD_FLAGS.offset(), &[if nayrus_love { gl::NAYRUS_LOVE } else { 0 }]);
+        game_core::guard::site(component + gl::RECORD_IN_LIFE, hit);
+    }
+
     pub fn hit_with(&mut self, component: u64, damage_types: u32) {
         use game_core::layout::rules as lr;
         host_sys::fake::write_u32(component + lr::EXTERNAL_DAMAGE_TYPES.offset(), damage_types);

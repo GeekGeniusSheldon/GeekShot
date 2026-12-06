@@ -20,6 +20,7 @@ pub mod mem;
 
 pub mod flag_exp;
 pub mod flags;
+pub mod guard;
 
 pub mod actors;
 pub mod anim;

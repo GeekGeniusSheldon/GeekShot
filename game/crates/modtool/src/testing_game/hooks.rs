@@ -1176,6 +1176,21 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
             }
             Ok(J::Null)
         }
+        "guard" => {
+            // (a blocked hit, as the game hands it to the life component of the actor that blocked)
+            let target = a.get("target").and_then(J::as_str).unwrap_or("Player");
+            let name = a.get("reaction").and_then(J::as_str).unwrap_or("held");
+            // (one of the API's GuardReaction names, as the core names the game's value)
+            let value = game_core::guard::reaction_value(name)
+                .ok_or_else(|| format!("guard: no reaction {name:?} (GuardReaction's names, as \"held\")"))?;
+            let nayrus_love = a.get("nayrusLove").and_then(J::as_bool).unwrap_or(false);
+            let component =
+                if target == "Player" { Some(g.world.link_life()) } else { g.world.life_component_of(target) }
+                    .filter(|c| *c != 0)
+                    .ok_or_else(|| format!("guard: no actor {target:?} with a life (setActor first)"))?;
+            g.world.guard(component, value, nayrus_love);
+            Ok(J::Null)
+        }
         "damage" => {
             // (a hit as the game deals it where it writes a life: through the rules it was given)
             let target = a.get("target").and_then(J::as_str).unwrap_or("Player");

@@ -1260,6 +1260,10 @@
       damage(hit) {
         return call("damage", hit ?? {});
       },
+      guard(block) {
+        call("guard", block ?? {});
+        return self();
+      },
     };
     for (const [k, d] of Object.entries(Object.getOwnPropertyDescriptors(members)))
       Object.defineProperty(g, k, { ...d, enumerable: true, configurable: true });

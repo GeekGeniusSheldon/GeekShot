@@ -152,6 +152,7 @@ that takes its place. Handles are not compared with `===` (two snapshots of one 
 | `spawned` | an actor appeared: the first frame the game updated it |
 | `died` | an actor's life went from above 0 to 0 (once, until it comes back above 0) |
 | `lifted`, `thrown`, `dropped` | something liftable was picked up, thrown, or left the hand ([below](#lifting-and-throwing)) |
+| `guarded` | an actor blocked a hit (Link's shield or Nayru's Love, an enemy's guard): once a block, with `reaction` (what it did to the actor: `held`, `staggered`, `knockedBack`, or null for one not named yet) and `nayrusLove`; not a `damaged` hit |
 | `damaged` | an actor was hit: once a hit, with `amount` (after the mods' [rules](rules.md)), the `life` it left, `sourceKind` (`player`, `other` or null), and who hit: `sourceKey` and `sourceType` (what hit: a projectile, or the attacker), `ownerKey` and `ownerType` (who threw or shot it; the attacker itself for a blow), each null where the list does not have that actor |
 
 The first three carry `{ actor, key, type, file, frame }` (every event has the actor's `type` and `file`), and every

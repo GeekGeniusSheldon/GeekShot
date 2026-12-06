@@ -831,6 +831,23 @@ signature_offset = 0x42c
 signature = "7201019f 1a8b13ec 2a0a03eb 88ab7dac 6b0a017f"   # (tst w12, #0x80000000; csel w12, wzr, w11, ne; mov w11, w10; cas w11, w12, [x13]; cmp w11, w10)
 builds.e0f3ccfa = { fn = "f_804bd8c0", offset = 0x438 }
 
+# A blocked hit (game_core::guard; docs/dev/reference/actors.md, "A blocked hit"): actors.guarded's notes. The core's: its
+# callback only reads, and is set only while a mod watches (off, the site is dormant); no mod has a handler here.
+[[site]]
+name = "actors.guard"
+doc = "The game hands a blocked hit to the defender's life component (x0 its guard record, x1 the hit)"
+at = "before"
+shape = "event"
+thread = "worker"
+args = ["x0:ptr:record", "x1:ptr:hit"]
+# e0f3ccfa: f_80addb90(record, hit), the guard function: x0 is the defender's guard record (its life component + 0x88),
+# x1 the hit. The site is before its load of the hit's guard type (+0x58), the reaction the block gives the defender,
+# which the function changes before it keeps it: the type is read here. Found by what the function does, with no
+# instruction words: of the functions that call f_80addea0 and lock a mutex (four in e0f3ccfa), the one of 180 to 210
+# instructions (193).
+fingerprint = { calls = ["f_80addea0", "_ZN2nn2os9LockMutexEPNS0_9MutexTypeE"], size = [180, 210] }
+builds.e0f3ccfa = { fn = "f_80addb90", offset = 0x1c }
+
 [[site]]
 name = "player.lifeWrite"
 engine = "hos_site_life_write"

@@ -74,6 +74,7 @@ movie.frameCount	core
 render.sceneFormat	core
 rules.lifeHit	core
 player.lifeHit	core
+actors.guard	core
 player.lifeWrite	core
 player.update	core
 player.pose	core

@@ -13,6 +13,7 @@ pub mod debug;
 pub mod engine;
 pub mod fixes;
 pub mod flags;
+pub mod guard;
 pub mod heart_protection;
 pub mod invincible;
 pub mod items;

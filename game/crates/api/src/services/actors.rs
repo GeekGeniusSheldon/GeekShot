@@ -20,10 +20,10 @@ use std::rc::Rc;
 use game_sites::MainThread;
 
 use crate::bindings::{
-    ActorDamage, ActorEvent, ActorInfo, ActorLiftEvent, ActorQuery, ActorSpawn, ActorsApi, AnimPlayOptions,
+    ActorDamage, ActorEvent, ActorGuard, ActorInfo, ActorLiftEvent, ActorQuery, ActorSpawn, ActorsApi, AnimPlayOptions,
     AnimRateOptions, AnimSlots, AnimationRule, AnimationSlot, AnswerFilter, AttachMode, AttachOptions, BehaviourQuery,
-    BonePose, BoneState, DamageSourceKind, DamageType, DespawnOptions, DropKind, EventId, GameMode, HandleType,
-    LiftState, Permission, Rotation, Vec3,
+    BonePose, BoneState, DamageSourceKind, DamageType, DespawnOptions, DropKind, EventId, GameMode, GuardReaction,
+    HandleType, LiftState, Permission, Rotation, Vec3,
 };
 use crate::call::{CallCx, ModId, Promise};
 use crate::error::{ApiError, ApiResult, ErrorClass};
@@ -476,6 +476,15 @@ impl Services {
         if damage != game_core::rules::damage_watching() {
             let _ = game_core::rules::damage_watch(main, damage);
         }
+        let guard_listened = self.perms.borrow().running_bits() & Permission::ActorsRead.bit() != 0
+            && scripts
+                .subscriptions(EventId::ActorsGuarded as u16)
+                .iter()
+                .any(|(id, _)| self.holds_p(id, Permission::ActorsRead));
+        let guard = watch && guard_listened;
+        if guard != game_core::guard::watching() {
+            game_core::guard::watch(main, guard);
+        }
         let noting = watch && game_core::anim::features().hook && self.animated_listened(scripts);
         if noting != game_core::anim::watching() {
             game_core::anim::watch(main, noting);
@@ -557,6 +566,33 @@ impl Services {
                     frame: self.frame_no(),
                 };
                 scripts.fire(main, self, EventId::ActorsDamaged as u16, &e.to_value(), None);
+            }
+            if n < 64 {
+                break;
+            }
+        }
+    }
+
+    /// `actors.guarded` (order 32): after the frame's other events, the blocks noted since the last frame.
+    pub(crate) fn guarded_step(&mut self, main: &MainThread, scripts: &mut dyn ScriptHost) {
+        if !game_core::guard::watching() {
+            return;
+        }
+        loop {
+            let g = game_core::guard::take(main, 64);
+            let n = g.len();
+            for block in g {
+                let Some(a) = game_core::actors::by_life(main, block.target) else { continue };
+                let e = ActorGuard {
+                    actor: handle_of(&a),
+                    key: key_of(&a),
+                    r#type: a.type_name.clone(),
+                    file: a.file.clone(),
+                    reaction: game_core::guard::reaction_name(block.guard_type).and_then(GuardReaction::by_name),
+                    nayrus_love: block.nayrus_love,
+                    frame: self.frame_no(),
+                };
+                scripts.fire(main, self, EventId::ActorsGuarded as u16, &e.to_value(), None);
             }
             if n < 64 {
                 break;

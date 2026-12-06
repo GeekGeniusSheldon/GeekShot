@@ -129,6 +129,8 @@ fn sites_of(name: &str) -> &'static [&'static str] {
         "actors.setAnimationRules" | "actors.clearAnimationRules" | "actors.animated" => &["actors.animPlay"],
         // (the spawner works from Link's update, player.update: not the actors' own site)
         "actors.spawn" | "actors.remove" | "actors.despawn" => &[],
+        // (a blocked hit: the game's guard function, noted by the core's own site)
+        "actors.guarded" => &["actors.guard"],
         _ if member("actors") => &["actors.update"],
         "items.checked" | "items.grant" | "items.pending" | "items.remove" => &["items.pouchAdd"],
         "items.granted" => &["items.pouchAdded"],
@@ -273,6 +275,7 @@ fn named_with(name: &str, kind: FeatureKind, audio_groups: bool, drawn: Drawn, p
             game_core::anim::features().hook && actors_have(Actors::LIST)
         }
         "actors.damaged" => actors_have(Actors::LIFE) && rules.damage,
+        "actors.guarded" => actors_have(Actors::LIFE),
         "actors.spawn" | "actors.remove" => game_core::spawn::features().spawn && actors_have(Actors::LIST),
         "actors.despawn" => game_core::spawn::features().despawn && actors_have(Actors::LIST),
         "camera" | "camera.state" | "camera.state.fov" | "camera.override" => state_has(st::MODE),
@@ -402,11 +405,14 @@ mod tests {
         // (Link's defeat is made at the actors' write site, as actors.damage is)
         assert_eq!(sites_of("player.kill"), ["actors.write"]);
         assert!(sites_of("actors.spawn").is_empty() && sites_of("log.info").is_empty());
+        // (a blocked hit is told from the game's guard function alone, not the actors' update)
+        assert_eq!(sites_of("actors.guarded"), ["actors.guard"]);
         for name in
             ["rules.heals", "rules.damageTaken.add", "actors.setLife", "actors.list", "items.grant", "player.kill"]
         {
             assert!(!named(name, FeatureKind::Function, false, Drawn::default()), "{name}");
         }
+        assert!(!named("actors.guarded", FeatureKind::Event, false, Drawn::default()), "no guard site placed");
     }
 
     #[test]

@@ -379,6 +379,43 @@ How the rules combine for one hit: the rules of the hit's side whose `where` all
 smallest `max` and never below 0; the life written is the life loaded less that hit, within 0 and the maximum. A write
 that does not lower the life, and a hit of 0, are never changed.
 
+### A blocked hit
+
+`actors.guarded` is told from the core's site `actors.guard` (`game_core::guard`: its callback only reads, and is set
+only while a mod listens, so with none the site is dormant and a hit costs its flag's load), at the function the game hands a blocked hit to the actor that blocked with (`f_80addb90(record, hit)` in build e0f3ccfa), the
+same for Link's shield, his Nayru's Love and an enemy's guard. Found from the game's own queries and runs (Windows 10,
+Radeon RX 7800 XT, 2026-12-05):
+
+- The life component answers three guard queries (the defender's guard type, the attacker's, and where the defender
+  that guarded is); the code index (`scripts/re.py`: a query's work is slot `0x138` of its class's vtable) gives the
+  fields they read: the defender's guard type at life `+0xf4`, the attacker's at `+0xf0`, two flags at
+  `+0xde` and `+0xdf`, and a link to the defender that guarded at `+0xc0`.
+- The write-watch on Link's life component while he blocked an Octorok's rock named one writer, the guard function: x0
+  is a guard record inside the life component (`+0x88`), x1 the hit. It keeps the hit's guard type (hit `+0x58`) as the
+  defender's (after changing one value: the site reads it before), copies hit `+0x8a` to `+0xdf`, and a sequence that
+  rises by one at each block. A per-frame clear zeroes the record's attacker side; the defender's guard type is cleared
+  later by something the watch does not see, so it is read at the site, never from the field later.
+- The guard type is the reaction the block gives the actor that blocked. The API names only the values runs saw in a
+  block, by what the block did (`game_core::layout::guard::REACTIONS`, the enum `GuardReaction`): 3 `held` for a rock on
+  Link's Deku or Hylian Shield, a hit his Nayru's Love took, and a Wolfos blocking his sword; 4 `staggered` for a
+  Skulltula turning his sword away; 5 `knockedBack` for a block that knocked him back. Any other value is told as null
+  until a run shows what it does.
+- The function also takes a hit that landed, with guard type 0: a run of the event told each of a Wolfos's
+  landed hits as a block. What tells them apart is hit `+0x64` (kept at life `+0xd8`): non-zero for every block (2; 0xc
+  once, a block that knocked Link back), 0 for every one of 13 hits that landed (a dump of hit `+0x50..+0xa0` at the
+  site). Only a hit with it set is told. A run of this branch's own build (Windows 10, RX 7800 XT, 2026-12-05, a mod
+  logging `damaged` and `guarded`): no landed hit was told as a block (9 of Link's on Wolfos, a cut of grass, 3 scripted
+  hits, 2 on Link); each block was told once: 16 of a Wolfos blocking his sword (3), 2 of his shield (3), 3 that
+  knocked him back (5), 7 his Nayru's Love took (3, or 5 for a heavy blow, with `nayrusLove`). Bit 5 of hit `+0x8a` was
+  set for each Nayru's Love block and clear for a shield's (`nayrusLove`). The record does not say which shield.
+- The site runs on the game's worker threads; its notes go through a bounded queue (a sequence a slot: a slot is
+  written again only after the main thread has taken it, so a writer held up across a wrap cannot overwrite a newer
+  note; past 256 notes between two frames the newest are dropped and counted). The main thread takes them after the
+  frame's other events (`guarded` is order 32, the last).
+- Not told yet: who dealt the blocked hit and with what (whether the attacker's link and the damage kinds are fresh at a
+  guard was not checked).
+- In the Hall of Fallen Foes (a dream stage) a run saw neither Link nor any hit, so neither event may be told there.
+
 ### An actor's life at spawn
 
 The sites `rules.lifeInitMax` and `rules.lifeInit` are in the function that sets a life component's maximum and life
@@ -425,6 +462,7 @@ also after a map change; turned off in play, the next hit landed.
 - Whether the game freezes far actors, and how far: such an actor is removed and spawned again with a new key.
 - The fields marked read from the code (`lifter`, `target`, `action`, velocity, ground) on a few actors.
 - `sourceKind` and `damageType` on Linux.
+- `actors.guarded` on Linux.
 - Writes: a life, a position and `shown` set on an Octorok hold, and a scripted hit kills it the game's way.
 - A lit bomb lights, counts down and blows up; an answered `isDead` changes what its tree does, and nothing else.
 - Attaching: which bones follow as expected, each mode, and a child that lasts (an unbreakable one, such as

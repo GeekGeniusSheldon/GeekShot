@@ -587,6 +587,16 @@ values = [
 ]
 
 [[enum]]
+name = "GuardReaction"
+since = "0.1"
+doc = """What a block did to the actor that blocked, as runs saw it (Windows, 2026-12-05). Another reaction a block may give is told as null until a run names it: docs/dev/reference/actors.md."""
+values = [
+  { name = "held", doc = "The guard held (a run: a rock on Link's Deku or Hylian Shield, a hit his Nayru's Love took, a Wolfos blocking his sword)." },
+  { name = "staggered", doc = "The actor that blocked was staggered (a run: a Skulltula turning Link's sword away)." },
+  { name = "knockedBack", doc = "The actor that blocked was knocked back (a run: a heavy blow on Link's shield or his Nayru's Love)." },
+]
+
+[[enum]]
 name = "DamageType"
 since = "0.1"
 doc = """A kind of damage a blow or a shot deals, by the game's own names for them (its ExternalDamageTypes): what a hit was dealt with. A hit can have more than one. Seen in runs (Windows, 2026-12-04): Link's sword (the Master Sword too) `smallWeapon`; a Deku stick and the Biggoron's Sword `largeWeapon`; a seed `slingshotBullet`; an arrow, a fire arrow and a light arrow `arrow` alone; a bomb and a bombchu `bomb`; the Megaton Hammer `hammer`; Din's Fire `fire`; an enemy's blow or shot `body`; a Deku stick breaking `durability`. The others are from the game's attack data, not run yet: docs/dev/reference/actors.md."""
@@ -1008,6 +1018,20 @@ fields = [
   { name = "how", type = "DropKind?", doc = "For `dropped`: put down or away, or dropped by the game; null otherwise." },
   { name = "lifter", type = "Actor?", feature = "actors.lifted.lifter", doc = "Who lifted it (in practice Link), as its liftable's own link to its lifter names him at the frame it was seen; null when the link names no actor the list has (on `thrown` and `dropped` the game may have let go of it already). Preview: read from the game's code, not confirmed by a run yet." },
   { name = "position", type = "Vec3?", doc = "Where it is, in metres; null when it could not be read." },
+  { name = "frame", type = "int", doc = "The game frame it was seen at." },
+]
+
+[[record]]
+name = "ActorGuard"
+since = "0.1"
+doc = """What `actors.guarded` carries: one hit an actor blocked."""
+fields = [
+  { name = "actor", type = "Actor", doc = "The actor that blocked." },
+  { name = "key", type = "string", doc = "The actor's key, as its snapshots (`ActorInfo.key`) have it." },
+  { name = "type", type = "string", doc = "Its type, by the game's own name; empty when it could not be read." },
+  { name = "file", type = "string", doc = "Its actor file's name (`ActorInfo.file`); empty when it could not be read." },
+  { name = "reaction", type = "GuardReaction?", doc = "What the block did to it; null for a reaction no run has named yet." },
+  { name = "nayrusLove", type = "bool", doc = "Its Nayru's Love took the hit (Link's), not a shield." },
   { name = "frame", type = "int", doc = "The game frame it was seen at." },
 ]
 

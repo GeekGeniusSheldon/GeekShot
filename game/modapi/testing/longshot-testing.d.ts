@@ -839,6 +839,10 @@ declare module "longshot/testing" {
      *  The life written and the hit it was. */
     damage(hit: { target?: string; hit: number; sourceKind?: "player" | "other" | null; source?: string | null;
       owner?: string | null; damageType?: string | null }): { life: number; hit: number };
+    /** A blocked hit, as the game hands it to the actor that blocked: "Player" (Link, the default) or an actor's key;
+     *  `reaction` what it does to that actor (a GuardReaction: "held", the default, "staggered", "knockedBack"),
+     *  `nayrusLove` whether Link's Nayru's Love took it. Told to `actors.guarded` at the next frame. */
+    guard(block: { target?: string; reaction?: string; nayrusLove?: boolean }): this;
     /** The maximum life an actor of the type gets when the game sets it up, with the actor-life rules: in `map` (the
      *  host's, as state().map names it) and of the placement whose id is `placement` (16 hex digits), each optional. */
     spawnMaxLife(type: string, maxLife: number, where?: { map?: string | null; placement?: string | null }): number;
