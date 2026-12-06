@@ -202,11 +202,14 @@ system mods the program embeds, at which version ([system mods](../../modding/sy
 ## Not part of the contract
 
 No version field, dependencies, catalog or per-mod save folders. Code modules (`exefs/subsdk0` .. `subsdk9`) are
-built in after the game's modules, `sdk` included, when their mod is on (`builder/crates/game-files/src/modules.rs`,
-listed in `exefs_modules.txt`). One the build cannot take is left out, with why: it is not a module the loader reads, its
+built in when their mod is on, where the console's loader puts them: by file name in the loader's order (rtld, main,
+subsdk0..9, sdk), so a mod's `subsdk9` loads after the game's `subsdk0` and before `sdk`, which moves up
+(`builder/crates/game-files/src/modules.rs`, listed in `exefs_modules.txt`). A mod's `subsdk0` loads after the game's,
+not in its place. Of two mods' modules of one name the later in the list loads; the earlier one's module and its
+mod's code patches are left out, with why. One the build cannot take is left out, with why: it is not a module the loader reads, its
 layout or a relocation cannot be placed, it uses a system call the host does not have (including one that makes code
 memory at its start-up), or it imports a symbol nothing placed before it exports. `svcQueryMemory` reports each
 module's code, read-only data and data, so a module finds the game's `main` by walking down from its own address. A
-walk up does not meet `sdk`: a mod's modules sit after it. `HOS_QUERY_MEMORY_OLD=1` answers the whole image as one
+walk up meets `sdk`, as on the console. `HOS_QUERY_MEMORY_OLD=1` answers the whole image as one
 executable region, and that walk gives up. Removing a mod does not undo what was saved with it, and an ExeFS patch
 stays in the game until it is built again.

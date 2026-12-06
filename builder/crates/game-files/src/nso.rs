@@ -331,10 +331,12 @@ impl Nso {
         };
         let (dynamic, bss_s, bss_e, eh_s, eh_e) = (rel(0)?, rel(1)?, rel(2)?, rel(3)?, rel(4)?);
         // (the image is the segments plus the header's bss size, which `parse` bounded before allocating the
-        // segments: MOD0's bss may not reach past that end. A 400-byte module naming a gigabyte of bss is a damaged
-        // MOD0, said, not an image grown to the number it names.)
+        // segments, in whole pages as the system's loader gives a module its room: MOD0's bss may not reach past that
+        // end. A 400-byte module naming a gigabyte of bss is a damaged MOD0, said, not an image grown to the number
+        // it names.)
         let whole = (self.image.len() as u64)
             .checked_add(self.bss_size)
+            .and_then(|end| end.checked_next_multiple_of(0x1000))
             .ok_or_else(|| format!("the bss {bss_s:#x}..{bss_e:#x} is not inside the module"))?;
         if bss_s > bss_e || bss_e > whole {
             return Err(format!("the bss {bss_s:#x}..{bss_e:#x} is not inside the module's {whole:#x} bytes"));
@@ -686,6 +688,27 @@ pub(crate) mod tests {
             raw[0xC] &= !8; // (.text's hash not checked: the edit is to be read, not refused as damage)
             assert!(Nso::parse("m".into(), &raw).is_err(), "bss end {v}");
         }
+    }
+
+    /// The system's loader gives a module its segments' end plus the header's bss size, in whole pages, and zeroes
+    /// MOD0's bss inside that. A module whose MOD0 bss ends a little past the header's count but inside the last page
+    /// loads on the console and in the emulators (Super Hero Boost's subsdk9: its MOD0 bss fields count from the module,
+    /// not from MOD0, so they end 0x20 past it); one that ends past the page is damaged.
+    #[test]
+    fn a_bss_inside_the_modules_last_page_is_read() {
+        let with_bss = |start: u32, end: u32| {
+            let mut raw = synthetic(1, false);
+            // (MOD0 at .text 0x10, file 0x110: its bss start and end fields, counted from MOD0)
+            raw[0x118..0x11c].copy_from_slice(&(start - 0x10).to_le_bytes());
+            raw[0x11c..0x120].copy_from_slice(&(end - 0x10).to_le_bytes());
+            raw[0xC] &= !8; // (.text's hash not checked: the edit is to be read, not refused as damage)
+            raw
+        };
+        // (the segments end at 0x340, the header's bss is 0x40: 0x380, one page 0x1000)
+        let n = Nso::parse("m".into(), &with_bss(0x360, 0x3a0)).expect("a bss inside the last page");
+        assert_eq!(n.bss, (0x360, 0x3a0));
+        assert_eq!(n.image.len(), 0x3a0, "the image reaches the bss's end");
+        assert!(Nso::parse("m".into(), &with_bss(0x360, 0x1010)).is_err(), "a bss past the last page");
     }
 
     #[test]

@@ -276,8 +276,12 @@ The other unsafe code route is the one emulator mods already use, and it needs n
   is not built).
 - **Code modules** (`exefs/subsdk0` .. `subsdk9`, a compiled module beside the patches) are built in with the game
   when their mod is on (a manifest mod's under `exefs` with its code accepted: they are in its code's hash): placed
-  after the game's last module (no address of the game moves), relocated and bound as the game's, translated, and
-  started after the game's modules. A module is **left out**, with why, when the build cannot take it: it is not a
+  where the console's loader puts them (by file name: rtld, main, subsdk0..9, sdk, so a mod's `subsdk9` loads after the
+  game's `subsdk0` and before `sdk`, which moves up; a mod's `subsdk0` loads after the game's, not in its place),
+  relocated and bound as the game's, translated, and started in that order. A module made for the console, linked at
+  its address there, works unchanged. Two mods that are on with a module of one name (`subsdk9` twice): the later
+  in the list loads, as the console loads one file of a name; the earlier one's module is left out, and its mod's
+  code patches with it, since they branch to that place. A module is **left out**, with why, when the build cannot take it: it is not a
   module the loader reads, its layout or a relocation cannot be placed, it uses a system call the host does not have,
   or it imports a symbol nothing placed before it exports. One that makes or maps code memory at its start-up
   (exlaunch and the like write branches into the game's code then, and translated code has none to write into) is one

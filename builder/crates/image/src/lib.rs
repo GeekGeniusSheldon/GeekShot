@@ -386,7 +386,7 @@ mod tests {
 
     #[test]
     fn memory_regions_are_each_modules_segments_and_span_the_image() {
-        // a loader, main, and a mod's module after them, back to back (a mod's subsdk is placed after sdk)
+        // a loader, main, and a mod's module after them, back to back
         const BASE: u64 = 0x8000_0000;
         let modules = vec![
             placed("rtld", BASE, 0x3000, BASE, BASE + 0x1000, BASE + 0x2000),

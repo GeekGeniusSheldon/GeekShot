@@ -5,7 +5,11 @@
 //!
 //! - The modules (rtld, main, subsdk0..9, sdk, those the exefs has) load back to back from 0x80000000 plus the ASLR
 //!   offset (a 39-bit process), each taking its `.data` end plus the header's bss size, page aligned (Eden's
-//!   loader/nso.cpp LoadModule); rtld 0x9000 more when program arguments are set.
+//!   loader/nso.cpp LoadModule); rtld 0x9000 more when program arguments are set. A mod's code module
+//!   (`exefs/subsdk<n>`) takes the place its file name has in that order, as the console's loader lays a mod's exefs
+//!   over the game's: after the game's modules up to that name, before `sdk` ([`layout`]). A mod made for the console
+//!   links its module there and its patch in main branches to it by a fixed distance; the game's `sdk` moves up by the
+//!   modules' room then.
 //! - Symbols resolve in that order, the first definition winning. A symbol of the HLE set a loaded module defines is
 //!   hooked at its definition (the lift calls the host there). An undefined weak symbol resolves to 0, as rtld does,
 //!   unless it is in the set; any other unresolved symbol binds to a trampoline (16-byte slots from 0x07000000, no
@@ -20,7 +24,7 @@
 
 use build_core::{Error, IoContext, Result};
 use game_files::modules::TOTAL_MAX;
-use game_files::nso::{DT_FINI, DT_INIT, Nso, RelocKind};
+use game_files::nso::{DT_FINI, DT_INIT, MODULE_ORDER, Nso, RelocKind};
 use game_files::patches::{self, Applied, PatchFile};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
@@ -93,32 +97,51 @@ pub fn eden_size(m: &Nso) -> u64 {
     page_align(d.offset + d.size + m.bss_size)
 }
 
-/// The mod modules the image places, after `game`. One whose relative relocation is past the address space at the base
-/// it would get, that imports a symbol nothing placed before it exports (and the host's `hle` set does not provide),
-/// or whose file would take the modules taken before it past [`TOTAL_MAX`], is marked left out on `files` and does not
-/// take a base, export anything or count towards that room. The rest are still placed, in the list's order. The game's
-/// own modules are not in `files`.
+/// A module's place in the system loader's order ([`MODULE_ORDER`]: rtld, main, subsdk0..9, sdk), by its name or, for
+/// a mod's (`mod<n>.<file>`), its file's.
+pub fn load_slot(name: &str) -> usize {
+    let file = name.split_once('.').map_or(name, |(_, f)| f);
+    MODULE_ORDER.iter().position(|n| *n == file).unwrap_or(MODULE_ORDER.len())
+}
+
+/// The mod modules the image places, in load order ([`load_slot`] of their file names, the list's order within one
+/// name): each where the console's loader puts it, after the game's modules up to its name ([`layout`]). One whose
+/// relative relocation is past the address space at the base it would get, that imports a symbol nothing placed before
+/// it exports (and the host's `hle` set does not provide), or whose file would take the modules taken before it past
+/// [`TOTAL_MAX`], is marked left out on `files` and does not take a base, export anything or count towards that room.
+/// The rest are still placed. The game's own modules are not in `files`.
 pub fn take_modules(
     game: &[Nso],
     files: &mut [game_files::modules::ModuleFile],
     opts: &Options,
     log: &mut dyn FnMut(String),
 ) -> Result<Vec<Nso>> {
-    let mut base = CODE_39BIT + opts.aslr;
-    for m in game {
-        base += eden_size(m) + if m.name == "rtld" && opts.program_args { ARGS_SIZE } else { 0 };
-    }
+    let start = CODE_39BIT + opts.aslr;
+    // (the room of the game's modules a module of `slot` loads after: those up to its name, a game's file of that name
+    // first)
+    let game_room = |slot: usize| -> u64 {
+        game.iter()
+            .filter(|m| load_slot(&m.name) <= slot)
+            .map(|m| eden_size(m) + if m.name == "rtld" && opts.program_args { ARGS_SIZE } else { 0 })
+            .sum()
+    };
     let mut exports = BTreeSet::new();
     for m in game {
         defined_names(m, &mut exports);
     }
+    let mut order: Vec<usize> = (0..files.len()).collect();
+    order.sort_by_key(|&i| load_slot(&files[i].file));
     let mut taken = Vec::new();
     let mut index = 0usize;
     let mut total = 0u64;
-    for file in files.iter_mut() {
+    let mut mods_room = 0u64;
+    for i in order {
+        let file = &mut files[i];
         if !file.built {
             continue;
         }
+        // (the mods' modules taken so far all load before this one: they are in load order)
+        let base = start + game_room(load_slot(&file.file)) + mods_room;
         let raw =
             std::fs::read(&file.path).map_err(|e| Error::format(file.path.display().to_string(), e.to_string()))?;
         let nso = Nso::parse(format!("mod{index}.{}", file.file), &raw)?;
@@ -135,12 +158,36 @@ pub fn take_modules(
             continue;
         }
         defined_names(&nso, &mut exports);
-        base += eden_size(&nso);
+        mods_room += eden_size(&nso);
         total += len;
         index += 1;
         taken.push(nso);
     }
     Ok(taken)
+}
+
+/// The modules the image is built of, in load order: the game's (`game`, as [`game_files::nso::load_exefs`] reads
+/// them) and the mods' code modules [`take_modules`] places (`files`, marked built or left out), each mod's `subsdk<n>`
+/// after the game's modules up to that name and before those after it, as the console's loader lays a mod's exefs
+/// over the game's. The game's `subsdk0` is the game's: a mod's `subsdk0` loads after it, never in its place. With no
+/// mod module the game's layout is unchanged.
+pub fn layout(
+    game: Vec<Nso>,
+    files: &mut [game_files::modules::ModuleFile],
+    opts: &Options,
+    log: &mut dyn FnMut(String),
+) -> Result<Vec<Nso>> {
+    let mods = take_modules(&game, files, opts, log)?;
+    let mut modules = Vec::with_capacity(game.len() + mods.len());
+    let mut mods = mods.into_iter().peekable();
+    for g in game {
+        while let Some(m) = mods.next_if(|m| load_slot(&m.name) < load_slot(&g.name)) {
+            modules.push(m);
+        }
+        modules.push(g);
+    }
+    modules.extend(mods);
+    Ok(modules)
 }
 
 fn defined_names(nso: &Nso, exports: &mut BTreeSet<String>) {
@@ -729,6 +776,48 @@ mod tests {
         assert!(names.iter().all(|n| !n.contains("subsdk1") && !n.contains("subsdk2") && !n.contains("subsdk3")));
         let list = game_files::modules::list_text(&files);
         assert!(list.contains("subsdk1\t") && list.contains("\tleft\t") && list.contains("\tbuilt\t"));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// A mod made for the console or an emulator links its `subsdk<n>` where their loader puts it: after the game's
+    /// modules up to that name (rtld, main, subsdk0), before `sdk`. Its patch in main branches there by a fixed
+    /// distance, so the image lays the module out at that address, and the game's `sdk` after it.
+    #[test]
+    fn a_mods_code_module_loads_where_the_console_loads_it() {
+        let d = std::env::temp_dir().join(format!("image-mod-order-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let game = || ["rtld", "main", "subsdk0", "sdk"].map(|n| Nso::parse(n.into(), &synthetic()).unwrap()).to_vec();
+        let mut module = synthetic();
+        defines_imp(&mut module);
+        let size = eden_size(&Nso::parse("m".into(), &module).unwrap());
+        let names = |m: &[Nso]| m.iter().map(|n| n.name.clone()).collect::<Vec<_>>();
+
+        // (none: the game's own layout)
+        let plain = layout(game(), &mut [], &Options::default(), &mut |_| {}).unwrap();
+        assert_eq!(names(&plain), ["rtld", "main", "subsdk0", "sdk"]);
+
+        let mut files = vec![put_mod(&d, "boost", "subsdk9", &module)];
+        let modules = layout(game(), &mut files, &Options::default(), &mut |_| {}).unwrap();
+        assert_eq!(names(&modules), ["rtld", "main", "subsdk0", "mod0.subsdk9", "sdk"], "the console's order");
+        let img = Image::build(modules, &[], &Options::default()).unwrap();
+        let base = |n: &str| img.modules.iter().find(|m| m.nso.name == n).unwrap().base;
+        assert_eq!(base("mod0.subsdk9"), base("subsdk0") + size, "right after the game's subsdk0");
+        assert_eq!(base("sdk"), base("mod0.subsdk9") + size, "the game's sdk after it");
+
+        // (two mods: by file name, as the loader takes them, whatever the list's order; a mod's subsdk0 after the
+        // game's)
+        let mut files = vec![
+            put_mod(&d, "nine", "subsdk9", &module),
+            put_mod(&d, "two", "subsdk2", &module),
+            put_mod(&d, "zero", "subsdk0", &module),
+        ];
+        let modules = layout(game(), &mut files, &Options::default(), &mut |_| {}).unwrap();
+        assert_eq!(
+            names(&modules),
+            ["rtld", "main", "subsdk0", "mod0.subsdk0", "mod1.subsdk2", "mod2.subsdk9", "sdk"],
+            "{:?}",
+            files.iter().map(|f| &f.note).collect::<Vec<_>>()
+        );
         std::fs::remove_dir_all(&d).unwrap();
     }
 

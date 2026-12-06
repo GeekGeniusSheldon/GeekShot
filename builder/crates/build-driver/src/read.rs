@@ -98,7 +98,7 @@ impl GameFiles for ReadStage {
     fn patches(&self, exefs: &Path, profile: Option<&Path>, tables: &Path, r: &Reporter) -> Result<Patches> {
         let main = nso::Nso::load(&exefs.join("main"))?;
         let mods = manifest_mods(profile, &mut |l| r.log(l))?;
-        let files = patches::collect(
+        let mut files = patches::collect(
             &main,
             &mods,
             |files| crate::clashes::refuse(&main, &sites::Tables::new(tables), files).map(|_| ()),
@@ -117,8 +117,10 @@ impl GameFiles for ReadStage {
                 code.len()
             ));
         }
-        // (the mods' code modules, placed after the game's last module)
-        let modules = game_files::modules::collect(&mods, &mut |l| r.log(l));
+        // (the mods' code modules, placed where the console's loader puts them: image::build::layout)
+        let mut modules = game_files::modules::collect(&mods, &mut |l| r.log(l));
+        // (one module of a name, the later mod's: the earlier one's code patches would branch into the other's)
+        game_files::modules::one_of_a_name(&mut modules, &mut files, &mut |l| r.log(l));
         let mut result = Patches { files, modules, ..Patches::default() };
         result.update_lists(&main);
         Ok(result)
@@ -127,9 +129,7 @@ impl GameFiles for ReadStage {
     fn image(&self, exefs: &Path, p: &mut Patches, hle: &BTreeSet<String>, image: &Path, r: &Reporter) -> Result<()> {
         let opts = image::build::Options { hle: hle.clone(), ..Default::default() };
         let game = nso::load_exefs(exefs)?;
-        let mods = image::build::take_modules(&game, &mut p.modules, &opts, &mut |line| r.log(line))?;
-        let mut modules = game;
-        modules.extend(mods);
+        let modules = image::build::layout(game, &mut p.modules, &opts, &mut |line| r.log(line))?;
         let built = image::build::Image::build(modules, &p.files, &opts)?;
         built.write(image)?;
         r.log(format!(

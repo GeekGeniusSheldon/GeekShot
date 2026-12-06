@@ -3,10 +3,12 @@
 //!
 //! A console or an emulator lays a mod's `exefs` folder over the game's, so a `subsdk` file in it is one more module:
 //! loaded with the game's, relocated, its imports bound and its start routine called. Longshot translates code ahead
-//! of time, so a module is taken when the game is built: the image builder places it **after the game's last module**
-//! (no address of the game moves, and only the module's own code is new to compile), relocates and binds it as it
-//! does the game's, the lift translates it, and the game calls its start routine after the game's modules' (its init
-//! in `gen/image.c`). A module reaches the game through what the build already has: a pointer the mod's patch file
+//! of time, so a module is taken when the game is built: the image builder places it **where the console's loader
+//! does**, by its file name in the loader's order (rtld, main, subsdk0..9, sdk): after the game's modules up to that
+//! name, before `sdk` (`image::build::layout`). A mod made for the console links its module there and its patch in main
+//! branches to it by a fixed distance, so no other place works for it; the game's `sdk` moves up by the modules' room
+//! (and is translated again). The image builder relocates and binds it as it does the game's, the lift translates it,
+//! and the game calls its start routine in that order, as rtld does (its init in `gen/image.c`). A module reaches the game through what the build already has: a pointer the mod's patch file
 //! reads, the game's functions called by address, the system calls the host has.
 //!
 //! A module is taken from a mod that is on, and for a manifest mod only under the permission `exefs` with its code
@@ -306,6 +308,47 @@ pub fn load(files: &[ModuleFile]) -> build_core::Result<Vec<Nso>> {
         .collect()
 }
 
+/// One module of each name, as the system's loader takes one file of each name in the exefs the mods lay over the
+/// game's: where mods that are on bring code modules of one name (`subsdk9` twice), the one later in the list wins, as
+/// a later patch file wins its bytes, and loads at that name's place. Each earlier one is left out, said, and the code
+/// patch files of its mod are refused too: a mod links its module at that place and its patches branch there, where
+/// the other mod's code now is. Returns how many modules were left out. (Eden's layered exefs takes the first mod's
+/// file of a name instead, in name order, and still applies the other mod's patches over it; here one rule holds for
+/// the list, as for patch bytes and RomFS files: the mod lower in it wins.)
+pub fn one_of_a_name(
+    modules: &mut [ModuleFile],
+    patches: &mut [patches::PatchFile],
+    log: &mut dyn FnMut(String),
+) -> usize {
+    let mut left = 0;
+    for i in 0..modules.len() {
+        if !modules[i].built {
+            continue;
+        }
+        let Some(w) = (i + 1..modules.len()).rev().find(|&j| modules[j].built && modules[j].file == modules[i].file)
+        else {
+            continue;
+        };
+        let (winner, file) = (modules[w].mod_name.clone(), modules[i].file.clone());
+        let loser = modules[i].mod_name.clone();
+        let note =
+            format!("{winner}'s {file}, later in the list, loads in its place: the system loads one module of a name");
+        log(format!("exefs: left out  {loser}/exefs/{file} ({note})"));
+        modules[i].built = false;
+        modules[i].note = note;
+        left += 1;
+        for p in patches.iter_mut().filter(|p| p.mod_name == loser && p.kind == patches::Kind::Code) {
+            p.kind = patches::Kind::Unsupported;
+            p.note = format!(
+                "its mod's {file} is left out ({winner}'s loads in its place): its code would branch into the other \
+                 mod's"
+            );
+            log(format!("exefs: left out  {loser}/exefs/{} ({})", p.file, p.note));
+        }
+    }
+    left
+}
+
 /// `exefs_modules.txt`: a line a module file (mod, file, FNV-1a, `built` or `left`, note).
 pub fn list_text(files: &[ModuleFile]) -> String {
     let mut out = String::from(
@@ -339,6 +382,54 @@ pub fn has_modules(dir: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The system's loader takes one file of each name: two mods that bring a `subsdk9` cannot both have their module at
+    /// that name's place, where their patches branch. The later in the list wins (as a later patch file wins its
+    /// bytes); the earlier's module is left out and its code patches with it, its data patches kept. A module of
+    /// another name, and a mod's module already left out, are not touched.
+    #[test]
+    fn two_mods_with_a_module_of_one_name_keep_the_later() {
+        let module = |m: &str, file: &str, built: bool| ModuleFile {
+            mod_name: m.into(),
+            file: file.into(),
+            hash: "0".into(),
+            built,
+            note: if built { String::new() } else { "its own reason".into() },
+            path: PathBuf::from(m).join("exefs").join(file),
+        };
+        let patch = |m: &str, kind: patches::Kind| patches::PatchFile {
+            mod_name: m.into(),
+            file: format!("{m}.ips"),
+            hash: "0".into(),
+            kind,
+            note: String::new(),
+            on: true,
+            writes: vec![(0x40, 1)],
+            switch: None,
+        };
+        let mut modules = vec![
+            module("first", "subsdk9", true),
+            module("other", "subsdk3", true),
+            module("broken", "subsdk9", false),
+            module("second", "subsdk9", true),
+        ];
+        let mut files = vec![
+            patch("first", patches::Kind::Code),
+            patch("first", patches::Kind::Data),
+            patch("other", patches::Kind::Code),
+            patch("second", patches::Kind::Code),
+        ];
+        let mut said = Vec::new();
+        assert_eq!(one_of_a_name(&mut modules, &mut files, &mut |l| said.push(l)), 1);
+        assert!(!modules[0].built && modules[0].note.contains("second's subsdk9"), "{}", modules[0].note);
+        assert!(modules[1].built && modules[3].built, "another name, the later mod");
+        assert_eq!(modules[2].note, "its own reason", "a module already left out keeps its reason");
+        assert_eq!(files[0].kind, patches::Kind::Unsupported, "the earlier mod's code patch: {}", files[0].note);
+        assert!(files[0].note.contains("subsdk9"), "{}", files[0].note);
+        let kinds: Vec<_> = files[1..].iter().map(|f| f.kind).collect();
+        assert_eq!(kinds, [patches::Kind::Data, patches::Kind::Code, patches::Kind::Code]);
+        assert_eq!(said.len(), 2, "{said:?}");
+    }
 
     #[test]
     fn modules_are_taken_or_left_out_with_why() {
