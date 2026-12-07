@@ -44,6 +44,7 @@ struct Inputs {
     bool reset = false;
     bool use_prepared_sizes = false;   ///< chain evaluation uses the mode captured by prepare_sizes
     VkImageView output = VK_NULL_HANDLE;
+    VkFormat output_format = VK_FORMAT_UNDEFINED;   ///< non-direct g.output format override (UNDEFINED: output_storage_format())
 };
 
 /// Whether this device can run the passes: push descriptors enough for the widest pass, storage images in every format the
@@ -74,9 +75,11 @@ void release();
 /// (longshot) The video memory its internal images hold now, in bytes (the chain's status line: vk_fsr3.cpp chain_memory)
 [[nodiscard]] uint64_t memory();
 
-/// The image an evaluation resolves into: RGBA16F at the upscale size, or null before the first
+/// The image an evaluation resolves into: B10G11R11 (SDR) or RGBA16F (HDR / fallback) at the upscale size, or null before the first
 [[nodiscard]] VkImage output_image();
 [[nodiscard]] VkImageView output_view();
+[[nodiscard]] bool b10g11r11_output_supported();
+[[nodiscard]] VkFormat output_storage_format();
 
 } // namespace fsr3
 

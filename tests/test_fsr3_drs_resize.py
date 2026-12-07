@@ -84,10 +84,12 @@ struct Inputs {
     float frame_time_ms = 16.667f;
     bool reset = false;
     bool use_prepared_sizes = false;
+    VkFormat output_format = VK_FORMAT_UNDEFINED;
     Camera camera{};
 };
 
 static bool supported() { return true; }
+static VkFormat default_output_format() { return VK_FORMAT_B10G11R11_UFLOAT_PACK32; }
 static void logf(const char*, ...) {}
 static void temporal_later(std::function<void()>) {}
 
@@ -386,6 +388,24 @@ int main() {
     CHECK(upscale(cmd, prepared));
     CHECK(allocs.empty() && drops.empty());
     CHECK(prepare_sizes(1280, 720, 1920, 1080) == 2);
+
+    // 10. Non-direct RGBA16F chain_evaluate after prepare_sizes (req_out_fmt=UNDEFINED) must not thrash across frames.
+    release();
+    opts.resolution = 0;
+    reset_spies();
+    CHECK(prepare_sizes(1280, 720, 1920, 1080) == 2);
+    CHECK(g.output.format == VK_FORMAT_B10G11R11_UFLOAT_PACK32);
+    Inputs nondirect_hdr = make_inputs(1280, 720, 1920, 1080);
+    nondirect_hdr.use_prepared_sizes = true;
+    nondirect_hdr.output_format = VK_FORMAT_R16G16B16A16_SFLOAT;
+    reset_spies();
+    CHECK(upscale(cmd, nondirect_hdr));
+    CHECK(g.output.format == VK_FORMAT_R16G16B16A16_SFLOAT && allocs.size() == 22 && drops.size() == 22);
+    // Subsequent frames: prepare_sizes() preserves g.output.format (RGBA16F), and upscale() does 0 reallocations.
+    reset_spies();
+    CHECK(prepare_sizes(1280, 720, 1920, 1080) == 1);
+    CHECK(upscale(cmd, nondirect_hdr));
+    CHECK(allocs.empty() && drops.empty() && !g.first_evaluation && g.output.format == VK_FORMAT_R16G16B16A16_SFLOAT);
 
     // Small images have only legal mip levels and still supply every pyramid binding.
     release();

@@ -109,12 +109,13 @@ void to_general(VkCommandBuffer, VkImage image) { CHECK(image && live.count(imag
 
 void clear_model() {
     CHECK(!gate_held);
-    CHECK(live.empty()); fg.init = fg.failed = false; fg.w = fg.h = 0; fg.mult = 0;
+    CHECK(live.empty()); fg.init = fg.failed = false; fg.w = fg.h = 0; fg.mult = 0; fg.frame_ring = 0; fg.auto_slots = false;
     fg.have_prev = false; fg.recorded = nullptr; fg.nearest = fg.linear = 0;
     fg.copy = fg.luma = fg.flow = fg.median = fg.synth = {};
-    fg.cur = fg.next_set = 0; fg.jobs.clear();
-    for (int i = 0; i < 2; ++i) fg.frames[i] = fg.lumas[i] = fg.flows[i] = {};
-    for (auto& set : fg.sets) { set.busy = false; for (auto& image : set.frame) image = {}; }
+    fg.cur = fg.next_set = 0; fg.prev_ring = -1; fg.jobs.clear();
+    for (int i = 0; i < State::kFrameRing; ++i) fg.frames[i] = {};
+    for (int i = 0; i < 2; ++i) fg.lumas[i] = fg.flows[i] = {};
+    for (auto& set : fg.sets) { set.busy = false; set.game_ring = -1; for (auto& image : set.frame) image = {}; }
     scale.init = scale.failed = false; scale.pipe = {}; scale.linear = 0;
     attempts = fail_at = barriers = waits = 0; submitted = false; idle = true;
 }
@@ -137,7 +138,7 @@ int run(const std::string& phase) {
     }
     // Every image or view failure at fixed2x and max8x, in either colour format.
     for (VkFormat format : {sdr, hdr}) {
-        for (int mult : {2, 8}) for (int failed = 1; failed <= 2 * (6 + 3 * mult); ++failed) {
+        for (int mult : {2, 8}) for (int failed = 1; failed <= 2 * (State::kFrameRing + 4 + 3 * (mult - 1)); ++failed) {
             clear_model(); opts.framegen = mult; CHECK(init() && live.size() == 17);
             fail_at = attempts + failed; CHECK(!ensure_size({}, 3440, 1440, format));
             CHECK(barriers == 0 && !fg.w && !fg.h && !fg.mult && !fg.have_prev && !fg.recorded);
@@ -145,9 +146,23 @@ int run(const std::string& phase) {
             inspect_disabled();
         }
     }
+    // Auto mode: failing an extra ring image (frames[2] or frames[3]) falls back to the 2-frame copy path without failing.
+    for (int extra : {0, 1}) {
+        clear_model(); opts.framegen = 1; CHECK(init() && live.size() == 17);
+        fail_at = attempts + 2 * 9 + 1 + extra;
+        CHECK(ensure_size({}, 1720, 720, sdr));
+        CHECK(fg.frame_ring == 2 && barriers == 9 && live.size() == 17 + 3 * 9 && framegen_on());
+        drop_size(); drop_setup();
+    }
+    // Auto mode: failing any of the 9 required images (2 base frames + 4 luma/flow + 3 set frames) still rolls back.
+    for (int failed = 1; failed <= 2 * 9; ++failed) {
+        clear_model(); opts.framegen = 1; CHECK(init() && live.size() == 17);
+        fail_at = attempts + failed; CHECK(!ensure_size({}, 1720, 720, sdr));
+        inspect_disabled();
+    }
     // Resize must drain old work before releasing it, then roll back a partially allocated replacement.
     clear_model(); opts.framegen = 2; CHECK(init()); CHECK(ensure_size({}, 1720, 720, sdr));
-    CHECK(live.size() == 53 && barriers == 12 && framegen_on());
+    CHECK(live.size() == 50 && barriers == 11 && framegen_on());
     headset::is = true; CHECK(!framegen_on()); headset::is = false;   // (no made frames with the headset)
     const int count = attempts; CHECK(ensure_size({}, 1720, 720, sdr) && attempts == count);
     submitted = true; idle = false; fail_at = attempts + 8;

@@ -457,18 +457,38 @@ std::vector<Image*> all_images() {
 /// size from frame to frame. Any other row is one fixed render size
 bool dynamic_render_size() { return render_resolution_auto(); }
 
+bool b10g11r11_supported() {
+    if (!dev.features.shaderStorageImageWriteWithoutFormat) return false;
+    VkFormatProperties props{};
+    vkGetPhysicalDeviceFormatProperties(dev.physical, VK_FORMAT_B10G11R11_UFLOAT_PACK32, &props);
+    constexpr VkFormatFeatureFlags need = VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
+    return (props.optimalTilingFeatures & need) == need;
+}
+
+/// Non-direct g.output format: B10G11R11 (32 bpp) for SDR scenes when the GPU supports formatless storage writes and
+/// B10G11R11 storage+sampled usage; RGBA16F (64 bpp) for RGBA16F HDR scenes or GPUs without B10G11R11 storage support.
+VkFormat default_output_format() {
+    return !scene_rgba16f() && b10g11r11_supported() ? VK_FORMAT_B10G11R11_UFLOAT_PACK32
+                                                     : VK_FORMAT_R16G16B16A16_SFLOAT;
+}
+
 /// Whether the images made are fit for an evaluation at these sizes. Auto: every render size up to max_render_size, so a
 /// dynamic-resolution step reuses them and keeps the history. A fixed render size: only the size they were made for, so
 /// leaving Auto gives back the video memory (and the clears) of the larger images
-bool reusable(uint32_t rw, uint32_t rh, uint32_t uw, uint32_t uh, bool dynamic) {
-    if (!g.output.image || g.upscale_width != uw || g.upscale_height != uh) return false;
+bool reusable(uint32_t rw, uint32_t rh, uint32_t uw, uint32_t uh, bool dynamic,
+              VkFormat req_out_fmt = VK_FORMAT_UNDEFINED) {
+    const VkFormat want_out = req_out_fmt != VK_FORMAT_UNDEFINED ? req_out_fmt
+                                                                 : (g.output.image ? g.output.format : default_output_format());
+    if (!g.output.image || g.output.format != want_out || g.upscale_width != uw || g.upscale_height != uh)
+        return false;
     if (dynamic) return std::max(rw, uw) <= g.max_render_width && std::max(rh, uh) <= g.max_render_height;
     return rw == g.render_width && rh == g.render_height && g.max_render_width == rw && g.max_render_height == rh;
 }
 
 /// The pipelines and the internal images for an evaluation at these sizes, made again when the upscale size changes or the
 /// render size leaves what the images were made for (max_render_size, with Auto's dynamic resolution)
-bool prepare(uint32_t render_width, uint32_t render_height, uint32_t upscale_width, uint32_t upscale_height, bool dynamic) {
+bool prepare(uint32_t render_width, uint32_t render_height, uint32_t upscale_width, uint32_t upscale_height, bool dynamic,
+             VkFormat req_out_fmt = VK_FORMAT_UNDEFINED) {
     if (!supported()) return false;
     if (!g.tried) {
         g.tried = true;
@@ -484,9 +504,11 @@ bool prepare(uint32_t render_width, uint32_t render_height, uint32_t upscale_wid
     if (!g.ok) return false;
     const uint32_t rw = std::max(1u, render_width), rh = std::max(1u, render_height);
     const uint32_t uw = std::max(1u, upscale_width), uh = std::max(1u, upscale_height);
+    const VkFormat want_out = req_out_fmt != VK_FORMAT_UNDEFINED ? req_out_fmt
+                                                                 : (g.output.image ? g.output.format : default_output_format());
     // FSR 3.1's shaders clamp internal render-sized images with (render_size, previous_render_size, max_render_size),
     // so dynamic-resolution steps within max_render_size reuse all 22 images and keep temporal history intact.
-    if (reusable(rw, rh, uw, uh, dynamic)) {
+    if (reusable(rw, rh, uw, uh, dynamic, want_out)) {
         g.render_width = rw, g.render_height = rh;
         return true;
     }
@@ -518,7 +540,7 @@ bool prepare(uint32_t render_width, uint32_t render_height, uint32_t upscale_wid
     made = made && make_image(g.spd_atomic, VK_FORMAT_R32_UINT, 1, 1);
     made = made && make_image(g.lanczos_lut, VK_FORMAT_R16_SNORM, 128, 1);
     made = made && make_image(g.default_reactive, VK_FORMAT_R8_UNORM, 1, 1);
-    made = made && make_image(g.output, VK_FORMAT_R16G16B16A16_SFLOAT, uw, uh);
+    made = made && make_image(g.output, want_out, uw, uh);
     g.first_evaluation = true;   // (new images: their first layout and cleared, the history from nothing)
     g.lut_uploaded = false;
     g.parity = 0;
@@ -597,7 +619,9 @@ bool upscale(VkCommandBuffer cmd, const Inputs& in) {
     free_dead();
     if (!in.color || !in.depth || !in.motion) return false;
     const bool dynamic = in.use_prepared_sizes ? g.prepared_dynamic : dynamic_render_size();
-    if (!prepare(in.render_width, in.render_height, in.upscale_width, in.upscale_height, dynamic)) return false;
+    if (!prepare(in.render_width, in.render_height, in.upscale_width, in.upscale_height, dynamic,
+                 in.output ? VK_FORMAT_UNDEFINED : in.output_format))
+        return false;
 
     const UniformUpload uniforms = uniform_upload(g.frame_stride);
     if (!uniforms.binding) return false;
@@ -775,6 +799,8 @@ bool upscale(VkCommandBuffer cmd, const Inputs& in) {
 
 VkImage output_image() { return g.output.image; }
 VkImageView output_view() { return g.output.view; }
+bool b10g11r11_output_supported() { return b10g11r11_supported(); }
+VkFormat output_storage_format() { return default_output_format(); }
 
 } // namespace mkwvk::fsr3
 
@@ -911,13 +937,15 @@ bool chain_evaluate(VkCommandBuffer cmd, const TemporalFrame& f) {
     }
     const bool direct_out = f.output.view != VK_NULL_HANDLE && (f.output.usage & VK_IMAGE_USAGE_STORAGE_BIT) != 0;
     const bool output_format_ok = f.output.format == VK_FORMAT_R16G16B16A16_SFLOAT ||
-                                  (f.output.format == VK_FORMAT_B10G11R11_UFLOAT_PACK32 && direct_out);
+                                  (f.output.format == VK_FORMAT_B10G11R11_UFLOAT_PACK32 &&
+                                   (direct_out || fsr3::b10g11r11_output_supported()));
     if (!f.color.view || !f.depth.view || !f.motion.view || !f.output.image || !output_format_ok)
         return false;
     fsr3::Inputs ai;
     ai.use_prepared_sizes = true;
     ai.color = f.color.view, ai.depth = f.depth.view, ai.motion = f.motion.view;
     if (direct_out) ai.output = f.output.view;
+    else ai.output_format = f.output.format;
     ai.render_width = f.render_w, ai.render_height = f.render_h;
     ai.upscale_width = f.output.width, ai.upscale_height = f.output.height;
     ai.jitter[0] = f.jitter[0], ai.jitter[1] = f.jitter[1];
@@ -1002,6 +1030,7 @@ bool fsr3_upscale(VkCommandBuffer cmd, uint64_t key, bool known, Texture* in, Vk
     } disturbed;
     fsr3::Inputs ai;
     ai.color = f.color, ai.depth = f.depth, ai.motion = f.motion;
+    ai.output_format = VK_FORMAT_R16G16B16A16_SFLOAT;
     ai.render_width = f.width, ai.render_height = f.height;
     ai.upscale_width = ow, ai.upscale_height = oh;
     ai.jitter[0] = f.jitter[0], ai.jitter[1] = f.jitter[1];

@@ -906,7 +906,7 @@ def fixture(source):
                             + ("bool hud_source(", "void framegen_hud_before(") + SL_OPTIONAL
                             if m in fg or m not in HUD_OPTIONAL + SL_OPTIONAL)
     record = "".join(block(fg, m) + "\n" for m in ("void fixed_dues(", "ClockPlace fixed_clock(", "int64_t pace_lead(",
-                                                  "int64_t fixed_hand_due(", "bool framegen_record("))
+                                                  "int64_t fixed_hand_due(", "int pick_frame_ring(", "bool framegen_record("))
     return (SETTINGS_CXX + PREFIX + decls + NGX + DLSS_STUBS + dlss_part + structs + FG_STUBS + gate + hud + hud_functions + record +
             CASES)
 

@@ -64,6 +64,7 @@ int allocations = 0;
 bool pq_supported = true;
 bool init() { return true; }
 bool init_pq_framegen() { return pq_supported; }
+int framegen_now() { return 2; }
 int multiplier() { return 2; }
 void device_wait_idle_locked() {}
 void drop_setup() {}
@@ -94,7 +95,7 @@ bool frame_formats_are(VkFormat expected) {
     for (const Img& image : fg.frames)
         if (images.at(image.image) != expected) return false;
     for (const OutSet& set : fg.sets)
-        for (int i = 0; i < multiplier(); ++i)
+        for (int i = 0; i < (fg.auto_slots ? multiplier() : multiplier() - 1); ++i)
             if (images.at(set.frame[i].image) != expected) return false;
     return true;
 }

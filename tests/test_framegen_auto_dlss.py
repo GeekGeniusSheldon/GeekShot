@@ -303,9 +303,12 @@ def readers(framegen):
     """Auto at DLSS FG's multiplier is the fixed multiplier's everywhere Auto was told apart from it: framegen_record's
     branch (Auto's own a frame a refresh, or the fixed sets DLSS-G makes), init's log line, and the depth and motion
     vk_dlss.cpp gives DLSS-G. They read the multiplier as it runs, framegen_now, not the row's Auto"""
+    ensure = block(framegen, "bool ensure_size(")
     record = block(framegen, "bool framegen_record(")
     rate = [line for line in record.splitlines() if "const bool auto_rate =" in line]
-    if len(rate) != 1 or "framegen_now() == 1" not in rate[0]:
+    if (len(rate) != 1 or
+            ("framegen_now() == 1" not in rate[0] and
+             not ("fg.auto_slots" in rate[0] and "const bool is_auto = framegen_now() == 1;" in ensure))):
         raise SystemExit("FAIL: framegen_record: Auto's own frame a refresh is not told by framegen_now() == 1, so Auto at "
                          "DLSS FG's multiplier never reaches DLSS-G's fixed sets: " + (rate[0].strip() if rate else "none"))
     if "framegen_running()" in record:

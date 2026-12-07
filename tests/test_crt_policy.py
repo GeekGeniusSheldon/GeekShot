@@ -77,7 +77,7 @@ int main() {
     scale = (vk / "vk_framegen.cpp").read_text(encoding="utf-8")
     present = replay[replay.index("void present_image("):replay.index("static bool present_out(", replay.index("void present_image(") + 1)]
     assert present.index("framegen_scale(") < present.index("framegen_hdr(") < present.index("record_overlays("), "output effects before HDR encode and Longshot overlays"
-    present_fg = ("present_image(j.set->frame[f].image, fg.w, fg.h, nullptr, j.set->frame[f].view, "
+    present_fg = ("present_image(j.set->show_image[f], fg.w, fg.h, nullptr, j.set->show_view[f], "
                   "false, true, fg.color_format);")
     assert scale.count(present_fg) == 2, "both generated-frame schedules pass the colour format to the output stage"
     assert "headless_fx = framegen_scale(" in replay and "headless_fx ? headless_fx : src" in replay, "headless frames and bridge shots carry output effects"

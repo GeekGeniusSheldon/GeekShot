@@ -31,7 +31,7 @@ def main():
     functions = "\n".join([block(replay, "void blit_crop_to_rect("), block(replay, "void blit_crop("),
                            block(fg, "void fixed_dues("), block(fg, "ClockPlace fixed_clock("),
                            block(fg, "int64_t pace_lead("), block(fg, "int64_t fixed_hand_due("),
-                           block(fg, "bool framegen_record("),
+                           block(fg, "int pick_frame_ring("), block(fg, "bool framegen_record("),
                            block(fg, "VkImage framegen_hdr(")])
     template = (ROOT / "tests/present_source_crop_test.cpp").read_text(encoding="utf-8")
     hdr = block(fg, "VkImage framegen_hdr(")
