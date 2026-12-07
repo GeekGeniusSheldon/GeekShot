@@ -36,6 +36,7 @@ std::atomic<uint64_t> sparse_tl_value{0};
 unsigned st_sparse_binds = 0, flushes = 0, calls = 0;
 double st_sparse_bind_ms = 0;
 void queue_flush_locked() { ++flushes; }
+VkResult vkQueueWaitIdle(VkQueue) { assert(!"the mirrors' binds wait for the queue"); return VK_SUCCESS; }
 void logf(const char*, ...) {}
 VkResult vkCreateSemaphore(VkDevice, const VkSemaphoreCreateInfo*, const VkAllocationCallbacks*, VkSemaphore* out) {
     *out = (VkSemaphore)(uintptr_t)1;
@@ -157,7 +158,9 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         cpp = Path(tmp) / "binds.cpp"
         exe = Path(tmp) / "binds.exe"
-        cpp.write_text(PREFIX + block(source, "bool sparse_bind_infos(") + MAIN, encoding="utf-8")
+        # (the binds' one call to the queue, sparse_tl_bind, and the cut into ranges that goes through it)
+        cpp.write_text(PREFIX + block(source, "VkResult sparse_tl_bind(") + "\n" + block(source, "bool sparse_bind_infos(") + MAIN,
+                       encoding="utf-8")
         subprocess.run([args.cxx, "-std=c++20", "-Wall", "-Wextra", "-Werror", "-Wno-missing-field-initializers",
                         "-I" + args.headers, str(cpp), "-o", str(exe)], check=True)
         subprocess.run([str(exe)], check=True)

@@ -250,5 +250,7 @@ struct TemporalEngine {
 };
 /// Runs f a few frames on, to free what work in flight may still use. Called by the engines with the chain's lock held
 void temporal_later(std::function<void()> f);
+/// The same where the chain's lock is not held: it takes it (vk_dlss.cpp's dlss_fg_idle, on the present's path)
+void temporal_later_unheld(std::function<void()> f);
 
 } // namespace mkwvk

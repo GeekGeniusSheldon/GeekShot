@@ -114,6 +114,13 @@
 #include "vk_work.h"   // (after the others: counts the commands that do GPU work, for full_barrier)
 
 namespace mkwvk {
+// (longshot, a stutter: built through the pipeline cache kept across runs, with the turn and Intel's gate the game's
+// compute pipelines take. Made with none, each pass was compiled again at every start, on the render thread, inside the
+// first frame that wanted it)
+VkResult shared_compute_pipeline(const VkComputePipelineCreateInfo* ci, VkPipeline* out);   // (vk_draw.cpp)
+} // namespace mkwvk
+
+namespace mkwvk {
 uint64_t fallback_records_now();   // (vk_draw.cpp: the mesh fallback's records buffer, the last fallback draw's on this thread)
 uint32_t stage_cbuf_word(const NvnState& s, const Stage& st, uint32_t index, uint32_t offset);   // (vk_shader.cpp)
 }
@@ -1096,7 +1103,7 @@ bool make_skin(State& S) {
     VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
     ci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_COMPUTE_BIT, m, "main", nullptr};
     ci.layout = S.skin_layout;
-    if (vkCreateComputePipelines(dev.device, VK_NULL_HANDLE, 1, &ci, nullptr, &S.skin) != VK_SUCCESS) S.skin = VK_NULL_HANDLE;
+    if (shared_compute_pipeline(&ci, &S.skin) != VK_SUCCESS) S.skin = VK_NULL_HANDLE;
     vkDestroyShaderModule(dev.device, m, nullptr);
     constexpr uint64_t arena_want = 16ull << 20;   // (the arena the skinned draws' posed vertices are written to)
     if (S.skin && create_device_buffer(arena_want, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT |
@@ -1231,7 +1238,7 @@ bool make_terrain(State& S) {
     VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
     ci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_COMPUTE_BIT, m, "main", nullptr};
     ci.layout = S.terrain_layout;
-    if (vkCreateComputePipelines(dev.device, VK_NULL_HANDLE, 1, &ci, nullptr, &S.terrain) != VK_SUCCESS) S.terrain = VK_NULL_HANDLE;
+    if (shared_compute_pipeline(&ci, &S.terrain) != VK_SUCCESS) S.terrain = VK_NULL_HANDLE;
     vkDestroyShaderModule(dev.device, m, nullptr);
     VkSamplerCreateInfo si{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
     si.magFilter = si.minFilter = VK_FILTER_LINEAR;
@@ -1654,12 +1661,12 @@ bool make_mean(State& S) {
     VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
     ci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_COMPUTE_BIT, m, "main", nullptr};
     ci.layout = S.mean_layout;
-    if (vkCreateComputePipelines(dev.device, VK_NULL_HANDLE, 1, &ci, nullptr, &S.mean) != VK_SUCCESS) S.mean = VK_NULL_HANDLE;
+    if (shared_compute_pipeline(&ci, &S.mean) != VK_SUCCESS) S.mean = VK_NULL_HANDLE;
     vkDestroyShaderModule(dev.device, m, nullptr);
     mi.codeSize = BUILTIN_SPV(RT_SCENE_MEAN_ARRAY_COMP_SPV).size, mi.pCode = BUILTIN_SPV(RT_SCENE_MEAN_ARRAY_COMP_SPV).code;
     if (vkCreateShaderModule(dev.device, &mi, nullptr, &m) == VK_SUCCESS) {   // (without it the cards' records stay grey)
         ci.stage.module = m;
-        if (vkCreateComputePipelines(dev.device, VK_NULL_HANDLE, 1, &ci, nullptr, &S.mean_array) != VK_SUCCESS) S.mean_array = VK_NULL_HANDLE;
+        if (shared_compute_pipeline(&ci, &S.mean_array) != VK_SUCCESS) S.mean_array = VK_NULL_HANDLE;
         vkDestroyShaderModule(dev.device, m, nullptr);
     }
     VkSamplerCreateInfo si{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
@@ -1694,7 +1701,7 @@ bool make_emission(State& S) {
     VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
     ci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_COMPUTE_BIT, m, "main", nullptr};
     ci.layout = S.emission_layout;
-    if (vkCreateComputePipelines(dev.device, VK_NULL_HANDLE, 1, &ci, nullptr, &S.emission) != VK_SUCCESS) S.emission = VK_NULL_HANDLE;
+    if (shared_compute_pipeline(&ci, &S.emission) != VK_SUCCESS) S.emission = VK_NULL_HANDLE;
     vkDestroyShaderModule(dev.device, m, nullptr);
     if (!S.emission) unmake(S.emission_layout);
     logf("vk: rt scene: the materials' emissions %s", S.emission ? "ready" : "not made");
@@ -1726,7 +1733,7 @@ bool make_ground(State& S) {
     VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
     ci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_COMPUTE_BIT, m, "main", nullptr};
     ci.layout = S.ground_layout;
-    if (vkCreateComputePipelines(dev.device, VK_NULL_HANDLE, 1, &ci, nullptr, &S.ground) != VK_SUCCESS) S.ground = VK_NULL_HANDLE;
+    if (shared_compute_pipeline(&ci, &S.ground) != VK_SUCCESS) S.ground = VK_NULL_HANDLE;
     vkDestroyShaderModule(dev.device, m, nullptr);
     if (!S.ground) unmake(S.ground_layout);
     logf("vk: rt scene: the ground's materials' pipeline %s", S.ground ? "ready" : "not made: the ground stays grey");
@@ -1762,7 +1769,7 @@ bool make_mesh(State& S) {
     VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
     ci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_COMPUTE_BIT, m, "main", nullptr};
     ci.layout = S.mesh_layout;
-    if (vkCreateComputePipelines(dev.device, VK_NULL_HANDLE, 1, &ci, nullptr, &S.mesh) != VK_SUCCESS) S.mesh = VK_NULL_HANDLE;
+    if (shared_compute_pipeline(&ci, &S.mesh) != VK_SUCCESS) S.mesh = VK_NULL_HANDLE;
     vkDestroyShaderModule(dev.device, m, nullptr);
     constexpr uint64_t want = 96ull << 20;   // (the arena the captured mesh draws' triangles are written to)
     void* map = nullptr;
@@ -1807,7 +1814,7 @@ bool make_omm(State& S) {
     VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
     ci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_COMPUTE_BIT, m, "main", nullptr};
     ci.layout = S.omm_layout;
-    if (vkCreateComputePipelines(dev.device, VK_NULL_HANDLE, 1, &ci, nullptr, &S.omm) != VK_SUCCESS) S.omm = VK_NULL_HANDLE;
+    if (shared_compute_pipeline(&ci, &S.omm) != VK_SUCCESS) S.omm = VK_NULL_HANDLE;
     vkDestroyShaderModule(dev.device, m, nullptr);
     if (!S.mips) {
         VkSamplerCreateInfo si{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
@@ -1818,7 +1825,7 @@ bool make_omm(State& S) {
     mi.codeSize = BUILTIN_SPV(RT_SCENE_OMM_SHAPE_COMP_SPV).size, mi.pCode = BUILTIN_SPV(RT_SCENE_OMM_SHAPE_COMP_SPV).code;
     if (VkShaderModule sm{}; vkCreateShaderModule(dev.device, &mi, nullptr, &sm) == VK_SUCCESS) {   // (without it those leaves are whole)
         ci.stage.module = sm;
-        if (vkCreateComputePipelines(dev.device, VK_NULL_HANDLE, 1, &ci, nullptr, &S.omm_shape) != VK_SUCCESS) S.omm_shape = VK_NULL_HANDLE;
+        if (shared_compute_pipeline(&ci, &S.omm_shape) != VK_SUCCESS) S.omm_shape = VK_NULL_HANDLE;
         vkDestroyShaderModule(dev.device, sm, nullptr);
     }
     {   // (the models with vertex buffers: the same set layout, their own push constants; a model's coordinates may tile)
@@ -1833,12 +1840,12 @@ bool make_omm(State& S) {
             vkCreateSampler(dev.device, &si, nullptr, &S.repeat) == VK_SUCCESS &&
             vkCreateShaderModule(dev.device, &mi, nullptr, &cm) == VK_SUCCESS) {
             ci.stage.module = cm, ci.layout = S.cut_layout;
-            if (vkCreateComputePipelines(dev.device, VK_NULL_HANDLE, 1, &ci, nullptr, &S.cut) != VK_SUCCESS) S.cut = VK_NULL_HANDLE;
+            if (shared_compute_pipeline(&ci, &S.cut) != VK_SUCCESS) S.cut = VK_NULL_HANDLE;
             vkDestroyShaderModule(dev.device, cm, nullptr);
             mi.codeSize = BUILTIN_SPV(RT_SCENE_CUT_HOLES_COMP_SPV).size, mi.pCode = BUILTIN_SPV(RT_SCENE_CUT_HOLES_COMP_SPV).code;
             if (vkCreateShaderModule(dev.device, &mi, nullptr, &cm) == VK_SUCCESS) {
                 ci.stage.module = cm;
-                if (vkCreateComputePipelines(dev.device, VK_NULL_HANDLE, 1, &ci, nullptr, &S.holes) != VK_SUCCESS) S.holes = VK_NULL_HANDLE;
+                if (shared_compute_pipeline(&ci, &S.holes) != VK_SUCCESS) S.holes = VK_NULL_HANDLE;
                 vkDestroyShaderModule(dev.device, cm, nullptr);
             }
         }
@@ -2679,7 +2686,7 @@ bool make_debug(State& S, SceneFormat f) {
     VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
     ci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_COMPUTE_BIT, m, "main", nullptr};
     ci.layout = S.debug_layout;
-    if (vkCreateComputePipelines(dev.device, VK_NULL_HANDLE, 1, &ci, nullptr, &S.debug[f]) != VK_SUCCESS) S.debug[f] = VK_NULL_HANDLE;
+    if (shared_compute_pipeline(&ci, &S.debug[f]) != VK_SUCCESS) S.debug[f] = VK_NULL_HANDLE;
     vkDestroyShaderModule(dev.device, m, nullptr);
     logf("vk: rt scene: the debug picture (RX_VK_RT_DEBUG=%s) over a %s scene %s", debug_view(), rgba ? "RGBA16F" : "B10G11R11",
          S.debug[f] ? "ready" : "not made");

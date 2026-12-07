@@ -4309,6 +4309,9 @@ void destroy_later(Texture& tex, uint64_t completed) {
             if (kv.second) d.views.push_back(kv.second);
     }
     d.memory = tex.sparse_chunks;
+    // (a bind is waited for by the submissions after it, not by the CPU: one made after the texture's last submission, and
+    // before any other, may still be on the queue. At once when the GPU has passed it, as nearly always)
+    if (!d.memory.empty()) memory_sparse_done(tex.sparse_tl);
     if (d.pool_key && d.value <= completed) pool_put(d);
     else dead_pooled_n.fetch_add(d.pool_key ? 1 : 0, std::memory_order_relaxed), dead.push_back(std::move(d));
     for (const auto& attachment : tex.block_attachments)
@@ -6205,6 +6208,8 @@ bool readback_submit_wait() {
     {
         std::lock_guard qk(dev.present_mu);   // (one queue: submits and presents take turns)
         queue_flush_locked();
+        VkSemaphoreSubmitInfo sparse_wait;   // (a sparse texture read back: after its binds, as the replay's submissions are)
+        if (memory_sparse_wait(&sparse_wait)) si.waitSemaphoreInfoCount = 1, si.pWaitSemaphoreInfos = &sparse_wait;
         if (vkQueueSubmit2(dev.queue, 1, &si, rb_fence) != VK_SUCCESS) return false;
     }
     const VkResult r = vkWaitForFences(dev.device, 1, &rb_fence, VK_TRUE, 5000000000ull);
@@ -6866,34 +6871,19 @@ bool sparse_flush(Texture* tex) {
     bi.pImageBinds = &ib;
     bi.imageOpaqueBindCount = sparse_opaque.empty() ? 0 : 1;
     bi.pImageOpaqueBinds = &ob;
-    static VkFence fence = VK_NULL_HANDLE;
-    if (!fence) {
-        VkFenceCreateInfo fi{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
-        if (vkCreateFence(dev.device, &fi, nullptr, &fence) != VK_SUCCESS) {   // (never a bind waited on through a null fence)
-            fence = VK_NULL_HANDLE;
-            static int logged;   // (retried on the next write: capped like the other sparse messages)
-            if (logged++ < 8) logf("vk: sparse texture %#llx: no fence for its binds", (unsigned long long)tex->gpu);
-            sparse_unqueue(tex);
-            return false;
-        }
-    }
-    VkResult res;
-    {   // (bound before any work that writes the blocks is submitted: waited for here, on the recording thread. And
-        // after the work submitted before is done: a sparse bind is not ordered with command buffers by their
-        // barriers, and one that landed while a pass sampled the image changed what the pass read part-way through
-        // its tiles. Opt-in, RX_VK_SPARSE_IDLE=1: MKW binds hundreds of blocks a race, and the replay's stalls at
-        // each made its other races worse)
-        static const bool no_idle = !env_on("RX_VK_SPARSE_IDLE");
-        static int64_t binds;
-        std::lock_guard qk(dev.present_mu);
-        queue_flush_locked();
-        if (!no_idle) vkQueueWaitIdle(dev.queue);
-        res = vkQueueBindSparse(dev.queue, 1, &bi, fence);
-        if (++binds % 200 == 0) logf("vk: %lld sparse binds", (long long)binds);
-    }
+    // (bound before any work that writes the blocks is submitted: every submission of recordings after this waits for the
+    // binds' timeline on the GPU (memory_sparse_wait), as the sparse mirrors' do. The recording thread waited for each bind
+    // on a fence, which waited for the whole queue: ~3 ms a bind for the mirrors. And after the work submitted before is
+    // done: a sparse bind is not ordered with command buffers by their barriers, and one that landed while a pass sampled
+    // the image changed what the pass read part-way through its tiles. Opt-in, RX_VK_SPARSE_IDLE=1: MKW binds hundreds of
+    // blocks a race, and the replay's stalls at each made its other races worse)
+    static const bool no_idle = !env_on("RX_VK_SPARSE_IDLE");
+    static int64_t binds;
+    uint64_t signaled = 0;
+    const VkResult res = memory_sparse_bind(bi, !no_idle, &signaled);
     if (res == VK_SUCCESS) {
-        vkWaitForFences(dev.device, 1, &fence, VK_TRUE, UINT64_MAX);
-        vkResetFences(dev.device, 1, &fence);
+        tex->sparse_tl = signaled;
+        if (++binds % 200 == 0) logf("vk: %lld sparse binds", (long long)binds);
     } else {
         static int failed;   // (retried on the next write: capped like the other sparse messages)
         if (failed++ < 8) logf("vk: sparse texture %#llx: binding failed (%d)", (unsigned long long)tex->gpu, (int)res);

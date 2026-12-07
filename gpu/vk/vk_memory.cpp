@@ -4932,6 +4932,33 @@ uint64_t sparse_tl_done() {
     if (sparse_tl) vkGetSemaphoreCounterValue(dev.device, sparse_tl, &v);
     return v;
 }
+/// One vkQueueBindSparse that signals the binds' next timeline value (dev.present_mu held; the timeline made at the first).
+/// *next: the value. idle: the queue's work submitted before is waited for first (vk_texture.cpp's RX_VK_SPARSE_IDLE)
+VkResult sparse_tl_bind(VkBindSparseInfo si, bool idle, uint64_t* next) {
+    if (!sparse_tl) {   // (made under dev.present_mu, which memory_sparse_wait reads it under on the replay's submit paths)
+        VkSemaphoreTypeCreateInfo ti{VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO};
+        ti.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
+        VkSemaphoreCreateInfo ci{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+        ci.pNext = &ti;
+        VkSemaphore made = VK_NULL_HANDLE;
+        const VkResult made_res = vkCreateSemaphore(dev.device, &ci, nullptr, &made);
+        if (made_res != VK_SUCCESS) return made_res;
+        sparse_tl = made;
+    }
+    queue_flush_locked();
+    if (idle) vkQueueWaitIdle(dev.queue);
+    *next = sparse_tl_value.load(std::memory_order_relaxed) + 1;
+    VkTimelineSemaphoreSubmitInfo tsi{VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO};
+    tsi.pNext = si.pNext;
+    tsi.signalSemaphoreValueCount = 1;
+    tsi.pSignalSemaphoreValues = next;
+    si.pNext = &tsi;
+    si.signalSemaphoreCount = 1;
+    si.pSignalSemaphores = &sparse_tl;
+    const VkResult res = vkQueueBindSparse(dev.queue, 1, &si, VK_NULL_HANDLE);
+    if (res == VK_SUCCESS) sparse_tl_value.store(*next, std::memory_order_relaxed);
+    return res;
+}
 /// Several sparse buffers' binds (memory or none) in one call, on the queue (pools_mu held, as an import's). *signaled: the
 /// value the binds' timeline reaches when they are done. Not waited for on the CPU
 bool sparse_bind_infos(std::vector<VkSparseBufferMemoryBindInfo> infos, uint64_t* signaled = nullptr) {
@@ -4991,28 +5018,10 @@ bool sparse_bind_infos(std::vector<VkSparseBufferMemoryBindInfo> infos, uint64_t
         // back and wanted again takes back the memory it still has, one unbound is past its GPU work; and every submission of
         // recordings after this waits for it)
         std::lock_guard qk(dev.present_mu);
-        if (!sparse_tl) {   // (made under dev.present_mu, which memory_sparse_wait reads it under on the replay's submit paths)
-            VkSemaphoreTypeCreateInfo ti{VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO};
-            ti.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
-            VkSemaphoreCreateInfo ci{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
-            ci.pNext = &ti;
-            VkSemaphore made = VK_NULL_HANDLE;
-            if (vkCreateSemaphore(dev.device, &ci, nullptr, &made) != VK_SUCCESS) return false;
-            sparse_tl = made;
-        }
-        queue_flush_locked();
-        next = sparse_tl_value.load(std::memory_order_relaxed) + 1;
-        VkTimelineSemaphoreSubmitInfo tsi{VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO};
-        tsi.signalSemaphoreValueCount = 1;
-        tsi.pSignalSemaphoreValues = &next;
         VkBindSparseInfo si{VK_STRUCTURE_TYPE_BIND_SPARSE_INFO};
-        si.pNext = &tsi;
         si.bufferBindCount = (uint32_t)infos.size();
         si.pBufferBinds = infos.data();
-        si.signalSemaphoreCount = 1;
-        si.pSignalSemaphores = &sparse_tl;
-        res = vkQueueBindSparse(dev.queue, 1, &si, VK_NULL_HANDLE);
-        if (res == VK_SUCCESS) sparse_tl_value.store(next, std::memory_order_relaxed);
+        res = sparse_tl_bind(si, false, &next);
     }
     if (signaled) *signaled = res == VK_SUCCESS ? next : 0;
     st_sparse_binds++;
@@ -5032,6 +5041,25 @@ bool memory_sparse_wait(VkSemaphoreSubmitInfo* w) {
     *w = {VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
     w->semaphore = sparse_tl, w->value = v, w->stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
     return true;
+}
+/// (longshot) A sparse texture's binds (vk_texture.cpp's sparse_flush) on the mirrors' binds timeline: the submissions after
+/// them wait for them on the GPU (memory_sparse_wait), where the recording thread waited for each on a fence, which waited
+/// for the whole queue (~3 ms a bind, as the mirrors' did). *signaled: the value they reach when done
+VkResult memory_sparse_bind(const VkBindSparseInfo& si, bool idle, uint64_t* signaled) {
+    std::lock_guard qk(dev.present_mu);
+    uint64_t next = 0;
+    const VkResult res = sparse_tl_bind(si, idle, &next);
+    *signaled = res == VK_SUCCESS ? next : 0;
+    return res;
+}
+/// Waits on the CPU until the binds' timeline reaches `value` (at once when it has): memory a bind may still use is not freed
+void memory_sparse_done(uint64_t value) {
+    if (!value || sparse_tl_done() >= value) return;
+    VkSemaphoreWaitInfo wi{VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO};
+    wi.semaphoreCount = 1;
+    wi.pSemaphores = &sparse_tl;
+    wi.pValues = &value;
+    vkWaitSemaphores(dev.device, &wi, UINT64_MAX);
 }
 namespace {
 bool sparse_bind(VkBuffer buffer, std::vector<VkSparseMemoryBind>& binds) {

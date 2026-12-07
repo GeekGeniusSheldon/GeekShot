@@ -16,6 +16,8 @@ struct TemporalEngine;
 
 /// Whether this build can run XeSS at all (Windows: Intel's headers are built in; elsewhere false)
 bool xess_built();
+/// Save XeSS's pipeline cache after its last context init, away from the initialization frame.
+void xess_close();
 /// Why Intel XeSS cannot be chosen here (the Upscaler row says it), XESS_OK when it can or is not known yet.
 /// NOT_BUILT: not Windows (no XeSS library exists there); ENV_OFF: RX_VK_XESS=0; NO_LIBRARY: no libxess.dll where it is looked
 /// for, or one without XeSS's Vulkan entry points; NO_VULKAN: the Vulkan instance or device lacks what XeSS needs (an extension

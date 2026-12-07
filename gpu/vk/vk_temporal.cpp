@@ -1021,6 +1021,12 @@ void drop_all() {
 }  // namespace
 
 void temporal_later(std::function<void()> f) { later(std::move(f)); }
+void temporal_later_unheld(std::function<void()> f) {
+    State& s = st();
+    std::lock_guard lk(s.mu);
+    later(std::move(f));
+    s.holding = true;   // (temporal_idle frees it once its frames are done, with no upscale running too)
+}
 
 bool temporal_scene_format(VkFormat format) {
     if (format == VK_FORMAT_B10G11R11_UFLOAT_PACK32) return true;
@@ -1236,6 +1242,7 @@ void temporal_idle() {
         return;
     }
     if (!s.holding.load(std::memory_order_relaxed)) return;
+    free_dead(false);   // (what the GPU is done with, at each present: DLSS-G's feature let go at Off or Auto with no upscale)
     const uint64_t now = texture_frame_no();
     if (now - s.asked <= 120) return;   // (in use, or off for under 120 frames (2 s): kept, a row stepped through comes back at once)
     // (longshot, a stutter: kept too while DLSS or FSR 4 is still the Upscaler's choice. Each area change's loading screen has no

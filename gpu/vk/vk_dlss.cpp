@@ -31,6 +31,7 @@
 #include <memory>
 #include <string>
 #include <thread>
+#include <vector>
 #ifdef _WIN32
 #include <winver.h>
 #else
@@ -1875,6 +1876,7 @@ struct Fg {
     int uir_changes = 0;              // (features made again as the HUD alone came and went: kFgUirChangesOff)
     std::atomic<bool> closed{false};   // (the process is about to exit, dlss_fg_close: made no more)
     std::shared_ptr<std::atomic<bool>> retiring;   // (let go for the exit: set true once freed, dlss_fg_let_go)
+    std::vector<std::shared_ptr<std::atomic<bool>>> idle_retiring;   // (Off or Auto: until each deferred release completes)
     // (read without mu, each present: a feature held (dlss_fg_idle), and NGX's answer a no or its feature given up after
     // three failed creations or kFgRefusalsOff refused sets in a row (dlss_fg_runs))
     std::atomic<bool> held{false}, start_failed{false};
@@ -2531,8 +2533,27 @@ int dlss_fg_frames(VkCommandBuffer cmd, VkImage color, VkImageView color_view, V
 void dlss_fg_idle() {
     Fg& g = fgs();
     if (!g.held.load(std::memory_order_relaxed)) return;
-    std::lock_guard lk(g.mu);
-    if (g.feature) fg_release(g), logf("vk: DLSS Frame Gen (NGX): frame generation Off or Auto: its feature let go");
+    NVSDK_NGX_Handle* feature = nullptr;
+    std::shared_ptr<std::atomic<bool>> retired;
+    {
+        std::lock_guard lk(g.mu);
+        if (!g.feature) return;
+        std::erase_if(g.idle_retiring, [](const auto& r) { return r->load(std::memory_order_acquire); });
+        retired = std::make_shared<std::atomic<bool>>(false);
+        g.idle_retiring.push_back(retired);
+        feature = g.feature;
+        g.feature = nullptr;
+        g.held = false;
+        g.fw = g.fh = 0;
+    }
+    // (freed once the GPU is done with every frame that used it, as dlss_fg_let_go does at the exit, rather than with the
+    // device idle here on the present's path: 39-69 ms at each Off or Auto's 0 (vk_framegen.h). Outside g.mu: the chain's
+    // lock, which temporal_later_unheld takes, is taken before g.mu where both are held (temporal_idle, dlss_fg_let_go))
+    temporal_later_unheld([feature, retired] {
+        NVSDK_NGX_VULKAN_ReleaseFeature(feature);
+        retired->store(true, std::memory_order_release);
+    });
+    logf("vk: DLSS Frame Gen (NGX): frame generation Off or Auto: its feature let go");
 }
 
 void dlss_fg_let_go() {
@@ -2569,7 +2590,9 @@ void dlss_fg_close() {
             NVSDK_NGX_VULKAN_DestroyParameters(g.params);
             g.params = nullptr;
         }
-        return !g.feature && (!g.retiring || g.retiring->load(std::memory_order_acquire)) ? Seen::settled : Seen::made;
+        std::erase_if(g.idle_retiring, [](const auto& r) { return r->load(std::memory_order_acquire); });
+        return !g.feature && g.idle_retiring.empty() && (!g.retiring || g.retiring->load(std::memory_order_acquire))
+                   ? Seen::settled : Seen::made;
     };
     Seen seen = look();
     if (seen == Seen::settled) return;   // (never made this run, or let go already)

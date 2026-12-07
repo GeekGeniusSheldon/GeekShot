@@ -71,6 +71,8 @@ struct VkCommandBufferSubmitInfo { VkStructureType sType; const void* pNext; VkC
 struct VkSubmitInfo2 { VkStructureType sType; const void* pNext; uint32_t flags; uint32_t waitSemaphoreInfoCount;
                        const void* pWaitSemaphoreInfos; uint32_t commandBufferInfoCount;
                        const VkCommandBufferSubmitInfo* pCommandBufferInfos; };
+struct VkSemaphoreSubmitInfo { int unused; };
+static bool memory_sparse_wait(VkSemaphoreSubmitInfo*) { return false; }   // (no sparse binds made here)
 
 static Obj the_pool{1}, the_cmd{2}, the_fence{3}, the_device{4}, the_queue{5}, a_buffer{6}, the_image{7}, the_alloc{8};
 struct Dev { VkDevice device = &the_device; VkQueue queue = &the_queue; uint32_t queue_family = 0; std::mutex present_mu; } dev;
@@ -91,12 +93,14 @@ void vkFreeMemory(VkDevice, VkDeviceMemory, const void*) {}
 void queue_flush_locked() {}
 
 struct LevelGeo {};
+static void memory_sparse_done(uint64_t) {}   // (no sparse binds made here)
 struct Texture {
     VkImage image = &the_image;
     VmaAllocation allocation = &the_alloc;
     uint64_t gpu = 0x100000, guest_size = 4096, bytes = 1 << 20, pad = 0, last_value = 0, pool_key = 0;
     uint32_t id = 7;   // (its creation number: destroy_later names it to gone_note)
     std::vector<VkDeviceMemory> sparse_chunks;
+    uint64_t sparse_tl = 0;
     std::unordered_map<uint64_t, VkImageView> views;
     struct BlockAttachment { VkImage image; VmaAllocation allocation; int format; uint32_t level; };
     std::vector<BlockAttachment> block_attachments;

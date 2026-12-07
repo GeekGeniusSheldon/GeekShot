@@ -59,7 +59,8 @@ def main():
 
     later = block(temporal, "void later(std::function<void()> f) {")
     free_dead = block(temporal, "void free_dead(bool all) {")
-    tidle = between(temporal, "void temporal_idle() {", "    if (!s.holding.load(std::memory_order_relaxed)) return;") + "}\n"
+    # (through the frees at each present: DLSS-G's feature let go at Off or Auto is freed there once its frames are done)
+    tidle = between(temporal, "void temporal_idle() {", "    const uint64_t now = texture_frame_no();") + "}\n"
 
     # (DLSS 5's close marks the exit, which temporal_idle's closing branch reads: it comes first; both before Streamline's
     # shutdown, which returns early)
@@ -70,6 +71,7 @@ def main():
 
     fixture = r"""
 #include <atomic>
+#include <algorithm>
 #include <chrono>
 #include <cstdarg>
 #include <cstdint>
@@ -119,6 +121,11 @@ State& st() { static State s; return s; }
 """ + later + free_dead + tidle + r"""
 }  // namespace tp
 void temporal_later(std::function<void()> f) { tp::later(std::move(f)); }
+void temporal_later_unheld(std::function<void()> f) {   // (dlss_fg_idle's: the chain's lock taken there, as vk_temporal.cpp's)
+    std::lock_guard lk(tp::st().mu);
+    tp::later(std::move(f));
+    tp::st().holding = true;
+}
 
 // ---- vk_dlss.cpp's ----
 using VkImage = int;
@@ -247,6 +254,27 @@ int main() {
     CHECK(released == 1, "Off lets the feature go in play, as before");
     close_asked();
     CHECK(sleeps == 0 && params_freed == 1 && released == 1, "its parameters alone freed, with no wait");
+
+    // Quit immediately after Off, with the GPU still using the retired feature.
+    fresh(60);
+    fixed = false;
+    frame();
+    CHECK(released == 0, "Off deferred the release while the GPU is behind");
+    close_asked();
+    CHECK(sleeps > 0 && released == 1 && params_freed == 1, "close waited for the Off retirement");
+    gone("the Off retirement was released while its frames were in flight");
+
+    // More than one Off retirement can be pending when the exit is asked for.
+    fresh(60);
+    gpu_stuck = true;
+    fixed = false; frame();
+    fixed = true; frame();
+    fixed = false; frame();
+    CHECK(made == 2 && released == 0, "two features retired with the GPU behind");
+    on_sleep = [] { gpu_stuck = false; };
+    close_asked();
+    CHECK(sleeps > 0 && released == 2 && params_freed == 1 && freed_in_use == 0 && ran_on_released == 0,
+          "close waited for both Off retirements and released them safely");
 
     // DLSS FG not chosen (the Frame generation by row) with its feature still there: let go by the frames
     fresh(60);

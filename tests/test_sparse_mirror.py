@@ -178,13 +178,28 @@ def check_source():
     if replay.count("if (memory_sparse_wait(&sparse_wait)) si.waitSemaphoreInfoCount = 1, si.pWaitSemaphoreInfos = &sparse_wait;") != 4:
         raise SystemExit("vk_replay.cpp: a submission of recordings (the flush, an upload chunk, a submit, a recorder's part) does "
                          "not wait for the sparse binds")
+    tl_bind = block(mem, "VkResult sparse_tl_bind(")
+    need(tl_bind, ["si.pSignalSemaphores = &sparse_tl;", "vkQueueBindSparse(dev.queue, 1, &si, VK_NULL_HANDLE)"], "sparse_tl_bind()")
+    if not tl_bind.index("vkCreateSemaphore(") < tl_bind.index("vkQueueBindSparse("):
+        raise SystemExit("vk_memory.cpp: sparse_tl_bind() binds before the binds' semaphore is made")
+    # (the binds' semaphore is made under dev.present_mu, which memory_sparse_wait reads it under: both callers hold it)
     binds = block(mem, "bool sparse_bind_infos(")
-    need(binds, ["si.pSignalSemaphores = &sparse_tl;", "vkQueueBindSparse(dev.queue, 1, &si, VK_NULL_HANDLE)"], "sparse_bind_infos()")
-    if "vkWaitSemaphores(" in binds:
-        raise SystemExit("vk_memory.cpp: sparse_bind_infos() waits for the binds on the CPU again")
-    # (the binds' semaphore is made under dev.present_mu, which memory_sparse_wait reads it under)
-    if not binds.index("std::lock_guard qk(dev.present_mu);") < binds.index("vkCreateSemaphore(") < binds.index("vkQueueBindSparse("):
-        raise SystemExit("vk_memory.cpp: sparse_bind_infos() makes the binds' semaphore outside dev.present_mu")
+    tex_binds = block(mem, "VkResult memory_sparse_bind(")
+    for name, b in (("sparse_bind_infos()", binds), ("memory_sparse_bind()", tex_binds)):
+        if "vkWaitSemaphores(" in b:
+            raise SystemExit(f"vk_memory.cpp: {name} waits for the binds on the CPU again")
+        if not b.index("std::lock_guard qk(dev.present_mu);") < b.index("sparse_tl_bind("):
+            raise SystemExit(f"vk_memory.cpp: {name} binds outside dev.present_mu")
+    # (a sparse texture's binds on the same timeline, not waited for on the CPU; a read-back waits for them on the GPU, and the
+    # texture's memory is not freed before its latest bind is done)
+    tex = (ROOT / "gpu/vk/vk_texture.cpp").read_text(encoding="utf-8")
+    flush = block(tex, "bool sparse_flush(Texture* tex) {")
+    need(flush, ["memory_sparse_bind(bi, !no_idle, &signaled)", "tex->sparse_tl = signaled;"], "vk_texture.cpp sparse_flush()")
+    if "vkWaitForFences(" in flush or "vkQueueBindSparse(" in flush:
+        raise SystemExit("vk_texture.cpp: sparse_flush() binds on its own and waits for the binds on the CPU again")
+    need(block(tex, "bool readback_submit_wait() {"), ["if (memory_sparse_wait(&sparse_wait))"], "vk_texture.cpp readback_submit_wait()")
+    need(block(tex, "void destroy_later(Texture& tex, uint64_t completed) {"), ["memory_sparse_done(tex.sparse_tl)"],
+         "vk_texture.cpp destroy_later()")
     need(block(mem, "void sparse_reap() {"), ["sparse_frees.front().first <= done", "dead_sparse.front().binds <= done"], "sparse_reap()'s frees")
     vma = (ROOT / "gpu/vk/vk_vma.cpp").read_text(encoding="utf-8")
     need(block(vma, "bool create_sparse_buffer("), ["VK_BUFFER_CREATE_SPARSE_BINDING_BIT | VK_BUFFER_CREATE_SPARSE_RESIDENCY_BIT",

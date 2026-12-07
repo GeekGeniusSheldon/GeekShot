@@ -86,6 +86,8 @@ struct VkCommandBufferSubmitInfo { VkStructureType sType; const void* pNext; VkC
 struct VkSubmitInfo2 { VkStructureType sType; const void* pNext; uint32_t flags; uint32_t waitSemaphoreInfoCount;
                        const void* pWaitSemaphoreInfos; uint32_t commandBufferInfoCount;
                        const VkCommandBufferSubmitInfo* pCommandBufferInfos; };
+struct VkSemaphoreSubmitInfo { int unused; };
+static bool memory_sparse_wait(VkSemaphoreSubmitInfo*) { return false; }   // (no sparse binds made here)
 
 static Obj the_pool{1}, the_cmd{2}, the_fence{3}, the_device{4}, the_queue{5}, a_buffer{6};
 struct Dev { VkDevice device = &the_device; VkQueue queue = &the_queue; uint32_t queue_family = 0; std::mutex present_mu; } dev;

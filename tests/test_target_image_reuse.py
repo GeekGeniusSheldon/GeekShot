@@ -43,12 +43,14 @@ struct { VkDevice device = &the_device; } dev;
 static void vkDestroyImageView(VkDevice, VkImageView, const void*) {}
 static void vkFreeMemory(VkDevice, VkDeviceMemory, const void*) {}
 
+static void memory_sparse_done(uint64_t) {}   // (no sparse binds made here)
 struct Texture {   // (the real one is larger; destroy_later reads these)
     VkImage image = &the_image;
     VmaAllocation allocation = &the_alloc;
     uint64_t bytes = 1 << 20, pad = 0, last_value = 0, pool_key = 0;
     uint32_t id = 7;   // (its creation number: destroy_later names it to gone_note)
     std::vector<VkDeviceMemory> sparse_chunks;
+    uint64_t sparse_tl = 0;
     std::unordered_map<uint64_t, VkImageView> views;
     struct BlockAttachment { VkImage image; VmaAllocation allocation; int format; uint32_t level; };
     std::vector<BlockAttachment> block_attachments;
