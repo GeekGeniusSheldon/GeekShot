@@ -1,0 +1,71 @@
+name: Sync Upstream (Gitea)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Merge upstream into main and translation branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+        with:
+          ref: fix/nightly-cjk-cheats
+          fetch-depth: 0
+          persist-credentials: true
+
+      - name: Configure Git
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Fetch upstream and merge into main
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          API="https://git.magicbean.dev/api/v1/repos/GeekSheldon/Longshot"
+          UPSTREAM="https://git.magicbean.dev/GeekSheldon/Longshot.git"
+
+          UPSTREAM_BRANCH="$(curl -fsSL "$API" | python3 -c 'import json,sys; print(json.load(sys.stdin)["default_branch"])')"
+          echo "Upstream default branch: $UPSTREAM_BRANCH"
+
+          git remote add upstream "$UPSTREAM"
+          git fetch upstream "$UPSTREAM_BRANCH"
+
+          git fetch origin main fix/nightly-cjk-cheats
+
+          git switch -C main origin/main
+          if git merge-base HEAD FETCH_HEAD >/dev/null 2>&1; then
+            git merge --no-edit --no-ff FETCH_HEAD
+          else
+            echo "::error::The upstream and GitHub main histories do not share a common ancestor. Stopped without overwriting anything."
+            exit 1
+          fi
+
+          git push origin main
+
+      - name: Merge updated main into translation branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch origin main fix/nightly-cjk-cheats
+          git switch -C fix/nightly-cjk-cheats origin/fix/nightly-cjk-cheats
+
+          if git merge-base HEAD origin/main >/dev/null 2>&1; then
+            git merge --no-edit --no-ff origin/main
+          else
+            echo "::error::The translation branch and main do not share a common ancestor. Stopped without overwriting translations."
+            exit 1
+          fi
+
+          git push origin fix/nightly-cjk-cheats
