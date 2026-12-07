@@ -1636,6 +1636,10 @@ impl SettingsHostApi for Services {
                 return Ok(cached.clone());
             }
         }
+        // (a page's first read a generation: its rows worded and the renderer's capabilities asked afresh, past a
+        //  callback's budget on a slow PC (6 ms reported); the menu's, once a page a generation, counted in none, as a
+        //  shader's compile is: the menu stopped after 3 of them on its first open)
+        let (c0, w0) = (host_sys::time::thread_user_ns(), host_sys::time::now_ns());
         let sampled = caps();
         let decls = read_decls_said(
             &rows,
@@ -1670,6 +1674,10 @@ impl SettingsHostApi for Services {
                 sv.decls_cache.clear();
             }
             sv.decls_cache.insert(cache_key, out.clone());
+        }
+        drop(sv);
+        if cacheable {
+            cx.host.uncounted(host_sys::time::thread_user_ns() - c0, host_sys::time::now_ns() - w0);
         }
         Ok(out)
     }
@@ -2650,7 +2658,8 @@ mod tests {
         caps.sizes[2] = link::LsSize { w: 2560, h: 1440, picture_w: 2560, picture_h: 1440, ..link::LsSize::default() };
         link::fake_set(Some(caps), Some(link::LsRendererStatus::default()));
 
-        struct NoHost;
+        /// Counts the calls told of work no budget counts.
+        struct NoHost(std::rc::Rc<std::cell::Cell<usize>>);
         impl crate::call::CallHost for NoHost {
             fn promise(&mut self) -> Promise {
                 unreachable!()
@@ -2664,10 +2673,14 @@ mod tests {
                 None
             }
             fn fault(&mut self, _: &str, _: &str) {}
+            fn uncounted(&mut self, _: i64, _: i64) {
+                self.0.set(self.0.get() + 1);
+            }
         }
 
         let menu_id = ModId::new("system/menu");
-        let mut h = NoHost;
+        let uncounted = std::rc::Rc::new(std::cell::Cell::new(0));
+        let mut h = NoHost(std::rc::Rc::clone(&uncounted));
         let mut cx = CallCx::on_main(&main, &menu_id, &mut h);
 
         // 51-value textWhen slider (pad_speaker_sync: -250..=250 step 10).
@@ -2707,12 +2720,15 @@ mod tests {
             .expect("decls 1")
             .to_value()
             .expect("v1");
+        // (a page's first read a generation is the menu's in no budget: several ms on a slow CPU, the menu stopped)
+        assert_eq!(uncounted.get(), 1, "an uncached decls is counted in no budget");
         link::fake_capabilities_reset_asked();
         let d2 = SettingsHostApi::decls(&services, &mut cx, &empty_keys, &gfx_pages)
             .expect("decls 2")
             .to_value()
             .expect("v2");
         assert_eq!(d1, d2, "cached decls match");
+        assert_eq!(uncounted.get(), 1, "a cached decls is counted as any call is");
         assert_eq!(link::fake_capabilities_asked(), 1, "cache hit only checks generation, does not rebuild decls");
 
         let mut caps2 = LsCapabilities { generation: 99, ..LsCapabilities::default() };

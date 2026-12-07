@@ -2528,14 +2528,16 @@ export default {
     assert.equal(last(), "audio", "opened again on Audio: told");
   },
 
-  "nothing is read while the menu is closed": async (game: Game, assert: Assert) => {
+  "no row is read while the menu is closed": async (game: Game, assert: Assert) => {
     game.menu.declare([{ page: "", kind: "tab", key: "graphics", label: "Graphics", opens: "" },
       { page: "graphics", kind: "toggle", key: "vsync", label: "VSync", opens: "" }]).open(false);
     await game.frames(2);
     const closed = game.menu.reads;
     game.menu.setRow("vsync", { value: 1 });
     await game.frames(3);
-    assert.deepEqual(game.menu.reads, closed, "closed: nothing read");
+    // (the tabs' declarations are warmed while it is closed, once a generation; their rows wait for the open)
+    assert.equal(game.menu.reads.rows, closed.rows, "closed: no row read");
+    assert.equal(game.menu.reads.texts, closed.texts, "closed: no text read");
     game.menu.open(true);
     game.ui.host(MENU);
     await game.frames(4);   // (the declarations read, laid out, the rows read, drawn)
@@ -2552,10 +2554,13 @@ export default {
     await game.frames(10);
     const closed = game.menu.reads;
     await game.frames(10);
-    assert.deepEqual(game.menu.reads, closed, "closed: no read at all");
-    assert.equal(closed.decls, 0, `the declarations are read when the menu opens, not at the start: ${JSON.stringify(closed)}`);
+    assert.deepEqual(game.menu.reads, closed, "closed: no read a frame");
+    // (the tabs' declarations warmed at the start, once, so the first open draws its list at once; no row read)
+    assert.ok(closed.decls > 0 && closed.rows === 0 && closed.texts === 0,
+      `closed: the tabs warmed, nothing else: ${JSON.stringify(closed)}`);
     game.menu.open(true);
     await drawn(game);   // (the open's reads, the other tabs' too, all done before the idle frames)
+    assert.equal(game.menu.reads.decls, closed.decls, "the open reads no declaration again: they were warmed");
     await game.frames(30);
     const open = game.menu.reads;
     await game.frames(10);

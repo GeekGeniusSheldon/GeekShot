@@ -925,6 +925,9 @@ open and the status. A new generation forgets the declarations and rows kept (th
   next, then drawn; `undefined` until then. `page` null reads nothing. `first` false: a page made ready while another is shown, read
   after it. A declaration or a row that reads the same as in the generation before keeps its object, so its line is not
   drawn again.
+- `warm(pages, lay?, keysOf?)`: pages laid out before they are wanted, one a frame while the menu is closed and again
+  after each new generation (their declarations only; their rows are read as they are shown), so a page opened is drawn
+  the frame after, not two. The Insert menu warms its tabs at its start.
 - `useRows(keys, select)`: `select` of those rows as kept, drawn again only when its result changes (shallowly). After
   a new generation it gives the rows kept from before until the page is read again (a row never read is read then).
 - `useStatus()`, `useStatusOf(select)`, `useMenu()`: the status, what `select` takes of it (drawn again only when that

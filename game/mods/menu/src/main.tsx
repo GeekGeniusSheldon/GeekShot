@@ -20,7 +20,7 @@ import { Link, Page, PageBody, Pages, SubPage, Tabs } from "longshot/ui/kit";
 import * as host from "longshot/settings-host";
 import { event } from "longshot/mods";
 import type { SettingsHostDecl, SettingsHostRow } from "longshot/settings-host";
-import { showing, useDecls, useMenu, useRows, useStatus, useStatusOf } from "longshot/settings-host/store";
+import { showing, useDecls, warm, useMenu, useRows, useStatus, useStatusOf } from "longshot/settings-host/store";
 import { t } from "longshot/i18n";
 import log from "longshot/log";
 import { BIND_PAGES, MODS_SLOT, MODS_TAB, SHOWN_WITH_ROWS, START, isChecklist, pageKeys, pickOf, sourceOf, tabShown } from "./view.ts";
@@ -268,4 +268,6 @@ if (!now.channel)
   log.info(`the menu waits for the renderer: ${now.why ?? ""}`);
 // (the strings files read at the start, under its longer budget, not at the first open's first lookup)
 t("Back");
+// (the tabs' declarations laid out while the menu is closed, a tab a frame, so the first open draws its list at once)
+warm(TABS.filter((tab) => tab.key !== MODS_TAB).map((tab) => readOf(tab.key)), lay, pageKeys);
 mount(<Menu />, { surface: "settings" });

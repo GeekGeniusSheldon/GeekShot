@@ -52,6 +52,9 @@ const pages = new Map<string, Map<Lay | null, Page>>();
 /** The pages wanted and not ready yet, the one shown first: one step a frame (the first's declarations, then its
  *  rows), so no frame holds both reads and a drawing. */
 const loading: Page[] = [];
+/** The pages `warm` asked to have laid out before they are wanted: one a frame while the menu is closed and nothing is
+ *  loading (their declarations only: a page's rows are read as it is shown), again after a new generation. */
+const warming: Page[] = [];
 let ticking: { off(): void } | null = null;
 
 const tellAll = () => everyone.forEach((fn) => fn());
@@ -104,6 +107,7 @@ host.changed.on((e) => {
   } else {
     tellAll();
   }
+  tick();
 });
 
 host.rowsChanged.on((e) => {
@@ -124,13 +128,33 @@ host.rowsChanged.on((e) => {
 const rowKeys: KeysOf = (laid, page) => laid.filter((d) => d.page === page && d.kind !== "tab" && d.kind !== "page"
   && d.kind !== "heading" && d.kind !== "question").map((d) => d.key);
 
+/** A page's declarations read and laid out (its rows not read). */
+function layOut(p: Page) {
+  const got = host.decls([], [p.page]).decls;
+  const laid = p.lay ? p.lay(got, p.page) : got;
+  p.laid = p.before ? share<SettingsHostDecl[] | null>(p.before, laid) : laid;
+}
+
+/** The page to warm now: none while the menu is open or a page wanted loads. */
+function cold(): Page | undefined {
+  return loading.length || menuNow().menuOpen ? undefined : warming.find((p) => !p.laid);
+}
+
+/** The frame's step on while there is a page to load or to warm. */
+function tick() {
+  if (loading.length || cold())
+    ticking ??= frame.on(step);
+}
+
 function step() {
   const p = loading[0];
-  if (p) {
+  if (!p) {
+    const w = cold();
+    if (w)
+      layOut(w);
+  } else {
     if (!p.laid) {
-      const got = host.decls([], [p.page]).decls;
-      const laid = p.lay ? p.lay(got, p.page) : got;
-      p.laid = p.before ? share<SettingsHostDecl[] | null>(p.before, laid) : laid;
+      layOut(p);
     } else {
       // (a page made ready while another is shown: the shown one's first row ahead, the page the renderer is told)
       const keys = p.keysOf(p.laid, p.page);
@@ -153,7 +177,7 @@ function step() {
       }
     }
   }
-  if (!loading.length && ticking) {
+  if (!loading.length && !cold() && ticking) {
     ticking.off();
     ticking = null;
   }
@@ -202,14 +226,7 @@ let wanted: Page | null = null;
  *  next two frames, after the pages asked for before it, or first of all when `first`: the page shown; then everyone
  *  told). */
 export function decls(page: string, lay?: Lay, keysOf?: KeysOf, first = true): SettingsHostDecl[] | undefined {
-  let byLay = pages.get(page);
-  if (!byLay)
-    pages.set(page, byLay = new Map());
-  let p = byLay.get(lay ?? null);
-  if (!p) {
-    p = { page, lay: lay ?? null, keysOf: keysOf ?? rowKeys, before: null, laid: null, ready: false };
-    byLay.set(lay ?? null, p);
-  }
+  const p = pageOf(page, lay, keysOf);
   if (first)
     wanted = p;
   if (!p.ready) {
@@ -223,6 +240,31 @@ export function decls(page: string, lay?: Lay, keysOf?: KeysOf, first = true): S
     ticking ??= frame.on(step);
   }
   return p.ready ? p.laid ?? undefined : undefined;
+}
+
+/** A page's entry, made the first time it is asked for. */
+function pageOf(page: string, lay?: Lay, keysOf?: KeysOf): Page {
+  let byLay = pages.get(page);
+  if (!byLay)
+    pages.set(page, byLay = new Map());
+  let p = byLay.get(lay ?? null);
+  if (!p) {
+    p = { page, lay: lay ?? null, keysOf: keysOf ?? rowKeys, before: null, laid: null, ready: false };
+    byLay.set(lay ?? null, p);
+  }
+  return p;
+}
+
+/** Pages to have laid out by `lay` before they are wanted (the menu's tabs, at its start): one a frame while the menu
+ *  is closed, again after each new generation, so a page opened shows at once, its rows read the frame after, not two
+ *  frames of reads after the menu is drawn. The same `lay` and `keysOf` as `decls` and `useDecls` are given. */
+export function warm(list: readonly string[], lay?: Lay, keysOf?: KeysOf) {
+  for (const page of list) {
+    const p = pageOf(page, lay, keysOf);
+    if (!warming.includes(p))
+      warming.push(p);
+  }
+  tick();
 }
 
 /** The status the game last gave (read once at the first use, then pushed with `changed`). */

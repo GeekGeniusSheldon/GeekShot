@@ -753,6 +753,9 @@ declare module "longshot/settings-host/store" {
   export function keptRow(key: string): SettingsHostRow | null;
   /** A page's declarations laid out, once read for this generation; undefined until then (read over the next frames). */
   export function decls(page: string, lay?: Lay, keysOf?: KeysOf, first?: boolean): SettingsHostDecl[] | undefined;
+  /** Pages to have laid out by `lay` before they are wanted: one a frame while the menu is closed, again after each new
+   *  generation (their rows read as they are shown). */
+  export function warm(list: readonly string[], lay?: Lay, keysOf?: KeysOf): void;
   /** The page shown is the one whose rows are `keys`: the renderer told by a read of its first row, unless told already. */
   export function showing(keys: readonly string[]): void;
   /** The status the game last gave. */
