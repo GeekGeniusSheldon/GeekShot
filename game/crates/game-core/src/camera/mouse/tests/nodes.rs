@@ -433,6 +433,7 @@ fn another_node_that_is_the_view_takes_the_motion_from_the_follow_camera() {
     t.h.clock_ns += 1_000_000_000;
     state(CAM, 4);
     t.seed_at(10.0, 30.0);
+    t.frame(0, 0); // (the stick let go: that update starts from the camera's angles again, the seed's, #3365)
     for i in 0..3u8 {
         // (the follow camera first in the frame, then the view's turn functions)
         t.h.clock_ns += FRAME_NS;

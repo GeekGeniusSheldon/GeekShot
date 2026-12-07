@@ -180,7 +180,8 @@ void present_gate_signal_locked(uint64_t v) {
     VkSubmitInfo2 si{VK_STRUCTURE_TYPE_SUBMIT_INFO_2};
     si.signalSemaphoreInfoCount = 1, si.pSignalSemaphoreInfos = &sig;
     VkResult r = vkQueueSubmit2(dev.present_queue, 1, &si, VK_NULL_HANDLE);
-    if (r != VK_SUCCESS && r != VK_ERROR_DEVICE_LOST) {
+    if (r == VK_ERROR_DEVICE_LOST) device_lost();
+    if (r != VK_SUCCESS) {
         logf("vk: the present gate: its signal was refused (VkResult %d): signalled from the CPU", (int)r);
         if (vkQueueWaitIdle(dev.present_queue) == VK_SUCCESS) {
             VkSemaphoreSignalInfo ci{VK_STRUCTURE_TYPE_SEMAPHORE_SIGNAL_INFO};

@@ -219,6 +219,7 @@ void make(const std::vector<const char*>& names, uint32_t compute_family) {
         }
     dev.policy = device_policy(dev.facts);   // (create_device's: the rules, then the switches over them)
     device_policy_env(dev.policy, dev.facts, [](const char* name) -> const char* { return getenv(name); });
+    const bool gate_queue = false;   // (the present gate's queue, #3298: made above the cut, none here)
 @@PRIORITY@@
     VkDeviceCreateInfo ci{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
     ci.queueCreateInfoCount = (uint32_t)qs.size();

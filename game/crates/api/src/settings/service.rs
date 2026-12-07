@@ -665,10 +665,14 @@ pub struct MenuRow {
     pub native: super::NativeUse,
 }
 
+/// A menu edit queued for the game's thread: the mod, the setting's key, its value, and the capabilities that supplied its
+/// displayed device choices.
+type MenuEdit = (String, String, SettingValue, Option<Arc<host_sys::settings_link::LsCapabilities>>);
+
 #[derive(Default)]
 struct MenuShared {
     rows: Mutex<Arc<Vec<MenuRow>>>,
-    edits: Mutex<Vec<(String, String, SettingValue, Option<Arc<host_sys::settings_link::LsCapabilities>>)>>,
+    edits: Mutex<Vec<MenuEdit>>,
 }
 
 /// The game's settings as the menu's thread reaches them: the rows' snapshot, and a setter.
@@ -962,9 +966,9 @@ impl Settings {
                 .map_err(|why| ApiError::argument(format!("setting \"{}\" (a {}): {why}", s.id, s.kind.name())))?;
             // A live index can still be the same after a device list changes while its saved id is different.
             let changed = if sampled.is_some() {
-                lines.iter().any(|(key, text)| {
-                    self.options.line(key).as_deref().map(str::trim_end) != Some(text.as_str())
-                })
+                lines
+                    .iter()
+                    .any(|(key, text)| self.options.line(key).as_deref().map(str::trim_end) != Some(text.as_str()))
             } else {
                 setting::json_of(s, &v) != before
             };

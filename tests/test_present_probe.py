@@ -43,7 +43,7 @@ which writes the probe's file and prints it; the file's rows are then read here:
   to another copy (its copy may still write it); the closing line counts it.
 - recopy: an image copied again before its present: its present's line has the second copy's timestamp, and the first
   copy's query is set aside (that copy may not have run).
-- nohost_own: the presents on a queue of their own, on a device that cannot reset queries from the CPU
+- nohost_own: the presents on a queue of their own (the Present queue row's, of another family), on a device that cannot reset queries from the CPU
   (hostQueryReset): nothing orders the probe's fences after the copies, so no copy is stamped; every gpu_copy_ns is -1,
   and the log says why, once.
 - nohost_replay: the same device, the presents on the replay's queue: the probe's first submit follows the copy on that
@@ -162,13 +162,15 @@ void op(VkCommandBuffer cb, int kind, uint32_t q) {
 namespace vkx {
 void vkGetPhysicalDeviceQueueFamilyProperties(VkPhysicalDevice, uint32_t* n, VkQueueFamilyProperties* p) {
     ++vk_calls;
-    if (p) {
+    if (p) {   // (0 the replay's; 1 a compute family, the Present queue row's)
         p[0] = {};
         p[0].queueFlags = VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT;
         p[0].queueCount = 1;
         p[0].timestampValidBits = 64;
+        p[1] = p[0];
+        p[1].queueFlags = VK_QUEUE_COMPUTE_BIT;
     }
-    *n = 1;
+    *n = 2;
 }
 VkResult vkCreateQueryPool(VkDevice, const VkQueryPoolCreateInfo* ci, const VkAllocationCallbacks*, VkQueryPool* out) {
     ++vk_calls;
@@ -262,13 +264,13 @@ void copy(uint32_t index, bool ahead, uint64_t id) {
     struct { VkCommandBuffer cmd; } f{COPY_CMD};
 @@STAMP@@
 }
-// (a present of present_commit's, as present_out makes it: on the replay's queue, or the presents' own; family 0)
+// (a present of present_commit's, as present_out makes it: on the replay's queue, or the presents' own of another family)
 VkResult present(uint32_t index, uint64_t set, int game = 0) {
     probe.copy_fence = handle<VkFence>(0x9000);
     probe.game = game, probe.set = set;
     VkPresentInfoKHR pi{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
-    const VkQueue queue = dev.present_queue_supported ? dev.present_queue : dev.queue;
-    const bool probed = probe_ready(0);
+    const VkQueue queue = dev.present_queue_supported && dev.present_family != dev.queue_family ? dev.present_queue : dev.queue;
+    const bool probed = probe_ready(probe_family());
     probe_note(probed);
     const VkResult res = probed ? probe_present(queue, pi, index, 0) : vkQueuePresentKHR(queue, &pi);
     probe.copy_fence = VK_NULL_HANDLE;
@@ -457,7 +459,7 @@ int main(int argc, char** argv) {
         idle();
     } else if (c == "nohost_own" || c == "nohost_replay") {
         dev.host_query_reset = false;
-        if (c == "nohost_own") dev.present_queue_supported = true, dev.present_queue = handle<VkQueue>(0x31);
+        if (c == "nohost_own") dev.present_queue_supported = true, dev.present_queue = handle<VkQueue>(0x31), dev.present_family = 1;
         warm_up();
         copy(0, true, 100);
         present(0, 100);
