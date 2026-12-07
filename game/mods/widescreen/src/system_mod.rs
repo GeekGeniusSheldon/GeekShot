@@ -137,6 +137,7 @@ impl Mod for Widescreen {
     }
 
     fn frame(&mut self, cx: &mut ModCx<'_>) {
+        state::remake_changed();
         note_seen(cx);
         write_log(cx);
     }

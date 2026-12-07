@@ -164,19 +164,23 @@ fn picture_draw(cx: &mut SiteCx<'_, '_>) -> i32 {
     cx.next()
 }
 
-/// `ui.layoutBuilt`: a list widened as it is built.
+/// `ui.layoutBuilt`: a list given the shape's width as it is built.
 fn layout_built(cx: &mut SiteCx<'_, '_>) -> i32 {
     let layout = wide::site_built(cx.guest()).0;
-    with_ui(|ui| ui.note_squeezed(&GameMem, layout));
-    if crate::state::MENUS_FAST.load(std::sync::atomic::Ordering::Acquire) {
-        with_ui(|ui| ui.built(&mut GameMem, layout));
-    }
+    let lists = crate::state::LISTS_WIDE.load(std::sync::atomic::Ordering::Acquire);
+    with_ui(|ui| {
+        ui.note_squeezed(&GameMem, layout);
+        if lists {
+            ui.built(&mut GameMem, layout);
+        }
+    });
     cx.next()
 }
 
-/// `ui.listSetup`: a list kept at the screen's width widened before its engine counts its item slots.
+/// `ui.listSetup`: a list kept at the screen's width widened before its engine counts its item slots (on a wider
+/// picture, whatever Ultrawide menus is).
 fn list_setup(cx: &mut SiteCx<'_, '_>) -> i32 {
-    if crate::state::MENUS_FAST.load(std::sync::atomic::Ordering::Acquire)
+    if crate::state::LISTS_WIDE.load(std::sync::atomic::Ordering::Acquire)
         && let Some((l, i)) = wide::site_list_setup(cx.guest())
         && let Some(pane) = l.pane(i)
     {
