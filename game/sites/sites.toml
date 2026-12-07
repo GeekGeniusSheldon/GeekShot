@@ -3362,6 +3362,55 @@ signature_offset = 0x24
 signature = "f9400028 aa0003f3 aa0103f4 f9400108 f9007c08"   # (ldr x8, [x1]; mov x19, x0; mov x20, x1; ldr x8, [x8]; str x8, [x0, #0xf8])
 builds.e0f3ccfa = { fn = "f_81545b60" }
 
+# The action ring's update (UIDoCommandScreen, f_80a8bb30) has read its button and its command from the game data's
+# struct (game_core::action_prompt): a command a mod holds (longshot/ui's showActionPrompt) is read in their place.
+[[site]]
+name = "ring.button"
+engine = "hos_site_ring_button"
+doc = "The action ring's update has read its button into the screen (+0x2d0); w0 bit 0 when the struct had it"
+at = "before"
+shape = "data"
+thread = "worker"
+args = ["x19:ptr:screen", "w0:u32:found"]
+signature_offset = 0xc4
+signature = "5291ccc3 910b4274 910063e2 72a7ff83 aa1403e1 94000000/fc000000 36000000/fff8001f"   # (mov w3, #0x8e66; add x20, x19, #0x2d0; add x2, sp, #24; movk w3, #0x3ffc, lsl #16; mov x1, x20; bl *; tbz w0, #0, *)
+builds.e0f3ccfa = { fn = "f_80a8bb30", offset = 0xdc }   # (the tbz after the read)
+
+[[site]]
+name = "ring.close"
+engine = "hos_site_ring_close"
+doc = "The game's close node (OneShotCloseDoCommand) has found the ring's screen (x0), to close it in mode w19; non-zero skips the close"
+at = "jump"
+shape = "data"
+thread = "worker"
+args = ["x0:ptr:screen", "w19:u32:mode"]
+signature_offset = 0x6c
+signature = "f9400908 f9467421 d63f0100 b4000000/ff00001f b942e008 aa0003f4 6b13011f 54000001/ff00001f"   # (ldr x8, [x8, #16]; ldr x1, [x1, #0xce8]; blr x8; cbz x0, *; ldr w8, [x0, #0x2e0]; mov x20, x0; cmp w8, w19; b.ne *)
+builds.e0f3ccfa = { fn = "f_80464a90", offset = 0x7c, to = 0x164 }   # (the mode's test; to: the node's return)
+
+[[site]]
+name = "ring.update"
+engine = "hos_site_ring_update"
+doc = "The action ring's update is about to run (x0 the screen): its byte +0x2dd set asks it to read its button and command again"
+shape = "data"
+thread = "worker"
+args = ["x0:ptr:screen"]
+signature_offset = 0x4
+signature = "d101c3ff fd0023e8 a9057bfd a9064ff4 910143fd 394b7408 aa0003f3 7100051f"   # (sub sp, sp, #0x70; str d8, [sp, #64]; stp x29, x30, [sp, #80]; stp x20, x19, [sp, #96]; add x29, sp, #80; ldrb w8, [x0, #0x2dd]; mov x19, x0; cmp w8, #1)
+builds.e0f3ccfa = { fn = "f_80a8b620" }
+
+[[site]]
+name = "ring.command"
+engine = "hos_site_ring_command"
+doc = "The action ring's update has read its command's name, its text pointer at [x29 + 24]; w0 bit 0 when the struct had it"
+at = "before"
+shape = "data"
+thread = "worker"
+args = ["x29:ptr:frame", "w0:u32:found"]
+signature_offset = 0x344
+signature = "52958743 910063a1 910063e2 f9456908 72bafd23 f9000fa8 94000000/fc000000 36000000/fff8001f"   # (mov w3, #0xac3a; add x1, x29, #24; add x2, sp, #24; ldr x8, [x8, #0xad0]; movk w3, #0xd7e9, lsl #16; str x8, [x29, #24]; bl *; tbz w0, #0, *)
+builds.e0f3ccfa = { fn = "f_80a8bb30", offset = 0x360 }   # (the tbz after the read)
+
 # A pane's transform about to be remade (f_8154caa0): the core's, as two mods use it: the Widescreen mod forces every
 # pane's transform while the picture's shape changes; the save slots mod keeps the save list's background in place.
 [[site]]

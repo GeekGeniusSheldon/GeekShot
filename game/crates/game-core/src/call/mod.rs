@@ -36,6 +36,7 @@ pub mod player;
 pub mod queries;
 pub mod rays;
 pub mod rewards;
+pub mod ring;
 pub mod rules;
 pub mod session;
 pub mod skips;

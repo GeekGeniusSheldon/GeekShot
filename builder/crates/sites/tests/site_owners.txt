@@ -210,6 +210,10 @@ wide.bubble	system/widescreen
 wide.movie	system/widescreen
 wide.savePicture	system/widescreen
 ui.calcDirty	system/widescreen
+ring.button	core
+ring.close	core
+ring.update	core
+ring.command	core
 ui.paneDirty	core
 ui.paneNoParent	system/widescreen
 ui.paneParent	system/widescreen

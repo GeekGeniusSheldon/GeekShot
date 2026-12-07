@@ -15,7 +15,7 @@
 //           end of this frame's update round), settings ({get(id), set(id, value), onChange(fn), spec(id)}:
 //           longshot/settings' get and set, fn subscribed to its changed event, called with its payload { id, by }, and
 //           a declared setting's description as JSON text for <SettingRow>, "null" for an id its manifest does not
-//           declare), measure(text, style, def), hideGameHud(), project(x, y, z) -> { x, y, visible, depth } or null
+//           declare), measure(text, style, def), hideGameHud(), showActionPrompt(button, command), project(x, y, z) -> { x, y, visible, depth } or null
 //           (ui.project's: the host's projection of this frame's view), screen() -> { width, height, scale } or null
 //           (the picture UI last laid out) and actorRef(v) -> [id, generation] or null (an
 //           Actor handle's, for a World's at)
@@ -2646,6 +2646,26 @@
     return freezeOne(handle);
   }
 
+  /** Shows a command on the game's action ring (a label of LayoutMsg/DoCommand_00.msbt: "Talk", "Check", "FatalBlow"
+   *  ...) on a Switch button ("A", "B", "X" or "Y") while the handle lives, in place of the game's own (ui.hud).
+   *  The host gives `native.showActionPrompt(button, command)` (a function that gives the ring back,
+   *  api::services::camera: the newest prompt held, of all mods, shows) */
+  function showActionPrompt(button, command) {
+    let clear = native.showActionPrompt(button, command);   // (throws PermissionError without ui.hud: the host's check)
+    const handle = {
+      release() {
+        if (clear) {
+          const c = clear;
+          clear = null;
+          c();
+        }
+      },
+    };
+    if (DISPOSE)
+      define(handle, DISPOSE, { value: handle.release, enumerable: false });
+    return freezeOne(handle);
+  }
+
   const finite = (v) => typeof v === "number" && v === v && v !== Infinity && v !== -Infinity;
 
   /** notify(text, { key, seconds }): a short message at the top of the screen, drawn by the game (ui.hud): 1 to 10
@@ -2760,7 +2780,7 @@
     useCanvas, createCanvas, Box: E.Box, Text: E.Text, Image: E.Image, Icon: E.Icon, Pressable: E.Pressable, List: VirtualList,
     SliderBase: E.Slider, ChoiceBase: E.Choice, KeybindBase: E.Keybind, TextInputBase: E.TextInput, Scroll: E.Scroll,
     Canvas, ButtonPrompt: E.ButtonPrompt, Window: E.Window, TabsBase: Tabs, World, Slot: NextSlot, ModPage: NextModPage, Compare: E.Compare,
-    hideGameHud, project, screen, notify,
+    hideGameHud, showActionPrompt, project, screen, notify,
   };
   for (const k of keysOf(ui))
     freeze(ui[k]);

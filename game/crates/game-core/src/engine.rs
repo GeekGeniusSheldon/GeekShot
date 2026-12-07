@@ -193,6 +193,7 @@ fn features() -> Vec<EngineCallback> {
         crate::fixes::box_light::ENGINE_CALLBACKS,
         crate::menus::ENGINE_CALLBACKS,
         crate::layouts::ENGINE_CALLBACKS,
+        crate::action_prompt::ENGINE_CALLBACKS,
         crate::render::ENGINE_CALLBACKS,
         crate::output::ENGINE_CALLBACKS,
     ] {

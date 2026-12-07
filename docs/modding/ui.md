@@ -760,6 +760,81 @@ A HUD root hides while the game hides its own HUD (a cutscene, a movie) and show
 with `hideWithGame: false` (a speedrun timer). A mod's own `hideGameHud()` does not hide the mods' HUD. World roots
 hide with it too; windows do not.
 
+### The game's action ring: showActionPrompt
+
+The ring of face buttons the game shows near the bottom of the picture ("Check", "Talk", "Finish") is the game's own
+screen. `showActionPrompt(button, command)` (`ui.hud`) puts a command on it, on one of the Switch's buttons, while the
+handle is held, in place of what the game asks there:
+
+```ts
+import { showActionPrompt } from "longshot/ui";
+
+const prompt = showActionPrompt("Y", "FatalBlow");   // "Finish" on Switch Y, as on Ganon's final blow
+// ...
+prompt.release();                                    // the ring is the game's again
+```
+
+The ring draws it as it draws its own: the button where the player's controls put it (the Layout preset's place on the
+ring), its icon in the player's Button prompts, and the command's text in the player's language. Where the game shows no
+ring (Link has nothing to talk to or check), the ring opens for the prompt, and the game does not close it while the
+prompt is held. `button` is `"A"`, `"B"`, `"X"` or `"Y"` (the ring has no icon for any other). The newest prompt held,
+of all mods, shows: the ring shows one command at a time, as the game's does. Releasing it gives the ring to the one held
+before it, or back to the game, and a mod's prompts go when it stops.
+
+**The command** is a label of the game's `LayoutMsg/DoCommand_00.msbt`: one of the game's (`Talk`, `Check`, `Open`,
+`Grab`, `Take`, `Dive`, `Ride`, `PullOut`, `FatalBlow` ...), or one your mod adds to that file with
+[`text`](content.md#texts) from its content module, in every language:
+
+```ts
+// src/content.ts
+import { text } from "longshot/content";
+text({ file: "LayoutMsg/DoCommand_00.msbt", label: "MyMod_Read", text: { en: "Read", fr: "Lire" } });
+
+// src/main.ts
+const prompt = showActionPrompt("Y", "MyMod_Read");
+```
+
+A name is letters, digits and `_`, at most 63 bytes. A name the file does not have sets no text: the label keeps the
+last text the ring showed, so check your label's name (the game's own lookup fails quietly). The game keeps each name
+it was shown for the rest of the run, so a run takes at most 256 different names, of all mods together. After that, a
+new one throws `LimitError` (a name shown before still works): show a fixed set of commands, not names made up as you
+go.
+
+**The press.** A prompt is only a picture: pressing the button still does what the game would. To make the press your
+mod's, take it with an [input filter](input.md#changing-what-the-game-reads-a-filter) while the prompt shows, by the
+Switch button's name, which follows the player's controls as the ring does:
+
+```ts
+import { pad } from "longshot/input";
+
+const filter = pad.intercept((draft) => {
+  if (draft.buttons.y) {
+    draft.buttons.y = false;   // (the game does not see it)
+    // ... your action
+  }
+});
+```
+
+**A game build without it.** The ring takes a prompt only in the game builds Longshot places its hooks in. On another,
+`showActionPrompt` throws `NotAvailableError`: catch it, and leave the button to the game there, since the player sees no
+prompt for your press:
+
+```ts
+import { NotAvailableError } from "longshot";
+
+try {
+  prompt = showActionPrompt("Y", "MyMod_Read");
+} catch (err) {
+  if (!(err instanceof NotAvailableError))
+    throw err;
+  // no prompt: no filter on Y either
+}
+```
+
+The example [quick-note](examples/quick-note) shows "Read" on Y in play and reads a note when it is pressed. In a mod's
+tests, the fake game's `game.actionPrompt` is the prompt shown (`{ button, command }`, null for none), and
+`game.allowActionPrompt(false)` is a build whose ring cannot show one.
+
 ### The player's HUD layout
 
 The player can move each HUD root to another region, or hide it, on the Mods tab's **HUD layout** page. The place is kept

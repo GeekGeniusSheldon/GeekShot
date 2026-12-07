@@ -1,0 +1,16 @@
+#:schema https://longshot.magicbean.dev/schemas/mod.schema.json
+id = "local/quick-note"
+name = "Quick Note"
+version = "0.1.0"
+author = "Longshot"
+license = "GPL-3.0-or-later"
+api = "0.1"
+runtime = "js"
+content = "src/content.ts"
+entry = "src/main.ts"
+multiplayer = "all"
+permissions = ["state.read", "ui.hud", "input.write", "content.add"]
+requires = ["game.state", "game.update"]
+
+[game]
+builds = ["*"]
