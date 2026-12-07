@@ -422,7 +422,11 @@ pub(crate) struct I18n {
     /// The menu's language as read in a frame (its number): asked of the renderer once a frame, not once a lookup.
     lang: Option<(u64, String)>,
     /// The texts looked up, by mod and by their key and values, in the language `done_lang` (another clears them).
-    done: HashMap<(ModId, String), String>,
+    /// (by mod, then by key: a hit reads by the key borrowed, where one map of both made an owned copy of the key
+    ///  for each lookup)
+    done: HashMap<ModId, HashMap<String, String>>,
+    /// How many texts `done` holds, all mods together.
+    done_n: usize,
     done_lang: String,
 }
 
@@ -430,24 +434,30 @@ impl I18n {
     pub(crate) fn gone(&mut self, id: &ModId) {
         self.by_mod.remove(id);
         self.said.retain(|(m, _)| m != id);
-        self.done.retain(|(m, _), _| m != id);
+        if let Some(gone) = self.done.remove(id) {
+            self.done_n -= gone.len();
+        }
     }
 
     /// A text kept for `lang` (none once the language moved on: the kept ones are cleared).
     fn kept(&mut self, lang: &str, id: &ModId, ask: &str) -> Option<String> {
         if self.done_lang != lang {
             self.done.clear();
+            self.done_n = 0;
             lang.clone_into(&mut self.done_lang);
             return None;
         }
-        self.done.get(&(id.clone(), ask.to_owned())).cloned()
+        self.done.get(id).and_then(|m| m.get(ask)).cloned()
     }
 
     fn keep(&mut self, id: &ModId, ask: String, text: &str) {
-        if self.done.len() >= DONE_MAX {
+        if self.done_n >= DONE_MAX {
             self.done.clear();
+            self.done_n = 0;
         }
-        self.done.insert((id.clone(), ask), text.to_owned());
+        if self.done.entry(id.clone()).or_default().insert(ask, text.to_owned()).is_none() {
+            self.done_n += 1;
+        }
     }
 }
 
@@ -687,13 +697,33 @@ mod tests {
         assert_eq!(i.kept("fr", &ModId::new("other"), "Off"), None, "each mod its own");
         assert_eq!(i.kept("de", &id, "Off"), None, "another language clears them");
         assert_eq!(i.kept("fr", &id, "Off"), None);
-        for n in 0..=DONE_MAX {
-            i.keep(&id, format!("k{n}"), "x");
+        // (the count kept beside the maps is what they hold, whatever happened to them)
+        let held = |i: &I18n| i.done.values().map(HashMap::len).sum::<usize>();
+        i.keep(&id, "Off".into(), "Désactivé");
+        assert_eq!((i.done_n, held(&i)), (1, 1), "kept again after the language changed");
+        i.keep(&id, "Off".into(), "Arrêt");
+        assert_eq!((i.done_n, held(&i)), (1, 1), "a text kept again replaces it, not counted twice");
+        assert_eq!(i.kept("de", &id, "Off"), None);
+        assert_eq!((i.done_n, held(&i)), (0, 0), "a language change: none kept, none counted");
+        // (two mods' texts fill the cache together: every one kept up to DONE_MAX, all gone at the next new one)
+        let other = ModId::new("other");
+        for n in 0..DONE_MAX {
+            i.keep(if n % 2 == 0 { &id } else { &other }, format!("k{n}"), "x");
         }
-        assert!(i.done.len() <= DONE_MAX, "at most DONE_MAX");
-        i.keep(&id, "a".into(), "b");
+        assert_eq!((i.done_n, held(&i)), (DONE_MAX, DONE_MAX), "DONE_MAX texts, of both mods, all kept");
+        assert_eq!(i.kept("de", &id, "k0").as_deref(), Some("x"));
+        assert_eq!(i.kept("de", &other, &format!("k{}", DONE_MAX - 1)).as_deref(), Some("x"));
+        i.keep(&id, "new".into(), "y");
+        assert_eq!((i.done_n, held(&i)), (1, 1), "one past DONE_MAX: the cache starts again, both mods' texts gone");
+        assert_eq!(i.kept("de", &other, "k1"), None);
+        assert_eq!(i.kept("de", &id, "new").as_deref(), Some("y"));
+        i.keep(&other, "a".into(), "b");
         i.gone(&id);
-        assert!(i.done.is_empty(), "a mod that stops: its texts go");
+        assert!(!i.done.contains_key(&id), "a mod that stops: its texts go");
+        assert_eq!((i.done_n, held(&i)), (1, 1), "the other mod's stay, and are counted");
+        i.gone(&other);
+        assert!(i.done.is_empty());
+        assert_eq!(i.done_n, 0);
     }
 
     #[test]

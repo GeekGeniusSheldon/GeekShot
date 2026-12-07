@@ -784,6 +784,16 @@ fn row_spec(m: &ModManifest, key: &str) -> Option<SettingSpec> {
 }
 
 impl Settings {
+    /// The value of hidden native setting `key` (a fact a visible row's rule may read, with no menu row of its own):
+    /// that one setting read, not all of them ([`Self::hidden_facts`]).
+    pub(crate) fn hidden_fact(&self, storage: &Storage, key: &str) -> Option<SettingValue> {
+        self.native
+            .iter()
+            .filter(|(id, _)| !self.hidden.contains(*id))
+            .find_map(|(id, n)| n.decls.iter().any(|d| d.native.hidden && &*d.key == key).then_some(id))
+            .and_then(|id| self.native_get_any(storage, id, key).ok())
+    }
+
     /// Hidden native settings may be facts for visible rows, although they have no menu row themselves.
     pub(crate) fn hidden_facts(&self, storage: &Storage) -> Vec<(String, SettingValue)> {
         self.native

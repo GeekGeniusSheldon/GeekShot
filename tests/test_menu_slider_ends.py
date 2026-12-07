@@ -7,7 +7,8 @@ was a model (vk_menu.cpp's stops_at_ends list then: Microphone gain, Aspect rati
 Motion sensitivity X and Y, Volume, Camera speed, Field of view), the controller speaker's sliders, the Frame generation
 multiplier and the Simulated turf page's Density, Reach and Fade start sliders (#2772). (Render
 resolution stopped too while it was a slider; it is a choice of sizes now, Auto (dynamic) first.) Every mod's
-declarations are read (game/mods/*/mod.toml), and the settings service hands both flags to the menu mod.
+declarations are read (game/mods/*/mod.toml). That the settings service hands both flags to the menu mod is checked
+through its `decls` itself: settings_host.rs's test decls_hand_the_menu_wraps_and_stops_at_ends.
 
     python -I -B tests/test_menu_slider_ends.py
 """
@@ -51,9 +52,6 @@ def main():
         fail("settings that stopped at their ends go round now: %s" % sorted(STOPS - stops))
     if wraps != WRAPS:
         fail("sliders that go round: %s, not %s" % (sorted(wraps), sorted(WRAPS)))
-    host = (ROOT / "game/crates/api/src/services/settings_host.rs").read_text(encoding="utf-8")
-    if '"stopsAtEnds": r.native.stops_at_ends' not in host or '"wraps": r.native.wraps' not in host:
-        fail("settings_host.rs: the menu is not handed a setting's stopsAtEnds and wraps")
     print("PASS: %d settings stop at their ends; Sharpness goes round" % len(stops))
 
 
