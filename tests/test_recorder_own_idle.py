@@ -8,7 +8,12 @@ python -I -B tests/test_recorder_own_idle.py --headers <Vulkan-Headers/include> 
    slot's own objects, posted to the recorder (rec::post_slot_begin) before the recording's first command, or else made alone
    within the OwnSlot (sb() once in begin_recording); submit_recording keeps the slot's end position after its two ends;
    the slot's own Vulkan calls use vk_work.h's boundary wrappers. The actual begin_recording and recording_wait
-   are also exercised with independently held previous parts and GPU work in test_recorder_parts.py.
+   are also exercised with independently held previous parts and GPU work in test_recorder_parts.py. What no fixture
+   here runs (part_submit, submit_recording, post_part_submit, the lazy-upload path): a slot's submitted flag, batch value
+   and r.value written only where counted (through parentheses and std::exchange too), every slot begun marked used
+   (r.value = value; at begin_recording's top level), SlotBegin's graphics pool reset and buffer begun in no condition, the
+   upload's as asked. Controls: each cleared after its mark, plainly, through parentheses or by std::exchange; r.value set
+   only with eager uploads or cleared before a part goes; the graphics reset or begin under a condition.
 2. tests/recorder_own_idle_test.cpp, built with the real vk_work.h and vk_recorder.h and a fake Vulkan, the recorder thread held in
    a gated packet (no timing: a 3 s watchdog turns a wrong wait into a failure):
    - the switches read as the renderer reads them, and named in the recorder's log line;
@@ -110,6 +115,30 @@ def squash(text):
     return re.sub(r"\s+", "", text)
 
 
+KEYWORDS = {"if", "else", "do", "while", "for", "switch", "return", "co_return", "case", "throw"}
+
+
+def unparen(text):
+    """the text with each ( path ) that is no call's argument list read as the path alone ((r.batch) = 0 is r.batch = 0;
+    after a keyword, as if (x)(r.batch) = 0, too)"""
+    def one(m):
+        if m.group(1) is None and m.start() and m.string[m.start() - 1] == ">":
+            return m.group(0)   # (a template's call: f<T>(x))
+        if m.group(1) is not None and m.group(1) not in KEYWORDS:
+            return m.group(0)   # (a call)
+        return (m.group(1) or "") + " " + m.group(2) + " "
+    while True:
+        bare = re.sub(r"(?:\b(\w+)\s*)?\(\s*(\w+(?:\s*(?:\.|->)\s*\w+)*)\s*\)", one, text)
+        if bare == text:
+            return text
+        text = bare
+
+
+def loose(text):
+    """a regex of the statement that any spacing matches (its words, not its layout)"""
+    return re.compile(r"\s*".join(re.escape(c) for c in squash(text)))
+
+
 def top_level_statement(text, at):
     """whether the statement at `at` in a function's body (body()'s text, comments taken out) is at its top level and starts
     a statement there (not in a block, nor an if's or a loop's body without braces); preprocessor lines aside"""
@@ -151,6 +180,18 @@ def source_problems(replay, draw, others):
     sb = code(body(replay, SLOT_BEGIN, "vk_replay.cpp"))
     if re.findall(r"\b(vk\w+)\(", sb) != ["vkResetCommandPool", "vkResetCommandPool", "vkBeginCommandBuffer", "vkBeginCommandBuffer"]:
         p.append("SlotBegin: only the two pools' resets and the two buffers' begins, in that order")
+    run = code(body(sb, "void operator()() const {", "SlotBegin")) if sb.count("void operator()() const {") == 1 else ""
+    for call in SLOT_BEGIN_ALWAYS:   # (the graphics pool and buffer at every slot's start; the upload's as asked)
+        at = [m.start() for m in loose(call).finditer(run)]
+        if len(at) != 1 or not top_level_statement(run, at[0]):
+            p.append("SlotBegin: %s once, a statement at operator()'s top level (in no condition)" % call)
+    for call in SLOT_BEGIN_ASKED:
+        if squash(run).count(squash(call)) != 1:
+            p.append("SlotBegin: %s (the upload's, only as asked)" % call)
+    value_set = [m.start() for m in loose("r.value = value;").finditer(begin)]
+    if len(value_set) != 1 or not top_level_statement(begin, value_set[0]):
+        p.append("begin_recording: r.value = value; once, a statement at its top level (every slot begun marked used, so its "
+                 "next reuse waits for it)")
     post = begin.find("rec::post_slot_begin(sb)")
     if not (0 <= begin.find("rec::slot_begin(") < post < begin.find("rec::OwnSlot")):
         p.append("begin_recording: rec::post_slot_begin(sb) must come after slot_begin(), before the OwnSlot fallback")
@@ -176,6 +217,26 @@ def source_problems(replay, draw, others):
             if not top_level_statement(block, block.find(statement)):
                 p.append("%s: the slot must be marked submitted in the held and direct submit paths" % head)
     whole = code(replay)
+    bare = unparen(whole)   # (a member written through parentheses is written: (r.submitted) = false)
+    writes = re.findall(r"(?:\.|->)\s*submitted\s*(?:[-+*/|&^]?=(?!=)|\+\+|--)|(?:\+\+|--)\s*\w+\s*(?:\.|->)\s*submitted\b", bare)
+    if len(writes) != 6 or squash(whole).count(squash(SUBMITTED_HELD)) != 2 or \
+            squash(whole).count(squash(SUBMITTED_MADE)) != 2:
+        p.append("a slot's submitted flag: set right after each submit, held (%s) or made (%s), in submit_recording and "
+                 "part_submit, and cleared only by recording_wait's waits: a slot reused waits for the GPU whenever a part "
+                 "was submitted" % (SUBMITTED_HELD, SUBMITTED_MADE))
+    batch_writes = re.findall(r"(?:\.|->)\s*batch\s*(?:[-+*/|&^]?=(?!=)|\+\+|--)|(?:\+\+|--)\s*\w+\s*(?:\.|->)\s*batch\b", bare)
+    if len(batch_writes) != 3 or len(re.findall(r"(?<!&)&(?!&)\s*\w+\s*(?:\.|->)\s*batch\b", bare)) != 1:
+        p.append("a slot's batch value: set only where the slot is marked submitted as held (%s, in submit_recording and "
+                 "part_submit) and cleared by recording_wait once waited for; its address taken only for that wait"
+                 % SUBMITTED_HELD)
+    if [len(re.findall(r"(?:\.|->)\s*%s\b" % m, whole)) for m in ("batch", "submitted")] != [6, 9]:
+        p.append("vk_replay.cpp: a slot's batch value and submitted flag named only where counted (6 and 9 times: the "
+                 "writes above, recording_wait's tests and wait, the uploads' test of a slot not submitted; none changed "
+                 "otherwise, by std::exchange say)")
+    if len(re.findall(r"\br\s*(?:\.|->)\s*value\s*(?:(?:[-+*/%|&^]|<<|>>)?=(?!=)|\+\+|--)|(?:\+\+|--)\s*r\s*(?:\.|->)\s*value\b",
+                      bare)) != 2:
+        p.append("vk_replay.cpp: r.value written only twice (begin_recording's, which marks the slot used, and a part "
+                 "record's): a slot is never marked unused, so its reuse waits for it")
     if len(re.findall(r"\bpost_part\s*\(", whole)) != 1 or \
             any(re.search(r"\bpost_part\s*\(", code(t)) for t in list(others.values()) + [draw]):
         p.append("post_part_submit: only the slot's ticketed hand-off may post a part")
@@ -235,6 +296,14 @@ def source_problems(replay, draw, others):
 
 
 PART_SUBMIT = "void part_submit(const PartSubmit& s) {"
+SUBMITTED_HELD = "r.batch = batch_next; r.submitted = true;"
+HELD12 = "            r.batch = batch_next;\n            r.submitted = true;\n"   # (part_submit's, as written)
+HELD8 = "        r.batch = batch_next;\n        r.submitted = true;\n"           # (submit_recording's)
+SUBMITTED_MADE = "const VkResult res = submit_or_retry(si, r.fence); r.submitted = res == VK_SUCCESS;"
+SLOT_BEGIN_ALWAYS = ('check(vkResetCommandPool(device, pool, 0), "graphics vkResetCommandPool");',
+                     'check(vkBeginCommandBuffer(cmd, &bi), "graphics vkBeginCommandBuffer");')
+SLOT_BEGIN_ASKED = ('if (upload_pool) check(vkResetCommandPool(device, upload_pool, 0), "upload vkResetCommandPool");',
+                    'if (upload) check(vkBeginCommandBuffer(upload, &bi), "upload vkBeginCommandBuffer");')
 RECORDS = ("gpu_time_begin(r);", "gprof_begin_recording(r.slot, r.cmd, r.upload);", "texture_begin_recording(r.upload, value);",
            "draw_begin_recording(r.slot, r.cmd, value);")
 POST_PART = "void post_part_submit(const PartSubmit& s) {"
@@ -322,7 +391,32 @@ def test_sources():
                                  ("the upload chunk's end in parentheses", FLUSH_UPLOAD, "vkEndCommandBuffer(cur);",
                                   "(vkEndCommandBuffer)(cur);"),
                                  ("the lazy upload begin past the wrapper", ENSURE_UPLOAD, "vkBeginCommandBuffer(r.upload, &bi);",
-                                  "::vkx::vkBeginCommandBuffer(r.upload, &bi);")):
+                                  "::vkx::vkBeginCommandBuffer(r.upload, &bi);"),
+                                 # (a slot's reuse wait skipped, or a wait that never ends: what no fixture here runs)
+                                 ("r.value set only with eager uploads", BEGIN, "    r.value = value;",
+                                  "    if (r.upload_eager) r.value = value;"),
+                                 ("a slot marked unused before its part goes", POST_PART, "    rec_ticket[r.slot] = rec::post_part(",
+                                  "    r.value = 0;\n    rec_ticket[r.slot] = rec::post_part("),
+                                 ("a part's submitted flag cleared after", PART_SUBMIT, "    if (s.seq) note_seq_sent(s.seq);",
+                                  "    if (s.seq) note_seq_sent(s.seq);\n    r.submitted = false;"),
+                                 ("a slot's batch value cleared after it is marked submitted as held", PART_SUBMIT, HELD12,
+                                  HELD12 + "            r.batch = 0;\n"),
+                                 ("a slot's batch value cleared through parentheses after an if", PART_SUBMIT, HELD12,
+                                  HELD12 + "            if (s.uploads)(r.batch) = 0;\n"),
+                                 ("a slot's batch value cleared by std::exchange after the mark", PART_SUBMIT, HELD12,
+                                  HELD12 + "            (void)std::exchange(r.batch, 0);\n"),
+                                 ("a slot's submitted flag cleared through parentheses after a submit", SUBMIT, HELD8,
+                                  HELD8 + "        (r.submitted) = false;\n"),
+                                 ("a slot's submitted flag cleared by std::exchange after a submit", SUBMIT, HELD8,
+                                  HELD8 + "        (void)std::exchange(r.submitted, false);\n"),
+                                 ("the graphics pool reset only with an upload buffer", SLOT_BEGIN,
+                                  '        check(vkResetCommandPool(device, pool, 0), "graphics vkResetCommandPool");',
+                                  '        if (upload) check(vkResetCommandPool(device, pool, 0), "graphics vkResetCommandPool");'),
+                                 ("the graphics buffer begun only with an upload buffer", SLOT_BEGIN,
+                                  '        check(vkBeginCommandBuffer(cmd, &bi), "graphics vkBeginCommandBuffer");',
+                                  '        if (upload) check(vkBeginCommandBuffer(cmd, &bi), "graphics vkBeginCommandBuffer");'),
+                                 ("the upload pool reset whatever was asked", SLOT_BEGIN, "        if (upload_pool) check(",
+                                  "        check(")):
         b = body(replay, head, "vk_replay.cpp")
         if b.count(old) != 1 or not source_problems(replay.replace(b, b.replace(old, new, 1), 1), draw, others):
             raise SystemExit("sources: the control with %s passed" % what)
@@ -356,7 +450,9 @@ def test_sources():
     if not source_problems(replay, draw, dict(others, **{"vk_menu.cpp": "void f() { memset(rec_ticket, 0, 64); }"})):
         raise SystemExit("sources: the control with the part numbers cleared in vk_menu.cpp passed")
     print("PASS sources: the slot's own calls and first commands use the boundary wrappers, the begin packet precedes "
-          "recording, and each part keeps its ticket for reuse")
+          "recording, and each part keeps its ticket for reuse; a slot's submitted flag, batch value and r.value written "
+          "only where counted, every slot begun marked used, the graphics pool and buffer reset and begun in no condition "
+          "(each cleared or set elsewhere, through parentheses or std::exchange, or conditioned: caught)")
 
 
 HOOKS = "const bool rec_wait_hooks = [] {\n"
