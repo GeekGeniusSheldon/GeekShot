@@ -45,6 +45,7 @@
 #include "shaders/fg_copy_comp_spv.h"
 #include "shaders/fg_copy_pq_comp_spv.h"
 #include "shaders/fg_flow_comp_spv.h"
+#include "shaders/fg_flow_untiled_comp_spv.h"
 #include "shaders/fg_hud_comp_spv.h"
 #include "shaders/fg_hud_pq_comp_spv.h"   // (AMD FSR 3.1's interpolation source with the HUD marked: hud_source)
 #include "shaders/fg_hud_composite_comp_spv.h"   // (the HUD over FSR 3.1's made frames: fsr3fi_frames)
@@ -452,6 +453,18 @@ void drop_setup() {
     fg.nearest = fg.linear = VK_NULL_HANDLE;
 }
 
+/// Shared memory bytes needed by fg_flow.comp for block-matching search radius r.
+constexpr uint32_t flow_lds_bytes(int r) {
+    const uint32_t la = 36u, lb = la + 2u * (uint32_t)r;
+    return (la * la + lb * lb) * 4u;
+}
+
+/// Whether fg_flow.comp's LDS tiles fit max_shared_bytes for search radius r (Vulkan 1.0 guarantees >= 16384 B, which fits
+/// the default R=8 at 16000 B; R=9..16 need 16848..23680 B and fall back to fg_flow_untiled_comp on 16 KB devices).
+constexpr bool flow_tiled_fits(int r, uint32_t max_shared_bytes) {
+    return !max_shared_bytes || flow_lds_bytes(r) <= max_shared_bytes;
+}
+
 bool init() {
     if (fg.init) return !fg.failed;
     fg.init = true;
@@ -460,11 +473,16 @@ bool init() {
     if (!dev.push_descriptor || !vkCmdPushDescriptorSetKHR) return false;
     const VkDescriptorType S = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, I = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
     const int radius = settings_start().framegen_radius > 0 ? std::min(settings_start().framegen_radius, 16) : 8;   // (0 Auto)
+    const bool flow_tiled = flow_tiled_fits(radius, dev.props.limits.maxComputeSharedMemorySize);
+    if (!flow_tiled)
+        logf("vk: frame interpolation: flow search radius %d needs %u B shared memory (limit %u B), using untiled search",
+             radius, flow_lds_bytes(radius), dev.props.limits.maxComputeSharedMemorySize);
     const VkSpecializationMapEntry me{0, 0, 4};
     const VkSpecializationInfo spec{1, &me, 4, &radius};
     if (!make_pipe(fg.copy, BUILTIN_SPV_ARGS(FG_COPY_COMP_SPV), {S, I}, 16) ||
         !make_pipe(fg.luma, BUILTIN_SPV_ARGS(FG_LUMA_COMP_SPV), {S, I}, 0) ||
-        !make_pipe(fg.flow, BUILTIN_SPV_ARGS(FG_FLOW_COMP_SPV), {S, S, I}, 0, &spec) ||
+        !(flow_tiled ? make_pipe(fg.flow, BUILTIN_SPV_ARGS(FG_FLOW_COMP_SPV), {S, S, I}, 0, &spec)
+                     : make_pipe(fg.flow, BUILTIN_SPV_ARGS(FG_FLOW_UNTILED_COMP_SPV), {S, S, I}, 0, &spec)) ||
         !make_pipe(fg.median, BUILTIN_SPV_ARGS(FG_MEDIAN_COMP_SPV), {S, I}, 0) ||
         !make_pipe(fg.synth, BUILTIN_SPV_ARGS(FG_SYNTH_COMP_SPV), {S, S, S, I}, 4))
         return undo();

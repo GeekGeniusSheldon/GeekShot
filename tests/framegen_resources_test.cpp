@@ -21,12 +21,19 @@
 namespace fixture {
 using VmaAllocation = void*;
 constexpr int kMaxMult = 8;
-struct Device { VkDevice device{}; bool push_descriptor = true, offscreen = false; std::mutex present_mu; } dev;
+struct Device {
+    VkDevice device{};
+    VkPhysicalDeviceProperties props{};
+    bool push_descriptor = true, offscreen = false;
+    std::mutex present_mu;
+    Device() { props.limits.maxComputeSharedMemorySize = 16384; }
+} dev;
 struct Options { int framegen = 2; } opts;
 namespace headset { bool is = false; bool on() { return is; } }   // (vk_headset.h)
 auto vkCmdPushDescriptorSetKHR = reinterpret_cast<PFN_vkCmdPushDescriptorSetKHR>(uintptr_t(1));
 constexpr uint32_t FG_COPY_COMP_SPV[] = {0}, FG_LUMA_COMP_SPV[] = {0}, FG_FLOW_COMP_SPV[] = {0},
-                   FG_MEDIAN_COMP_SPV[] = {0}, FG_SYNTH_COMP_SPV[] = {0}, FG_SCALE_COMP_SPV[] = {0};
+                   FG_FLOW_UNTILED_COMP_SPV[] = {0}, FG_MEDIAN_COMP_SPV[] = {0}, FG_SYNTH_COMP_SPV[] = {0},
+                   FG_SCALE_COMP_SPV[] = {0};
 // (gpu/vk/vk_builtin_spv.h's lookup as with RX_VK_SHADER_DIR unset: the compiled-in words themselves)
 #define BUILTIN_SPV_ARGS(words) words, sizeof words
 /* ACTUAL_STRUCTS */

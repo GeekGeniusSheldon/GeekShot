@@ -35,7 +35,8 @@ def main():
     source = (a.source / "gpu/vk/vk_framegen.cpp").read_text(encoding="utf-8")
     structs = source[source.index("struct Img {"):source.index("// Used only by present_image")]
     structs += source[source.index("struct ScaleState {"):source.index("int64_t now_ns()")]
-    signatures = ["void drop_pipe(", "bool make_pipe(", "void drop_setup(", "bool init()", "bool init_scale()",
+    signatures = ["void drop_pipe(", "bool make_pipe(", "void drop_setup(", "constexpr uint32_t flow_lds_bytes(",
+                  "constexpr bool flow_tiled_fits(", "bool init()", "bool init_scale()",
                   "bool make_img(", "void drop_img(", "void drop_size(", "void drain_framegen_sets(", "bool ensure_size(",
                   "bool framegen_wanted(", "bool framegen_on()"]
     functions = "\n".join(function(source, x) for x in signatures if x in source)

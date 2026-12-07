@@ -5,7 +5,55 @@ layout(constant_id = 0) const int RADIUS = 8;
 layout(binding = 0) uniform sampler2D la;
 layout(binding = 1) uniform sampler2D lb;
 layout(binding = 2, rgba16f) uniform writeonly image2D flow;
+#ifndef FG_FLOW_UNTILED
+const int LA_DIM = 36;
+const int LA_COUNT = LA_DIM * LA_DIM;
+const int LB_DIM = 36 + 2 * RADIUS;
+const int LB_COUNT = LB_DIM * LB_DIM;
+shared float la_tile[LA_COUNT];
+shared float lb_tile[LB_COUNT];
+#endif
 void main() {
+#ifndef FG_FLOW_UNTILED
+    const ivec2 lm = textureSize(la, 0) - 1;
+    const ivec2 la_origin = ivec2(gl_WorkGroupID.xy) * 32 - 2;
+    const ivec2 lb_origin = la_origin - RADIUS;
+    const int tid = int(gl_LocalInvocationIndex);
+    for (int idx = tid; idx < LA_COUNT; idx += 64) {
+        const ivec2 t = ivec2(idx % LA_DIM, idx / LA_DIM);
+        la_tile[idx] = texelFetch(la, clamp(la_origin + t, ivec2(0), lm), 0).r;
+    }
+    for (int idx = tid; idx < LB_COUNT; idx += 64) {
+        const ivec2 t = ivec2(idx % LB_DIM, idx / LB_DIM);
+        lb_tile[idx] = texelFetch(lb, clamp(lb_origin + t, ivec2(0), lm), 0).r;
+    }
+    barrier();
+    const ivec2 g = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(g, imageSize(flow)))) return;
+    const int ax = int(gl_LocalInvocationID.x) * 4;
+    const int ay = int(gl_LocalInvocationID.y) * 4;
+    float best = 1e9;
+    ivec2 bv = ivec2(0);
+    for (int dy = -RADIUS; dy <= RADIUS; dy++)
+        for (int dx = -RADIUS; dx <= RADIUS; dx++) {
+            const float p2 = dx != 0 || dy != 0 ? 0.6 : 0.0;
+            if (0.12 * float(abs(dx) + abs(dy)) + p2 >= best) continue;
+            const int bx = ax + dx + RADIUS;
+            const int by = ay + dy + RADIUS;
+            float sad = 0.0;
+            for (int ry = 0; ry < 8; ry++) {
+                const int arow = (ay + ry) * LA_DIM + ax;
+                const int brow = (by + ry) * LB_DIM + bx;
+                for (int rx = 0; rx < 8; rx++)
+                    sad += abs(la_tile[arow + rx] - lb_tile[brow + rx]);
+                if (sad >= best) break;
+            }
+            // (a vector must earn its length: flat haze and sky match anywhere, and any one chosen there swims)
+            const float cost = sad + 0.12 * float(abs(dx) + abs(dy)) + p2;
+            if (cost < best) best = cost, bv = ivec2(dx, dy);
+        }
+    imageStore(flow, g, vec4(vec2(bv) * 4.0, best / 64.0, 1.0));
+#else
     const ivec2 g = ivec2(gl_GlobalInvocationID.xy);
     if (any(greaterThanEqual(g, imageSize(flow)))) return;
     const ivec2 lm = textureSize(la, 0) - 1;
@@ -24,4 +72,5 @@ void main() {
             if (cost < best) best = cost, bv = ivec2(dx, dy);
         }
     imageStore(flow, g, vec4(vec2(bv) * 4.0, best / 64.0, 1.0));
+#endif
 }
