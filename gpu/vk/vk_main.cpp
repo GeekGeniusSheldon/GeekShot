@@ -2044,12 +2044,33 @@ bool started_up() {
         // from the start: PrepareBar. The fixed shares it had (70%, 20%, 10%) kept the predicted pipelines' minutes in a fifth)
         static int part;
         static PrepareBar bar;
+        static PrepareCountsLine counts;
         prepare_watchdog();
+        // (the builder's text, "Preparing shaders · 5,000 of 65,000 programs": the real counts, not the bar's weighted work. See
+        // PrepareCountsLine. The programs' are prepare_run's own: its bar counts a compute program's driver compiles at their cost)
+        static const auto say_counts = [](size_t done, size_t total, bool force) {
+            if (part == 0) {
+                const PrepareProgramsDone& p = prepare_programs_done();
+                if (p.total.load()) done = p.done.load(), total = p.total.load();
+            }
+            const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+            if (force) counts.part = -1;
+            if (!counts.due(part, done, total, now)) return;
+            char line[96];
+            prepare_counts_text(line, sizeof line, part, counts.done, counts.total);
+            printf("%s\n", line);
+            fflush(stdout);
+        };
+        static const auto say_phase = [](const char* text) {
+            printf("@@phase %s\n", text);
+            fflush(stdout);
+        };
         const auto progress = [](size_t done, size_t total) {
             static int last = -1;
             if (!total) return;
             prepare_moved(part, done, total);
             bar.at(part, done, total);
+            say_counts(done, total, false);
             const int at = (int)(bar.fraction() * 1000);
             if (at == last) return;
             last = at;
@@ -2058,6 +2079,7 @@ bool started_up() {
         };
         printf("@@stage shaders Preparing shaders\n");
         fflush(stdout);
+        say_phase("Reading the game's shaders");
         // The FSR driver may need several GB of commit before the game shader cache is loaded.
         prepare_moved(4, 0, 0);
         fsr4_prepare_shaders();
@@ -2070,6 +2092,7 @@ bool started_up() {
         if (!compile_all()) bar.skip(1);   // (Most: no prediction, and no guess of it in the total while the programs run)
         part = 0;
         const bool prepared = prepare_run(progress, false, true);
+        if (prepared && prepare_programs_done().total.load()) say_counts(0, 0, true);   // (the last count: the loop above ended at it)
         // (or the last run did not finish the prediction; Compile shaders on Most: never, compile_all)
         // An explicit All request also upgrades a folder prepared on Most. Completed All work stays skipped.
         const bool predict = compile_all() && (prepared || predict_pending() || !predicted_complete());
@@ -2079,12 +2102,15 @@ bool started_up() {
         if (!predict) bar.skip(1);
         part = 1;
         prepare_moved(1, 0, 0);
+        if (predict) say_phase("Reading the pipeline notes");
         if (predict) predict_run(progress);
         part = 2;
         prepare_moved(2, 0, 0);
+        say_phase("Loading the shader cache");
         bar.reach(2);
         precompile_run(progress);
         prepare_moved(3, 0, 0);   // (the pipeline cache written out: the watchdog reports it, and stops it only when risky)
+        say_phase("Saving the pipeline cache");
         pipeline_cache_save(true);
         program_cache_publish();   // (the next game folder begins from it: vk_progcache.cpp seed_path)
         remove(skipped_path().c_str());

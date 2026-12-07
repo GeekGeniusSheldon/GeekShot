@@ -594,6 +594,13 @@ Linux, and `start` and `prepare` both run it. The install folder is a version fo
   `{install}/builds/default` made current (built, built again, or nothing) with the stamp the fast check compares.
   RecompLauncher reads `progress <0..1> <the step>` and `error <text>` lines on stdout (`--output recomplauncher`, build-core's
   `Format::Lines`; the build to 0.9 of the bar, the shader preparation the rest), and every other line is the log's.
+  RecompLauncher shows the text after the number as it is, and it carries what the step has counted: `progress 0.914
+  Preparing shaders · 5,000 of 65,000 programs`. The lift's and the compile's are the units done of the ones this build
+  queued (`units`; a unit that failed and compiled again alone counts once, when it did), the shader preparation's the
+  real counts of its own phases, shader programs, predicted pipelines and noted pipelines, and a phase with no total keeps
+  its words (`Reading the pipeline notes`, `Saving the pipeline cache`). A line is said when the bar moves a tenth of a
+  percent or the text changes, so a count moves on a standing bar too (a count that only moved waits 0.2 s). `--output
+  json` has none of this: its events are as they were.
   The work folder and the stores are in the version folder's `cache/` (the program carries its pack: [where things
   are](build.md#where-things-are)). A build of a folder it built before keeps what did
   not change. The ticks add `--upscaler dlss` with `--accept-licenses nvidia`, and `--upscaler xess`

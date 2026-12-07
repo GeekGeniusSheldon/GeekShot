@@ -20,7 +20,13 @@ starts the Vulkan renderer with no window and no game, does what a first start d
    pipeline cache and let go.
 4. The pipeline cache written out.
 
-Its progress goes to the builder as `@@stage` and `@@progress` lines. A preparation that fails is never a failed build:
+Its progress goes to the builder as `@@stage` and `@@progress` lines (the weighted bar), and its real counts beside them:
+`@@counts programs|predicted|noted <done> <total>` (the shader programs finished, not the bar's work, which counts a
+compute program's driver compiles at their cost; the predicted pipelines built; the noted pipelines built) and `@@phase
+<words>` for a phase with no total yet (reading the game's shaders, the pipeline notes, the shader cache, saving the
+pipeline cache), at most four counts a second. `build-driver`'s `shaders.rs` reads them for RecompLauncher's text
+(`Preparing shaders · 5,000 of 65,000 programs`, [releases](releases.md#recomplauncher)); a game that says only
+`@@progress` still shows the step's words and the bar. A preparation that fails is never a failed build:
 the build says `the shaders were not prepared now (<why>)` and the game prepares them at its first start.
 
 For a profile's game folder, play's fast check (`shaders::would_prepare`) asks for the shaders again when their key

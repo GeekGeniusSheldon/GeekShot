@@ -1085,7 +1085,7 @@ pub fn run_with(o: &LiftOptions, r: &Reporter) -> Result<(LiftOutcome, Option<Ar
     ));
 
     let next = AtomicUsize::new(0);
-    let finished = AtomicUsize::new(0);
+    let finished = Mutex::new(0usize);
     let results: Mutex<Vec<Result<(String, Done)>>> = Mutex::new(Vec::new());
     let workers = o.jobs.max(1).min(todo.len().max(1));
     std::thread::scope(|scope| {
@@ -1097,8 +1097,14 @@ pub fn run_with(o: &LiftOptions, r: &Reporter) -> Result<(LiftOutcome, Option<Ar
                     let done = write_unit(s, &previous, u).map(|d| (u.name.clone(), d));
                     let failed = done.is_err();
                     results.lock().expect("a worker panicked").push(done);
-                    let n = finished.fetch_add(1, Ordering::Relaxed) + 1;
-                    r.progress(n as f64 / todo.len() as f64);
+                    // (the count and its progress said together, in the order of the counts: two workers could else say
+                    // them the other way round, and the last said be less than the total)
+                    {
+                        let mut n = finished.lock().unwrap_or_else(|e| e.into_inner());
+                        *n += 1;
+                        r.units(*n, todo.len());
+                        r.progress(*n as f64 / todo.len() as f64);
+                    }
                     if failed {
                         next.store(todo.len(), Ordering::Relaxed); // (the others stop after their unit)
                     }

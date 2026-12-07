@@ -11,7 +11,7 @@
 //! `cache/`, where a game started by itself keeps them.
 
 use crate::options::CompileShaders;
-use build_core::report::{Reporter, Stage};
+use build_core::report::{Reporter, ShaderStatus, Stage};
 use std::io::BufRead;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -144,10 +144,35 @@ fn progress_of(line: &str) -> Option<f64> {
     line.strip_prefix("@@progress ").and_then(|v| v.trim().parse::<f64>().ok()).filter(|f| (0.0..=1.0).contains(f))
 }
 
-/// A line of the game's own: its `@@progress <0..1>` the stage's progress, its other lines the log.
+/// The game's `@@counts programs|predicted|noted <done> <total>` (the shader programs prepared, the predicted pipelines
+/// built, the noted ones built: their real counts, not the weighted bar's) and `@@phase <words>` (a phase with no total yet),
+/// for RecompLauncher's text. A game that says neither (an older one) has its `@@progress` alone, and its step's words stay.
+fn status_of(line: &str) -> Option<ShaderStatus> {
+    if let Some(words) = line.strip_prefix("@@phase ") {
+        let words = words.trim();
+        return (!words.is_empty()).then(|| ShaderStatus::Phase(words.to_string()));
+    }
+    let mut parts = line.strip_prefix("@@counts ")?.split_whitespace();
+    let (which, done, total) = (parts.next()?, parts.next()?.parse::<u64>().ok()?, parts.next()?.parse::<u64>().ok()?);
+    if parts.next().is_some() || total == 0 {
+        return None;
+    }
+    let done = done.min(total);
+    match which {
+        "programs" => Some(ShaderStatus::Programs { done, total }),
+        "predicted" => Some(ShaderStatus::Predicted { done, total }),
+        "noted" => Some(ShaderStatus::Noted { done, total }),
+        _ => None,
+    }
+}
+
+/// A line of the game's own: its `@@progress <0..1>` the stage's progress, its `@@counts` and `@@phase` what it has
+/// counted ([`status_of`]), its other lines the log.
 fn said(r: &Reporter, stream: Option<&'static str>, line: &str) {
     if let Some(f) = progress_of(line) {
         r.progress(f);
+    } else if let Some(status) = status_of(line) {
+        r.shader_status(status);
     } else if let Some(rest) = line.strip_prefix("@@stage ") {
         r.log(format!("shaders: {}", rest.split_once(' ').map_or(rest, |x| x.1)));
     } else {
@@ -601,12 +626,17 @@ impl Early {
         let (handle, rx) = self.started.lock().unwrap_or_else(|e| e.into_inner()).take()?;
         r.stage(Stage::Shaders, "Preparing the shaders");
         let t = std::time::Instant::now();
-        let mut last = None;
+        let (mut last, mut status) = (None, None);
         for (stream, l) in rx.try_iter() {
-            match progress_of(&l) {
-                Some(f) => last = Some(f),
-                None => said(r, stream, &l),
+            match (progress_of(&l), status_of(&l)) {
+                (Some(f), _) => last = Some(f),
+                // (the latest only, like the progress: what the preparation had counted when the compile ended)
+                (None, Some(s)) => status = Some(s),
+                (None, None) => said(r, stream, &l),
             }
+        }
+        if let Some(s) = status {
+            r.shader_status(s);
         }
         if let Some(f) = last {
             r.progress(f);
@@ -1691,6 +1721,140 @@ mod tests {
         let at = |s: &str| now.find(s).unwrap_or_else(|| panic!("{s:?} in {now}"));
         assert!(at(r#""fraction":0.75"#) < at("last line") && at("last line") < at("prepared beside the compile"));
         assert_eq!(std::fs::read(out.join("cache/longshot_programs.bin")).unwrap(), b"made\n");
+    }
+
+    #[test]
+    fn the_games_counts_and_phases_are_read_and_a_game_with_neither_is_fraction_only() {
+        assert_eq!(
+            status_of("@@counts programs 5000 65000"),
+            Some(ShaderStatus::Programs { done: 5000, total: 65000 })
+        );
+        assert_eq!(status_of("@@counts predicted 0 40"), Some(ShaderStatus::Predicted { done: 0, total: 40 }));
+        assert_eq!(status_of("@@counts noted 7 9"), Some(ShaderStatus::Noted { done: 7, total: 9 }));
+        assert_eq!(
+            status_of("@@counts programs 70 65"),
+            Some(ShaderStatus::Programs { done: 65, total: 65 }),
+            "never past its total"
+        );
+        assert_eq!(
+            status_of("@@phase Saving the pipeline cache"),
+            Some(ShaderStatus::Phase("Saving the pipeline cache".into()))
+        );
+        for other in [
+            "@@progress 0.5",
+            "@@counts programs 5 0",
+            "@@counts programs five 9",
+            "@@counts programs 5",
+            "@@counts programs 5 9 1",
+            "@@counts libraries 5 9",
+            "@@phase ",
+            "@@stage shaders Preparing shaders",
+            "counts programs 5 9",
+        ] {
+            assert_eq!(status_of(other), None, "{other}");
+        }
+        // (the fraction alone, as an older game says it: the step's words, no counts)
+        let out = Said::default();
+        let r = Reporter::to(build_core::report::Format::Lines, Box::new(out.clone()));
+        r.stage(Stage::Shaders, "Preparing the shaders");
+        said(&r, Some("stdout"), "@@progress 0.500");
+        let text = String::from_utf8_lossy(&out.0.lock().unwrap()).into_owned();
+        assert_eq!(
+            text.lines().collect::<Vec<_>>(),
+            ["progress 0.900 Preparing the shaders", "progress 0.950 Preparing the shaders"]
+        );
+    }
+
+    #[test]
+    fn the_games_counts_reach_recomplauncher_s_text_as_they_come() {
+        let out = Said::default();
+        let r = Reporter::to(build_core::report::Format::Lines, Box::new(out.clone()));
+        r.stage(Stage::Shaders, "Preparing the shaders");
+        said(&r, Some("stdout"), "@@phase Reading the game's shaders");
+        said(&r, Some("stdout"), "@@counts programs 5000 65000");
+        said(&r, Some("stdout"), "@@progress 0.014");
+        said(&r, Some("stdout"), "@@counts predicted 1 2");
+        let text = String::from_utf8_lossy(&out.0.lock().unwrap()).into_owned();
+        assert_eq!(
+            text.lines().collect::<Vec<_>>(),
+            [
+                "progress 0.900 Preparing the shaders",
+                "progress 0.900 Reading the game's shaders",
+                "progress 0.900 Preparing shaders \u{b7} 5,000 of 65,000 programs",
+                "progress 0.901 Preparing shaders \u{b7} 5,000 of 65,000 programs",
+                "progress 0.901 Building predicted pipelines \u{b7} 1 of 2 pipelines",
+            ]
+        );
+    }
+
+    /// The counts the early preparation made beside the compile are not lost with it: of the lines that waited for
+    /// the shader step, the latest counts (and not the ones before) are said at the step, and from there each as it
+    /// comes, in the compile's progress never.
+    #[cfg(unix)]
+    #[test]
+    fn an_early_preparation_keeps_its_latest_counts_for_the_shader_step() {
+        use std::os::unix::fs::PermissionsExt;
+        let (out, finish, module, driver) = early_folder("shaders-early-counts", 0);
+        let d = out.parent().unwrap().to_path_buf();
+        let (began, go) = (d.join("began"), d.join("go"));
+        std::fs::write(
+            &driver,
+            format!(
+                "#!/bin/sh\necho '@@progress 0.10'\necho '@@counts programs 100 1000'\necho '@@counts programs 250 1000'\n\
+                 echo '@@progress 0.12'\ntouch '{}'\n\
+                 while [ ! -f '{}' ]; do sleep 0.02; done\n\
+                 echo '@@counts predicted 5 50'\necho '@@progress 0.90'\necho made > cache/longshot_programs.bin\nexit 0\n",
+                began.display(),
+                go.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&driver, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let early = Early::new(
+            true,
+            false,
+            |_| None,
+            &out,
+            None,
+            &finish,
+            &d.join("work/prepare"),
+            &[],
+            None,
+            &out,
+            CompileShaders::Most,
+            2,
+            &gate(),
+        )
+        .unwrap();
+        let said = Said::default();
+        let r = std::sync::Arc::new(Reporter::to(build_core::report::Format::Lines, Box::new(said.clone())));
+        r.stage(Stage::Compile, "Compiling the game");
+        early.start(&module, &driver);
+        early.assets_made(true);
+        let wait_for = |what: &dyn Fn() -> bool, why: &str| {
+            let t = std::time::Instant::now();
+            while !what() {
+                assert!(t.elapsed() < Duration::from_secs(30), "{why}");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        wait_for(&|| began.exists(), "the stand-in never began");
+        std::thread::sleep(Duration::from_millis(100));
+        let text = || String::from_utf8_lossy(&said.0.lock().unwrap()).into_owned();
+        assert!(!text().contains("programs"), "no counts on the compile's bar: {}", text());
+        let waiting = {
+            let (early, r) = (early.clone(), r.clone());
+            std::thread::spawn(move || early.finish(&r))
+        };
+        let now = {
+            wait_for(&|| text().contains("250 of 1,000 programs"), "the latest counts, said at the step");
+            text()
+        };
+        assert!(!now.contains("100 of 1,000"), "only the latest: {now}");
+        assert!(!waiting.is_finished(), "said while the preparation still runs");
+        std::fs::write(&go, b"").unwrap();
+        assert_eq!(waiting.join().unwrap(), Some(true));
+        assert!(text().contains("Building predicted pipelines \u{b7} 5 of 50 pipelines"), "{}", text());
     }
 
     /// A build that stops before its shader step stops its early preparation: the game it runs killed, the thread
