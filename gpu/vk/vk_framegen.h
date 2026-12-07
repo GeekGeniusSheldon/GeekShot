@@ -54,6 +54,9 @@ void framegen_hold();
 /// ran at. What the renderer reads to run it (framegen_now, framegen_on, the FPS counter); the row, the options file and
 /// the restart read the setting
 int framegen_running();
+/// (the settings owner, under settings_mu, as it applies the row: opts.framegen after take_setting) Frame generation's
+/// row as applied, for framegen_running on any thread
+void framegen_row_publish(int v);
 /// (longshot) Frame generation's row's restart_value in the game (settings/framegen.cpp): framegen_restart_value, but the
 /// start's kind while Streamline makes the frames after framegen_hold, so the row's restart is not pending for the
 /// replay's queue then (Fixed to Off takes none under Streamline, as its own restart has it: vk_dlssg.h dlssg_restart_needed)

@@ -315,6 +315,7 @@ hintWhen = [
   { when = "bit(status.fgBits, 1) && max(min(value, 2), 0) == 1", text = "Through NVIDIA Streamline: the driver paces the frames for less latency." },
   { when = "bit(status.fgBits, 1) && max(min(value, 2), 0) == 2 && status.fgMaker == 2", text = "Through NVIDIA Streamline, the GPU's clocks kept up. With this menu closed and V-Sync On or Auto, the frames shown stay just under the display's refresh (116 FPS at 120 Hz)." },
   { when = "bit(status.fgBits, 1) && max(min(value, 2), 0) == 2", text = "Through NVIDIA Streamline: the driver paces the frames for less latency, and the GPU's clocks are kept up." },
+  { when = "bit(status.rowBits, 128) && max(min(value, 2), 0) == 0", text = "Frame generation keeps Reflex on: Off is On here." },
 ]
 type = "choice"
 options = ["Off", "On", "On + Boost"]
