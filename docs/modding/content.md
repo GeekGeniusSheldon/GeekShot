@@ -473,6 +473,11 @@ It returns the placement's id. What it makes:
   rail its placement names, in place of its other actions for as long as your mod is on. The game keeps a schedule
   for each state of the story the character has something to say in, and the walk goes into every one of them, so
   the character walks your path whatever the player has done, and keeps what the story has it say in each.
+- **The character keeps its own settings.** Each new action starts from the settings of the game's own walk in that
+  schedule (or of a place gone to, for a schedule's `go`), or of the schedule's first action when it has none of that
+  kind: a soldier keeps his spear in hand, a character how it turns to Link, its emotion and balloons. What belongs to
+  the game's action is left out: how it moves (its run), its arrival at its place, its sleep, chase, flight, gathering
+  and rain settings, and a posture taken from an action of another kind. The gait and the places are yours.
 
 **The schedule is the actor's, not the placement's.** Every placement of that actor follows it. The game itself names
 an actor for each place it schedules differently, so most characters are placed once; one placed in several maps
@@ -557,8 +562,7 @@ its own): without one the placement is still the game's actor, and the stage say
 - **Talking to every walker.** In the adult village's test one walker stopped and talked, and two did not answer the
   talk button while on their paths (one of them answers at its other placement, which follows no path). Why is not
   yet known, so try the talk of the character you choose.
-- **More than one path a schedule**, sleeping, and the other settings of the game's actions (what a character does
-  when Link comes near, what it holds).
+- **More than one path a schedule**, and sleeping.
 - **A point's wait until a flag**, which the game's rails have beside the wait in seconds.
 - **Other kinds of rail** (a moving platform's, a sound's). A typed patch's [`rails`](files.md#rows-placements-texts-flags-and-rails)
   adds any.

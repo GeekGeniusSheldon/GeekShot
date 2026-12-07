@@ -64,7 +64,7 @@ pub const RUN_CLIPS: [&str; 2] = ["Def_Move_Run", "Move_Run"];
 
 /// A game actor's schedule: its file, and what of a schedule the file has (a patch sets what is there and adds what
 /// is not).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GameSchedule {
     /// The file a patch targets: its RomFS path, or its path inside the actors' packs.
     pub file: String,
@@ -75,6 +75,10 @@ pub struct GameSchedule {
     pub default: bool,
     /// Its `DefaultSchedule` has an `ActionSchedule`.
     pub actions: bool,
+    /// The game's actions of each schedule, the default's (empty when it has none) and then the story's in their
+    /// order: what a routine's actions start their `Setting` from ([`Content::schedule_ops`]). Empty when no file was
+    /// read.
+    pub game_actions: Vec<Vec<GameAction>>,
 }
 
 impl GameSchedule {
@@ -87,7 +91,61 @@ impl GameSchedule {
             conditional: Vec::new(),
             default: true,
             actions: true,
+            game_actions: Vec::new(),
         }
+    }
+
+    /// A schedule as the game's file `file` has it (`root`: its document's root).
+    #[must_use]
+    pub fn read(file: String, root: Option<&Node>) -> GameSchedule {
+        let default = root.and_then(|r| r.get("DefaultSchedule"));
+        let story: &[Node] =
+            root.and_then(|r| r.get("ConditionalSchedule")).and_then(Node::as_array).map_or(&[][..], Vec::as_slice);
+        let actions_of = |s: Option<&Node>| -> Vec<GameAction> {
+            let list = s.and_then(|s| s.get("ActionSchedule")).and_then(Node::as_array).map_or(&[][..], Vec::as_slice);
+            list.iter().map(GameAction::read).collect()
+        };
+        let mut game_actions = vec![actions_of(default)];
+        game_actions.extend(story.iter().map(|c| actions_of(Some(c))));
+        GameSchedule {
+            conditional: story.iter().map(|c| c.get("ActionSchedule").is_some()).collect(),
+            default: default.is_some(),
+            actions: default.is_some_and(|d| d.get("ActionSchedule").is_some()),
+            game_actions,
+            file,
+        }
+    }
+}
+
+/// One of the game's schedule's actions: its kind, and its `Setting` (the character's equipment, talk turns, emotion,
+/// balloons, ... while it does this).
+#[derive(Debug, Clone, PartialEq)]
+pub struct GameAction {
+    /// Its `ActionType`, the hash of its name (`Wander1`, `Action1`, ...); 0 when it has none.
+    pub kind: u32,
+    /// Its `Setting`'s values that are not containers, by key, in the file's order and of the file's types.
+    pub setting: Vec<(String, Node)>,
+}
+
+impl GameAction {
+    fn read(action: &Node) -> GameAction {
+        let kind = match action.get("ActionType") {
+            Some(&Node::UInt(k)) => k,
+            Some(&Node::Int(k)) => k.cast_unsigned(),
+            _ => 0,
+        };
+        let setting = action
+            .get("Setting")
+            .and_then(Node::as_dict)
+            .map(|d| {
+                // (a key that is not UTF-8 cannot be a patch's path: it stays out, never rewritten as another)
+                d.iter()
+                    .filter(|(_, v)| !v.is_container())
+                    .filter_map(|(k, v)| Some((std::str::from_utf8(k).ok()?.to_owned(), v.clone())))
+                    .collect()
+            })
+            .unwrap_or_default();
+        GameAction { kind, setting }
     }
 }
 
@@ -726,7 +784,20 @@ impl Content {
                 )));
             }
             if !out.iter().any(|(k, _)| routines[*k].actor == r.actor) {
-                out.push((i, files.schedule_of(game_actor).map_err(fail)?));
+                let schedule = files.schedule_of(game_actor).map_err(fail)?;
+                // (the patch file the stage writes for it must be one the patch reader takes, its ops and its bytes:
+                // a schedule of many states and settings can pass either)
+                let (file, ops) = schedule_patch_file(own.is_some(), r, &schedule);
+                if ops > crate::patch::OPS || file.0.len() >= crate::patch::MAX {
+                    return Err(fail(format!(
+                        "the schedule of {game_actor} has too many states and settings for one patch ({ops} ops, {} \
+                         bytes; a patch holds {} ops, under {} bytes): fewer actions",
+                        file.0.len(),
+                        crate::patch::OPS,
+                        crate::patch::MAX
+                    )));
+                }
+                out.push((i, schedule));
             }
         }
         Ok(out)
@@ -890,34 +961,40 @@ impl Content {
     /// of the story, and the default's is often not one the player's save can play (a talk of a group that gathers
     /// only by the game's own actions), so a routine that left only the default made a character nobody can talk
     /// to.
+    ///
+    /// Each action's `Setting` starts from the game's own in that schedule ([`game_setting`]): a soldier keeps his
+    /// spear in hand (`EquipmentStateWhenWalk`), a character its talk turns, emotion and balloons. The routine's own
+    /// keys go over it: its gait (`MovingAS`), and a place's `ArrivalAS` and `IsAlignmentWaitPosition`.
     fn schedule_ops(r: &Routine<'_>, s: &GameSchedule) -> Vec<String> {
         let many = r.actions.len() > 1;
         let mut place = 0;
-        let mut slots = Vec::new();
         let mut typed: Vec<(usize, &str, u32)> = Vec::new();
+        // (each action's own Setting keys, in their order: (key, its JSON, its type, only when the game's has none))
+        let mut own: Vec<(bool, Vec<OwnKey>)> = Vec::new();
         for (i, a) in r.actions.iter().enumerate() {
-            let run = if a.run { "\"MovingAS\": \"Run\", " } else { "" };
-            let kind = if a.go.is_some() {
+            let run = a.run.then(|| ("MovingAS", json_str(b"Run"), "string", false));
+            // (the game's own walk waits at a talk; a place's turns from close by: when the game's has none)
+            let close = ("IsTurnToTargetFromVeryClose", "false".to_owned(), "bool", true);
+            let walk = a.go.is_none();
+            let mut keys = Vec::new();
+            let kind = if walk {
+                keys.push(close);
+                keys.extend(run);
+                keys.push(("WaitMovePostTalkTime", "0".to_owned(), "int", true));
+                SCHEDULE_WANDER.to_owned()
+            } else {
                 place += 1;
-                let mut b = Buf::default();
-                b.s("{\"Setting\": {");
                 if let Some(animation) = a.animation {
-                    b.s("\"ArrivalAS\": ");
-                    b.js(animation);
-                    b.s(", ");
+                    keys.push(("ArrivalAS", json_str(animation.as_bytes()), "string", false));
                 }
                 if a.face.is_some() {
-                    b.s("\"IsAlignmentWaitPosition\": true, ");
+                    keys.push(("IsAlignmentWaitPosition", "true".to_owned(), "bool", false));
                 }
-                b.s(&format!("{run}\"IsTurnToTargetFromVeryClose\": false}}}}"));
-                slots.push(String::from_utf8_lossy(&b.0).into_owned());
+                keys.extend(run);
+                keys.push(close);
                 format!("Action{place}")
-            } else {
-                slots.push(format!(
-                    "{{\"Setting\": {{\"IsTurnToTargetFromVeryClose\": false, {run}\"WaitMovePostTalkTime\": 0}}}}"
-                ));
-                SCHEDULE_WANDER.to_owned()
             };
+            own.push((walk, keys));
             let division = if many { SCHEDULE_FREE } else { SCHEDULE_ALWAYS };
             typed.push((i, "ActionTimeDivision", crate::patch::flag_hash(division.as_bytes())));
             typed.push((i, "ActionType", crate::patch::flag_hash(kind.as_bytes())));
@@ -926,20 +1003,53 @@ impl Content {
                 typed.push((i, "StartTime_Minutes", minute));
             }
         }
-        let slots = slots.join(", ");
         let mut ops: Vec<String> = Vec::new();
         // (each schedule of the file: the default, then the story's in their order; `Some(has actions)`, or `None`
         // for a default the file lacks)
         let mut each: Vec<(String, Option<bool>)> =
             vec![("DefaultSchedule".to_owned(), s.default.then_some(s.actions))];
         each.extend(s.conditional.iter().enumerate().map(|(n, has)| (format!("ConditionalSchedule/{n}"), Some(*has))));
-        for (at, has) in each {
+        for (k, (at, has)) in each.into_iter().enumerate() {
+            // (each action's Setting: the game's ([`game_setting`]) and the action's own over it. A value whose type
+            // the JSON tells (a bool, a string, an int, a null) is written in the list; the others (most of the game's, U32
+            // hashes) are added after it with their type)
+            let game = s.game_actions.get(k).map_or(&[][..], Vec::as_slice);
+            let mut slots = Vec::new();
+            let mut later = Vec::new();
+            for (i, (walk, keys)) in own.iter().enumerate() {
+                let mut setting = game_setting(game, *walk);
+                setting.retain(|(key, _, _)| !keys.iter().any(|(k, _, _, weak)| !weak && k == key));
+                for (key, v, t, weak) in keys {
+                    if !(*weak && setting.iter().any(|(k, _, _)| k == key)) {
+                        setting.push(((*key).to_owned(), v.clone(), *t));
+                    }
+                }
+                let mut b = Buf::default();
+                b.s("{\"Setting\": {");
+                let mut any = 0;
+                for (key, v, t) in setting {
+                    if matches!(t, "bool" | "string" | "int" | "null") {
+                        b.sep(&mut any, ", ");
+                        b.js(&key);
+                        b.s(&format!(": {v}"));
+                    } else if !key.is_empty() {
+                        // (an empty key has no path: a typed value under one stays out)
+                        let key = key.replace('~', "~0").replace('/', "~1");
+                        let path = json_str(format!("{at}/ActionSchedule/{i}/Setting/{key}").as_bytes());
+                        later.push(format!("{{\"op\": \"add\", \"path\": {path}, \"value\": {v}, \"type\": \"{t}\"}}"));
+                    }
+                }
+                b.s("}}");
+                slots.push(String::from_utf8_lossy(&b.0).into_owned());
+            }
+            let slots = slots.join(", ");
             let (op, path, value) = match has {
                 None => ("add", at.clone(), format!("{{\"ActionSchedule\": [{slots}]}}")),
                 Some(false) => ("add", format!("{at}/ActionSchedule"), format!("[{slots}]")),
                 Some(true) => ("set", format!("{at}/ActionSchedule"), format!("[{slots}]")),
             };
             ops.push(format!("{{\"op\": \"{op}\", \"path\": \"{path}\", \"value\": {value}}}"));
+            ops.append(&mut later);
             for (i, key, value) in &typed {
                 ops.push(format!(
                     "{{\"op\": \"add\", \"path\": \"{at}/ActionSchedule/{i}/{key}\", \"value\": {value}, \
@@ -959,20 +1069,7 @@ impl Content {
             if own_actor(self, r.actor).is_some() {
                 continue;
             }
-            let mut b = Buf::default();
-            b.s(&format!(
-                "{{\"description\": \"the content stage: the {} of {}\", \"target\": ",
-                r.decl.kind.name(),
-                r.actor
-            ));
-            b.js(&s.file);
-            b.s(", \"ops\": [");
-            for (n, op) in Self::schedule_ops(r, s).iter().enumerate() {
-                b.s(if n > 0 { ",\n  " } else { "\n  " });
-                b.s(op);
-            }
-            b.s("\n]}\n");
-            o.emit(format!("patches/schedule-{k}.json"), b);
+            o.emit(format!("patches/schedule-{k}.json"), schedule_patch_file(false, r, s).0);
             k += 1;
         }
     }
@@ -1372,14 +1469,32 @@ impl Content {
 /// A routine's schedule as an actor's own AIScheduleRef component: its spec line and its patch.
 fn schedule_patch(o: &mut Out<'_>, e: &Decl, spec: &mut String, routine: &Routine<'_>, schedule: &GameSchedule) {
     spec.push_str(&format!("component AIScheduleRef packs/{}/AIScheduleRef.json\n", e.name));
-    let mut p = Buf::default();
-    p.s("{\"target\": \"component\", \"ops\": [");
-    for (n, op) in Content::schedule_ops(routine, schedule).iter().enumerate() {
-        p.s(if n > 0 { ",\n  " } else { "\n  " });
-        p.s(op);
+    o.emit(format!("packs/{}/AIScheduleRef.json", e.name), schedule_patch_file(true, routine, schedule).0);
+}
+
+/// A routine's schedule as the patch file the stage writes, and its ops' count: a keys patch of the game actor's
+/// schedule file, or (`own`: a mod's own actor) the ops of its pack's AIScheduleRef component
+/// ([`Content::schedule_ops`]).
+fn schedule_patch_file(own: bool, r: &Routine<'_>, s: &GameSchedule) -> (Buf, usize) {
+    let mut b = Buf::default();
+    if own {
+        b.s("{\"target\": \"component\", \"ops\": [");
+    } else {
+        b.s(&format!(
+            "{{\"description\": \"the content stage: the {} of {}\", \"target\": ",
+            r.decl.kind.name(),
+            r.actor
+        ));
+        b.js(&s.file);
+        b.s(", \"ops\": [");
     }
-    p.s("\n]}\n");
-    o.emit(format!("packs/{}/AIScheduleRef.json", e.name), p);
+    let ops = Content::schedule_ops(r, s);
+    for (n, op) in ops.iter().enumerate() {
+        b.s(if n > 0 { ",\n  " } else { "\n  " });
+        b.s(op);
+    }
+    b.s("\n]}\n");
+    (b, ops.len())
 }
 
 /// A patrol or a schedule: who walks, in which map file, and what it does through the day.
@@ -1413,6 +1528,73 @@ const SCHEDULE_ALWAYS: &str = "Always";
 const SCHEDULE_FREE: &str = "Free";
 /// The schedule's action of walking the Guide rail the placement names (1644798398).
 const SCHEDULE_WANDER: &str = "Wander1";
+
+/// The `Setting` keys of the game's action that are that action's, not the character's: how it moves there and
+/// whether it runs (a routine's gait is its own), what it does at the game's place, its sleep, its gathering, its
+/// rain. They stay out of a routine's action.
+const ACTION_KEYS: [&str; 12] = [
+    "ArrivalAS",
+    "CanAwake",
+    "ChaseAS",
+    "EventContinueArrivalAS",
+    "IsAlignmentWaitPosition",
+    "IsChase",
+    "IsFlyMove",
+    "IsForceArrived",
+    "IsSleepInBed",
+    "MovingAS",
+    "MovingUpperAS",
+    "WaitArrivalAS",
+];
+/// Prefixes of more such keys (`GatheringStateType`, `RainyMovingAS`, ...).
+const ACTION_KEY_PREFIXES: [&str; 2] = ["Gathering", "Rainy"];
+/// Keys of the posture an action holds (seated, asleep): kept only from the game's action of the same kind.
+const POSTURE_KEYS: [&str; 2] = ["PostureTypeWhenWait", "PostureTypeWhenWalk"];
+
+/// One of a routine's action's own `Setting` keys: its name, its value as JSON, its type as a patch names it, and
+/// whether it is only for when the game's action has none.
+type OwnKey = (&'static str, String, &'static str, bool);
+
+/// Whether an action's kind (the hash of its `ActionType`) is `<stem><n>`, the game's `Wander1`... or `Action1`...
+fn kind_is(kind: u32, stem: &str) -> bool {
+    (1..=32).any(|n| crate::patch::flag_hash(format!("{stem}{n}").as_bytes()) == kind)
+}
+
+/// A routine's action's `Setting` as the game's schedule (its `actions`) has the character's: from the game's first
+/// action of the same kind (a walk's from a `Wander<n>`, a place's from an `Action<n>`), else from its first, without
+/// the keys that are that action's ([`ACTION_KEYS`]; a posture too from an action of another kind). Each key's value
+/// as JSON, with its type as a patch names it.
+fn game_setting(actions: &[GameAction], walk: bool) -> Vec<(String, String, &'static str)> {
+    let stem = if walk { "Wander" } else { "Action" };
+    let same = actions.iter().find(|a| kind_is(a.kind, stem));
+    let Some(base) = same.or(actions.first()) else { return Vec::new() };
+    base.setting
+        .iter()
+        .filter(|(k, _)| {
+            !ACTION_KEYS.contains(&k.as_str())
+                && !ACTION_KEY_PREFIXES.iter().any(|p| k.starts_with(p))
+                && (same.is_some() || !POSTURE_KEYS.contains(&k.as_str()))
+        })
+        .filter_map(|(k, v)| {
+            let (json, ty) = match v {
+                Node::Bool(b) => (b.to_string(), "bool"),
+                Node::Int(n) => (n.to_string(), "int"),
+                Node::UInt(n) => (n.to_string(), "uint"),
+                Node::Int64(n) => (n.to_string(), "int64"),
+                Node::UInt64(n) => (n.to_string(), "uint64"),
+                // (a float's exact value as a double, which reads back to the same float: 9 digits can round
+                // f32::MAX past a float's range)
+                Node::Float(x) if x.is_finite() => (format!("{:?}", f64::from(*x)), "float"),
+                Node::Double(x) if x.is_finite() => (format!("{x:?}"), "double"),
+                // (a string that is not UTF-8 cannot be a patch's: it stays out, never rewritten)
+                Node::String(t) => (json_str(std::str::from_utf8(t).ok()?.as_bytes()), "string"),
+                Node::Null => ("null".to_owned(), "null"),
+                _ => return None,
+            };
+            Some((k.clone(), json, ty))
+        })
+        .collect()
+}
 
 /// How a model's PNG texture is made (the output's recipe `bntx:<format>:<file>`): bc7 or rgba8, sRGB (colour, the
 /// default) or unorm.
@@ -1700,6 +1882,7 @@ mod tests {
             conditional: Vec::new(),
             default: true,
             actions: false,
+            game_actions: Vec::new(),
         };
         let out = c.outputs(&Game { files: Some(&game), ..Game::default() }).unwrap();
         let mut schedule = byml(dict(vec![("DefaultSchedule", dict(vec![]))]));
@@ -2022,6 +2205,169 @@ mod tests {
         assert_eq!(guard.get("Gyaml"), Some(&Node::string(&actor)));
         assert_eq!(guard.get("Rails").unwrap().len(), 1);
         assert_eq!(guard.get("MoveRadius"), Some(&Node::Float(6.0)));
+    }
+
+    #[test]
+    fn a_schedules_actions_start_from_the_games_own_of_their_kind() {
+        let mut c = Content::new("a/b", "");
+        let rail = c
+            .declare("path", br#"{"id": "Loop", "map": "Village", "age": "adult", "points": [[0, 0, 0], [8, 0, 0]]}"#)
+            .unwrap();
+        let def = format!(
+            r#"{{"actor": "Npc_Villager", "placement": "00a1b2c3d4e5f607", "map": "Village", "age": "adult", "actions": [
+                {{"at": "6:00", "walk": "{rail}"}},
+                {{"at": "12:30", "go": [4, 0, 2], "animation": "Act_Think_Wait"}},
+                {{"at": "20:00", "go": [1, 0, 30], "gait": "run"}}]}}"#
+        );
+        c.declare("schedule", def.as_bytes()).unwrap();
+        // (the game's day: a seat at a place first, then a run along its rail; each with its own keys and the
+        // character's, its emotion a U32 and a float of its own)
+        let action = |kind: &str, setting: Vec<(&str, Node)>| {
+            dict(vec![("ActionType", Node::UInt(crate::patch::flag_hash(kind.as_bytes()))), ("Setting", dict(setting))])
+        };
+        let seat = action(
+            "Action1",
+            vec![
+                ("ArrivalAS", Node::string("Sit")),
+                // (an empty key: a uint under it would need a path, so it stays out)
+                ("", Node::UInt(4)),
+                ("Emotion", Node::UInt(7)),
+                ("GatheringStateType", Node::UInt(3)),
+                ("IsAlignmentWaitPosition", Node::Bool(true)),
+                ("PostureTypeWhenWait", Node::UInt(9)),
+                ("RainyArrivalAS", Node::string("Shelter")),
+                ("WaitArrivalAS", Node::string("Sit_Wait")),
+            ],
+        );
+        let mut run = action(
+            "Wander1",
+            vec![
+                ("Emotion", Node::UInt(5)),
+                ("FloatMax", Node::Float(f32::MAX)),
+                ("FloatMin", Node::Float(f32::MIN)),
+                ("IntervalNearBalloonRegularly", Node::Float(2.5)),
+                ("MovingAS", Node::string("Run")),
+                ("Nested", dict(vec![])),
+                ("Nothing", Node::Null),
+                ("NotText", Node::String(vec![b'A', 0xFF])),
+                // (an empty key: a null under it is written in the list, which needs no path)
+                ("", Node::Null),
+            ],
+        );
+        // (a key that is not UTF-8: no patch can name it)
+        if let Some(Node::Dict(s)) = run.as_dict_mut().and_then(|d| d.get_mut("Setting")) {
+            s.insert(vec![b'K', 0xFE], Node::Bool(true));
+        }
+        let file = byml(dict(vec![
+            ("ConditionalSchedule", Node::Array(vec![dict(vec![("ConditionFlag", Node::string("Story_IsAfter"))])])),
+            ("DefaultSchedule", dict(vec![("ActionSchedule", Node::Array(vec![seat, run]))])),
+        ]));
+        let mut game = village();
+        game.schedule = GameSchedule::read(game.schedule.file.clone(), file.root.as_ref());
+        assert_eq!((game.schedule.conditional.as_slice(), game.schedule.actions), (&[false][..], true));
+        assert_eq!(game.schedule.game_actions.len(), 2, "the default's and the story's one");
+        let out = c.outputs(&Game { files: Some(&game), ..Game::default() }).unwrap();
+        let mut schedule = file.clone();
+        applied(&mut schedule, output(&out, "patches/schedule-0.json"));
+        let root = schedule.root.unwrap();
+        let actions = root.get("DefaultSchedule").unwrap().get("ActionSchedule").unwrap().as_array().unwrap();
+        let setting = |i: usize| actions[i].get("Setting").unwrap();
+        // (the walk: from the game's walk, though its first action is a seat; its run left out)
+        let walk = setting(0);
+        assert_eq!(walk.get("Emotion"), Some(&Node::UInt(5)));
+        assert_eq!(walk.get("IntervalNearBalloonRegularly"), Some(&Node::Float(2.5)));
+        assert_eq!(walk.get("MovingAS"), None);
+        assert_eq!(walk.get("Nested"), None, "only values, no containers");
+        // (the float's ends read back as the same floats; a null kept a null; what is not UTF-8 left out)
+        assert_eq!(walk.get("FloatMax"), Some(&Node::Float(f32::MAX)));
+        assert_eq!(walk.get("FloatMin"), Some(&Node::Float(f32::MIN)));
+        assert_eq!(walk.get("Nothing"), Some(&Node::Null));
+        assert_eq!(walk.get("NotText"), None);
+        assert_eq!(walk.get([b'K', 0xFE]), None);
+        assert_eq!(walk.get(""), Some(&Node::Null), "a null under an empty key, in the list");
+        assert_eq!(walk.get("WaitMovePostTalkTime"), Some(&Node::Int(0)), "the walk's own when the game's has none");
+        // (the places: from the game's place, its arrival, gathering and rain left out, the schedule's own over it)
+        let there = setting(1);
+        assert_eq!(there.get("ArrivalAS"), Some(&Node::string("Act_Think_Wait")));
+        assert_eq!(there.get("Emotion"), Some(&Node::UInt(7)));
+        assert_eq!(there.get("PostureTypeWhenWait"), Some(&Node::UInt(9)), "the posture of the game's place");
+        assert_eq!(there.get(""), None, "a uint under an empty key has no path");
+        for key in ["GatheringStateType", "IsAlignmentWaitPosition", "RainyArrivalAS", "WaitArrivalAS"] {
+            assert_eq!(there.get(key), None, "{key}");
+        }
+        let far = setting(2);
+        assert_eq!(far.get("ArrivalAS"), None, "the game place's arrival is not this place's");
+        assert_eq!(far.get("MovingAS"), Some(&Node::string("Run")));
+        assert_eq!(far.get("Emotion"), Some(&Node::UInt(7)));
+        // (the story's schedule had no actions: nothing of the game's to start from)
+        let story = &root.get("ConditionalSchedule").unwrap().as_array().unwrap()[0];
+        let story = story.get("ActionSchedule").unwrap().as_array().unwrap();
+        assert_eq!(story[0].get("Setting").unwrap().get("Emotion"), None);
+        assert_eq!(story[0].get("Setting").unwrap().get("WaitMovePostTalkTime"), Some(&Node::Int(0)));
+        // (a walk of a schedule with no walk of the game's, only its seat: the seat's own keys, no posture)
+        let mut c = Content::new("a/b", "");
+        let rail = c
+            .declare("path", br#"{"id": "Loop", "map": "Village", "age": "adult", "points": [[0, 0, 0], [8, 0, 0]]}"#)
+            .unwrap();
+        let def = format!(r#"{{"path": "{rail}", "actor": "Npc_Villager", "placement": "00a1b2c3d4e5f607"}}"#);
+        c.declare("patrol", def.as_bytes()).unwrap();
+        game.schedule.game_actions[0].retain(|a| a.kind == crate::patch::flag_hash(b"Action1"));
+        let out = c.outputs(&Game { files: Some(&game), ..Game::default() }).unwrap();
+        let mut schedule = file;
+        applied(&mut schedule, output(&out, "patches/schedule-0.json"));
+        let root = schedule.root.unwrap();
+        let walk = root.get("DefaultSchedule").unwrap().get("ActionSchedule").unwrap().as_array().unwrap()[0]
+            .get("Setting")
+            .unwrap()
+            .clone();
+        assert_eq!(walk.get("Emotion"), Some(&Node::UInt(7)));
+        assert_eq!(walk.get("PostureTypeWhenWait"), None, "a seat's posture is not a walk's");
+        assert_eq!(walk.get("ArrivalAS"), None);
+    }
+
+    #[test]
+    fn a_schedule_too_big_for_one_patch_is_refused() {
+        // (the game's schedule: one default schedule, its walk with these settings)
+        let game_with = |setting: Vec<(String, Node)>| {
+            let walk = GameAction { kind: crate::patch::flag_hash(SCHEDULE_WANDER.as_bytes()), setting };
+            let mut game = village();
+            game.schedule = GameSchedule { game_actions: vec![vec![walk]], ..GameSchedule::named("Npc_Villager") };
+            game
+        };
+        let made = |game: &Village| {
+            patrol_content("Npc_Villager", "00a1b2c3d4e5f607", "")
+                .outputs(&Game { files: Some(game), ..Game::default() })
+        };
+        let refused = |game: &Village, why: &str| {
+            let e = made(game).unwrap_err();
+            assert_eq!(e.code(), "plan.patrol");
+            assert!(e.to_string().contains("too many states and settings for one patch"), "{e}");
+            assert!(e.to_string().contains(why), "{e}");
+        };
+        // (the patch it writes, read back by the patch reader: it takes it)
+        let taken = |game: &Village| {
+            let out = made(game).unwrap();
+            let text = output(&out, "patches/schedule-0.json").to_vec();
+            let p = crate::patch::Patch::parse(&text).unwrap_or_else(|e| panic!("{e}"));
+            (text.len(), p)
+        };
+
+        // the ops: one uint a setting is one op, beside the list's and the two names' (3); about 103 bytes each, so
+        // 10,000 ops are under the bytes
+        let uints = |n: u32| (0..n).map(|k| (format!("K{k}"), Node::UInt(1))).collect::<Vec<_>>();
+        let (bytes, p) = taken(&game_with(uints(9997)));
+        assert_eq!(p.ops.len(), crate::patch::OPS);
+        assert!(bytes < crate::patch::MAX, "{bytes}");
+        refused(&game_with(uints(9998)), "10001 ops");
+
+        // the bytes: a string is written in the list, no op of its own; the file one byte under the reader's limit
+        // is taken, at its limit refused
+        let text = |n: usize| vec![("Long".to_owned(), Node::String(vec![b'a'; n]))];
+        let (base, _) = taken(&game_with(text(0)));
+        let fits = crate::patch::MAX - 1 - base;
+        let (bytes, _) = taken(&game_with(text(fits)));
+        assert_eq!(bytes, crate::patch::MAX - 1);
+        refused(&game_with(text(fits + 1)), &format!("{} bytes", crate::patch::MAX));
     }
 
     #[test]
