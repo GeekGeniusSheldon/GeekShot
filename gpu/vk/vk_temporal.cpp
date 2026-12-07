@@ -83,6 +83,7 @@
 #include "vk_fsr3.h"   // (fsr3_wanted: AMD FSR 3.1 upscales with inputs of its own; fsr3_engine: on this chain)
 #include "vk_fsr3_inputs.h"   // (longshot: take_motion, this chain's motion for FSR 3.1's frame interpolation)
 #include "vk_fsr3fi.h"        // (frames_wanted: that interpolation is asked for)
+#include "vk_framegen.h"      // (framegen_on: keep the scene camera for 3D-vs-2D frame generation gating)
 #include "vk_fsr4.h"
 #include "vk_xess.h"
 #include "xess_rules.h"
@@ -1051,11 +1052,11 @@ void temporal_note_scene_draw(const Texture* color0, uint32_t width, uint32_t he
     // (and for the Sharpness row and the world layer alone: a scene only they take (the RGBA16F scene with the game's own
     //  upscaler), whose camera nothing else is given)
     const bool sharpen_only = !temporal_scene_format(color0->format);
-    if (sharpen_only && ((!sharpen_depth_wanted() && !world_layer_any()) ||
+    if (sharpen_only && ((!sharpen_depth_wanted() && !world_layer_any() && !framegen_on()) ||
                          !temporal_sharpen_pair(color0->format, color0->format)))
         return;
-    if (!sharpen_only && !temporal_wanted() && !temporal_spatial() && !temporal_fg_inputs() && !world_depth_wanted() &&
-        !world_layer_any() && !fx_depth_wanted() && !sharpen_depth_wanted() &&
+    if (!sharpen_only && !temporal_wanted() && !temporal_spatial() && !temporal_fg_inputs() && !framegen_on() &&
+        !world_depth_wanted() && !world_layer_any() && !fx_depth_wanted() && !sharpen_depth_wanted() &&
         !reshade::depth_requested.load(std::memory_order_relaxed))
         return;
     State& s = st();
@@ -1168,7 +1169,31 @@ int temporal_status(char* b, size_t n) {
 
 bool temporal_scene_now() {
     const uint64_t asked = st().asked_frame.load(std::memory_order_relaxed);
-    return asked && texture_frame_no() - asked <= 2;
+    const uint64_t now = texture_frame_no();
+    return asked && now >= asked && now - asked <= 2;
+}
+
+void temporal_note_scene() {
+    st().asked_frame.store(texture_frame_no(), std::memory_order_relaxed);
+}
+
+bool temporal_note_scene_upscale(bool known, const Texture* in, const Texture* out, uint32_t out_level) {
+    if (!in || !out || !temporal_sharpen_pair(in->format, out->format)) return false;
+    const uint32_t ow = std::max(1u, out->width >> out_level), oh = std::max(1u, out->height >> out_level);
+    if (ow < in->width || oh < in->height) return false;
+    if (!known && ow <= in->width) return false;
+    note_output(out, out_level);
+    if (!known) {
+        State& s = st();
+        std::lock_guard lk(s.mu);
+        const uint64_t now = texture_frame_no();
+        const auto match = [&](const Camera& c) {
+            return c.valid && now >= c.frame && now - c.frame <= 1 && in->width == c.width && in->height == c.height;
+        };
+        if (!match(s.cam) && !match(s.world_cam)) return false;
+    }
+    temporal_note_scene();
+    return true;
 }
 
 bool temporal_camera_cut(const float reproject[16], const float projection[16]) {
@@ -2104,6 +2129,7 @@ bool temporal_upscale(VkCommandBuffer cmd, uint64_t key, bool known, Texture* in
     // (longshot) no engine, and AMD FSR 3.1's frame interpolation asked for: the chain's motion for it all the same, the
     // network (or Off's stretch) drawing the picture as before
     if (temporal_fg_inputs()) fg_inputs(cmd, known, in, in_view, out, out_level);
+    if (mode == ur::GAME) temporal_note_scene_upscale(known, in, out, out_level);
     if (mode == ur::GAME) return temporal_spatial() && stretch(cmd, key, known, in, in_view, out, out_view, out_level);
     State& s = st();
     std::lock_guard lk(s.mu);

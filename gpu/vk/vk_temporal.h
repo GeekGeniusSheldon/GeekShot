@@ -159,10 +159,15 @@ void temporal_prewarm(VkCommandBuffer cmd);
 /// The draws of the last frame (vk_replay.cpp status_tick) and the size of the picture the game presented (do_present)
 void temporal_note_frame(int64_t draws);
 void temporal_note_present(uint32_t width, uint32_t height);
-/// (longshot) The game asked for its gameplay upscale (temporal_upscale) in this frame or the two before: it draws a 3D
-/// scene now, whether or not an engine then drew it (failed, refused, not this frame). Not in its own menus, movies and
-/// loading screens. Without the lock (an atomic frame number)
+/// (longshot) The game asked for its gameplay upscale (temporal_upscale, fsr3_upscale, taau_stand_in, upscale_stub or
+/// native dispatch) in this frame or the two before: it draws a 3D scene now, whether or not an engine then drew it.
+/// Not in its own menus, movies and loading screens. Without the lock (an atomic frame number)
 bool temporal_scene_now();
+/// Stamp this frame as having drawn a validated 3D gameplay upscale (multi-route partner to temporal_scene_now).
+void temporal_note_scene();
+/// Validate a gameplay upscale dispatch (known network, or colour-pair upscale matching this frame's 3D scene camera)
+/// and stamp temporal_scene_now(). Also records the picture size (note_output) so scene cameras stay tracked with no engine.
+bool temporal_note_scene_upscale(bool known, const Texture* in, const Texture* out, uint32_t out_level);
 void temporal_reset_failure();
 /// (longshot) A camera cut between the frame before and this one (dlss_math::camera_cut on this frame's reprojection and
 /// projection): every user of the motion then makes none and starts its history again, with this one test: the chain

@@ -29,6 +29,7 @@
 #include "framegen_rows.h"   // (longshot: Auto's multiplier by DLSS FG, auto_dlss_multiplier / auto_settle)
 #include "vk_antilag.h"   // (AMD Anti-Lag 2: which game frame a set shows, antilag_frame / antilag_present_frame)
 #include "vk_dlss.h"   // (NVIDIA DLSS Frame Generation through NGX: dlss_fg_frames)
+#include "vk_temporal.h"   // (temporal_scene_now: pause frame generation on 2D menus, movies and loading screens)
 #include "vk_reflex.h"   // (NVIDIA Reflex: which game frame a set shows, reflex_frame / reflex_present_frame)
 #include "vk_ui.h"   // (ui_modal)
 #include "vk_dlssg.h"   // (NVIDIA DLSS Frame Generation through Streamline: this file's frame generation is off while it runs)
@@ -2133,6 +2134,10 @@ int fsr3fi_frames(VkCommandBuffer cmd, OutSet& set, int cur, uint32_t uw, uint32
     return count;
 }
 
+/// (longshot) No 3D gameplay scene in this frame or the two before (vk_temporal.h temporal_scene_now): the game's own
+/// menus, movies and loading screens draw no 3D, so every frame generation maker holds (Auto and fixed multipliers alike).
+bool fg_holds() { return !temporal_scene_now(); }
+
 bool framegen_record(VkCommandBuffer cmd, VkImageView src, uint32_t sw, uint32_t sh, const int crop[4], bool native_pq,
                      int64_t game_at, int64_t game_wait) {
     const PresentSourceRect source = present_source_rect(sw, sh, crop);
@@ -2209,10 +2214,11 @@ bool framegen_record(VkCommandBuffer cmd, VkImageView src, uint32_t sw, uint32_t
         const int64_t gpu_delta = have_gpu_delta ? gpu_now - fg_auto.last_gpu_ns : 0;
         fg_auto.last_gpu_ns = gpu_now;
         const bool pace_bad = fg_auto.pace_bad.exchange(0, std::memory_order_relaxed) != 0;
+        const bool held = fg_holds();
         float t[kMaxMult];
         int64_t at[kMaxMult];
         int n;
-        if (blend) {
+        if (blend && !held) {
             const uint32_t d0 = fg_auto.auto_guard.step_downs, u0 = fg_auto.auto_guard.step_ups, h0 = fg_auto.auto_guard.hitches_capped;
             const auto dec = fg_auto.auto_guard.step({now - before, gpu_delta, have_gpu_delta, pace_bad, cap_made,
                                                       base_period, guard_on, target_choice, heavy_maker});
@@ -2243,8 +2249,8 @@ bool framegen_record(VkCommandBuffer cmd, VkImageView src, uint32_t sw, uint32_t
         int made_slot[kMaxMult], made_n = 0;
         for (int k = 0; k < n; k++)
             if (t[k] <= 0.999f) made_t[made_n] = t[k], made_slot[made_n++] = k;
-        const int fsr_n = blend ? made_n : 0;
-        const bool fsr = fsr3fi::frames_wanted() &&
+        const int fsr_n = blend && !held ? made_n : 0;
+        const bool fsr = !held && fsr3fi::frames_wanted() &&
                          fsr3fi_frames(cmd, *set, cur, uw, uh, sequence, native_pq, made_t, made_slot, fsr_n) == fsr_n &&
                          fsr_n > 0;
         bool flow = false;
@@ -2273,13 +2279,14 @@ bool framegen_record(VkCommandBuffer cmd, VkImageView src, uint32_t sw, uint32_t
         set->made = n > 0 && !set->game[n - 1] ? n : std::max(0, n - 1);   // (for framegen_made_image: any made)
         note_maker(fsr ? FgMaker::Fsr3 : flow ? FgMaker::BuiltIn : FgMaker::None);   // (Auto: DLSS-G is not asked)
         full_barrier(cmd);
-        fg.have_prev = true;
+        fg.have_prev = !held;
         fg.cur = prev;
         fg.recorded = set;
         fg.recorded_at = now;
         return true;
     }
     fg_auto.was_auto = false;
+    const bool scene_held = fg_holds();
     // (longshot) NVIDIA DLSS Frame Generation through NGX where it runs and the Frame generation by row asks for it (vk_dlss.cpp):
     // every made frame of the set, from the scene's own depth, motion and camera. A set it does not make goes on below as before
     // (asked every present: turned off, it lets its feature go)
@@ -2289,13 +2296,15 @@ bool framegen_record(VkCommandBuffer cmd, VkImageView src, uint32_t sw, uint32_t
         for (int k = 0; k < m - 1; k++) outs[k] = set->frame[k].image, views[k] = set->frame[k].view;
         DlssFgHud dh;   // (#1075: the picture from before the HUD, when hud_source made it: hud_for_dlss_fg)
         set->made = dlss_fg_frames(cmd, fg.frames[cur].image, fg.frames[cur].view, color_format,
-                                   uw, uh, m - 1, outs, views, blend, sequence, hud_for_dlss_fg(native_pq, dh));
+                                   uw, uh, m - 1, outs, views, blend || scene_held, sequence,
+                                   hud_for_dlss_fg(native_pq, dh));
     }
     FgMaker maker = set->made ? FgMaker::Dlss : FgMaker::None;
-    // (longshot) DLSS FG chosen, on a temporal Upscaler, and no picture from it for this set (the game's own menus, movies and
-    // loading screens draw no 3D: dlss_fg_holds): the game's frame alone, neither FSR 3.1's frames nor the built-in one's
-    const bool held = set->made == 0 && blend && m > 1 && dlss_fg_holds();
-    if (held) maker = FgMaker::DlssPaused;
+    // (longshot) Pause every frame generation maker on 2D menus, movies and loading screens (no 3D gameplay scene: fg_holds;
+    // DLSS FG on a temporal Upscaler also notes DlssPaused via dlss_fg_holds): the game's frame alone, no made frames
+    const bool dlss_held = set->made == 0 && m > 1 && dlss_fg_holds();
+    const bool held = dlss_held || (set->made == 0 && m > 1 && scene_held);
+    if (dlss_held) maker = FgMaker::DlssPaused;
     // (longshot) Where DLSS-G did not make them, AMD FSR 3.1's frame interpolation where it is asked (vk_fsr3fi.h): the set's
     // made frames at k/m, 1/2 at 2x, 1/3 and 2/3 at 3x. Given every present it is asked, with none to make too (nothing to
     // blend from), so the next set has its history; any it does not make stays with the interpolation below
@@ -2346,7 +2355,7 @@ bool framegen_record(VkCommandBuffer cmd, VkImageView src, uint32_t sw, uint32_t
     vkCmdCopyImage(cmd, fg.frames[cur].image, VK_IMAGE_LAYOUT_GENERAL, set->frame[set->made].image,
                    VK_IMAGE_LAYOUT_GENERAL, 1, &c);
     full_barrier(cmd);
-    fg.have_prev = true;
+    fg.have_prev = !held;
     fg.cur = prev;
     fg.recorded = set;
     fg.recorded_at = now;

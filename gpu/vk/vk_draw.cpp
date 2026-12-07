@@ -11191,7 +11191,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
         // (asked only for a draw with a depth target, the only kind that can be the scene; with no upscaler or frame
         //  generation the scene's other takers too: scene_takers_no_engine, temporal_note_scene_draw's own list)
         const bool temporal_scene_on =
-            draw_overhead_lean::temporal_note_scene_needed(kEnvTemporalOrFg, upscaler_row, opts.framegen,
+            draw_overhead_lean::temporal_note_scene_needed(kEnvTemporalOrFg, upscaler_row, framegen_running(),
                                                            reshade::depth_requested.load(std::memory_order_relaxed)) ||
             scene_takers_no_engine();
         const bool fsr3_scene_on = draw_overhead_lean::fsr3_note_scene_needed(
@@ -11209,7 +11209,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
             const bool ubo_ok = draw_overhead_lean::scene_draw_ubo_ready(s.ubo[0][0].addr, s.ubo[0][0].size);
             if (!ubo_ok || !temporal_scene_on) {
                 // (temporal_note_scene_draw's own list of takers, against the fast one)
-                const bool leg = ubo_ok && (temporal_wanted() || temporal_spatial() || temporal_fg_inputs() ||
+                const bool leg = ubo_ok && (temporal_wanted() || temporal_spatial() || temporal_fg_inputs() || framegen_on() ||
                                             world_depth_wanted() || world_layer_any() || fx_depth_wanted() ||
                                             sharpen_depth_wanted() || reshade::depth_requested.load(std::memory_order_relaxed));
                 draw_lean_note_check("temporal_note_scene", !leg || (ubo_ok && temporal_scene_on), true, 0, leg);
@@ -12873,6 +12873,22 @@ static void world_depth_at(VkCommandBuffer cmd, const NvnState& s, const Program
     const uint32_t out_handle = handle_of(s, st, od, 0);
     if (out_handle) texture_view_of(out_handle, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Storage, image_format(od.format), &out, &level);
     temporal_world_depth(cmd, known, in, out, level);
+}
+/// (longshot) Any gameplay upscale dispatch (whichever path draws it: fsr3_stand_in, temporal_stand_in, taau_stand_in or
+/// the game's own network) stamps this frame as a 3D gameplay scene for frame generation (vk_temporal.h temporal_scene_now).
+static void scene_upscale_at(const NvnState& s, const Program& p) {
+    if (!framegen_on() || !upscale_program(p)) return;
+    const Stage& st = p.stages[0];
+    if (st.info.texture_descriptors.empty() || st.info.image_descriptors.empty()) return;
+    Texture* in = nullptr;
+    if (const uint32_t h = handle_of(s, st, st.info.texture_descriptors[0], 0))
+        texture_view_of(h, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Sample, VK_FORMAT_UNDEFINED, &in);
+    const auto& od = st.info.image_descriptors[0];
+    Texture* out = nullptr;
+    uint32_t level = 0;
+    if (const uint32_t h = handle_of(s, st, od, 0))
+        texture_view_of(h, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Storage, image_format(od.format), &out, &level);
+    temporal_note_scene_upscale(gameplay_network(p.key), in, out, level);
 }
 /// (longshot) A temporal upscaler (NVIDIA DLSS, AMD FSR 4: vk_temporal.cpp) in place of the gameplay upscale network, when
 /// one is on and its inputs are as expected: the network's input as it samples it, its output's storage view
@@ -15169,7 +15185,10 @@ void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t
                                   cp->stages[0].info.uses_cooperative_matrix, gameplay_network(cp->key)) ||
                                (force_stub && cp->stages[0].info.uses_cooperative_matrix &&
                                 (force_stub >= 2 || !gameplay_network(cp->key))));
-    if ((!cp || cp->failed || slow_network) && upscale_stub(cmd, s, compute_code_key(s))) {
+    const uint64_t stub_key = (!cp || cp->failed || slow_network) ? compute_code_key(s) : 0;
+    if ((!cp || cp->failed || slow_network) && upscale_stub(cmd, s, stub_key)) {
+        if (stub_picture && stub_input && framegen_on())
+            temporal_note_scene_upscale(gameplay_network(stub_key), stub_input, stub_picture, 0);
         // (a gameplay upscale's picture, as the dispatch below copies its own: frame generation's HUD mark)
         if (stub_picture) {
             const bool pair = temporal_colour_pair(stub_input->format, stub_picture->format);
@@ -15434,6 +15453,7 @@ void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t
     // (for every taker that keeps a scene with no engine: scene_takers_no_engine)
     if (picture && scene_takers_no_engine()) temporal_note_picture(picture, picture_level);
     world_depth_at(cmd, s, p);   // (longshot: the mods' World roots' depth test, before an upscaler takes the dispatch)
+    scene_upscale_at(s, p);      // (longshot: stamp 3D gameplay scene across all upscale/native routes for frame generation)
     if (picture && !sharpen_only && fx_any() && fx_run(cmd, MKWVK_FX_BEFORE_UPSCALE, scene_in, scene_format))
         bound().reset();   // (the effects bound pipelines of their own; the dispatch's descriptors are pushed again: fx_run)
     if (fsr3_stand_in(cmd, s, p)) return finish_upscale_picture(cmd, picture, picture_level, scene_in, !sharpen_only, !sharpen_only), void(st_dispatches++);

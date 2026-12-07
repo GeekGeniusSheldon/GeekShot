@@ -324,6 +324,7 @@ enum class FgMaker { None, BuiltIn, Dlss, Fsr3, DlssPaused, Fsr4 };
 FgMaker last_maker = FgMaker::None;
 void note_maker(FgMaker m) { last_maker = m; }
 bool dlss_fg_holds() { return false; }
+bool fg_holds() { return false; }
 // (NVIDIA Streamline's DLSS-G, vk_dlssg.cpp: dlssg_making 1 while it makes the frames, 2 paused, 0 not asked; and its
 // RX_VK_DLSSG_HUDLESS, read once as there)
 int sl_making = 0;

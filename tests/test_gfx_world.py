@@ -152,8 +152,8 @@ def truth(expr, env, helpers=None):
 # (the game's own upscaler, no engine, no frame generation, ReShade off; a picture and its input there, at level 0)
 _OFF = dict.fromkeys((
     "draw_overhead_lean::temporal_note_scene_needed", "reshade::depth_requested.load", "reshade::enabled.load",
-    "temporal_wanted", "temporal_spatial", "temporal_fg_inputs", "framegen_hud_wanted", "fx_any", "sharpen_on",
-    "world_layer_any", "world_depth_wanted", "fx_depth_wanted", "sharpen_depth_wanted"), False)
+    "temporal_wanted", "temporal_spatial", "temporal_fg_inputs", "framegen_on", "framegen_hud_wanted", "fx_any",
+    "sharpen_on", "world_layer_any", "world_depth_wanted", "fx_depth_wanted", "sharpen_depth_wanted"), False)
 _PICTURE = {"stub_picture": True, "picture": True, "in": True, "level": False, "p.stages.empty": False,
             "temporal_sharpen_pair": True, "world_layer_run": True}
 # (each taker, as the functions it turns on: an effect's depth with an effect on, the Sharpness row's depth with it on)

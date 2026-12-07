@@ -950,6 +950,7 @@ bool fsr3_upscale(VkCommandBuffer cmd, uint64_t key, bool known, Texture* in, Vk
     // networks sample the scene's B10G11R11 colour and write the B10G11R11 picture)
     if (!known && ((out->width >> out_level) <= in->width || !fsr3_inputs::is_scene(in)))
         return false;
+    temporal_note_scene();
     fsr3_inputs::Frame f;
     if (!fsr3_inputs::prepare(cmd, in, in_view, f)) return upscaling ? fail("its inputs could not be made") : false;
     if (!upscaling) return false;   // (frame interpolation's inputs alone: the network or DLSS upscales)
