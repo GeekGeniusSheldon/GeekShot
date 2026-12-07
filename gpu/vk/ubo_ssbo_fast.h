@@ -31,6 +31,15 @@ inline uint64_t read_span_heat_cap() noexcept {
     return std::min(size, read_span_heat_cap());
 }
 
+// (RX_VK_SPAN_HEAT_PLAIN) A span hit's heat added with a relaxed load and store instead of a locked add: the lock prefix
+// waits for the replay thread's earlier stores to drain, ~0.06 us a draw on the replay bench's uniform buffer hits alone.
+// The heat is the mirrors' estimate (mirrors_by_heat); an add made at the same moment on another thread may be lost.
+[[gnu::always_inline]] inline void add_read_span_heat(uint64_t* heat, uint64_t n, bool plain) noexcept {
+    std::atomic_ref<uint64_t> h(*heat);
+    if (plain) h.store(h.load(std::memory_order_relaxed) + n, std::memory_order_relaxed);
+    else h.fetch_add(n, std::memory_order_relaxed);
+}
+
 enum class ReadSpanMirrorState : uint8_t {
     None = 0,
     Wanted = 1,
@@ -78,14 +87,12 @@ struct alignas(64) ReadSpanTable {
     }
 
     [[gnu::always_inline]] inline bool lookup(uint64_t addr, uint64_t size, uint64_t stamp,
-                                              BufferRef& out, bool count_heat = true) noexcept {
+                                              BufferRef& out, bool count_heat = true, bool plain_heat = false) noexcept {
         if (!size || addr >= (1ull << 40)) return false;
         Bucket& b = buckets[(addr >> 20) & kBucketMask];
         const ReadSpan& s0 = b.ways[0];
         if (span_matches(s0, addr, size, stamp)) {
-            if (count_heat && s0.heat_ptr) {
-                std::atomic_ref<uint64_t>(*s0.heat_ptr).fetch_add(read_span_heat_of(size), std::memory_order_relaxed);
-            }
+            if (count_heat && s0.heat_ptr) add_read_span_heat(s0.heat_ptr, read_span_heat_of(size), plain_heat);
             out = {s0.buf, addr - s0.pool_base, size, 0};
             return true;
         }
@@ -94,9 +101,7 @@ struct alignas(64) ReadSpanTable {
             const ReadSpan hit = s1;
             b.ways[1] = b.ways[0];
             b.ways[0] = hit;
-            if (count_heat && hit.heat_ptr) {
-                std::atomic_ref<uint64_t>(*hit.heat_ptr).fetch_add(read_span_heat_of(size), std::memory_order_relaxed);
-            }
+            if (count_heat && hit.heat_ptr) add_read_span_heat(hit.heat_ptr, read_span_heat_of(size), plain_heat);
             out = {hit.buf, addr - hit.pool_base, size, 0};
             return true;
         }

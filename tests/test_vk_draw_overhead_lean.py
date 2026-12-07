@@ -1,7 +1,8 @@
 """RX_VK_DRAW_OVERHEAD_LEAN (gpu/vk/draw_overhead_lean.h): lean draw/descriptor/pass guards and parity checks.
 
 Compiles gpu/vk/draw_overhead_lean.h + gpu/vk/draw_key.h verbatim against Vulkan headers, with vk_draw.cpp's
-bind_descriptors_lean(), bind_descriptors_ubo_delta() and lean_words_same_store() cut out of the source (srccut) and run
+bind_descriptors_lean(), bind_descriptors_ubo_delta(), lean_words_same_store() and pushed_words_store() cut out of the
+source (srccut) and run
 against a fake vkCmdPushDescriptorSetKHR that records each push's writes. Verifies:
 - parse_mode("0"/"off"/"false"/"no"/"check"/"2"/unset)
 - all draw() fast-skip predicates (stats_tick_needed, mesh_indirect_convert_needed, scene_draw_ubo_ready,
@@ -205,6 +206,11 @@ bool bind_descriptors(VkCommandBuffer, VkPipelineBindPoint, const Program&) {
 }
 
 @LEAN_WORDS@
+
+int push_words_bulk_mode = 1;   // (RX_VK_PUSH_WORDS_BULK: tests/test_push_words_bulk.py runs its modes)
+uint64_t push_words_checks = 0, push_words_mismatches = 0;
+void logf(const char*, ...) {}
+@PUSH_WORDS@
 
 @BIND_LEAN@
 
@@ -653,6 +659,7 @@ def cut_bind_functions():
     return {
         "@PUSHED@": block(vk_draw, "struct Pushed {"),
         "@LEAN_WORDS@": block(vk_draw, "inline int lean_words_same_store("),
+        "@PUSH_WORDS@": block(vk_draw, "void push_words_bulk_check(") + "\n" + block(vk_draw, "inline void pushed_words_store("),
         "@BIND_LEAN@": block(vk_draw, "bool bind_descriptors_lean("),
         "@BIND_UBO_DELTA@": block(vk_draw, "bool bind_descriptors_ubo_delta("),
     }

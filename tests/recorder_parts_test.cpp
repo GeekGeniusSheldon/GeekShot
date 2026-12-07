@@ -16,6 +16,10 @@
 //   timeout  a wait for a part with a deadline comes back unmet in time and owes the next part's submit one flush of what is held
 //            (RX_VK_BATCH: a waiter's flush that came before its part was held); a poll does not wait, and owes none
 //   target   that flush is owed by the part the waiter waited for: the parts submitted before it do not send it
+//   retired  a pooled target's image and view destroyed within rec::Retired reach the driver with a packet in flight; the same
+//            destroy outside it, and a buffer's within it, wait for the packet; _off: RX_VK_RECORDER_RETIRED=0, both wait;
+//            _drain: the same with RX_VK_RECORDER_PARTS=0; _unrun: the mark after a packet in flight (one written after
+//            the image was pooled): the destroy waits for it. env_retired_on/_off: the switch as mode_init reads it
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -68,13 +72,14 @@ RX_REC_CALLS(RX_FAKE, RX_FAKE)
 RX_FAKE(vkBeginCommandBuffer) RX_FAKE(vkEndCommandBuffer) RX_FAKE(vkResetCommandPool) RX_FAKE(vkQueueSubmit2) RX_FAKE(vkWaitForFences)
 RX_FAKE(vkGetQueryPoolResults) RX_FAKE(vkDestroyBuffer) RX_FAKE(vkDestroyDevice) RX_FAKE(vkGetSemaphoreCounterValue)
 RX_FAKE(vkWaitSemaphores) RX_FAKE(vkGetQueueCheckpointDataNV) RX_FAKE(vkGetDeviceFaultInfoEXT) RX_FAKE(vkResetDescriptorPool)
-RX_FAKE(vkDestroyDescriptorPool) RX_FAKE(vkResetFences)
+RX_FAKE(vkDestroyDescriptorPool) RX_FAKE(vkResetFences) RX_FAKE(vkDestroyImage) RX_FAKE(vkDestroyImageView)
 #undef RX_FAKE
 } // namespace vkx
 
 static std::mutex g_mu;
 static std::condition_variable g_cv;
 static bool g_gate_open = true;          // (a line width of kGated runs only once the gate is open)
+static bool g_in_gate = false;           // (the recorder held at the gate, inside a kGated packet)
 static std::vector<std::string> g_log;   // (what reached the driver, in order)
 static std::thread::id g_main_id;
 static bool g_off_main = true;           // (every end and submit made off the main thread: the recorder's)
@@ -88,7 +93,9 @@ static std::string name(const void* h) { return std::to_string((unsigned)(uintpt
 static void VKAPI_CALL fake_line(VkCommandBuffer cb, float w) {
     if (w == kGated) {
         std::unique_lock lk(g_mu);
+        g_in_gate = true;
         g_cv.wait(lk, [] { return g_gate_open; });
+        g_in_gate = false;
     }
     note("line " + name(cb) + " " + std::to_string((int)w));
 }
@@ -111,6 +118,8 @@ static VkResult VKAPI_CALL fake_reset_pool(VkDevice, VkCommandPool p, VkCommandP
     return VK_SUCCESS;
 }
 static void VKAPI_CALL fake_destroy_buffer(VkDevice, VkBuffer b, const VkAllocationCallbacks*) { note("destroy " + name(b)); }
+static void VKAPI_CALL fake_destroy_image(VkDevice, VkImage i, const VkAllocationCallbacks*) { note("destroy image " + name(i)); }
+static void VKAPI_CALL fake_destroy_view(VkDevice, VkImageView v, const VkAllocationCallbacks*) { note("destroy view " + name(v)); }
 
 static void gate(bool open) {
     {
@@ -183,6 +192,36 @@ static uint64_t part(VkCommandBuffer cb, std::initializer_list<float> widths, in
     if (!t) fail("post_part did not take the part");
     return t;
 }
+/// (retired) a packet in flight, the recorder held in it, then call() on the producer: whether what call() made reached the
+/// driver (`seen`) before the packet ran. A call that waits for the recorder lets the packet go itself (producer_waits)
+static void producer_waits() {
+    note("producer waits");
+    gate(true);
+}
+static uint64_t g_mark = 0;   // (retired: the ring's mark as pool_put keeps it)
+static bool before_packet(const std::string& seen, void (*call)(), bool publish = true) {   // (publish false: written, not flushed)
+    {
+        std::lock_guard lk(g_mu);
+        g_log.clear();
+    }
+    gate(false);
+    vkCmdSetLineWidth(kC, kGated);
+    if (publish) {   // (the call made once the recorder is inside the packet: what it published of its position then)
+        rec::t_prod->flush();
+        if (!soon([] {
+                std::lock_guard lk(g_mu);
+                return g_in_gate;
+            }))
+            fail("the recorder did not reach the held packet");
+    }
+    call();
+    gate(true);
+    if (!soon([] { return rec::g_rec.R.load() == rec::g_rec.W.load(); })) fail("the recorder did not run the packet");
+    const std::vector<std::string> l = log_now();
+    const int s = at(l, seen), p = at(l, "line 192 7");
+    if (s < 0 || p < 0) fail("the call (" + seen + ") or the packet never reached the driver");
+    return s < p;
+}
 static void warm_up() {   // (the recorder started, idle)
     replay_mu.lock();
     vkCmdSetLineWidth(kC, 1.0f);
@@ -203,8 +242,12 @@ int main(int argc, char** argv) {
     vkx::vkWaitForFences = fake_wait_fences;
     vkx::vkResetCommandPool = fake_reset_pool;
     vkx::vkDestroyBuffer = fake_destroy_buffer;
+    vkx::vkDestroyImage = fake_destroy_image;
+    vkx::vkDestroyImageView = fake_destroy_view;
     rec::g_stats_log = false;
-    rec::g_parts = true;
+    rec::g_parts = c != "retired_drain";   // (retired_drain: RX_VK_RECORDER_PARTS=0's waits)
+    rec::g_retired = c != "env_retired_on";   // (mode_init's on, for the cases that set the mode themselves; each env case
+                                              // starts from the value it must not end with)
     rec::set_mode(rec::THREAD);
     mkwvk::queue_lock_hook = rec::queue_lock_event;
     warm_up();
@@ -304,6 +347,100 @@ int main(int argc, char** argv) {
         rec::slot_done();
         if (at(log_now(), "reset 224") < 0) fail("the slot's reset did not reach the driver with a packet in flight");
         gate(true);
+        replay_mu.unlock();
+        pass(c);
+    }
+    if (c == "env_retired_on" || c == "env_retired_off") {   // (the switch as the renderer reads it: the Python side sets the env)
+        if (rec::mode_init() != rec::THREAD) fail("RX_VK_RECORDER=thread not read");
+        if (rec::g_retired != (c == "env_retired_on")) fail("RX_VK_RECORDER_RETIRED not read as the renderer reads it");
+        pass(c);
+    }
+    if (c == "retired_unpublished") {   // (the packet written, not published yet, when the image was pooled: its mark is after it)
+        watchdog("a destroy did not come back");
+        rec::g_test_producer_waits = producer_waits;
+        replay_mu.lock();
+        if (before_packet("destroy image 226", [] {
+                rec::Retired retired(rec::ring_mark());   // (pool_put's mark: the ring's write position, the packet before it)
+                vkDestroyImage(kDev, (VkImage)(uintptr_t)0xE2, nullptr);
+            }, false))
+            fail("a destroy within Retired made before the recorder ran a packet written before its mark");
+        if (before_packet("destroy view 225", [] {
+                rec::Retired retired(rec::ring_mark());
+                vkDestroyImageView(kDev, (VkImageView)(uintptr_t)0xE1, nullptr);
+            }, false))
+            fail("a view's destroy within Retired made before the recorder ran a packet written before its mark");
+        replay_mu.unlock();
+        pass(c);
+    }
+    if (c == "retired_on") {   // (do_present's keep: the recorder thread with the switch on and its ring not broken)
+        if (!rec::retired_on()) fail("retired_on off with the recorder thread and the switch on");
+        rec::g_retired = false;
+        if (rec::retired_on()) fail("retired_on with RX_VK_RECORDER_RETIRED=0");
+        rec::g_retired = true;
+        rec::g_rec.broken.store(true);
+        const bool broken_on = rec::retired_on();
+        rec::g_rec.broken.store(false);
+        if (broken_on) fail("retired_on with the recorder broken (every call made directly)");
+        pass(c);
+    }
+    if (c == "retired_no_recorder") {   // (no producer on this thread, as with the recorder off: nothing to skip or read)
+        if (rec::t_prod) fail("a producer on a thread that holds no replay lock");
+        {
+            rec::Retired retired(rec::ring_mark());
+            if (rec::t_retired) fail("Retired with no producer skips a wait");
+        }
+        {
+            rec::Retired retired(0);
+            if (rec::t_retired) fail("Retired with no producer skips a wait");
+        }
+        pass(c);
+    }
+    if (c == "retired_unrun") {   // (a packet written before the image was pooled, still in the ring: the recorder not past its mark)
+        watchdog("a destroy did not come back");
+        rec::g_test_producer_waits = producer_waits;
+        replay_mu.lock();
+        if (before_packet("destroy image 226", [] {
+                rec::Retired retired(rec::ring_mark());   // (pool_put's mark, after the held packet: none names the image after it,
+                                                          // test_retired_sources' present check)
+                vkDestroyImage(kDev, (VkImage)(uintptr_t)0xE2, nullptr);
+            }))
+            fail("a destroy within Retired made before the recorder ran past its mark");
+        if (before_packet("destroy view 225", [] {
+                rec::Retired retired(rec::ring_mark());
+                vkDestroyImageView(kDev, (VkImageView)(uintptr_t)0xE1, nullptr);
+            }))
+            fail("a view's destroy within Retired made before the recorder ran past its mark");
+        if (rec::t_retired) fail("Retired's scope outlived it");
+        replay_mu.unlock();
+        pass(c);
+    }
+    if (c == "retired" || c == "retired_off" || c == "retired_drain") {   // (RX_VK_RECORDER_RETIRED: a pooled target's destroys)
+        watchdog("a destroy did not come back");
+        const bool on = c != "retired_off";
+        rec::g_retired = on;
+        rec::g_test_producer_waits = producer_waits;
+        replay_mu.lock();
+        g_mark = rec::ring_mark();   // (pooled now, the recorder idle: past it from here on)
+        const bool view = before_packet("destroy view 225", [] {
+            rec::Retired retired(g_mark);
+            vkDestroyImageView(kDev, (VkImageView)(uintptr_t)0xE1, nullptr);
+        });
+        const bool image = before_packet("destroy image 226", [] {
+            rec::Retired retired(g_mark);
+            vkDestroyImage(kDev, (VkImage)(uintptr_t)0xE2, nullptr);
+        });
+        if (on && !(view && image)) fail("a destroy within Retired waited for the recorder");
+        if (!on && (view || image)) fail("RX_VK_RECORDER_RETIRED=0: a destroy within Retired made without the wait");
+        if (before_packet("destroy image 226", [] { vkDestroyImage(kDev, (VkImage)(uintptr_t)0xE2, nullptr); }))
+            fail("an image's destroy outside Retired made without the wait");
+        if (before_packet("destroy view 225", [] { vkDestroyImageView(kDev, (VkImageView)(uintptr_t)0xE1, nullptr); }))
+            fail("a view's destroy outside Retired made without the wait");
+        if (before_packet("destroy 208", [] {
+                rec::Retired retired(g_mark);
+                vkDestroyBuffer(kDev, (VkBuffer)(uintptr_t)0xD0, nullptr);
+            }))
+            fail("a buffer's destroy within Retired made without the wait");
+        if (rec::t_retired) fail("Retired's scope outlived it");
         replay_mu.unlock();
         pass(c);
     }

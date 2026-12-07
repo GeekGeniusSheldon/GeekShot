@@ -201,6 +201,10 @@ namespace mkwvk {
 // (the game's settings as the start had them: target_pool_idle_presents Auto, 0, as with no game (RX_VK_POOL_IDLE unset))
 struct FixtureSettings { int32_t target_pool_idle_presents = 0; };
 const FixtureSettings& settings_start() { static const FixtureSettings s; return s; }
+namespace rec {   // (vk_recorder.h's, as with no recorder: no ring position, a destroy's scope that changes nothing)
+inline uint64_t ring_mark() { return UINT64_MAX; }
+struct Retired { explicit Retired(uint64_t) {} };
+}   // namespace rec
 namespace {
 struct {
     VkDevice device = (VkDevice)0x1;

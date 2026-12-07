@@ -335,6 +335,7 @@ struct Pooled {
     uint32_t memory_type = UINT32_MAX;
     bool dedicated = true;
     bool classed = false;   // (an allocation of a size class: in by_class)
+    uint64_t ring = UINT64_MAX;   // (the recorder's ring when it came in: pool_take_memory's destroys wait unless past it, Retired)
 };
 std::mutex pool_mu;
 // Global insertion order makes the oldest eligible victim available in constant time.
@@ -514,6 +515,7 @@ void pool_put(Dead& d) {
     pool_by_age.push_back({d.image, d.allocation, std::move(d.view_map), d.bytes, frame_no, d.pool_key, fit.bytes, fit.offset,
                            fit.memory_type, fit.dedicated});
     const auto node = std::prev(pool_by_age.end());
+    node->ring = rec::ring_mark();   // (every packet that names it was written before: rec::Retired)
     target_pool[d.pool_key].push_back(node);
     taken_by_size.erase(d.pool_key);   // (an image of its shape is back: a later miss of it is the pool's idle rule's, not a take's)
     if (!fit.dedicated && fit.bytes == target_pool::class_bytes(fit.bytes, target_block_bytes())) {
@@ -594,9 +596,12 @@ bool pool_take_memory(ImageNeed& need, VkImage& image, VmaAllocation& allocation
         st_miss[(int)Miss::not_bound]++;
         return false;
     }
-    for (auto& kv : best->views)
-        if (kv.second) vkDestroyImageView(dev.device, kv.second, nullptr);
-    vkDestroyImage(dev.device, best->image, nullptr);
+    {
+        rec::Retired retired(best->ring);   // (the recorder past what named them when it was pooled: no wait for it)
+        for (auto& kv : best->views)
+            if (kv.second) vkDestroyImageView(dev.device, kv.second, nullptr);
+        vkDestroyImage(dev.device, best->image, nullptr);
+    }
     auto bucket = target_pool.find(best->key);
     if (bucket != target_pool.end()) {
         auto& q = bucket->second;

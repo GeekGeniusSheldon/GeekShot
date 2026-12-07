@@ -12,14 +12,30 @@ real vk_work.h, vk_recorder.h and vk_internal.h's QueueMutex.
   - timeout: a wait for a part with a deadline comes back unmet in time, and owes the next part's submit a flush of what is held
     (vk_replay.cpp part_submit: a waiter's flush that came before its part was held, RX_VK_BATCH), once; a poll owes none
   - target: the flush owed is sent by the part the waiter waited for, not by the first part submitted after it gave up
+  - retired: a pooled render target's image and view destroyed within rec::Retired (RX_VK_RECORDER_RETIRED, vk_texture.cpp
+    pool_take_memory), with the ring's mark taken before the packet, reach the driver with the packet in flight; the same
+    destroys outside it (an image's, a view's), and a buffer's within it, wait; retired_off: the switch off, both wait; retired_drain: the same with
+    RX_VK_RECORDER_PARTS=0; retired_unrun: the mark taken after the packet (one written before the image was pooled, still in
+    the ring), the recorder inside it: the image's and a view's destroys wait;
+    retired_unpublished: the same with the packet written and not published yet (the mark is the write position);
+    retired_no_recorder: Retired on a thread with no producer reads nothing and skips nothing;
+    retired_on: rec::retired_on (do_present's keep) on with the recorder thread and the switch, off with =0 or the recorder
+    broken (no ring or no thread: every call made directly);
+    env_retired_on/_off: RX_VK_RECORDER_RETIRED as mode_init reads it from the environment
+  - the sources: rec::Retired only around pool_take_memory's destroys of the pooled image (exactly), with the ring's mark
+    pool_put kept (right after the image's node is made), after the new image is bound to its memory; pool_put the only way into the
+    pool. Each retired case makes its call once the recorder is inside the held packet.
 
-Then the controls: each with one piece of the hand-off broken must fail its case (the watchdog or a check).
+Then the controls: each with one piece of the hand-off broken must fail its case (the watchdog or a check), and the source
+check must find each misplaced or widened scope, a scope without its mark, and a pool_put without it or with it under a
+condition; a recorder that publishes its position past a packet before running it fails retired_unrun.
 
     python -I -B tests/test_recorder_parts.py --headers <Vulkan-Headers/include> [--cxx clang++]
 """
 import argparse
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -27,13 +43,322 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_recorder_sync as recsync  # noqa: E402  (its test_loader() and the paths)
-from srccut import between  # noqa: E402
+from srccut import between, block  # noqa: E402
 
 RUN_ALL_ARGS = ["--cxx", "{cxx}", "--headers", "{vulkan_headers}"]
 
 ROOT = recsync.ROOT
 VK = recsync.VK
-CASES = ("handoff", "settle", "queue", "slot", "timeout", "target")
+CASES = ("handoff", "settle", "queue", "slot", "timeout", "target", "retired", "retired_off", "retired_drain", "retired_unrun",
+         "retired_unpublished", "retired_no_recorder", "retired_on", "env_retired_on", "env_retired_off")
+CASE_ENV = {"env_retired_on": {"RX_VK_RECORDER": "thread"},   # (the env cases: the switch as mode_init reads it)
+            "env_retired_off": {"RX_VK_RECORDER": "thread", "RX_VK_RECORDER_RETIRED": "0"}}
+PUT = "void pool_put(Dead& d) {"
+SCOPE = ("{ rec::Retired retired(best->ring); for (auto& kv : best->views) if (kv.second) vkDestroyImageView(dev.device, "
+         "kv.second, nullptr); vkDestroyImage(dev.device, best->image, nullptr); }")
+MARK = "node->ring = rec::ring_mark();"
+MADE = "const auto node = std::prev(pool_by_age.end());"
+SIZE_CLASS = "if (!fit.dedicated && fit.bytes == target_pool::class_bytes(fit.bytes, target_block_bytes())) {"
+TAKE = "bool pool_take_memory(ImageNeed& need, VkImage& image, VmaAllocation& allocation) {"
+
+
+def code(text):
+    """the text without its comments: a scope commented out is not one (comments and literals in one pass: a /* in a //
+    comment or a string opens nothing)"""
+    return re.sub(r"//[^\n]*|/\*.*?\*/|\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*'",
+                  lambda c: "" if c.group()[0] == "/" else c.group(), text, flags=re.S)
+
+
+def squash(text):
+    """the text with no white space: a statement's shape, not its line breaks"""
+    return re.sub(r"\s+", "", text)
+
+
+def top_level_statement(fn, at):
+    """whether the statement at `at` in a function's text (block()'s, from its head; comments taken out) is at the function's
+    top level and starts a statement there (not in a block, nor an if's or a loop's body without braces)"""
+    open_ = fn.find("{")
+    before = fn[open_ + 1:at].rstrip()
+    return 0 <= open_ < at and before.count("{") == before.count("}") and (not before or before[-1] in ";{}")
+
+
+def retired_problems(texture, others):
+    """what is wrong with rec::Retired's place: once, in pool_take_memory, around the pooled image's own destroys only (SCOPE,
+    exactly), with the ring's mark pool_put kept for it, after the new image is bound to its memory; pool_put the only way into
+    the pool, keeping the mark. others: {name: text} of the renderer's other files"""
+    p = []
+    take = code(block(texture, TAKE, where="vk_texture.cpp"))
+    if code(texture).count("rec::Retired") != 1 or take.count("rec::Retired") != 1:
+        p.append("vk_texture.cpp: rec::Retired must appear once, in pool_take_memory")
+    for name, text in others.items():
+        if "rec::Retired" in code(text) or "ring_mark" in code(text):   # (other files have Retired names of their own: SamplerBook)
+            p.append("%s: Retired or ring_mark outside vk_texture.cpp's pool" % name)
+    at = take.find("rec::Retired")
+    scope, i = "", take.rfind("{", 0, at)   # (the block it is in, braces matched)
+    if at >= 0 and i >= 0:
+        depth = 0
+        for j in range(i, len(take)):
+            depth += {"{": 1, "}": -1}.get(take[j], 0)
+            if not depth:
+                scope = take[i:j + 1]
+                break
+    if squash(scope) != squash(SCOPE):
+        p.append("pool_take_memory: the Retired scope must be exactly the pooled image's own destroys with its mark: " + SCOPE)
+    if not (0 <= take.find("create_aliasing_image(") < at):
+        p.append("pool_take_memory: the new image must be bound to the pooled memory before the Retired destroys")
+    put = code(block(texture, PUT, where="vk_texture.cpp"))
+    if code(texture).count("ring_mark()") != 1 or squash(MARK) not in squash(put):
+        p.append("pool_put must keep the ring's mark (%s), and nothing else take one" % MARK)
+    if squash(MADE + MARK) not in squash(put) or not top_level_statement(put, put.find("const auto node")):
+        p.append("pool_put: the mark taken right after the image's node is made (%s %s), at its top level: every pooled "
+                 "image's, past no return or condition" % (MADE, MARK))
+    if code(texture).count("pool_by_age.push_back(") != 1 or "pool_by_age.push_back(" not in put:
+        p.append("vk_texture.cpp: only pool_put puts an image into the pool")
+    return p
+
+
+PRESENT = "void do_present(const nvn_tex* t, const int crop[4], uint64_t native_generation = 0) {"
+SOURCE = ("const bool retired = rec::retired_on(); const uint64_t swept_upto = retired ? completed() : 0; "
+          "if (tex) src = tex->image, sw = tex->width, sh = tex->height; "
+          "if (tex && retired) tex->last_value = std::max(tex->last_value, std::max(value, swept_upto + 1));")
+SWEEP = "texture_frame(retired ? swept_upto : completed());"
+RETIRED_ON = ("inline bool retired_on() { return mode() == THREAD && g_retired.load(std::memory_order_relaxed) && "
+              "!g_rec.broken.load(std::memory_order_relaxed); }")
+RETIRED_T = "t_retired = g_retired.load(std::memory_order_relaxed) && g && g->idle_at(mark);"   # (Retired's reading)
+RETIRED_DECL = "inline std::atomic<bool> g_retired{false};"   # (a thread reading the mode before mode_init's store waits)
+# (mode_init publishes the mode after the switches it stores, release; mode() reads it with acquire: do_present's retired_on,
+# seeing THREAD, sees RX_VK_RECORDER_RETIRED, not the initial false)
+def norm(text):
+    """code's tokens with white space only where two words meet: a line break, a brace on its own line or wrapped arguments
+    change nothing"""
+    return re.sub(r" (?=\W)|(?<=\W) ", "", re.sub(r"\s+", " ", text)).strip()
+
+
+def recorder_norm(recorder):
+    """the header normalized: each comment a space between tokens, as the compiler takes it, and each literal's text in
+    hex, so a brace, a return or a # in a log line is not code (comments and literals in one pass: a /* in a // comment
+    or a string opens nothing); ::std:: and std::memory_order::x spelled one way"""
+    text = re.sub(r"//[^\n]*|/\*.*?\*/|\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*'",
+                  lambda c: " " if c.group()[0] == "/" else c.group()[0] + c.group()[1:-1].encode().hex() + c.group()[0],
+                  recorder, flags=re.S)
+    text = re.sub(r"(?<![\w:])::std::", "std::", text)
+    return re.sub(r"\bstd::memory_order::(\w+)", r"std::memory_order_\1", norm(text))
+
+
+MODE_DECL = norm("inline std::atomic<int> g_mode{-1};")
+MODE_CAS = norm("if (!g_mode.compare_exchange_strong(was, m, std::memory_order_release, std::memory_order_acquire)) return was;")
+MODE_FN = norm("inline int mode() { const int m = g_mode.load(std::memory_order_acquire); return m >= 0 ? m : mode_init(); }")
+RETIRED_SRC = 'g_retired.store(env_on_or("RX_VK_RECORDER_RETIRED", 1), std::memory_order_relaxed);'
+RETIRED_STORE = recorder_norm(RETIRED_SRC)
+SETTER_STORE = norm("g_mode.store(m, std::memory_order_relaxed);")
+SETTER = norm("inline void set_mode(int m)")
+CANDIDATE = norm("const int m = mode_from_env(&refused);")   # (the one value mode_init's branch and publish both read)
+# (every use of g_mode in vk_recorder.h, its only file: these and nothing else)
+MODE_USES = (MODE_DECL[MODE_DECL.index("g_mode"):], "g_mode.load(std::memory_order_relaxed)",
+             "g_mode.load(std::memory_order_acquire)", MODE_CAS[MODE_CAS.index("g_mode"):], SETTER_STORE)
+
+
+def order_problems(recorder):
+    return order_problems_norm(recorder_norm(recorder))
+
+
+def statement_at(s, at):
+    """whether a statement of s's outermost braces starts at `at`: not nested, not an if's or a loop's body"""
+    return at > 0 and s[at - 1] in ";{}" and s.count("{", 0, at) - s.count("}", 0, at) == 1
+
+
+def order_problems_norm(t):
+    """the mode and the switch are shared (each declaration a statement of its own: no static, no thread_local), the mode
+    unset and the switch off; mode_init's THREAD branch, a statement of it, stores the switch as a statement of its own;
+    then a statement of mode_init publishes the mode once, with release (acquire when it loses), the value the branch
+    tested (const); mode_init touches the mode nowhere else, has no preprocessor conditional and no goto, and returns
+    only the publish's loser's value or, last, what it published; mode(), defined once, returns what it read with
+    acquire or mode_init's result; every use of the mode is a load, that publish, or set_mode's store (the checks', named
+    nowhere in the header but its own declaration)"""
+    bad = []
+    init = block(t, "inline int mode_init()", where="vk_recorder.h")
+    branch = block(init, "if(m==THREAD){", where="mode_init")
+    setter = block(t, SETTER + "{", where="vk_recorder.h")
+    at, cas, start = branch.find(RETIRED_STORE), init.find(MODE_CAS), init.find(branch)
+    for decl in (MODE_DECL, norm(RETIRED_DECL)):
+        if t.count(decl) != 1 or not re.search(r"[;{}]" + re.escape(decl), t):
+            bad.append("not declared once as a statement of its own (shared, %s): %s" % (decl.split("{")[1], decl))
+    if sorted(set(re.findall(r"\bg_retired\b(.)", t))) != [".", "{"] or len(re.findall(r"\bg_retired\{", t)) != 1:
+        bad.append("g_retired declared again (a local or another copy the store could reach instead of the shared one)")
+    if not (statement_at(branch, at) and t.count("g_retired.store(") == 1):
+        bad.append("RX_VK_RECORDER_RETIRED not stored once, as a statement of mode_init's THREAD branch")
+    if not (statement_at(init, start) and statement_at(init, cas) and start + len(branch) <= cas
+            and init.count(CANDIDATE) == 1 and not re.search(r"#\s*(?:if|ifdef|ifndef|elif|else|endif)\b|\bgoto\b", init)
+            and init.count("g_mode") == 1 and len(re.findall(r"\breturn\b", init)) == 2 and init.endswith(";return m;}")):
+        bad.append("mode_init's THREAD branch and one publish of the same const value not its own statements in that "
+                   "order, a preprocessor conditional or a goto in it, another use of the mode, or another return")
+    if re.search(r"\bset_mode\b", t.replace(SETTER, "")):
+        bad.append("set_mode (the checks') named in the header")
+    if t.count(MODE_FN) != 1 or len(re.findall(r"\bmode\(\)[^;{}()]*\{", t)) != 1:   # (any definition, any return type)
+        bad.append("mode() not defined once, returning what it read with acquire, or mode_init's result")
+    uses = [t[u.start():u.start() + 120] for u in re.finditer(r"\bg_mode\b", t)]
+    if any(not u.startswith(MODE_USES) for u in uses) or sum(u.startswith(SETTER_STORE) for u in uses) != 1 \
+            or setter.count(SETTER_STORE) != 1:
+        bad.append("a use of the mode other than a load, mode_init's publish and set_mode's store")
+    return ["vk_recorder.h: " + b + " (%s ... %s ... %s)" % (RETIRED_SRC, MODE_CAS, MODE_FN) for b in bad]
+
+
+def present_problems(replay):
+    """do_present names its source's image after texture_frame's sweep (the headless blit, the window's): with Retired on
+    the image's end must wait for the present's value and past what that sweep reads as done (a held present runs after
+    later values are done), so the sweep does not pool it (its ring mark taken) ahead of those packets; with it off the
+    present is main's (no source kept, the sweep reading the GPU at its call)"""
+    present = squash(code(block(replay, PRESENT, where="vk_replay.cpp")))
+    at, sweep = present.find(squash(SOURCE)), present.find(squash(SWEEP))
+    if 0 <= at < sweep and present.count("texture_frame(") == 1:
+        return []
+    return ["do_present: the source kept to the present's value and past the sweep's reading, Retired on only, before the "
+            "sweep, which reads the same then and the GPU otherwise: %s ... %s" % (SOURCE, SWEEP)]
+
+
+def test_retired_sources():
+    replay = (VK / "vk_replay.cpp").read_text(encoding="utf-8")
+    if present_problems(replay):
+        raise SystemExit("sources:\n  " + "\n  ".join(present_problems(replay)))
+    for what, old, new in (("the present's source not kept to its value",
+                            "        if (tex && retired) tex->last_value = std::max(tex->last_value, std::max(value, swept_upto + 1));\n",
+                            ""),
+                           ("the source kept to its value only (a held present's done already)",
+                            "std::max(value, swept_upto + 1)", "value"),
+                           ("the sweep reading the GPU again", SWEEP, "texture_frame(completed());"),
+                           ("the source kept with Retired off too", "if (tex && retired) tex->last_value", "if (tex) tex->last_value"),
+                           ("the sweep reading the early snapshot with Retired off too", SWEEP, "texture_frame(swept_upto);")):
+        broken = replay.replace(old, new, 1)
+        if broken == replay or not present_problems(broken):
+            raise SystemExit("sources: the control with %s passed" % what)
+    recorder_code = squash(code((VK / "vk_recorder.h").read_text(encoding="utf-8")))
+    if recorder_code.count(squash(RETIRED_ON)) != 1 or recorder_code.count("boolretired_on(") != 1:
+        raise SystemExit("sources: vk_recorder.h: retired_on as Retired reads it, the recorder thread with the switch on "
+                         "and its ring not broken: "
+                         + RETIRED_ON)
+    recorder =(VK / "vk_recorder.h").read_text(encoding="utf-8")
+    if order_problems(recorder):
+        raise SystemExit("sources:\n  " + "\n  ".join(order_problems(recorder)))
+    # (edits that change nothing the compiler sees, made all over the header: the check still passes)
+    cas_line = "    if (!g_mode.compare_exchange_strong(was, m, std::memory_order_release, std::memory_order_acquire)) return was;\n"
+    from_env = "inline int mode_from_env(bool* refused) {"
+    for what, edited in (("every opening brace moved to a fresh line", re.sub(r"\s*\{", "\n{", recorder)),
+                         ("argument lists wrapped (lines with no literal, comment or directive)",
+                          "\n".join(line if re.search(r"[\"'#]|//|/\*|\*/", line) else line.replace(", ", ",\n        ")
+                                    for line in recorder.split("\n"))),
+                         ("the mode declared with ::std::",
+                          recorder.replace("inline std::atomic<int> g_mode{-1};", "inline ::std::atomic<int> g_mode{-1};")),
+                         ("a log line after the publish naming {, return and #if",
+                          recorder.replace(cas_line, cas_line + '    if (m == OFF) ::mkwvk::logf("vk: { return #if");\n')),
+                         ("a // comment naming /* before the switch's declaration",
+                          recorder.replace(RETIRED_DECL, "// (a /* in a line comment)\n" + RETIRED_DECL + "   /* after */")),
+                         ("a comment between a return and its value", re.sub(r"\breturn (?=\w)", "return/*x*/", recorder)),
+                         ("a // comment naming /* before the publish, a block comment after it",
+                          recorder.replace(cas_line, "    // (a /* in a line comment)\n" + cas_line + "    /* after */\n")),
+                         ("mode() reading with ::std::memory_order::acquire",
+                          recorder.replace("const int m = g_mode.load(std::memory_order_acquire);",
+                                           "const int m = g_mode.load(::std::memory_order::acquire);")),
+                         ("another relaxed load, spelled memory_order::relaxed",
+                          recorder.replace("} // namespace mkwvk::rec",
+                                           "inline int peek_mode() { return g_mode.load(std::memory_order::relaxed); }\n"
+                                           "} // namespace mkwvk::rec")),
+                         ("a forward declaration of set_mode",
+                          recorder.replace(from_env, "inline void set_mode(int m);\n" + from_env))):
+        if edited == recorder or order_problems(edited):
+            raise SystemExit("sources: the order check refuses %s: %s" % (what, order_problems(edited)))
+    base = recorder_norm(recorder)   # (the controls edit the normalized code: a reformat of the header changes none of them)
+    init = block(base, "inline int mode_init()", where="vk_recorder.h")
+    branch = block(init, "if(m==THREAD){", where="mode_init")
+    orders = "std::memory_order_release,std::memory_order_acquire))return was;"
+    publish = norm("int was = -1;")
+    thread_env = recorder_norm('if (!strcmp(e, "thread")) return THREAD;')
+    declared = (norm(from_env), SETTER + ";" + norm(from_env))   # (set_mode declared before mode_from_env names it)
+    for what, edits in (
+            ("the mode published without release (acquire on both)",
+             [(orders, "std::memory_order_acquire,std::memory_order_acquire))return was;")]),
+            ("the mode read relaxed", [(norm("const int m = g_mode.load(std::memory_order_acquire);"),
+                                        norm("const int m = g_mode.load(std::memory_order_relaxed);"))]),
+            ("the losing mode_init not acquiring", [(orders, "std::memory_order_release,std::memory_order_relaxed))return was;")]),
+            ("the switch stored after the publish", [(RETIRED_STORE, ""), (MODE_CAS, MODE_CAS + RETIRED_STORE)]),
+            ("the THREAD branch moved after the publish", [(branch, ""), (MODE_CAS, MODE_CAS + branch)]),
+            ("the value made THREAD after the THREAD branch",
+             [(CANDIDATE, norm("int m = mode_from_env(&refused);")), (publish, "if(m==DEFER)m=THREAD;" + publish)]),
+            ("the switch's store under #ifdef",   # ((void)0; ahead: a statement of the branch, the directive alone wrong)
+             [(RETIRED_STORE, "#ifdef _WIN32 (void)0;" + RETIRED_STORE + "#endif ")]),
+            ("a goto past the THREAD branch to the publish",
+             [(branch, 'if(!getenv("RX_VK_RECORDER"))goto publish;' + branch), (publish, "publish:" + publish)]),
+            ("the switch thread-local", [(norm(RETIRED_DECL), "constinit thread_local " + norm(RETIRED_DECL))]),
+            ("the mode thread-local", [(MODE_DECL, "thread_local " + MODE_DECL)]),
+            ("a relaxed mode() under #ifdef NDEBUG",
+             [(MODE_FN, "#ifdef NDEBUG inline auto mode(){const int m=g_mode.load(std::memory_order_relaxed);"
+               "return m>=0?m:mode_init();}#else " + MODE_FN + "#endif ")]),
+            ("a local g_retired shadowing the shared one in the THREAD branch",
+             [(RETIRED_STORE, norm("static std::atomic<bool> g_retired{false};") + RETIRED_STORE)]),
+            ("the THREAD branch deferred to a lambda run after the publish",
+             [(branch, "auto late=[&]{" + branch + "};"), (MODE_CAS, MODE_CAS + "late();")]),
+            ("the THREAD branch under a condition", [(branch, 'if(getenv("RX_VK_RECORDER"))' + branch)]),
+            ("the switch stored under a condition", [(RETIRED_STORE, 'if(getenv("RX_VK_RECORDER_RETIRED"))' + RETIRED_STORE)]),
+            ("the publish nested", [(MODE_CAS, "if(m!=OFF){" + MODE_CAS + "}")]),
+            ("a relaxed store over the publish", [(MODE_CAS, MODE_CAS + norm("g_mode.store(m, std::memory_order_relaxed);"))]),
+            ("an extra publishing CAS", [(publish, publish + norm("{ int x = -1; g_mode.compare_exchange_strong(x, m); }"))]),
+            ("a return before the publish", [(publish, "if(m==THREAD)return m;" + publish)]),
+            ("a return after the publish", [(MODE_CAS, MODE_CAS + "if(m==OFF)return THREAD;")]),
+            ("mode_init returning other than what it published",
+             [(init, init[:-len("return m;}")] + "return m==OFF?THREAD:m;}")]),
+            ("the mode named by an alias", [(publish, "auto&alias=g_mode;" + publish)]),
+            ("mode() reading the mode again, relaxed",
+             [(norm("return m >= 0 ? m : mode_init(); }"), norm("return m >= 0 ? g_mode.load(std::memory_order_relaxed) : mode_init(); }"))]),
+            ("a relaxed store of the mode in another function",
+             [(MODE_FN, MODE_FN + norm("inline void elsewhere() { g_mode.store(THREAD, std::memory_order_relaxed); }"))]),
+            ("mode_from_env publishing THREAD",
+             [(thread_env, norm('if (!strcmp(e, "thread")) { g_mode.store(THREAD, std::memory_order_relaxed); return THREAD; }'))]),
+            ("mode_from_env publishing THREAD through set_mode",
+             [declared, (thread_env, norm('if (!strcmp(e, "thread")) { set_mode(THREAD); return THREAD; }'))]),
+            ("mode_from_env publishing THREAD through a pointer to set_mode",
+             [declared, (thread_env, norm('if (!strcmp(e, "thread")) { auto f = &set_mode; f(THREAD); return THREAD; }'))]),
+            ("the mode starting at THREAD", [(MODE_DECL, MODE_DECL.replace("{-1}", "{THREAD}"))])):
+        broken = base
+        for old, new in edits:
+            if broken.count(old) != 1:
+                raise SystemExit("sources: the control with %s: %r is not in vk_recorder.h once" % (what, old[:60]))
+            broken = broken.replace(old, new, 1)
+        if not order_problems_norm(broken):
+            raise SystemExit("sources: the control with %s passed" % what)
+    texture = (VK / "vk_texture.cpp").read_text(encoding="utf-8")
+    others = {f.name: f.read_text(encoding="utf-8", errors="replace") for f in sorted(VK.glob("*.cpp")) + sorted(VK.glob("*.h"))
+              if f.name not in ("vk_texture.cpp", "vk_recorder.h")}
+    problems = retired_problems(texture, others)
+    if problems:
+        raise SystemExit("sources:\n  " + "\n  ".join(problems))
+    take = block(texture, TAKE, where="vk_texture.cpp")
+    put = block(texture, PUT, where="vk_texture.cpp")
+    destroys = "        vkDestroyImage(dev.device, best->image, nullptr);\n    }"
+
+    def in_take(old, new):
+        return texture.replace(take, take.replace(old, new, 1), 1)
+
+    controls = (
+        ("a Retired in vk_menu.cpp", texture, dict(others, **{"vk_menu.cpp": "void f() { rec::Retired r(0); }"})),
+        ("a buffer destroyed within the scope", in_take(destroys, destroys[:-1] + "    vkDestroyBuffer(dev.device, b, nullptr);\n    }"), others),
+        ("the new image destroyed within the scope", in_take(destroys, destroys[:-1] + "    vkDestroyImage(dev.device, made, nullptr);\n    }"), others),
+        ("the scope before the new image is bound", in_take("    VkImage made = VK_NULL_HANDLE;", "    { rec::Retired early(best->ring); }\n    VkImage made = VK_NULL_HANDLE;"), others),
+        ("Retired given no mark", in_take("rec::Retired retired(best->ring);", "rec::Retired retired(0);"), others),
+        ("pool_put without the mark", texture.replace(put, put.replace(MARK, "", 1), 1), others),
+        ("pool_put's mark in the size-class branch only", texture.replace(put, put.replace(MARK, "", 1).replace(
+            SIZE_CLASS, SIZE_CLASS + "\n        " + MARK, 1), 1), others),
+        ("pool_put's mark under an if", texture.replace(put, put.replace(MARK, "if (!fit.dedicated) " + MARK, 1), 1), others),
+        ("pool_put's mark past an early return", texture.replace(put, put.replace(MARK, "", 1).replace(
+            SIZE_CLASS, "if (fit.dedicated) return;\n    " + MARK + "\n    " + SIZE_CLASS, 1), 1), others),
+        ("another way into the pool", texture + "\nvoid g(Pooled q) { pool_by_age.push_back(q); }\n", others),
+    )
+    for what, t, o in controls:
+        if t == texture and o is others:
+            raise SystemExit("sources: the control with %s changed nothing" % what)
+        if not retired_problems(t, o):
+            raise SystemExit("sources: the control with %s passed" % what)
+    print("PASS sources: rec::Retired only around pool_take_memory's destroys of the pooled image, with the ring's mark pool_put "
+          "kept, after its memory is rebound; the present's source kept past its value and the sweep's reading; the mode "
+          "published with release and read with acquire (controls)")
 
 
 def queue_mutex(internal):
@@ -53,7 +378,7 @@ def build(cxx, headers, out, recorder_text, name):
     (d / "queue_mutex.inc").write_text(queue_mutex((VK / "vk_internal.h").read_text(encoding="utf-8")), encoding="utf-8")
     exe = d / "recorder_parts_test.exe"
     cmd = [cxx, "-std=c++20", "-include", recsync.ENV_ON_H, "-O2", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function",
-           "-Wno-missing-field-initializers", "-DVK_NO_PROTOTYPES", "-D_CRT_SECURE_NO_WARNINGS",
+           "-Wno-missing-field-initializers", "-DVK_NO_PROTOTYPES", "-D_CRT_SECURE_NO_WARNINGS", "-DRX_REC_TEST_HOOKS",
            "-I" + str(d), "-I" + str(headers), str(ROOT / "tests" / "recorder_parts_test.cpp"), "-o", str(exe)]
     if os.name != "nt":
         cmd.append("-pthread")
@@ -65,6 +390,7 @@ def build(cxx, headers, out, recorder_text, name):
 
 def run(exe, case):
     env = {k: v for k, v in os.environ.items() if not k.startswith("RX_VK_RECORDER")}
+    env.update(CASE_ENV.get(case, {}))
     flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
     try:
         r = subprocess.run([str(exe), case], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env, timeout=60,
@@ -113,7 +439,45 @@ def main():
          broken(recorder, "    if (cur < upto) return false;\n", "    (void)cur;\n", "target")),
         ("a slot's reset waits for the recorder (slot_begin without the hand-off by part)", "slot",
          broken(recorder, "if ((!g_own && !g_parts.load(std::memory_order_relaxed)) ||", "if (!g_own ||", "slot")),
+        ("every destroy one of Retired's", "retired",
+         broken(recorder, "{ return k == B_vkDestroyImageView || k == B_vkDestroyImage; }", "{ return k != B_REPLAY_UNLOCK; }", "every destroy")),
+        ("Retired not looked at by part", "retired",
+         broken(recorder, "    if (t_retired && retired_call(k)) return;   // (a pooled target's destroys, the recorder past its mark: Retired)\n",
+                "", "by part")),
+        ("Retired not looked at without the hand-off by part", "retired_drain",
+         broken(recorder, "        else if (t_retired && retired_call(k)) return;   // (a pooled target's destroys, the recorder past its mark: Retired)\n",
+                "", "drain")),
+        ("Retired ignoring RX_VK_RECORDER_RETIRED", "retired_off",
+         broken(recorder, RETIRED_T, "t_retired = g && g->idle_at(mark);", "switch")),
+        ("Retired ignoring its mark (a packet naming the image still in the ring)", "retired_unrun",
+         broken(recorder, RETIRED_T, RETIRED_T.replace("g->idle_at(mark)", "mark"), "mark")),
+        ("the mark the published position, not the written one", "retired_unpublished",
+         broken(recorder, "return g ? g->w : UINT64_MAX;", "return g ? g->W.load() : UINT64_MAX;", "published")),
+        ("retired_on with the recorder broken", "retired_on",
+         broken(recorder, "!g_rec.broken.load(std::memory_order_relaxed); }", "true; }", "broken ring")),
+        ("retired_on ignoring the switch", "retired_on",
+         broken(recorder, "return mode() == THREAD && g_retired.load(std::memory_order_relaxed) &&",
+                "return mode() == THREAD &&", "on switch")),
+        ("Retired reading a producer that is not there", "retired_no_recorder",
+         broken(recorder, RETIRED_T, RETIRED_T.replace("&& g &&", "&&"), "null")),
+        ("the recorder's position published past a packet before it runs", "retired_unrun",
+         broken(recorder, "        size_t len;\n        if (p->run == &fast_pod_sentinel) [[likely]] {",
+                "        R.store(r + (p->run == &fast_pod_sentinel ? (size_t)p->size : (size_t)(reinterpret_cast<const uint8_t*>"
+                "(p->next) - reinterpret_cast<const uint8_t*>(p))), std::memory_order_release);\n"
+                "        size_t len;\n        if (p->run == &fast_pod_sentinel) [[likely]] {", "early R")),
+        ("a view's destroy let through whenever the switch is on", "retired_unrun",
+         broken(recorder, "    if (t_retired && retired_call(k)) return;   // (a pooled target's destroys, the recorder past its mark: Retired)\n",
+                "    if ((t_retired || (g_retired && k == B_vkDestroyImageView)) && retired_call(k)) return;\n", "views")),
+        ("a view's destroy let through without the hand-off by part", "retired_drain",
+         broken(recorder, "        else if (t_retired && retired_call(k)) return;   // (a pooled target's destroys, the recorder past its mark: Retired)\n",
+                "        else if ((t_retired || k == B_vkDestroyImageView) && retired_call(k)) return;\n", "views drain")),
+        ("RX_VK_RECORDER_RETIRED not read from the environment", "env_retired_off",
+         broken(recorder, 'g_retired.store(env_on_or("RX_VK_RECORDER_RETIRED", 1), std::memory_order_relaxed);',
+                "g_retired.store(true, std::memory_order_relaxed);", "env")),
+        ("Retired's scope not ended", "retired",
+         broken(recorder, "    ~Retired() { t_retired = was; }", "    ~Retired() {}", "scope")),
     )
+    test_retired_sources()
     bad = []
     with tempfile.TemporaryDirectory(prefix="recorder-parts-") as tmp:
         out = Path(tmp)

@@ -115,6 +115,10 @@ The barrier bookkeeping is the recording thread's own (`vk_work.h`: `work_epoch`
   ring to empty:
   - a slot's reuse waits for its own last part (`recording_wait`: `rec::wait_part`), then for its fence; its pools'
     resets and begins are then made at once (`OwnSlot`: nothing in the ring names them);
+  - a render target that takes a pooled image's memory by size (`pool_take_memory`) destroys that image and its views
+    at once when the recorder has run past the ring's position at the image's `pool_put` (`Retired`, `ring_mark`):
+    every packet naming a target was written while it was alive, before it was pooled; not past it, or
+    `RX_VK_RECORDER_RETIRED=0`, the destroys wait;
   - a wait on the recordings' timeline (a readback's part, a fence of one queue) waits for that recording's submit
     within its own time (`wait_rec_seq`: `wait_seq_submitted`; not submitted in time, it is a wait that timed out), so
     that a held batch's flush has it;
@@ -142,7 +146,7 @@ The barrier bookkeeping is the recording thread's own (`vk_work.h`: `work_epoch`
     give up a wait while the `present_mu` holder waits for `presenter_queue_mu` instead (logged once, counted).
 - **What still drains.** On the render thread, every other boundary call still waits for the recorder to run all it
   was handed: a command buffer's or pool's begin, reset or destruction outside a slot's own (the present's copy,
-  the painter, NGX, FSR, XeSS: `B_DIRECT`), any `vkDestroy*` and `vmaDestroy*`, a sparse bind, a present, an idle
+  the painter, NGX, FSR, XeSS: `B_DIRECT`), any other `vkDestroy*` and `vmaDestroy*`, a sparse bind, a present, an idle
   wait, a call not packed (a fallback), a packet too big for the ring, and the recorder's stop at the device's
   destruction. `replay_mu`'s release publishes and does not wait: the next holder produces after it in the one ring,
   so a thread without the lock waits, at its boundary calls and recorded calls, for what was published before them
