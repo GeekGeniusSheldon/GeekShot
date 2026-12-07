@@ -529,6 +529,8 @@ impl Ui {
         // (the menus' prompt clicks: the system overlay's units span the whole picture while it is kept whole)
         let overlay_units = if r > 0.0 && keep_mask & KEEP_SYSTEM_OVERLAY != 0 && !overlay { GAME / r } else { 1.0 };
         game_core::menus::set_system_overlay_units(overlay_units);
+        // (... and the tabs' clicks: the tab bars spread as the plan spreads them, Extended)
+        game_core::menus::set_tab_spread(if ui.menus { ui.mwx() } else { 1.0 });
         let mut line = None;
         let changed = self.last != Some(now);
         if changed {
@@ -741,6 +743,8 @@ impl Ui {
                     Rule::Keep
                         | Rule::KeepWide
                         | Rule::Grow
+                        | Rule::Spread
+                        | Rule::SpreadWide
                         | Rule::Left
                         | Rule::Right
                         | Rule::Strip
@@ -1023,7 +1027,8 @@ impl Ui {
                     }
                 }
             }
-            // (by name: moved out, unless an ancestor already is; preview panels grown by the screen's extra width)
+            // (by name: moved out, unless an ancestor already is; preview panels grown by the screen's extra width;
+            // the menus' tabs and their L and R signs spread about the middle, each tab's highlight as much wider)
             for &i in &used {
                 let n = self.nodes[i];
                 if !live(&n) || !(n.in_hud || n.in_menu) {
@@ -1031,6 +1036,13 @@ impl Ui {
                 }
                 if n.class.rule == Rule::Grow && n.x1 > n.x0 {
                     self.s.wide_new[i] = (n.x1 - n.x0 + 2.0 * self.shape.mex) / (n.x1 - n.x0);
+                }
+                if n.in_menu && n.class.rule == Rule::Spread {
+                    let mid = if n.x1 > n.x0 { (n.x0 + n.x1) * 0.5 } else { n.ox };
+                    self.s.plan_new[i] = (mid - self.s.rest[i]) * (self.shape.mwx - 1.0);
+                }
+                if n.in_menu && n.class.rule == Rule::SpreadWide {
+                    self.s.wide_new[i] = self.shape.mwx;
                 }
                 if !matches!(n.class.rule, Rule::Left | Rule::Right) {
                     continue;

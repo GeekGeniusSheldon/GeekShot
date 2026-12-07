@@ -1119,4 +1119,71 @@ mod tests {
         ui.placed(&mut mem, ROOT, 0, Scope::default());
         assert_eq!(mem.get(ROOT).w, 1000.0);
     }
+
+    #[test]
+    fn extended_spreads_the_menus_tabs_and_signs_about_the_middle_and_draws_each_highlight_as_much_wider() {
+        // (MenuOverlay_00, the pause menu's header: its first tab at -690 with its highlight in the tab's own layout,
+        // its second at 0 for the panel's middle tab, and the L sign at -990, as a run's panes showed them)
+        const OVERLAY: u64 = 0x4000;
+        const TAB_LAYOUT: u64 = 0x8000;
+        const ROOT: u64 = 0x5_ff00;
+        const TAB: u64 = 0x6_0000;
+        const MIDDLE_TAB: u64 = 0x6_00b0;
+        const SIGN: u64 = 0x6_0160;
+        const HIGHLIGHT: u64 = 0x9_0000;
+        let mut mem = FakeMem::default();
+        mem.add(ROOT, OVERLAY, ("MenuOverlay_00", "RootPane"), [0.0, 0.0, 3840.0, 2160.0]);
+        mem.add(TAB, OVERLAY, ("MenuOverlay_00", "Pa_Category_00"), [-690.0, 1000.0, 0.0, 0.0]);
+        mem.add(MIDDLE_TAB, OVERLAY, ("MenuOverlay_00", "Pa_Category_01"), [0.0, 1000.0, 0.0, 0.0]);
+        mem.add(SIGN, OVERLAY, ("MenuOverlay_00", "T_BtnL_00"), [-990.0, 1000.0, 58.0, 36.0]);
+        mem.add(HIGHLIGHT, TAB_LAYOUT, ("PaMenuCategory_00", "P_PlusMenuBg_00"), [-690.0, 1000.0, 540.0, 260.0]);
+        let present = |ui: &mut Ui, mem: &FakeMem, menus_extended: bool| {
+            let inp = TickIn {
+                ratio: 21.0 / 9.0,
+                hud_layout: 0,
+                menus_extended,
+                keep_mask: if menus_extended { 0x5 } else { 0x15 },
+                keep_forced: false,
+                placements: [DEFAULT_PLACEMENT; 3],
+            };
+            ui.tick(&inp, mem);
+        };
+        // (a frame of the game's: each pane placed from its parent's place as drawn, the highlight at its tab's)
+        let frame = |ui: &mut Ui, mem: &mut FakeMem| {
+            for (p, x) in [(TAB, -690.0), (MIDDLE_TAB, 0.0), (SIGN, -990.0)] {
+                mem.set_x(p, x);
+            }
+            ui.placed(mem, ROOT, 0, Scope::default());
+            for p in [TAB, MIDDLE_TAB, SIGN] {
+                ui.placed(mem, p, ROOT, Scope::default());
+            }
+            let tab_x = mem.get(TAB).x;
+            mem.set_x(HIGHLIGHT, tab_x);
+            ui.placed(mem, HIGHLIGHT, TAB, Scope::default());
+        };
+        let mut ui = Ui::new();
+        for _ in 0..2 {
+            present(&mut ui, &mem, false);
+            frame(&mut ui, &mut mem);
+        }
+        assert_eq!((mem.get(TAB).x, mem.get(SIGN).x), (-690.0, -990.0), "Centred: the tab bar as the game draws it");
+        assert_eq!(ui.size(HIGHLIGHT).0, None);
+        for _ in 0..2 {
+            present(&mut ui, &mem, true);
+            frame(&mut ui, &mut mem);
+        }
+        let k = ui.shape().mwx;
+        assert_eq!(k, (21.0 / 9.0) / (16.0 / 9.0));
+        assert_eq!(mem.get(TAB).x, -690.0 * k, "Extended: the tab at its place times the menus' width factor");
+        assert_eq!(mem.get(SIGN).x, -990.0 * k, "... the L sign too");
+        assert_eq!(mem.get(MIDDLE_TAB).x, 0.0, "... the middle tab stays");
+        assert_eq!(mem.get(HIGHLIGHT).x, -690.0 * k, "the highlight with its tab, not moved again");
+        assert_eq!(ui.size(HIGHLIGHT).0, Some(k), "... drawn as much wider");
+        for _ in 0..2 {
+            present(&mut ui, &mem, false);
+            frame(&mut ui, &mut mem);
+        }
+        assert_eq!((mem.get(TAB).x, mem.get(SIGN).x), (-690.0, -990.0), "Centred again: as the game draws it");
+        assert_eq!(ui.size(HIGHLIGHT).0, None);
+    }
 }

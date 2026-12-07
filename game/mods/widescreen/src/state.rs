@@ -139,6 +139,7 @@ pub(crate) fn release() {
     with_ui(|ui| ui.release(&mut GameMem));
     picture::set_keep_mask(picture::KEEP_ALL);
     game_core::menus::set_system_overlay_units(1.0);
+    game_core::menus::set_tab_spread(1.0);
     QX.store(0, Ordering::Relaxed);
     QY.store(0, Ordering::Relaxed);
 }

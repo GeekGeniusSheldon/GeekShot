@@ -48,6 +48,11 @@ pub enum Rule {
     KeepWide,
     /// Grown by the screen's extra width (the item preview's panels).
     Grow,
+    /// A tab of the menus' header, or its L or R sign: at the menus' width factor times its place across, the tab bar
+    /// spread over the header as it reaches the picture's edges (Extended).
+    Spread,
+    /// A tab's highlight: drawn as much wider as its tab's place is spread ([`Rule::Spread`]).
+    SpreadWide,
     /// Kept beside the map on the map page.
     KeepTab,
     /// In a layout drawn over the whole picture while the menus are in the middle 16:9 (the system overlay, kept whole
@@ -199,6 +204,16 @@ pub const RULES: &[(&str, &str, Rule)] = &[
     ("PlusMenu_00", "P_MenuBgAmiibo_00", Rule::Left),
     ("PlusMenu_00", "P_MenuBgArrow_00", Rule::Left),
     ("PlusMenu_00", "P_SystemBg_00", Rule::Left),
+    // (the menus' header, the pause menu's and the panel's: its tabs and L and R signs spread over it, each tab's
+    // highlight as much wider)
+    ("MenuOverlay_00", "Pa_Category_00", Rule::Spread),
+    ("MenuOverlay_00", "Pa_Category_01", Rule::Spread),
+    ("MenuOverlay_00", "Pa_Category_02", Rule::Spread),
+    ("MenuOverlay_00", "Pa_Category_03", Rule::Spread),
+    ("MenuOverlay_00", "T_BtnL_00", Rule::Spread),
+    ("MenuOverlay_00", "T_BtnR_00", Rule::Spread),
+    ("PaMenuCategory_00", "P_PlusMenuBg_00", Rule::SpreadWide),
+    ("PaMenuCategory_00", "P_MinusMenuBg_00", Rule::SpreadWide),
     ("PaCollectMenu_00", "N_ItemAll_00", Rule::Right),
     ("PaCollectMenu_00", "N_Arrow_00", Rule::Right),
     ("PaItemMenu_00", "N_ItemAll_00", Rule::Left),
