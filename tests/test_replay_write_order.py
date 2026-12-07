@@ -67,7 +67,7 @@ enum { NOP_CLEAR_BUF = 1 };
 // ---- guest memory, imported in place: game pools 0 and 1 adjacent, a gap, pool 2, and pool 3 whose import fails ----
 constexpr uint64_t kSize = 0x50000, kVirt = 1ull << 41;
 std::vector<uint8_t> guest(kSize);
-struct GuestPool { uint64_t lo = 0, hi = 0; };
+@@GUESTPOOL@@;
 std::vector<GuestPool> guest_pools = {{0x10000, 0x20000}, {0x20000, 0x30000}, {0x38000, 0x40000}, {0x40000, 0x48000}};
 constexpr size_t kFailing = 3;
 std::mutex pools_mu;
@@ -492,7 +492,9 @@ def main():
             code.append(block(replay, marker))
     # (payload's out-of-line copy of a payload shorter than its type, where the source has one)
     payload_short = block(replay, "void payload_short(") + "\n" if "void payload_short(" in replay else ""
-    source = (PREFIX.replace("@@NVN@@", clear[0]).replace("@@BUFFERREF@@", block(internal, "struct BufferRef {")) +
+    # (the pool table's entry and its lookups, which gpu_pool_piece takes its pool by)
+    prefix = PREFIX.replace("@@NVN@@", clear[0]).replace("@@GUESTPOOL@@", block(memory, "struct GuestPool {"))
+    source = (prefix.replace("@@BUFFERREF@@", block(internal, "struct BufferRef {")) +
               "\n".join(code) +
               SUFFIX.replace("@@PAYLOAD@@", payload_short + "template <class T>\n" + block(replay, "T payload(const uint8_t* a, uint32_t bytes)"))
                     .replace("@@CLEAR@@", block(replay, "case NOP_CLEAR_BUF: {")))

@@ -167,11 +167,52 @@ struct Pool {
 };
 uint64_t mem_rec_value = 0, mem_completed = 0;   // (the recording being made, and the GPU's progress)
 
+// (longshot) The pool table's lookups. The pools may overlap: the game makes pools over other pools' memory, and the host lists
+// each one (host/nvdrv.c hos_gpu_pools). Every lookup took the last pool starting at or below an address; with a short pool
+// starting inside a long one, that is the short one, which doesn't hold an address in the long one past its end, and the lookup
+// found no pool: a binding there got no import. A lookup now takes that pool when it holds what is asked, as before, and else
+// the nearest pool below it that does, by `outer`: the last pool before this one whose end is past this one's start. The pools
+// between the two end before this one starts, so none of them holds an address at or above its start; a lookup goes down that
+// chain, one step for each pool that doesn't hold all it asks (a short pool inside a long one points at the long one).
 struct GuestPool {
+    static constexpr uint32_t kNone = UINT32_MAX;
     uint64_t lo = 0, hi = 0;   // (aligned outwards the same way, so an import covers what the lookup found)
+    uint32_t outer = kNone;    // (the index of the last pool before this one in the table whose end is past its start)
+    uint64_t reach = UINT64_MAX;   // (the furthest end of this pool and its outers' chain: a lookup stops where it's behind;
+                                   // unlinked, none)
+
+    /// Each pool's outer and reach, in a table sorted by lo, then hi
+    static void link(std::vector<GuestPool>& pools) {
+        std::vector<uint32_t> open;   // (the pools whose end may be past a later one's start, the last one on top)
+        for (size_t i = 0; i < pools.size(); i++) {
+            while (!open.empty() && pools[open.back()].hi <= pools[i].lo) open.pop_back();   // (and past every later start)
+            pools[i].outer = open.empty() ? kNone : open.back();
+            pools[i].reach = open.empty() ? pools[i].hi : std::max(pools[i].hi, pools[open.back()].reach);
+            open.push_back((uint32_t)i);
+        }
+    }
+    /// The index of the pool holding [a, a + n): the last one starting at or below a when it does, else the nearest one below it
+    /// that does; -1 when none does or n is 0
+    static long holding(const std::vector<GuestPool>& pools, uint64_t a, uint64_t n) {
+        if (!n) return -1;
+        const auto at = std::upper_bound(pools.begin(), pools.end(), a, [](uint64_t v, const GuestPool& p) { return v < p.lo; });
+        for (uint32_t i = at == pools.begin() ? kNone : (uint32_t)(at - pools.begin() - 1); i != kNone; i = pools[i].outer) {
+            if (pools[i].reach <= a || pools[i].reach - a < n) break;   // (no pool left on the chain reaches a + n)
+            if (pools[i].hi > a && pools[i].hi - a >= n) return (long)i;
+        }
+        return -1;
+    }
+    /// Whether a pool overlaps [a, b)
+    static bool overlapping(const std::vector<GuestPool>& pools, uint64_t a, uint64_t b) {
+        const auto at = std::lower_bound(pools.begin(), pools.end(), b, [](const GuestPool& p, uint64_t v) { return p.lo < v; });
+        for (uint32_t i = at == pools.begin() ? kNone : (uint32_t)(at - pools.begin() - 1); i != kNone && pools[i].reach > a;
+             i = pools[i].outer)
+            if (pools[i].hi > a) return true;
+        return false;
+    }
 };
 
-std::vector<GuestPool> guest_pools;   // by lo, from the host
+std::vector<GuestPool> guest_pools;   // by lo, then hi, from the host, linked (GuestPool::link); they may overlap
 std::atomic<uint64_t> guest_pools_gen{1};   // (bumped when that table is replaced: a span cached without the lock goes stale)
 std::map<uint64_t, Pool> imported;    // by lo, made on first use
 Pool* last_pool = nullptr;            // (the last pool_of hit: draws in a row bind buffers of the same pools)
@@ -858,7 +899,9 @@ void memory_sync() {
     if (g == generation) return;
     generation = g;
     static thread_local std::vector<std::array<uint64_t, 2>> list(8192);
-    const int n = host->gpu_pools(reinterpret_cast<uint64_t(*)[2]>(list.data()), (int)list.size());
+    int n;   // (longshot: a full list left the highest pools out, so it is asked again, twice as long)
+    while ((n = host->gpu_pools(reinterpret_cast<uint64_t(*)[2]>(list.data()), (int)list.size())) == (int)list.size())
+        list.resize(list.size() * 2);
     std::vector<GuestPool> next;
     next.reserve(n > 0 ? (size_t)n : 0);
     for (int i = 0; i < n; i++) {
@@ -868,7 +911,8 @@ void memory_sync() {
         p.hi = (list[i][0] + list[i][1] + align - 1) & ~(align - 1);
         next.push_back(p);
     }
-    std::sort(next.begin(), next.end(), [](const GuestPool& a, const GuestPool& b) { return a.lo < b.lo; });
+    std::sort(next.begin(), next.end(), [](const GuestPool& a, const GuestPool& b) { return a.lo != b.lo ? a.lo < b.lo : a.hi < b.hi; });
+    GuestPool::link(next);   // (longshot: the lookups' way past a short pool inside a long one)
     {   // (longshot) a line for each pool that came outside the page table's windows, the first 30 of them
         std::lock_guard ck(page_census_mu);
         for (const std::string& line : page_census.refresh(next)) logf("%s", line.c_str());
@@ -1850,7 +1894,9 @@ void refresh_pool_ranges_locked() {   // (cap_ranges_mu held)
     initialized = true;
     pool_cap_gen = g, pool_cap_built = captures_made;
     static std::vector<std::array<uint64_t, 2>> list(8192);
-    const int n = host->gpu_pools(reinterpret_cast<uint64_t(*)[2]>(list.data()), (int)list.size());
+    int n;   // (longshot: a full list left the highest pools out, so it is asked again, twice as long)
+    while ((n = host->gpu_pools(reinterpret_cast<uint64_t(*)[2]>(list.data()), (int)list.size())) == (int)list.size())
+        list.resize(list.size() * 2);
     std::vector<std::pair<uint64_t, uint64_t>> v;
     std::unordered_map<uint64_t, uint64_t> seen;
     v.reserve((size_t)std::max(n, 0));
@@ -1986,11 +2032,9 @@ void memory_note_texture_upload(uint64_t guest, uint64_t size) {
     uint64_t lo, hi;
     {   // (the pool it is in, when that is at most 256 MB; else the 2 MB regions it spans)
         std::lock_guard lk(pools_mu);
-        auto it = std::upper_bound(guest_pools.begin(), guest_pools.end(), guest,
-                                   [](uint64_t g, const GuestPool& p) { return g < p.lo; });
-        if (it != guest_pools.begin() && guest >= std::prev(it)->lo && guest + size <= std::prev(it)->hi &&
-            std::prev(it)->hi - std::prev(it)->lo <= (256ull << 20)) {
-            lo = std::prev(it)->lo, hi = std::prev(it)->hi;
+        const long at = GuestPool::holding(guest_pools, guest, size);
+        if (at >= 0 && guest_pools[at].hi - guest_pools[at].lo <= (256ull << 20)) {
+            lo = guest_pools[at].lo, hi = guest_pools[at].hi;
         } else {
             lo = guest & ~((2ull << 20) - 1), hi = (guest + size + (2ull << 20) - 1) & ~((2ull << 20) - 1);
         }
@@ -4416,10 +4460,7 @@ void bg_drain() {
 void prefetch_chunks(uint64_t lo, uint64_t hi, uint64_t chunk) {
     static const int n = getenv("RX_VK_PREFETCH_CHUNKS") ? std::max(0, atoi(getenv("RX_VK_PREFETCH_CHUNKS"))) : 0;
     if (n <= 0 || !chunk || !dev.external_memory_host || hi <= lo) return;
-    auto in_game_pool = [](uint64_t a, uint64_t b) {
-        auto g = std::lower_bound(guest_pools.begin(), guest_pools.end(), b, [](const GuestPool& p, uint64_t v) { return p.lo < v; });
-        return g != guest_pools.begin() && std::prev(g)->hi > a;
-    };
+    auto in_game_pool = [](uint64_t a, uint64_t b) { return GuestPool::overlapping(guest_pools, a, b); };
     auto imported_over = [](uint64_t a, uint64_t b) {
         for (auto o = imported.lower_bound(b); o != imported.begin();) {
             --o;
@@ -4499,11 +4540,9 @@ void span_game_pools(uint64_t& lo, uint64_t& hi, uint64_t chunk) {
 Pool* pool_lookup(uint64_t guest, uint64_t size) {
     if (guest_pools.empty()) return nullptr;
     bg_drain();
-    auto it = std::upper_bound(guest_pools.begin(), guest_pools.end(), guest,
-                               [](uint64_t a, const GuestPool& p) { return a < p.lo; });
-    if (it == guest_pools.begin()) return nullptr;
-    --it;
-    if (guest < it->lo || guest >= it->hi || !size || size > it->hi - guest) return nullptr;
+    const long held = GuestPool::holding(guest_pools, guest, size);   // (the game pool holding the range)
+    if (held < 0) return nullptr;
+    const auto it = guest_pools.begin() + held;
     const uint64_t chunk = import_chunk();
     const GuestPool range = chunk ? GuestPool{guest, guest + size} : *it;
     auto covering = [&]() {   // (the import holding the whole range: the last one starting at or below it, or one further down)
@@ -4699,10 +4738,7 @@ int64_t st_async_sent, st_async_copies;
 bool import_in_background(uint64_t guest, uint64_t size) {
     if (guest_pools.empty() || !size || !dev.external_memory_host) return false;
     bg_drain();
-    auto it = std::upper_bound(guest_pools.begin(), guest_pools.end(), guest, [](uint64_t a, const GuestPool& p) { return a < p.lo; });
-    if (it == guest_pools.begin()) return false;
-    --it;
-    if (guest < it->lo || guest >= it->hi || size > it->hi - guest) return false;
+    if (GuestPool::holding(guest_pools, guest, size) < 0) return false;
     const uint64_t chunk = import_chunk();
     if (!chunk || guest + size > UINT64_MAX - chunk) return false;
     for (auto c = imported.upper_bound(guest); c != imported.begin();) {   // (covered: by the last one at or below it, or further down)
@@ -5932,11 +5968,9 @@ void publish_cap_ranges() {
 // bare entries stopped there, the grass's programs read their records 12-18 MB further on as 0 and culled every blade
 static bool game_pool_of(uint64_t gpu, uint64_t& lo, uint64_t& hi) {   // (pools_mu held)
     if (gpu >= (1ull << 40) || guest_pools.empty()) return false;
-    auto it = std::upper_bound(guest_pools.begin(), guest_pools.end(), gpu, [](uint64_t a, const GuestPool& p) { return a < p.lo; });
-    if (it == guest_pools.begin()) return false;
-    --it;
-    if (gpu < it->lo || gpu >= it->hi) return false;
-    lo = it->lo, hi = it->hi;
+    const long at = GuestPool::holding(guest_pools, gpu, 1);
+    if (at < 0) return false;
+    lo = guest_pools[at].lo, hi = guest_pools[at].hi;
     return true;
 }
 /// True when gpu sits in [lo, hi) and that span was cached from the guest-pool table this generation still is.
@@ -5995,13 +6029,13 @@ uint64_t gpu_pool_piece(uint64_t gpu, uint64_t n, bool& in_pool) {
     }
     if (!n) return 0;
     std::lock_guard lk(pools_mu);
-    // (pool_lookup's pool: the last one starting at or below guest)
-    const auto it = std::upper_bound(guest_pools.begin(), guest_pools.end(), guest, [](uint64_t a, const GuestPool& p) { return a < p.lo; });
-    if (it != guest_pools.begin() && guest < (it - 1)->hi) {
+    // (pool_lookup's pool, GuestPool::holding: a piece up to its end is held by it, so the lookup finds that same pool for it)
+    if (const long at = GuestPool::holding(guest_pools, guest, 1); at >= 0) {
         in_pool = true;
-        return std::min(n, (it - 1)->hi - guest);
+        return std::min(n, guest_pools[at].hi - guest);
     }
-    return it == guest_pools.end() ? n : std::min(n, it->lo - guest);
+    const auto it = std::upper_bound(guest_pools.begin(), guest_pools.end(), guest, [](uint64_t a, const GuestPool& p) { return a < p.lo; });
+    return it == guest_pools.end() ? n : std::min(n, it->lo - guest);   // (no pool: up to the next one's start)
 }
 
 // (pools leaving, a mirror made, or the next submission: a remembered read binding is looked up again)
