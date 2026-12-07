@@ -430,7 +430,7 @@
  "NVIDIA Streamline runs until the game restarts, and no other maker can run beside it: until then no frames are made. This choice applies after a restart.": "ゲームを再起動するまでNVIDIA Streamlineが動き続け、ほかの方式は同時に動かせないため、それまでフレームは生成されません。この選択は再起動後に反映されます。",
  "NVIDIA default": "NVIDIA標準",
  "NVIDIA default (RX_VK_DLSS_PRESET)": "NVIDIA標準 (RX_VK_DLSS_PRESET)",
- "NVIDIA's CNN model, chosen for graphics cards with less than 7 GB of memory: less video memory and GPU time than the transformer.": "NVIDIAのCNNモデルです。メモリーが7 GB未満のグラフィックカードで選ばれます。Transformerよりビデオメモリーの使用量とGPUの処理時間が少なくなります。",
+ "NVIDIA's CNN model, chosen for graphics cards with less than 9 GB of memory: less video memory and GPU time than the transformer.": "NVIDIAのCNNモデルです。メモリーが9 GB未満のグラフィックカードで選ばれます。Transformerよりビデオメモリーの使用量とGPUの処理時間が少なくなります。",
  "NVIDIA's NGX makes DLSS FG's frames, as in a game without NVIDIA Streamline.": "NVIDIA Streamlineのないゲームと同じく、NVIDIAのNGXがDLSS FGのフレームを生成します。",
  "NVIDIA's runtime did not start DLSS Frame Generation: it needs an RTX 40 or newer, and nvngx_dlssg.dll in the game's ngx folder (the builder's NVIDIA DLSS tick).": "NVIDIAのランタイムがDLSS Frame Generationを開始しませんでした。RTX 40以降と、ゲームのngxフォルダーのnvngx_dlssg.dll（ビルダーのNVIDIA DLSSオプション）が必要です。",
  "NVIDIA's second-generation transformer, its pick for Performance: sharper, at a little more GPU time.": "NVIDIAの第2世代Transformerで、NVIDIAがパフォーマンス向けに選んでいるものです。より鮮明ですが、GPUの処理時間が少し増えます。",

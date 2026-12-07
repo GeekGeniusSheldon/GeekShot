@@ -319,7 +319,7 @@ def in_run_stats(rows, name):
 # ---- what ran ----
 
 def log_facts(text):
-    """From a game log: the version and GPU (profiling/folder.py build_of), the switches set, the HOS_AB lines"""
+    """Read the build, switches, HOS_AB lines, run metadata and whole-run DLSS status samples."""
     from profiling import folder
     lines = text.splitlines()
     version, gpu = folder.build_of(lines[:50])
@@ -332,8 +332,13 @@ def log_facts(text):
                 k, _, v = part.partition("=")
                 switches[k.strip()] = v.rsplit(" (", 1)[0]
             break
+    metadata = [l.strip() for l in lines if "vk: programs are loaded " in l
+                or ("vk: NVIDIA DLSS: feature " in l and " made (" in l)]
+    status = [l.strip() for l in lines if "vk: status: " in l and ", its own " in l
+              and ("; NVIDIA DLSS: " in l or "; NVIDIA DLAA: " in l)]
     return {"version": version, "gpu": gpu, "switches": switches, "switches_line": line,
-            "ab_lines": [l.strip() for l in lines if AB_LINE.search(l)]}
+            "ab_lines": [l.strip() for l in lines if AB_LINE.search(l)], "run_metadata_lines": metadata,
+            "whole_run_status_lines": status}
 
 
 def what_ran(status, options, facts, skip=()):
@@ -523,6 +528,13 @@ def measurements(plan, results):
     out += [r["line"] for r in results["runs"]]
     out += sorted({l for r in results["runs"] for l in r.get("log_lines", [])})
     out.append("```")
+    for key, heading in (
+        ("run_metadata_lines", "**Run metadata**"),
+        ("whole_run_status_lines", "**Whole-run DLSS and DLAA status** (samples can include frames outside the FPS and p99 window)"),
+    ):
+        lines = ["%s%d: %s" % (r["side"], r["k"], l) for r in results["runs"] for l in r.get(key, [])]
+        if lines:
+            out += ["", heading, "", "```", *lines, "```"]
     return "\n".join(out) + "\n"
 
 
@@ -775,7 +787,8 @@ def run_one(plan, side, k, pinned):
         r["noise"] = measured_noise(noise_file, measured_from, measured_to)
         r["noisy"] = jobqueue.noise_reasons(r["noise"]) if r["noise"] else []
         r.update(ran=dict(what_ran(status, options, facts, skip), version=facts["version"]), gpu=facts["gpu"],
-                 cold=sum(1 for x in rows if cold(x)), log_lines=[l for l in [facts["switches_line"]] + facts["ab_lines"] if l])
+                 cold=sum(1 for x in rows if cold(x)), log_lines=[l for l in [facts["switches_line"]] + facts["ab_lines"] if l],
+                 run_metadata_lines=facts["run_metadata_lines"], whole_run_status_lines=facts["whole_run_status_lines"])
         if side == "AB":
             r["ab"], r["periods"], r["dropped"], r["left_out"] = in_run_stats(rows, "%s%d" % (side, k))
             if any("was never read during the A/B" in l for l in facts["ab_lines"]):

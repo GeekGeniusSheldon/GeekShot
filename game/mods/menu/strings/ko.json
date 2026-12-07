@@ -431,7 +431,7 @@
  "NVIDIA Streamline runs until the game restarts, and no other maker can run beside it: until then no frames are made. This choice applies after a restart.": "게임을 재시작할 때까지 NVIDIA Streamline이 계속 실행되고 다른 방식은 함께 실행할 수 없으므로, 그때까지 프레임이 만들어지지 않습니다. 이 선택은 재시작 후 적용됩니다.",
  "NVIDIA default": "NVIDIA 기본값",
  "NVIDIA default (RX_VK_DLSS_PRESET)": "NVIDIA 기본값 (RX_VK_DLSS_PRESET)",
- "NVIDIA's CNN model, chosen for graphics cards with less than 7 GB of memory: less video memory and GPU time than the transformer.": "NVIDIA의 CNN 모델로, 메모리가 7GB 미만인 그래픽 카드에서 선택됩니다. 트랜스포머보다 비디오 메모리와 GPU 시간을 덜 씁니다.",
+ "NVIDIA's CNN model, chosen for graphics cards with less than 9 GB of memory: less video memory and GPU time than the transformer.": "NVIDIA의 CNN 모델로, 메모리가 9GB 미만인 그래픽 카드에서 선택됩니다. 트랜스포머보다 비디오 메모리와 GPU 시간을 덜 씁니다.",
  "NVIDIA's NGX makes DLSS FG's frames, as in a game without NVIDIA Streamline.": "NVIDIA Streamline이 없는 게임처럼 NVIDIA의 NGX가 DLSS FG의 프레임을 만듭니다.",
  "NVIDIA's runtime did not start DLSS Frame Generation: it needs an RTX 40 or newer, and nvngx_dlssg.dll in the game's ngx folder (the builder's NVIDIA DLSS tick).": "NVIDIA 런타임이 DLSS Frame Generation을 시작하지 않았습니다. RTX 40 이상과 게임 ngx 폴더의 nvngx_dlssg.dll(빌더의 NVIDIA DLSS 옵션)이 필요합니다.",
  "NVIDIA's second-generation transformer, its pick for Performance: sharper, at a little more GPU time.": "NVIDIA가 성능 모드용으로 고른 2세대 트랜스포머입니다. 더 선명하지만 GPU 시간이 조금 더 듭니다.",

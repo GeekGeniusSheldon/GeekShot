@@ -10,8 +10,8 @@
 // the newest one it finds in them. Windows' paths are wide all the way (GetModuleFileNameW, _wgetenv), so any folder name
 // works. On Linux NGX takes only ASCII paths: a folder named otherwise goes to it as /proc/self/fd/<n> (wide()), and the
 // runtime itself has to be in a folder whose real path is ASCII (the log and the menu say so when it is not). The Insert
-// menu's DLSS model row (opts.dlss_model, upscaler_rows.h) chooses DLSS's preset: K by default (the CNN's E on a card with
-// less than 7 GB of video memory), M, L, or NVIDIA's default (0). RX_VK_DLSS_PRESET=<letter> (or 0) over it.
+// menu's DLSS model row (opts.dlss_model, upscaler_rows.h) chooses DLSS's preset: K by default (E for small heaps, by
+// quality mode). RX_VK_DLSS_PRESET=<letter> (or 0) over it.
 // RX_VK_DLSS_LOG=1: NGX's own log in ours.
 //
 // NVIDIA's NGX SDK is not part of Longshot (NVIDIA's license): a local build fetches it (scripts/fetch.py dlss) and builds with
@@ -52,6 +52,7 @@
 #include "vk_framegen.h"
 #include "vk_internal.h"
 #include "settings/options.h"
+#include "settings/upscaler.h"
 #include "vk_paths.h"
 #include "vk_reactive.h"
 #include "vk_temporal.h"
@@ -150,6 +151,7 @@ namespace {
 // once the frames that used it are done on the GPU)
 std::atomic<bool> nr_closing{false};
 std::atomic<uint64_t> nr_close_presents{0};   // (the frames presented since, counted by the recording thread: still drawing?)
+std::atomic<bool> feature_quality{false};   // (the DLSS model row reads the active NGX mode from another thread)
 
 struct Image : TemporalImage { VmaAllocation memory = nullptr; uint64_t nr_bytes = 0; };
 
@@ -220,6 +222,7 @@ struct State {
     uint32_t feature_rw = 0, feature_rh = 0, feature_ow = 0, feature_oh = 0;   // (its largest render size, its output)
     uint32_t min_rw = 0, min_rh = 0;
     unsigned feature_preset = ~0u;   // (the preset it was made with: another one from the menu makes it again)
+    unsigned feature_model = 0;     // (the model before the mode-specific preset is picked)
     dlss_checks::PresetSettle settle;   // (... once the row has held it a moment: not one for each preset stepped past)
     unsigned feature_wanted = 0;        // (the quality mode the Render resolution row asked for when it was made: ModeWanted)
     dlss_checks::PresetSettle mode_settle;   // (... held a moment too)
@@ -1328,13 +1331,6 @@ bool nr_composite(VkCommandBuffer cmd, uint32_t width, uint32_t height, bool neu
     return true;
 }
 
-/// DLSS's preset: the DLSS model row's (its K preset E on a card with less than 7 GB of video memory), RX_VK_DLSS_PRESET
-/// over it (upscaler_rows.h dlss_preset, cnn_for_vram: the row's text says the same)
-unsigned wanted_preset() {
-    static const char* const env = getenv("RX_VK_DLSS_PRESET");
-    return upscaler_rows::dlss_preset(opts.dlss_model, env, device_vram_bytes());
-}
-
 /// DLSS's feature for this output size and preset, made when either changes (cmd: its creation's work): the engine's
 /// prepare (vk_temporal.h)
 int prepare(VkCommandBuffer cmd, uint32_t rw, uint32_t rh, uint32_t ow, uint32_t oh, bool native_aa,
@@ -1344,8 +1340,13 @@ int prepare(VkCommandBuffer cmd, uint32_t rw, uint32_t rh, uint32_t ow, uint32_t
     // feature alone, not M's too, whose video memory NGX would keep for seconds (issue 17). The feature drawing meanwhile
     // keeps its own preset; the first feature, or one made again after being let go, takes the row's at once)
     static constexpr uint64_t kPresetSettle = 30;
-    const unsigned preset = s.settle.pick(wanted_preset(), s.feature_preset, s.feature != nullptr, texture_frame_no(),
-                                          kPresetSettle);
+    const unsigned model = s.settle.pick(opts.dlss_model, s.feature_model, s.feature != nullptr, texture_frame_no(),
+                                         kPresetSettle);
+    const char* const env = dlss_preset_env();
+    const uint64_t vram = device_vram_bytes();
+    const auto preset_for_mode = [model, env, vram](bool quality) {
+        return upscaler_rows::dlss_preset(static_cast<int>(model), env, vram, quality);
+    };
     // (the game's native HDR: State::feature_hdr. What the game presents, not the option and the swapchain: with Native
     // picked and the game's picture not PQ, the scene is LDR, and an HDR feature would get LDR colour)
     // (longshot) and DLAA before the game's bloom and tone map (vk_temporal.cpp temporal_pre_bloom): the scene's linear light,
@@ -1361,10 +1362,13 @@ int prepare(VkCommandBuffer cmd, uint32_t rw, uint32_t rh, uint32_t ow, uint32_t
     const unsigned settled = s.mode_settle.pick(wanted, s.feature_wanted, s.feature != nullptr, texture_frame_no(),
                                                 kPresetSettle);
     const bool other_mode = wanted != dlss_checks::ModeAny && settled != s.feature_wanted;
+    const unsigned retained_preset = preset_for_mode(feature_quality.load(std::memory_order_relaxed));
     if (s.feature && s.feature_ow == ow && s.feature_oh == oh && rw <= s.feature_rw && rh <= s.feature_rh &&
-        rw >= s.min_rw && rh >= s.min_rh && s.feature_preset == preset && s.feature_hdr == hdr &&
-        (!native_aa || s.feature_aa) && !other_mode)
+        rw >= s.min_rw && rh >= s.min_rh && s.feature_preset == retained_preset &&
+        s.feature_hdr == hdr && (!native_aa || s.feature_aa) && !other_mode) {
+        s.feature_model = model;
         return *in_w = s.feature_rw, *in_h = s.feature_rh, 1;
+    }
     // (why it is made: in the log with its time, so a stall in play can be matched with one)
     char why[160];
     if (!s.feature && !s.features_made) snprintf(why, sizeof why, "the first");
@@ -1374,8 +1378,8 @@ int prepare(VkCommandBuffer cmd, uint32_t rw, uint32_t rh, uint32_t ow, uint32_t
                  hdr ? hdr_by : "neither the game's native HDR nor DLAA before the bloom");
     else if (s.feature_ow != ow || s.feature_oh != oh)
         snprintf(why, sizeof why, "the output went from %ux%u to %ux%u", s.feature_ow, s.feature_oh, ow, oh);
-    else if (s.feature_preset != preset)
-        snprintf(why, sizeof why, "preset %c, was %c (the DLSS model row)", upscaler_rows::preset_letter(preset),
+    else if (s.feature_preset != retained_preset)
+        snprintf(why, sizeof why, "preset %c, was %c (the DLSS model row)", upscaler_rows::preset_letter(retained_preset),
                  upscaler_rows::preset_letter(s.feature_preset));
     else if (native_aa && !s.feature_aa) snprintf(why, sizeof why, "the native anti-aliasing mode was selected");
     else if (other_mode) snprintf(why, sizeof why, "the Render resolution row asks for another quality mode");
@@ -1443,6 +1447,8 @@ int prepare(VkCommandBuffer cmd, uint32_t rw, uint32_t rh, uint32_t ow, uint32_t
             logf("vk: NVIDIA DLSS: the render size %ux%u is a little outside quality mode %d's range (%ux%u to %ux%u): taken by "
                  "it (a rounded size)", rw, rh, (int)mode, ranges[k].min_w, ranges[k].min_h, ranges[k].max_w, ranges[k].max_h);
     }
+    const bool quality = mode == NVSDK_NGX_PerfQuality_Value_MaxQuality;
+    const unsigned preset = preset_for_mode(quality);
     // (the quality mode with them: the Render resolution row asks for another feature of the same output)
     const uint64_t key = (uint64_t)ow << 44 ^ (uint64_t)oh << 24 ^ (uint64_t)((int)mode & 7) << 8 ^ (uint64_t)preset << 1 ^
                          (hdr ? 1 : 0) ^ 1ull << 63;
@@ -1457,17 +1463,19 @@ int prepare(VkCommandBuffer cmd, uint32_t rw, uint32_t rh, uint32_t ow, uint32_t
         NVSDK_NGX_Handle* old = s.feature;
         temporal_later([old] { NVSDK_NGX_VULKAN_ReleaseFeature(old); });
         s.feature = nullptr;
+        feature_quality.store(false, std::memory_order_relaxed);
     }
-    // (the DLSS model row's preset for every mode, K by default: NVIDIA's transformer model, or its CNN's E under 7 GB of
-    // video memory. 0: NVIDIA's own per mode)
+    // (each mode's hint comes from the settled model and the heap rule. 0: NVIDIA's own per mode)
     static_assert(NVSDK_NGX_DLSS_Hint_Render_Preset_K == 11 && NVSDK_NGX_DLSS_Hint_Render_Preset_L == 12 &&
                   NVSDK_NGX_DLSS_Hint_Render_Preset_M == 13 && NVSDK_NGX_DLSS_Hint_Render_Preset_Default == 0 &&
                   NVSDK_NGX_DLSS_Hint_Render_Preset_E == upscaler_rows::kPresetE);
-    for (const char* k : {NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_DLAA, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Quality,
-                          NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Balanced, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Performance,
+    NVSDK_NGX_Parameter_SetUI(s.params, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Quality, preset_for_mode(true));
+    const unsigned other_preset = preset_for_mode(false);
+    for (const char* k : {NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_DLAA, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Balanced,
+                          NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Performance,
                           NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_UltraPerformance,
                           NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_UltraQuality})
-        NVSDK_NGX_Parameter_SetUI(s.params, k, preset);
+        NVSDK_NGX_Parameter_SetUI(s.params, k, other_preset);
     NVSDK_NGX_DLSS_Create_Params cp{};
     // Feature creation takes the mode's recommended size; the input images still cover its dynamic range.
     cp.Feature.InWidth = create_w, cp.Feature.InHeight = create_h, cp.Feature.InTargetWidth = ow, cp.Feature.InTargetHeight = oh;
@@ -1508,10 +1516,12 @@ int prepare(VkCommandBuffer cmd, uint32_t rw, uint32_t rh, uint32_t ow, uint32_t
     }
     s.feature_rw = max_w, s.feature_rh = max_h, s.feature_ow = ow, s.feature_oh = oh, s.min_rw = min_w, s.min_rh = min_h;
     s.feature_preset = preset;
+    s.feature_model = model;
     s.feature_wanted = wanted;
     s.feature_hdr = hdr;
     dlss_checks::retry::made(s.refusal);
     s.feature_aa = mode == NVSDK_NGX_PerfQuality_Value_DLAA;
+    feature_quality.store(quality, std::memory_order_relaxed);
     s.features_made++;
     logf("vk: NVIDIA DLSS: feature create size %ux%u (recommended), input resources %ux%u", create_w, create_h, max_w, max_h);
     if (s.features_made > 1) perf_event(perf_report::kDlssRecreated);   // (made again in play: a stall)
@@ -1583,6 +1593,7 @@ void release() {
     NVSDK_NGX_Handle* old = s.feature;
     temporal_later([old] { NVSDK_NGX_VULKAN_ReleaseFeature(old); });
     s.feature = nullptr;
+    feature_quality.store(false, std::memory_order_relaxed);
     s.feature_rw = s.feature_rh = s.feature_ow = s.feature_oh = s.min_rw = s.min_rh = 0;
 }
 
@@ -1786,6 +1797,7 @@ void dlss_nr_close() {
 
 bool dlss_built() { return true; }
 const TemporalEngine* dlss_engine() { return &kEngine; }
+bool dlss_feature_quality() { return feature_quality.load(std::memory_order_relaxed); }
 
 void dlss_instance_extensions(std::vector<const char*>& want, const std::vector<VkExtensionProperties>& all) {
     if (env_switch("RX_VK_DLSS") == 0) return;
@@ -2636,6 +2648,7 @@ void dlss_nr_retry() { nr_issue_set(dlss_nr::Issue::not_built); }
 
 
 const TemporalEngine* dlss_engine() { return nullptr; }
+bool dlss_feature_quality() { return false; }
 void dlss_probe() {}
 void dlss_retry() {}
 int dlss_ngx_ready() { return 0; }

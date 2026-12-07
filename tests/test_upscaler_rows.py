@@ -13,7 +13,6 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # (python -I leaves the check's own folder off the path)
-from srccut import block
 
 RUN_ALL_ARGS = ["--cxx", "{cxx}"]
 
@@ -104,14 +103,14 @@ def main():
         raise SystemExit("present_image: the start-up screen's frames (no src) count as the game's picture for the filter row")
     dlss = (ROOT / "gpu" / "vk" / "vk_dlss.cpp").read_text(encoding="utf-8")
     feature = function(dlss, "int prepare(")
-    if "wanted_preset()" not in feature or "s.feature_preset == preset" not in feature:
+    if "s.settle.pick(opts.dlss_model" not in feature or "s.feature_preset == retained_preset" not in feature:
         raise SystemExit("vk_dlss.cpp: DLSS's feature is not made again for another DLSS model")
-    if "upscaler_rows::dlss_preset(opts.dlss_model" not in function(dlss, "unsigned wanted_preset() {"):
-        raise SystemExit("vk_dlss.cpp: the DLSS model row (and RX_VK_DLSS_PRESET over it) is not the preset asked for")
-    # (the K row's CNN preset E on a card under 7 GB: DLSS, the row's text, its help and the bug report by the one rule,
-    # upscaler_rows.h cnn_for_vram, checked by behaviour in test_upscaler_rows.cpp; the help's in test_menu_hooks.py)
-    if "upscaler_rows::dlss_preset(opts.dlss_model, env, device_vram_bytes())" not in block(dlss, "unsigned wanted_preset() {"):
-        raise SystemExit("vk_dlss.cpp wanted_preset: the card's memory is not given to dlss_preset (no CNN preset E under 7 GB)")
+    if ("const char* const env = dlss_preset_env();" not in feature or "const uint64_t vram = device_vram_bytes();" not in feature
+            or "upscaler_rows::dlss_preset(static_cast<int>(model), env, vram, quality)" not in feature):
+        raise SystemExit("vk_dlss.cpp: the preset does not use the settled model, environment, heap and mode")
+    caps = (ROOT / "gpu" / "vk" / "settings" / "caps.cpp").read_text(encoding="utf-8")
+    if "ur::cnn_for_vram(ur::MODEL_K, device_vram_bytes(), dlss_feature_quality())" not in caps:
+        raise SystemExit("the DLSS model row does not follow the active feature's mode and heap")
     temporal = (ROOT / "gpu" / "vk" / "vk_temporal.cpp").read_text(encoding="utf-8")
     mode = function(temporal, "int temporal_mode() {")
     if "dlss_why() != DLSS_OK" not in mode or "fsr4_why() != FSR_OK" not in mode:

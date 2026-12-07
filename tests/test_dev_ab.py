@@ -227,6 +227,15 @@ class Facts(unittest.TestCase):
         self.assertEqual(len(f["ab_lines"]), 1)
         self.assertEqual(ab.log_facts("longshot v1\nvk: switches set: none\n")["switches"], {})
 
+    def test_dlss_evidence(self):
+        load = "[main] vk: programs are loaded before the title (start): RX_VK_LOAD=start"
+        feature = "vk: NVIDIA DLSS: feature 1 made (the first; frame 31), mode 2, preset K"
+        memory = "vk: status: 600 frames, the slowest 8.0 ms; 7.0 GB; NVIDIA DLSS: its images 50 MB, its own 86 MB"
+        dlaa = memory.replace("NVIDIA DLSS", "NVIDIA DLAA")
+        f = ab.log_facts("\n".join((LOG, load, feature, memory, dlaa, "vk: status: unrelated")))
+        self.assertEqual(f["run_metadata_lines"], [load, feature])
+        self.assertEqual(f["whole_run_status_lines"], [memory, dlaa])
+
     def test_same_or_not(self):
         status = {"renderer": "Vulkan: RX 580", "window": {"width": 1280, "height": 720}}
         opts = [{"key": "upscaler", "text": "FSR 3.1"}, {"key": "resolution", "text": "67%"}]
@@ -381,7 +390,15 @@ class WriteUp(unittest.TestCase):
             runs.append(r)
         res = {"runs": runs, "ran": runs[0]["ran"], "gpu": "RX 580", "system": "Linux 7"}
         res["verdict"] = ab.verdict([60, 61], [66, 67])
+        load = "vk: programs are loaded before the title (start): RX_VK_LOAD=start"
+        feature = "vk: NVIDIA DLSS: feature 1 made (the first; frame 31), mode 2, preset K"
+        memory = "vk: status: 600 frames, the slowest 100.0 ms; 7.0 GB; NVIDIA DLSS: its images 50 MB, its own 86 MB"
+        runs[0]["run_metadata_lines"] = [load, feature]
+        runs[1]["whole_run_status_lines"] = [memory]
         text = ab.measurements(p, res)
+        self.assertIn("**Run metadata**\n\n```\nA1: %s\nA1: %s\n```" % (load, feature), text)
+        self.assertIn("**Whole-run DLSS and DLAA status** (samples can include frames outside the FPS and p99 window)"
+                      "\n\n```\nB1: %s\n```" % memory, text)
         self.assertTrue(text.startswith("**Verdict:** faster:"))
         self.assertIn("**Setup:** Linux 7, RX 580; Market", text)
         self.assertIn("(window 1280x720)", text)

@@ -45,6 +45,7 @@
 #include "target_pool.h"
 #include "texture_budget.h"
 #include "threaded_rendering.h"
+#include "upscaler_rows.h"
 #include "vram_compact.h"
 
 namespace mkwvk {
@@ -730,8 +731,8 @@ struct DevicePolicy {
     // Linux's memory hold caps the texture budget only on an integrated GPU, whose textures are that memory. No switch.
     // Site (texture_frame), step 3
     bool linux_hold_caps_budget = false;
-    // DLSS's model K row draws with the CNN preset E on a card under 7 GB (upscaler_rows.h cnn_for_vram). RX_VK_DLSS_PRESET.
-    // Site (vk_dlss.cpp, gpu/vk/settings/), step 2
+    // The heap qualifies for CNN preset E with model K in DLSS Quality. The feature's mode and RX_VK_DLSS_PRESET decide
+    // the preset in play (vk_dlss.cpp). Site, step 2
     bool dlss_cnn = false;
     // The Quality preset Auto (this PC)'s tier, 1 Minimum to 5 Ultra (auto_settings.h tier_of): by the heap, Minimum on an
     // integrated GPU, a handheld or a card without mesh shaders, Low at most under 12 GB of RAM. Site (auto_profile), step 2
@@ -874,7 +875,7 @@ inline DevicePolicy device_policy(const DeviceFacts& f) {
     p.room_in_blocks_rule = !integrated;
     p.squeeze_damped = squeeze_damped(allowed);
     p.linux_hold_caps_budget = !f.windows && integrated;
-    p.dlss_cnn = heap && heap < 7 * kGB;
+    p.dlss_cnn = upscaler_rows::cnn_for_vram(upscaler_rows::MODEL_K, f.vram_heap, true);
     {
         ::auto_settings::Hardware hw;
         hw.integrated = integrated, hw.handheld = f.handheld(), hw.mesh_native = f.mesh_shader;

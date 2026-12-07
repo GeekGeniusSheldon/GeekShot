@@ -22,8 +22,7 @@ namespace mkwvk {
 
 namespace ur = upscaler_rows;
 
-/// The DLSS model row (opts.dlss_model): NVIDIA's network by its preset (the K row's E on a card with less than 7 GB of video
-/// memory: upscaler_rows.h cnn_for_vram, as DLSS is made), or RX_VK_DLSS_PRESET's for this run
+/// RX_VK_DLSS_PRESET overrides the DLSS model row, including its automatic preset for the heap and quality mode.
 const char* dlss_preset_env() {
     static const char* const e = getenv("RX_VK_DLSS_PRESET");
     return ur::preset_env(e) ? e : nullptr;

@@ -425,7 +425,7 @@
  "NVIDIA Streamline runs until the game restarts, and no other maker can run beside it: until then no frames are made. This choice applies after a restart.": "NVIDIA Streamline resta attivo fino al riavvio del gioco e nessun altro generatore può funzionare accanto: fino ad allora non vengono generati fotogrammi. Questa scelta si applica dopo un riavvio.",
  "NVIDIA default": "Predefinito NVIDIA",
  "NVIDIA default (RX_VK_DLSS_PRESET)": "Predefinito NVIDIA (RX_VK_DLSS_PRESET)",
- "NVIDIA's CNN model, chosen for graphics cards with less than 7 GB of memory: less video memory and GPU time than the transformer.": "Il modello CNN di NVIDIA, scelto per le schede video con meno di 7 GB di memoria: meno memoria video e tempo GPU del transformer.",
+ "NVIDIA's CNN model, chosen for graphics cards with less than 9 GB of memory: less video memory and GPU time than the transformer.": "Il modello CNN di NVIDIA, scelto per le schede video con meno di 9 GB di memoria: meno memoria video e tempo GPU del transformer.",
  "NVIDIA's NGX makes DLSS FG's frames, as in a game without NVIDIA Streamline.": "È NGX di NVIDIA a generare i fotogrammi di DLSS FG, come in un gioco senza NVIDIA Streamline.",
  "NVIDIA's runtime did not start DLSS Frame Generation: it needs an RTX 40 or newer, and nvngx_dlssg.dll in the game's ngx folder (the builder's NVIDIA DLSS tick).": "Il runtime di NVIDIA non ha avviato DLSS Frame Generation: servono una RTX 40 o successiva e nvngx_dlssg.dll nella cartella ngx del gioco (l'opzione NVIDIA DLSS del builder).",
  "NVIDIA's second-generation transformer, its pick for Performance: sharper, at a little more GPU time.": "Il transformer di seconda generazione di NVIDIA, la sua scelta per Prestazioni: più nitido, con un po' più di tempo GPU.",

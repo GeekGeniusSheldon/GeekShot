@@ -423,7 +423,7 @@
  "NVIDIA Streamline runs until the game restarts, and no other maker can run beside it: until then no frames are made. This choice applies after a restart.": "NVIDIA Streamline draait tot het spel herstart, en geen andere maker kan ernaast draaien: tot dan worden er geen frames gemaakt. Deze keuze geldt na een herstart.",
  "NVIDIA default": "NVIDIA-standaard",
  "NVIDIA default (RX_VK_DLSS_PRESET)": "NVIDIA-standaard (RX_VK_DLSS_PRESET)",
- "NVIDIA's CNN model, chosen for graphics cards with less than 7 GB of memory: less video memory and GPU time than the transformer.": "Het CNN-model van NVIDIA, gekozen voor videokaarten met minder dan 7 GB geheugen: minder videogeheugen en GPU-tijd dan het transformermodel.",
+ "NVIDIA's CNN model, chosen for graphics cards with less than 9 GB of memory: less video memory and GPU time than the transformer.": "Het CNN-model van NVIDIA, gekozen voor videokaarten met minder dan 9 GB geheugen: minder videogeheugen en GPU-tijd dan het transformermodel.",
  "NVIDIA's NGX makes DLSS FG's frames, as in a game without NVIDIA Streamline.": "NVIDIA's NGX maakt de frames van DLSS FG, zoals in een game zonder NVIDIA Streamline.",
  "NVIDIA's runtime did not start DLSS Frame Generation: it needs an RTX 40 or newer, and nvngx_dlssg.dll in the game's ngx folder (the builder's NVIDIA DLSS tick).": "NVIDIA's runtime heeft DLSS Frame Generation niet gestart: die heeft een RTX 40 of nieuwer nodig, en nvngx_dlssg.dll in de ngx-map van het spel (de optie NVIDIA DLSS van de builder).",
  "NVIDIA's second-generation transformer, its pick for Performance: sharper, at a little more GPU time.": "De tweede-generatie-transformer van NVIDIA, hun keuze voor Prestaties: scherper, voor iets meer GPU-tijd.",

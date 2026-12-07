@@ -113,7 +113,7 @@ pub const ROW_MIC_MISSING: u32 = 1 << 2;
 pub const ROW_OUTPUT_FORCED: u32 = 1 << 3;
 /// The window is the Output resolution's size: no Window scaling filter.
 pub const ROW_FILTER_UNNEEDED: u32 = 1 << 4;
-/// Under 7 GB of video memory: the DLSS model's K draws as CNN (E).
+/// The heap and active DLSS mode make the model row's K draw as CNN (E).
 pub const ROW_DLSS_SMALL_VRAM: u32 = 1 << 5;
 /// Steam Deck / handheld APU: handheld frame-rate divisor hints apply.
 pub const ROW_HANDHELD: u32 = 1 << 6;

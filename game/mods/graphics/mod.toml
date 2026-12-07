@@ -580,7 +580,7 @@ textWhen = [
   { when = "status.dlssEnvPreset != 0", text = "Preset %c (RX_VK_DLSS_PRESET)", vars = ["dlss.envPresetLetter"] },
 ]
 hintWhen = [
-  { when = "status.dlssEnvPreset == 0 && bit(status.rowBits, 32) && value == 0", text = "NVIDIA's CNN model, chosen for graphics cards with less than 7 GB of memory: less video memory and GPU time than the transformer." },
+  { when = "status.dlssEnvPreset == 0 && bit(status.rowBits, 32) && value == 0", text = "NVIDIA's CNN model, chosen for graphics cards with less than 9 GB of memory: less video memory and GPU time than the transformer." },
 ]
 type = "choice"
 options = ["Transformer (K)", "Transformer 2 (M)", "Transformer 2 (L)", "NVIDIA default", "CNN (E)", "CNN (F)"]

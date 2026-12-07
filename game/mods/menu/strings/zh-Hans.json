@@ -430,7 +430,7 @@
  "NVIDIA Streamline runs until the game restarts, and no other maker can run beside it: until then no frames are made. This choice applies after a restart.": "在游戏重启之前，NVIDIA Streamline会一直运行，其他生成方式无法同时运行，因此在此之前不会生成帧。此选择重启后生效。",
  "NVIDIA default": "NVIDIA默认",
  "NVIDIA default (RX_VK_DLSS_PRESET)": "NVIDIA默认 (RX_VK_DLSS_PRESET)",
- "NVIDIA's CNN model, chosen for graphics cards with less than 7 GB of memory: less video memory and GPU time than the transformer.": "NVIDIA的CNN模型：为显存不足7 GB的显卡选用，比Transformer占用更少的显存和GPU耗时。",
+ "NVIDIA's CNN model, chosen for graphics cards with less than 9 GB of memory: less video memory and GPU time than the transformer.": "NVIDIA的CNN模型：为显存不足9 GB的显卡选用，比Transformer占用更少的显存和GPU耗时。",
  "NVIDIA's NGX makes DLSS FG's frames, as in a game without NVIDIA Streamline.": "与没有NVIDIA Streamline的游戏相同，由NVIDIA的NGX生成DLSS FG的帧。",
  "NVIDIA's runtime did not start DLSS Frame Generation: it needs an RTX 40 or newer, and nvngx_dlssg.dll in the game's ngx folder (the builder's NVIDIA DLSS tick).": "NVIDIA运行库未启动DLSS Frame Generation：需要RTX 40或更新型号，以及游戏ngx文件夹中的nvngx_dlssg.dll（构建器的NVIDIA DLSS选项）。",
  "NVIDIA's second-generation transformer, its pick for Performance: sharper, at a little more GPU time.": "NVIDIA的第二代Transformer，是NVIDIA为性能模式选用的模型：更清晰，但GPU耗时略多。",
