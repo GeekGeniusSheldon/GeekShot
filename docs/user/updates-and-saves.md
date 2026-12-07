@@ -187,7 +187,8 @@ A portable launcher keeps its data in `Longshot\data` beside the program (profil
 settings and logs; recordings in each profile's `user` folder) and its cache in `Longshot\cache`.
 
 **The game folder** is where a version's built game lives: `builds\default` in that version's folder, inside
-**Installed versions**. It holds the game's logs (`logs\longshot_log.txt`), its bug reports (`bug-reports`) and the
+**Installed versions**. It holds the game's logs (`diagnostics\logs\longshot_log.txt`), its bug reports
+(`diagnostics\bug-reports`; a version from before Longshot 4.0 keeps them in `logs` and `bug-reports`) and the
 files your build added, such as the upscalers' in `ngx`. Never share it: it is built from your copy of the game.
 
 To open them from the launcher:

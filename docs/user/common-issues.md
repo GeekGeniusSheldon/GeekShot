@@ -116,8 +116,9 @@ the FPS on the title screen and in the first scene.
 
 ### Linux: Play closed before the game's log appeared
 
-Wait for the game to exit, then open `longshot_startup.log` in the [game folder](updates-and-saves.md#where-the-files-go)'s `logs` folder: it has up to 64 KiB of the game's
-startup errors and its exit status. Started from a terminal, the game prints there instead.
+Wait for the game to exit, then open **Settings → Troubleshooting → Open logs** in the launcher and read
+**Game launch**: it has what the game printed while it started, its startup errors with it. Started from a terminal,
+the game prints there instead.
 
 [Search startup reports](https://git.magicbean.dev/MagicBeanDev/Longshot/issues?q=startup)
 
@@ -331,9 +332,10 @@ exclude only Longshot's folders.
    log, a picture and your PC's details in a folder, with a link that opens the report form already filled in
    ([what is in it](reporting-and-contributing.md#report-a-bug)).
 3. **Or find the log yourself,** if the game doesn't get that far: **Settings → Troubleshooting → Open logs** in the
-   launcher, or `longshot_log.txt` in the [game folder](updates-and-saves.md#where-the-files-go)'s `logs` folder (the
-   last run; `longshot_log.1.txt` to `.4.txt` the four before it). On Linux, `longshot_startup.log` has the startup
-   errors. The logs are safe to send: your home folder is written `~` and your user name `<user>`.
+   launcher, or `longshot_log.txt` in the [game folder](updates-and-saves.md#where-the-files-go)'s `diagnostics\logs`
+   folder, `logs` in a version from before 4.0 (the last run; `longshot_log.1.txt` to `.4.txt` the four before it).
+   The launcher's **Game launch** log has what the game printed while it started. The logs are safe to send: your home
+   folder is written `~` and your user name `<user>`.
 4. **Run Longshot's own check.** Open the version's folder (**Versions**, select the version, **Open folder**), and in
    a terminal there run `./Longshot doctor` on Linux or `.\Longshot.exe doctor` on Windows. It looks at your graphics
    driver, free space, game file, folders, Windows' long paths and Defender, and says a fix for anything in the way.
