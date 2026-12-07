@@ -111,7 +111,7 @@ function render(): void {
   let graph: UiElement | null = null;
   if (pl.graphH > 0) {
     const b = graphBox(pl), cw = b.gw / COLS;
-    graph = <Box style={{ position: "relative", size: { width: pl.w, height: pl.graphH } }}>
+    graph = <Box style={{ position: "relative", size: { width: pl.w + 2 * pl.side, height: pl.graphH } }}>
       <Box style={{ position: "absolute", inset: { left: b.x0, top: 0 }, size: { width: b.gw, height: pl.graphH },
         overflow: "clip" }}>
         <Box style={{ position: "absolute", inset: { left: -cw, top: 0 }, drift }}>
@@ -126,10 +126,11 @@ function render(): void {
   // (the head's room over its texts (counter.ts plan): mounted that much nearer the edges, padded back on the sides and
   //  the bottom, so the texts are the old margin from every edge)
   //  (under the menu's banner while it is open: padded down to it)
+  //  (each Canvas is wider by its sides (counter.ts Plan side), where the texts' outlines are: padded that much less)
   const old = marginOf(l), room = Math.min(pl.room, old), margin = old - room, at = `${l.corner},${margin}`;
-  const top = l.under !== null ? Math.max(0, Math.round(l.under - old)) : 0;
+  const top = l.under !== null ? Math.max(0, Math.round(l.under - old)) : 0, across = Math.max(0, room - pl.side);
   const el = <Box style={{ flexDirection: "column", alignItems: l.corner & 1 ? "flexStart" : "flexEnd",
-    padding: { left: room, right: room, top, bottom: room } }}>{head}{graph}{body}</Box>;
+    padding: { left: across, right: across, top, bottom: room } }}>{head}{graph}{body}</Box>;
   if (shown && placed === at)
     shown.update(el);
   else {
@@ -154,10 +155,11 @@ function texts(): void {
     sys = stats.system(), sysAt = now();
   const rate = steady.rate(s.fps), pl = p = plan(s, footer ? sys : null, l, measure, width, String(rate).length);
   st = s;
-  head = <Canvas style={{ size: { width: pl.w, height: pl.headH } }} onDraw={(d) => drawHead(d, s, rate, pl)} />;
+  head = <Canvas style={{ size: { width: pl.w + 2 * pl.side, height: pl.headH } }}
+    onDraw={(d) => drawHead(d, s, rate, pl)} />;
   body = null;
   if (pl.bodyH > 0) {
-    const size = { width: pl.w, height: pl.bodyH }, key = bodyKey(s, pl);
+    const size = { width: pl.w + 2 * pl.side, height: pl.bodyH }, key = bodyKey(s, pl);
     if (key !== namesKey)   // (the names, dots and rules: drawn again only when what shows changes)
       namesKey = key, names = <Canvas style={{ size }} onDraw={(d) => drawBody(d, s, pl, false)} />;
     body = <Box style={{ position: "relative", size }}>{names}
@@ -183,13 +185,14 @@ function graphRead(force = false): void {
     nextRead = Math.max(Math.min(h.next + slot, t + slot / 2), t + slot / 4);
   } else
     nextRead = t + slot;
-  const newTop = scale(s.targetMs, t / 1000), key = [pl.w, pl.s, pl.level, pl.rtLane, newTop, s.targetMs].join();
+  const newTop = scale(s.targetMs, t / 1000), key = [pl.w, pl.side, pl.s, pl.level, pl.rtLane, newTop, s.targetMs].join();
   let changed = false;
   if (key !== stillKey) {   // (the floors, cap lines and scale: drawn again only when they change)
     stillKey = key;
     changed = true;
     const box = graphBox(pl);
-    still = <Canvas style={{ position: "absolute", inset: { left: 0, top: 0 }, size: { width: pl.w, height: pl.graphH } }}
+    still = <Canvas style={{ position: "absolute", inset: { left: 0, top: 0 },
+      size: { width: pl.w + 2 * pl.side, height: pl.graphH } }}
       onDraw={(d) => {
         drawGraphStill(d, s, pl, newTop);
         if (SLOW.every > 1)   // (the clip box, outlined)

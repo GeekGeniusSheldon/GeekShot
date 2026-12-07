@@ -297,6 +297,10 @@ export interface Plan {
    *  counter's place (RISE), would pass the head Canvas's top, which cuts them. The column is mounted that much nearer
    *  the edges and padded back on its other sides (main.tsx), so everything is where it was. */
   room: number;
+  /** The room either side of the column in each Canvas, virtual px (whole): a text's outline passes its box by its
+   *  step, and a Canvas cuts what passes its edges. Each Canvas is `w` and this twice wide, the column `side` in from
+   *  its left, and main.tsx pads it that much less, so the texts are where they were. */
+  side: number;
   /** The outline's step, virtual px: a point, a pixel at least (the old counter's `o`). */
   o: number;
   /** The graph's width (the column's from the graph on). */
@@ -391,12 +395,25 @@ export function plan(st: FrameStats, sys: SystemInfo | null, look: Look, measure
   //  "FPS" is bold capitals, wider than the estimate's average letter, and its outline: the Canvas cuts what passes it)
   const num = Math.max(3, digits) * measure("0", textPx(BIG, t)) * 1.15 + 4 * s
     + measure("FPS", textPx(SMALL, t)) * 1.4 + 4 * s;
-  const raw = Math.max(level >= GRAPH ? gw + 36 * s : 0, num, base ? measure(base, textPx(SMALL, t)) : 0,
-    level >= FRAME_TIME ? 150 * s : 0, ...footer.map((l) => Math.min(measure(l, textPx(LABEL, t)), gw)));
+  // (the frame time's row as drawHead draws it, measured: its texts now, and never narrower than two-digit times, so
+  //  it does not change width at each reading. 150 points was too few: "16.7 ms  1% low 17.6 ms" is about 195, and the
+  //  row started left of its Canvas, its first digit cut)
+  let frameRow = 0;
+  if (level >= FRAME_TIME && st.frameMs !== null) {
+    const small = textPx(SMALL, t);
+    frameRow = Math.max(width(msText(st.frameMs), small), width("00.0 ms", small)) + 10 * s
+      + Math.max(width(lowText(st.lowFps), small), width(lowText(1000 / 99.9), small));
+  }
+  const raw = Math.max(level >= GRAPH ? gw + 36 * s : 0, num, base ? width(base, textPx(SMALL, t)) : 0,
+    level >= FRAME_TIME ? 150 * s : 0, frameRow,
+    ...footer.map((l) => Math.min(width(l, textPx(LABEL, t)), gw)));
   const step = 16 * s;   // (widths in steps: a line a little longer or shorter does not move the counter's edge)
   const over = Math.ceil(RISE * textPx(BIG, t) + 2 * s);   // (the raise, and the outline's step over the line)
   const o = Math.max(1, s * sc) / sc;   // (the outline's step: a point, a pixel at least)
-  return { s, t, w: Math.ceil(Math.ceil(raw / step) * step), left, level, headH: Math.ceil(head) + over, room: over, o,
+  // (the outline's step and a pixel of its edge's smoothing, within the room the column is padded by (main.tsx))
+  const side = Math.min(over, Math.ceil(o + 1 / sc));
+  return { s, t, w: Math.ceil(Math.ceil(raw / step) * step), left, level, headH: Math.ceil(head) + over, room: over,
+    side, o,
     graphH: Math.ceil(graph), bodyH: body > 0.5 ? Math.ceil(body) : 0, bodyTop: (rtLane ? 10 : 6) * s, gw, footer,
     devRows, rtLane };
 }
@@ -451,18 +468,18 @@ function digitCell(d: Draw, size: number): number {
   return w;
 }
 
-/** The head drawn into a Canvas `p.w` by `p.headH`: the number (`rate`, Steady's) and "FPS", the frame generation
+/** The head drawn into a Canvas `p.w` (and its sides) by `p.headH`: the number (`rate`, Steady's) and "FPS", the frame generation
  *  line, the frame time and its 1% low; at the corner's edge. */
 export function drawHead(d: Draw, st: FrameStats, rate: number, p: Plan): void {
   const { s, left, level } = p;
-  const edge = left ? 0 : p.w, align = left ? "start" : "end";
+  const edge = left ? p.side : p.side + p.w, align = left ? "start" : "end";
   const big = textPx(BIG, p.t), small = textPx(SMALL, p.t);
   freshWidths(d);
   // (the number: the classic green at FPS whatever the rate; from Frame time on graded against the cap's rate)
   const numColor = level >= FRAME_TIME && st.gameFps > 0 ? GRADE[rateGrade(st.gameFps, st.targetMs)] : GREEN;
   const n = String(rate), cell = digitCell(d, big), fw = boldWidth(d, "FPS", small), gap = 4 * s;
   const nw = n.length * cell;
-  const nx = left ? 0 : p.w - fw - gap - nw;
+  const nx = left ? edge : edge - fw - gap - nw;
   for (let k = 0; k < n.length; k++)   // (each digit centred in its cell: tabular, the number never shifts)
     say(d, p, n[k], { x: nx + (k + 0.5) * cell, y: p.room, color: numColor, size: big, weight: "bold", align: "center" },
       true);
@@ -477,7 +494,7 @@ export function drawHead(d: Draw, st: FrameStats, rate: number, p: Plan): void {
     const mc = GRADE[rateGrade(1000 / st.frameMs, st.targetMs)];
     const ms = msText(st.frameMs), low = lowText(st.lowFps);
     const mw = tabWidth(d, ms, small), lw = tabWidth(d, low, small), between = 10 * s;
-    const x = left ? 0 : p.w - mw - between - lw;
+    const x = left ? edge : edge - mw - between - lw;
     say(d, p, ms, { x, y, color: mc, size: small, weight: "bold" });
     say(d, p, low, { x: x + mw + between, y, color: SOFT, size: small, weight: "bold" });
   }
@@ -485,7 +502,7 @@ export function drawHead(d: Draw, st: FrameStats, rate: number, p: Plan): void {
 
 /** Where the graph is in its area (`p.w` by `p.graphH`): its left, width, top and floor, and the lane's. */
 export function graphBox(p: Plan) {
-  const s = p.s, gw = p.gw, x0 = p.left ? 0 : p.w - gw, gy0 = 8 * s, gy1 = gy0 + GH * s;
+  const s = p.s, gw = p.gw, x0 = p.side + (p.left ? 0 : p.w - gw), gy0 = 8 * s, gy1 = gy0 + GH * s;
   const ry0 = gy1 + 6 * s, ry1 = ry0 + LANE * s;
   return { x0, gw, gy0, gy1, ry0, ry1 };
 }
@@ -521,7 +538,7 @@ export function drawGraphStill(d: Draw, st: FrameStats, p: Plan, top: number): v
 
 /** What the body's names show: they are drawn again only when it changes. */
 export const bodyKey = (st: FrameStats, p: Plan): string =>
-  [p.w, p.s, p.t, p.level, p.rtLane && st.renderThread !== null, p.level >= DEV && (st.dev?.nrTime ?? null) !== null,
+  [p.w, p.side, p.s, p.t, p.level, p.rtLane && st.renderThread !== null, p.level >= DEV && (st.dev?.nrTime ?? null) !== null,
     JSON.stringify(p.devRows), p.footer.join("|"), p.bodyH, p.bodyTop, t("Game")].join(",");
 
 /** The body's names (`values` false: the dots, the names, the rules, the footer; drawn again only when bodyKey
@@ -531,7 +548,7 @@ export const bodyKey = (st: FrameStats, p: Plan): string =>
 export function drawBody(d: Draw, st: FrameStats, p: Plan, values: boolean, from = 0, to = Infinity): void {
   const { s, left, level } = p;
   const small = textPx(SMALL, p.t), label = textPx(LABEL, p.t), lh = LH * s;
-  const gw = p.gw, x0 = left ? 0 : p.w - gw, x1 = x0 + gw, half = gw / 2;
+  const gw = p.gw, x0 = p.side + (left ? 0 : p.w - gw), x1 = x0 + gw, half = gw / 2;
   let by = p.bodyTop, item = 0;
   /** Whether the next item (a row's name or value, a heading, a rule, a footer line) is this drawing's: items
    *  `from` to `to` (main.tsx draws the body in parts, one a frame). */
@@ -623,7 +640,7 @@ export function drawBody(d: Draw, st: FrameStats, p: Plan, values: boolean, from
   }
   if (p.footer.length && !values) {
     let fy = p.bodyH - p.footer.length * lh;
-    const edge = left ? 0 : p.w, align = left ? "start" : "end";
+    const edge = left ? p.side : p.side + p.w, align = left ? "start" : "end";
     for (const line of p.footer) {
       if (mine())
         say(d, p, line, { x: edge, y: fy + s, color: SOFT, size: label, weight: "bold", align });
