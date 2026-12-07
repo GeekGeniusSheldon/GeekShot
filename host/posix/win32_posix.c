@@ -531,8 +531,13 @@ void ExitThread(DWORD code) {
     thread_finish(code);
     pthread_exit(NULL);
 }
+__attribute__((weak)) void hos_log_close(void);   /* (host/hos_thread.c; absent from a check that links this file alone) */
 void ExitProcess(UINT code) {
-    /* (at once, as Windows ends the other threads first: exit() would run static destructors under running threads) */
+    /* (at once, as Windows ends the other threads first: exit() would run static destructors under running threads. The
+       log's queued lines first, the queue closed so no thread's line is left in it: _exit runs no atexit. On Windows
+       ExitProcess writes no queue: the host's ways out flush it before calling it (hos_close_finish, svcExitProcess), and
+       the CRT's atexit does on a return from main or exit()) */
+    if (hos_log_close) hos_log_close();
     fflush(NULL);
     _exit((int)code);
 }
@@ -1329,7 +1334,9 @@ static void on_signal(int sig, siginfo_t *si, void *uctx) {
        (the legacy CRASH log's read/write interpretation stays unchanged). */
     rec.ExceptionInformation[13] = (ULONG_PTR)sig;
     rec.ExceptionInformation[14] = (ULONG_PTR)(intptr_t)si->si_code;
-    if (unhandled && unhandled(&ep) == EXCEPTION_CONTINUE_EXECUTION) {
+    /* (once: SetUnhandledExceptionFilter publishes it under handlers_mu, which a signal handler cannot take) */
+    const LPTOP_LEVEL_EXCEPTION_FILTER filter = __atomic_load_n(&unhandled, __ATOMIC_ACQUIRE);
+    if (filter && filter(&ep) == EXCEPTION_CONTINUE_EXECUTION) {
         context_to(uc, &ctx);
         return;
     }
@@ -1390,8 +1397,7 @@ ULONG RemoveVectoredExceptionHandler(void *h) {
 LPTOP_LEVEL_EXCEPTION_FILTER SetUnhandledExceptionFilter(LPTOP_LEVEL_EXCEPTION_FILTER f) {
     pthread_mutex_lock(&handlers_mu);
     install_signals();
-    LPTOP_LEVEL_EXCEPTION_FILTER old = unhandled;
-    unhandled = f;
+    LPTOP_LEVEL_EXCEPTION_FILTER old = __atomic_exchange_n(&unhandled, f, __ATOMIC_ACQ_REL);
     pthread_mutex_unlock(&handlers_mu);
     return old;
 }

@@ -138,6 +138,12 @@ unsafe fn input_of(c: &InputC) -> Input {
         now_ns: if c.version >= 9 { c.now_ns } else { 0 },
         glyphs: c.glyphs,
         keys: keys.to_vec(),
+        repeat_keys: if c.version >= 14 {
+            // SAFETY: the caller's: `nrepeat_keys` readable key codes.
+            unsafe { slice(c.repeat_keys, c.nrepeat_keys) }.to_vec()
+        } else {
+            Vec::new()
+        },
         text: String::from_utf8_lossy(text).into_owned(),
         compose: String::from_utf8_lossy(compose).into_owned(),
         compose_caret: usize::try_from(c.compose_caret).ok(),
@@ -156,6 +162,8 @@ unsafe fn input_of(c: &InputC) -> Input {
         },
         pointer_in: if c.version >= 12 { c.pointer_in } else { 0 },
         focus_in: if c.version >= 12 { c.focus_in } else { 0 },
+        parked: Vec::new(),
+        early: game_ui::input::Typed::default(),
     }
 }
 

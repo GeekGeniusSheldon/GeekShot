@@ -14,7 +14,11 @@
 //!   without a controller has its main rigid body's transform or velocity set instead;
 //! - shown: the model controller's byte and its change bit, as OneShotSetModelVisible sets them;
 //! - a hit: a one-shot internal hit registered with the life component, which the life apply later in the update
-//!   makes (with the game's own death processing).
+//!   makes (with the game's own death processing);
+//! - Link's air peak (`player.resetAirPeak`): his life component's highest y since he stood, set to his y, before
+//!   his update's own reading of it (a store from the main thread was undone by that update: it read the peak first
+//!   and stored the greater of it and his y after the store). A write of its own, as a hit is: never merged with
+//!   another field, so it never waits on one's success and never joins an entry a table published before it holds.
 //!
 //! A write its actor's update has not taken within [`WRITE_FRAMES`] frames (the actor frozen, or gone) is dropped.
 //! Each is taken at most once, by one thread: a ticket per pending write, compare-and-swapped. A ticket is
@@ -59,8 +63,11 @@ impl WriteKinds {
     pub const SHOWN: Self = Self(1 << 4);
     /// A hit: a separate, one-shot request, never merged with a setter or another hit.
     pub const DAMAGE: Self = Self(1 << 5);
+    /// Link's air peak set to his y (`crate::player::reset_air_peak_of`): his, by his address only; a separate request
+    /// as a hit is, never merged with a setter or another reset.
+    pub const AIR_PEAK: Self = Self(1 << 6);
     /// Every kind.
-    pub const ALL: Self = Self(0x3f);
+    pub const ALL: Self = Self(0x7f);
 
     /// The bits.
     #[must_use]
@@ -136,6 +143,8 @@ pub struct ActorWrite {
     pub vel: Option<[f32; 3]>,
     /// Shown.
     pub shown: Option<bool>,
+    /// Link's air peak set to his y: for his address only.
+    pub air_peak: bool,
     /// Who asked for a hit (0: no one in particular): [`WriteQueue::cancel_hits`] takes back only that one's.
     pub tag: u32,
 }
@@ -144,7 +153,7 @@ impl ActorWrite {
     /// A write of nothing yet, to `target`.
     #[must_use]
     pub const fn new(target: WriteTarget) -> Self {
-        Self { target, life: None, damage: None, pos: None, rot: None, vel: None, shown: None, tag: 0 }
+        Self { target, life: None, damage: None, pos: None, rot: None, vel: None, shown: None, air_peak: false, tag: 0 }
     }
 
     /// The fields it sets.
@@ -162,6 +171,7 @@ impl ActorWrite {
         set(self.vel.is_some(), WriteKinds::VEL);
         set(self.shown.is_some(), WriteKinds::SHOWN);
         set(self.damage.is_some(), WriteKinds::DAMAGE);
+        set(self.air_peak, WriteKinds::AIR_PEAK);
         k
     }
 }
@@ -564,6 +574,12 @@ impl WriteQueue {
         };
         let Some(address) = address else { return false };
         let Some(components) = ptr(address, layout::COMPONENTS) else { return false };
+        // (Link's air peak: alone, by his address only, host code's that holds him)
+        if what.contains(WriteKinds::AIR_PEAK)
+            && (what != WriteKinds::AIR_PEAK || !matches!(w.target, WriteTarget::Address(_)))
+        {
+            return false;
+        }
         let mut source = None;
         if let Some(hit) = w.damage {
             // (a hit alone, in range, of a listed actor that can take one, from a live listed source; or Link's own
@@ -589,9 +605,12 @@ impl WriteQueue {
             }
         }
         let life = ptr(components, layout::LIFE_COMPONENT).unwrap_or(0);
+        // (a hit and an air peak reset each in a slot of its own, with its own ticket: never merged into another write,
+        //  so neither waits on another field's success, and a reset never joins a write a site may take from a table
+        //  published before it)
         let mergeable = |i: usize, p: &Pending| {
             p.used
-                && !(WriteKinds(p.e.what) | what).intersects(WriteKinds::DAMAGE)
+                && !(WriteKinds(p.e.what) | what).intersects(WriteKinds::DAMAGE | WriteKinds::AIR_PEAK)
                 && (p.age < 0 || self.tickets.at(i).load(Ordering::Acquire) & 3 == T_WAITING)
                 && p.e.actor == address
                 && p.e.components == components
@@ -653,7 +672,11 @@ impl ActorList {
     #[must_use]
     pub fn can_write(&self, handle: Handle, what: WriteKinds, features: Features) -> bool {
         let Some(a) = self.find(handle) else { return false };
-        if what.is_empty() || !WriteKinds::ALL.contains(what) || !has_actor_vtable(a.address) {
+        if what.is_empty()
+            || !WriteKinds::ALL.contains(what)
+            || what.contains(WriteKinds::AIR_PEAK)
+            || !has_actor_vtable(a.address)
+        {
             return false;
         }
         let lives = matches!((a.life, a.max_life), (Some(l), Some(m)) if l >= 1 && m >= 1) && a.type_name != "Player";
@@ -714,13 +737,22 @@ pub fn site_writes(g: &mut GuestCtx<'_>, table: &WriteTable, actor: u64) {
     }
 }
 
-/// The site `actors.write` as a fake game reaches it (the feature `fake`): the writes of the table for `actor`, each
-/// taken by its ticket and handed to `made`, the fake game's own way of making it (`false`: dropped).
+/// The site `actors.write` as a fake game reaches it (the feature `fake`): the writes of the table for `actor` (with
+/// `only`, just those of exactly those kinds: the others are left for an update that never takes them), each taken by
+/// its ticket and handed to `made`, the fake game's own way of making it (`false`: dropped).
 #[cfg(feature = "fake")]
-pub fn fake_site_writes(table: &WriteTable, actor: u64, made: &mut dyn FnMut(&WriteEntry) -> bool) {
+pub fn fake_site_writes(
+    table: &WriteTable,
+    actor: u64,
+    only: Option<WriteKinds>,
+    made: &mut dyn FnMut(&WriteEntry) -> bool,
+) {
     let entries = table.entries();
     let lo = entries.partition_point(|e| e.actor < actor);
     for e in entries[lo..].iter().take_while(|e| e.actor == actor) {
+        if only.is_some_and(|k| e.what != k.bits()) {
+            continue;
+        }
         let Some(ticket) = table.tickets.0.get(e.ticket as usize) else { continue };
         let want = (table.epoch << 2) | T_WAITING;
         if ticket.compare_exchange(want, (table.epoch << 2) | T_TAKEN, Ordering::AcqRel, Ordering::Relaxed).is_err() {
@@ -754,6 +786,9 @@ fn make(g: &mut GuestCtx<'_>, e: &WriteEntry, actor: u64) -> bool {
     }
     if ok && what.contains(WriteKinds::DAMAGE) {
         ok = write_damage(g, e);
+    }
+    if ok && what.contains(WriteKinds::AIR_PEAK) {
+        ok = crate::player::reset_air_peak_of(actor);
     }
     ok
 }
@@ -1047,6 +1082,116 @@ mod tests {
         assert!(!list.can_write(Handle { id: 1, generation: 1 }, WriteKinds::LIFE, features()));
         assert!(!list.can_write(Handle { id: 2, generation: 1 }, WriteKinds::LIFE, features()));
         assert!(!list.can_write(Handle { id: 2, generation: 1 }, WriteKinds::NONE, features()));
+    }
+
+    #[test]
+    fn links_air_peak_is_set_to_his_y_at_his_update_and_only_by_his_address() {
+        // (his life component: the life components' class, its internal damage calculator's actor him, a peak; his
+        //  player object, its actor him: where his fall start is kept)
+        let player = link_with_air_peak();
+        let list = listed(&[0]);
+        let h = Handle { id: 1, generation: 1 };
+        assert!(!list.can_write(h, WriteKinds::AIR_PEAK, features()), "never a listed actor's");
+        let mut q = queue();
+        let mut published = Published::default();
+        let by_handle = ActorWrite { air_peak: true, ..ActorWrite::new(WriteTarget::Listed(h)) };
+        assert_eq!(q.writes(&list, features(), &[by_handle], &mut |_| true), 0, "not by a handle");
+        let w = ActorWrite { air_peak: true, ..ActorWrite::new(WriteTarget::Address(actor(0))) };
+        assert_eq!(
+            q.writes(&list, features(), &[w], &mut |t| {
+                published.0.push(t);
+                true
+            }),
+            1
+        );
+        assert_eq!(peak_sampled(0), Some(9.0), "nothing before his update");
+        site(published.last(), actor(0));
+        assert_eq!(peak_sampled(0), Some(2.5), "his y, at his update");
+        assert_eq!(host_sys::fake::read(player + 0x18d4, 4), 2.5f32.to_le_bytes(), "and his fall start");
+        q.writes(&list, features(), &[], &mut |t| {
+            published.0.push(t);
+            true
+        });
+        assert_eq!(q.counts(), WriteCounts { made: 1, dropped: 0 });
+        // (with another field in the same write: refused, a reset is a write of its own)
+        let mixed =
+            ActorWrite { air_peak: true, pos: Some([0.0; 3]), ..ActorWrite::new(WriteTarget::Address(actor(0))) };
+        assert_eq!(q.writes(&list, features(), &[mixed], &mut |_| true), 0);
+    }
+
+    /// Link (actor 0) with a life component and a player object the air peak reset can write, his y 2.5, his peak 9.
+    fn link_with_air_peak() -> u64 {
+        use crate::locations::fake as locations;
+        world();
+        put_actor(0, 1);
+        put_life(0, "Player", 12, 12);
+        put_pos(0, [1.0, 2.5, 3.0]);
+        let (lc, class) = (life(0), MISC + 0x8000);
+        locations::set(Location::rules_lifeVtable, class);
+        host_sys::fake::write_u64(lc, class);
+        host_sys::fake::write_u64(lc + 0x1340, actor(0));
+        host_sys::fake::write_u32(lc + 0x1898, 9.0f32.to_bits());
+        let player = MISC + 0xa000;
+        host_sys::fake::write_u64(components(0) + 0x358, player);
+        host_sys::fake::write_u64(player + 24, actor(0));
+        player
+    }
+
+    /// His air peak as his update's site samples it (`crate::player::seen`).
+    fn peak_sampled(k: u64) -> Option<f32> {
+        crate::player::seen(actor(k));
+        crate::player::air_peak(actor(k))
+    }
+
+    /// A reset accepted while a move for Link is published, and his update takes the move from that table before the
+    /// next frame hands the writes on: the reset is not in the taken entry, it has its own ticket, and the next table
+    /// makes it. And a move that cannot be made (no controller here) leaves the reset made: they are separate writes.
+    #[test]
+    fn an_air_peak_reset_has_its_own_ticket_and_never_joins_a_published_write() {
+        link_with_air_peak();
+        let list = listed(&[0]);
+        let mut q = queue();
+        let mut published = Published::default();
+        let link = WriteTarget::Address(actor(0));
+        let pos = ActorWrite { pos: Some([4.0, 5.0, 6.0]), ..ActorWrite::new(link) };
+        assert_eq!(
+            q.writes(&list, features(), &[pos], &mut |t| {
+                published.0.push(t);
+                true
+            }),
+            1
+        );
+        // (the next frame's reset accepted, then the move taken from the table published before it)
+        let reset = ActorWrite { air_peak: true, ..ActorWrite::new(link) };
+        assert!(q.queue(&list, features(), &reset));
+        let first = published.0[0].as_deref().unwrap();
+        assert_eq!((first.n, WriteKinds(first.entries()[0].what)), (1, WriteKinds::POS), "the move alone");
+        site(first, actor(0));
+        assert_eq!(peak_sampled(0), Some(9.0), "the move's entry made no reset");
+        q.writes(&list, features(), &[], &mut |t| {
+            published.0.push(t);
+            true
+        });
+        let t = published.last();
+        assert_eq!((t.n, WriteKinds(t.entries()[0].what)), (1, WriteKinds::AIR_PEAK), "the reset, with its own ticket");
+        site(t, actor(0));
+        assert_eq!(peak_sampled(0), Some(2.5), "made at his next update");
+        q.writes(&list, features(), &[], &mut |t| {
+            published.0.push(t);
+            true
+        });
+        assert_eq!(q.counts(), WriteCounts { made: 1, dropped: 1 }, "the reset made, the move not");
+        // (queued in one frame, a move and a reset are two entries, each with its own ticket)
+        assert_eq!(
+            q.writes(&list, features(), &[pos, reset], &mut |t| {
+                published.0.push(t);
+                true
+            }),
+            2
+        );
+        let t = published.last();
+        assert_eq!(t.n, 2, "two entries");
+        assert_ne!(t.entries()[0].ticket, t.entries()[1].ticket);
     }
 
     #[test]

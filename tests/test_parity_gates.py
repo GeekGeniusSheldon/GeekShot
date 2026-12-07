@@ -583,8 +583,13 @@ class Scenario(unittest.TestCase):
         # the 60 cap: at any other the game's rate follows the frames' own, and a frame under 60 fps steps more than a
         # 60th (two runs of main walked 0.3 m and 4.7 m on the same presses, Uncapped on a busy PC)
         self.assertEqual(pg.BASE_ENV["HOS_FPS_MAX"], "60")
-        # (the real-time step is the game side's now: game/crates/game-core video.rs, handed the host's cap by game_presented)
-        self.assertIn("game_presented(now, (uint32_t)fps_max());", (ROOT / "host" / "nn_vi.c").read_text(encoding="utf-8"))
+        # (the real-time step is the game side's now: game/crates/game-core video.rs, handed the host's cap by game_presented:
+        # the cap the present was paced at, taken once from fps_max() and passed on through realtime_step)
+        vi = (ROOT / "host" / "nn_vi.c").read_text(encoding="utf-8")
+        self.assertIn("const int cap = fps_max(),", vi)
+        self.assertIn("? shown : now, cap);", vi)
+        self.assertIn("static void realtime_step(int64_t now, int cap) {", vi)
+        self.assertIn("game_presented(now, (uint32_t)cap);", vi)
         video = (ROOT / "game" / "crates" / "game-core" / "src" / "video.rs").read_text(encoding="utf-8")
         # (Game speed, the game's game_speed setting from its snapshot: Real time without one)
         self.assertIn("REAL_TIME.store(now.as_ref().is_none_or(|s| s.game_speed != 0), Ordering::Relaxed);", video)

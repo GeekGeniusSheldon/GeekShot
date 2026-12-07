@@ -60,6 +60,30 @@ class Plan(unittest.TestCase):
         self.assertFalse(ab.in_run({}, {"HOS_COLLECT_WIDE": "off"}, wired)[0])                 # (HOS_AB takes numbers)
         self.assertFalse(ab.in_run({"HOS_COLLECT_WIDE": "x"}, {"HOS_COLLECT_WIDE": "0"}, wired)[0])
         self.assertFalse(ab.in_run({}, {"HOS_COLLECT_WIDE": "0", "RX_Y": "1"}, wired)[0])      # (two switches)
+        # (values host/hos_ab.c ab_parse refuses: past 1e9, or 24 characters and more)
+        self.assertFalse(ab.in_run({}, {"HOS_COLLECT_WIDE": "1000000001"}, wired)[0])
+        self.assertTrue(ab.in_run({}, {"HOS_COLLECT_WIDE": "-1000000000"}, wired)[0])
+        self.assertFalse(ab.in_run({}, {"HOS_COLLECT_WIDE": "0" * 24}, wired)[0])
+
+    def test_in_run_renderer_values(self):
+        """A renderer reader takes HOS_AB's bare number on its flipped side and its own parse of the environment on the
+        other: RX_VK_PIPE_FAST=3 is mode 1 from the environment and mode 2 from HOS_AB (vk_draw.cpp), so only 0 against
+        unset goes within one run (review of #3491)"""
+        wired, renderer = {"RX_VK_PIPE_FAST", "HOS_COLLECT_WIDE"}, {"RX_VK_PIPE_FAST"}
+        self.assertEqual(ab.in_run({}, {"RX_VK_PIPE_FAST": "0"}, wired, renderer), (True, "RX_VK_PIPE_FAST"))
+        self.assertFalse(ab.in_run({}, {"RX_VK_PIPE_FAST": "3"}, wired, renderer)[0])
+        self.assertFalse(ab.in_run({}, {"RX_VK_PIPE_FAST": "1"}, wired, renderer)[0])
+        self.assertFalse(ab.in_run({"RX_VK_PIPE_FAST": "2"}, {"RX_VK_PIPE_FAST": "0"}, wired, renderer)[0])
+        self.assertTrue(ab.in_run({}, {"HOS_COLLECT_WIDE": "3"}, wired, renderer)[0])   # (the host's own: as before)
+        self.assertIn("RX_VK_PIPE_FAST", ab.renderer_switches())
+        self.assertNotIn("HOS_COLLECT_WIDE", ab.renderer_switches())
+
+    def test_in_run_not_with_two_runtimes_or_a_route(self):
+        """One run has one runtime and plays a route once: two runtimes (--a-runtime) or a route go in separate runs,
+        or side B's runtime would never run and a route's dense stretch could fall on one side every run (review of #3491)"""
+        wired = {"RX_VK_MESH_CONV"}
+        self.assertFalse(ab.in_run({}, {"RX_VK_MESH_CONV": "0"}, wired, wired, two_runtimes=True)[0])
+        self.assertFalse(ab.in_run({}, {"RX_VK_MESH_CONV": "0"}, wired, wired, route=True)[0])
 
     def test_wired_from_source(self):
         found = ab.wired_switches()
@@ -70,6 +94,17 @@ class Plan(unittest.TestCase):
         with open(os.path.join(d, "host", "x.c"), "w") as f:
             f.write('int a = hos_ab_value("HOS_ONE", v); int b = getenv("HOS_TWO");')
         self.assertEqual(ab.wired_switches(d), {"HOS_ONE"})
+
+    def test_wired_renderer_readers(self):
+        """The renderer's readers ask through the host's table (MkwVkHost.ab_value), as tests/test_hos_ab.py counts them:
+        dev.py ab flips them within one run too, not in separate runs"""
+        self.assertIn("RX_VK_MESH_CONV", ab.wired_switches())
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        os.makedirs(os.path.join(d, "gpu", "vk"))
+        with open(os.path.join(d, "gpu", "vk", "x.cpp"), "w") as f:
+            f.write('const int v = host && host->ab_value ? host->ab_value("RX_VK_ONE", e) : e; getenv("RX_VK_TWO");')
+        self.assertEqual(ab.wired_switches(d), {"RX_VK_ONE"})
 
     def test_order_interleaved(self):
         self.assertEqual(ab.order(3, "separate"), [("A", 1), ("B", 1), ("A", 2), ("B", 2), ("A", 3), ("B", 3)])
@@ -227,6 +262,15 @@ class Facts(unittest.TestCase):
         self.assertEqual(len(f["ab_lines"]), 1)
         self.assertEqual(ab.log_facts("longshot v1\nvk: switches set: none\n")["switches"], {})
 
+    def test_dlss_evidence(self):
+        load = "[main] vk: programs are loaded before the title (start): RX_VK_LOAD=start"
+        feature = "vk: NVIDIA DLSS: feature 1 made (the first; frame 31), mode 2, preset K"
+        memory = "vk: status: 600 frames, the slowest 8.0 ms; 7.0 GB; NVIDIA DLSS: its images 50 MB, its own 86 MB"
+        dlaa = memory.replace("NVIDIA DLSS", "NVIDIA DLAA")
+        f = ab.log_facts("\n".join((LOG, load, feature, memory, dlaa, "vk: status: unrelated")))
+        self.assertEqual(f["run_metadata_lines"], [load, feature])
+        self.assertEqual(f["whole_run_status_lines"], [memory, dlaa])
+
     def test_same_or_not(self):
         status = {"renderer": "Vulkan: RX 580", "window": {"width": 1280, "height": 720}}
         opts = [{"key": "upscaler", "text": "FSR 3.1"}, {"key": "resolution", "text": "67%"}]
@@ -381,7 +425,15 @@ class WriteUp(unittest.TestCase):
             runs.append(r)
         res = {"runs": runs, "ran": runs[0]["ran"], "gpu": "RX 580", "system": "Linux 7"}
         res["verdict"] = ab.verdict([60, 61], [66, 67])
+        load = "vk: programs are loaded before the title (start): RX_VK_LOAD=start"
+        feature = "vk: NVIDIA DLSS: feature 1 made (the first; frame 31), mode 2, preset K"
+        memory = "vk: status: 600 frames, the slowest 100.0 ms; 7.0 GB; NVIDIA DLSS: its images 50 MB, its own 86 MB"
+        runs[0]["run_metadata_lines"] = [load, feature]
+        runs[1]["whole_run_status_lines"] = [memory]
         text = ab.measurements(p, res)
+        self.assertIn("**Run metadata**\n\n```\nA1: %s\nA1: %s\n```" % (load, feature), text)
+        self.assertIn("**Whole-run DLSS and DLAA status** (samples can include frames outside the FPS and p99 window)"
+                      "\n\n```\nB1: %s\n```" % memory, text)
         self.assertTrue(text.startswith("**Verdict:** faster:"))
         self.assertIn("**Setup:** Linux 7, RX 580; Market", text)
         self.assertIn("(window 1280x720)", text)
@@ -482,6 +534,19 @@ class WriteUp(unittest.TestCase):
         self.assertEqual(ab.summarise(p, runs)["verdict"][0], "too few runs")   # (one run a side)
         runs[1]["error"] = "the game ended"
         self.assertIsNone(ab.summarise(p, runs)["verdict"])
+
+    def test_summarise_refuses_an_in_run_side_never_measured(self):
+        """An in-run comparison whose HOS_AB the game refused has frames of neither side (ab_side -1): refused, not a
+        verdict of nothing (review of #3491)"""
+        p = plan("in-run", "switch")
+        ran = {"options": {}, "switches": {}, "renderer": "r", "window": None, "version": "v"}
+        rows = [{"ms": "16", "ab_side": "-1", "at_ns": str(i * 16000000)} for i in range(500)]
+        summary, periods, dropped, left_out = ab.in_run_stats(rows, "AB1")
+        runs = [{"side": "AB", "k": 1, "ran": ran, "ab": summary, "periods": periods, "dropped": dropped,
+                 "left_out": left_out, "line": "ab"}]
+        res = ab.summarise(p, runs)
+        self.assertIsNone(res["verdict"])
+        self.assertTrue(any("no measured frames" in x for x in res["problems"]), res["problems"])
 
 
 class CommandPath(unittest.TestCase):
@@ -588,7 +653,7 @@ class CommandPath(unittest.TestCase):
             session.log.assert_not_called()
             self.assertIn("copy and analysis", result["timing"])
 
-    def run_after_the_menu_read(self, reads, boundary_ns):
+    def run_after_the_menu_read(self, reads, boundary_ns, hour=None, events=None):
         """run_one with the menu read at boundary_ns on the host's clock, and reads(n) the trace's rows at its n-th read
         after that one: where the measured window started, how many reads there were after the menu's, the run's result"""
         import longshot_bridge
@@ -596,8 +661,9 @@ class CommandPath(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             p = plan()
             p.update(folder=os.path.join(d, "runs"), warmup=0, seconds=10)
-            p["scene"].update(hour=None, age=None, dest=None)
+            p["scene"].update(hour=hour, age=None, dest=None)
             p["sides"]["A"]["runtime"] = os.path.join(d, "rt")
+            events = [] if events is None else events   # (the clock's actions, the warm-up's end and the menu's read, in order)
             os.makedirs(p["folder"])
             pinned, log = os.path.join(d, "pinned"), os.path.join(d, "log")
             for path, text in ((pinned, ""), (log, LOG)):
@@ -612,9 +678,14 @@ class CommandPath(unittest.TestCase):
             def must(name, **kw):
                 if name == "option_get":
                     after[0] = 0
+                    events.append("menu")
                     return {"options": []}
                 return {}
             game.must.side_effect = must
+            game.cheat.side_effect = lambda action: events.append(("cheat", action))
+            def settled(_rows):
+                events.append("settled")
+                return True
             def read_trace(path):
                 if after[0] is None:
                     return [{"at_ns": "0", "ms": "50"}]
@@ -628,7 +699,7 @@ class CommandPath(unittest.TestCase):
             with mock.patch.object(longshot_bridge, "start_session", return_value=session), \
                  mock.patch.object(drive, "Game", return_value=game), mock.patch.object(ab.time, "sleep"), \
                  mock.patch.object(ab.time, "perf_counter_ns", return_value=boundary_ns), \
-                 mock.patch.object(ab, "read_trace", side_effect=read_trace), mock.patch.object(ab, "settled", return_value=True), \
+                 mock.patch.object(ab, "read_trace", side_effect=read_trace), mock.patch.object(ab, "settled", side_effect=settled), \
                  mock.patch.object(ab, "window", side_effect=window), mock.patch.object(ab.shutil, "copyfile"):
                 result = ab.run_one(p, "A", 1, pinned)
             return starts, after[0], result
@@ -645,6 +716,22 @@ class CommandPath(unittest.TestCase):
         self.assertNotIn("error", result)
         self.assertEqual(starts, [5000000000])   # (the read: not the late batch's last frame, 4 s)
         self.assertGreaterEqual(reads, 3)   # (it waited for the frame from after the read, 6 s)
+
+    def test_run_sets_the_hour_again_after_the_warm_up(self):
+        """A scene's hour is set at the teleport and again once the warm-up settles, before the menu's read starts the
+        measured stretch: the clock runs through a warm-up of 10 to 120 s, so each run measured another hour (review of
+        #3491). The action goes into the live input file: the game neither confirms nor refuses it"""
+        from tours import route
+        def row(s):
+            return {"at_ns": str(int(s * 1e9)), "ms": "50"}
+        events = []
+        _, _, result = self.run_after_the_menu_read(lambda n: [row(0), row(6), row(14)], 5000000000, hour=12, events=events)
+        self.assertNotIn("error", result)
+        time = ("cheat", route.TIME_ACTION + 12)
+        self.assertEqual(events, [time, "settled", time, "menu"])
+        events = []
+        self.run_after_the_menu_read(lambda n: [row(0), row(6), row(14)], 5000000000, events=events)
+        self.assertEqual(events, ["settled", "menu"])   # (a scene without an hour: no clock action)
 
     def test_run_refuses_a_trace_on_another_clock(self):
         # (at_ns is the host's clock, which time.perf_counter_ns reads too: a trace far from it would measure nothing, or

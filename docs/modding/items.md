@@ -98,8 +98,8 @@ granted.on((e) => {
 - A name the game does not have is dropped when its turn comes, with a line in the log. A pouch with no room takes
   nothing: the grant then waits in the queue and is tried again some seconds later (the log says so once), and
   `granted` fires when it is taken.
-- A mod keeps at most 16,384 grants with a key (each key is kept for ever, to stay known); past it a grant with a key
-  is `LimitError`, and the log says so.
+- A mod keeps at most 16,384 distinct grant keys across its save slots. A key known in several slots counts once.
+  A grant that would add a new key past the limit is `LimitError`, and the log says so.
 
 A grant waiting from an earlier session (the queue is kept on the PC) has no Promise in this one: `granted` with your
 `key` tells when it arrives. A mod that stops leaves its Promises pending; its grants still wait in the queue.

@@ -78,6 +78,8 @@ void dlss_instance_extensions(std::vector<const char*>& want, const std::vector<
 void dlss_device_extensions(std::vector<const char*>& want, const std::vector<VkExtensionProperties>& all);
 /// DLSS as the temporal upscaler's engine (DLSS and DLAA on the Upscaler row); nullptr in a build without it
 const TemporalEngine* dlss_engine();
+/// Whether the current NGX feature uses Quality mode, for the DLSS model row.
+bool dlss_feature_quality();
 
 // NVIDIA DLSS Frame Generation through NGX (vk_dlss.cpp): the renderer's frame generation (vk_framegen.cpp) shows and paces
 // the frames DLSS-G makes from the temporal chain's depth, motion and camera. Asked for with RX_VK_DLSS_FG=1 for a run.

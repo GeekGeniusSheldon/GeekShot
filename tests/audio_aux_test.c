@@ -1,5 +1,6 @@
 /* Real HLE entry points and DSP code, synthetic memory and a worker that applies a known gain. */
 #include <math.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>

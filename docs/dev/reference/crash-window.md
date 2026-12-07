@@ -45,6 +45,16 @@ no window. Crash records and logs themselves are covered in [developing](../deve
    A crash (not an unclean end) with a ray tracing row on in the run's settings file takes those rows and the preset out
    of it (`crash::safe`: a setting at its default has no line), so the next start has ray tracing off; the player turns
    it on again in the menu. A row set only for the run (`--set`, `LONGSHOT_SET`, `RX_VK_RT`) is not in the file.
+   A crash or an unclean end before any map is loaded (shader preparation included), with Frame generation Fixed at 3x
+   or more in the file, takes both frame generation rows out of it, so the next start has it off and a multiplier of 2x:
+   a card that cannot take the multiplier would otherwise stop every start, before the menu is there to turn it off in.
+   The file is read as the game reads it (a setting by its key under any table) and the rest is kept as written. Left
+   alone: Off, 2x and Auto (which picks its own), a quit, a crash once a map is loaded, an end for memory, the game's
+   files, Vulkan or the window, a run whose frame generation was set for it alone (`--set`, `--settings`,
+   `LONGSHOT_SET`, `RX_VK_FRAMEGEN=0`), and a run whose settings writer had not ended 10 s after the game. The run's log
+   gets a `[builder crash]` line with the stage and the multiplier. The window, the `crash` event and a record shown at
+   the next start say what was turned off, or that the file could not be rewritten (also with `send=1`), and the reports
+   hold the settings as the run had them (`bug-reports/turned-off.txt`).
 4. The verdict, the cause and the stage are decided as the game's own crash window decided them before, rule for rule.
    These are not crashes, and the builder says nothing for them: a normal exit (0) and a quit (the record's
    `quit_asked: yes`, from the block's `quit` word).

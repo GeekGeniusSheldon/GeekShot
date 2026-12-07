@@ -174,6 +174,7 @@ static void game_menu_input(uint64_t buttons) { (void)buttons; }   /* (the panel
 """
     actual = "\n".join(("static HoldToggle toggles;", cheat_state, cheat_spies, host_spies, block(hid, "static int keyboard_counts("), block(hid, "static int key("), block(hid, "static int kmap_down("),
         block(hid, "static int game_in_front("), hid[start:end],
+        "#include <math.h>\n" + hid[hid.index("/* (the item carousel's steps)"):hid.index("/* (end of the item carousel's steps) */")],
         re.search(r"^static SRWLOCK tap_lock = SRWLOCK_INIT;\nstatic char tap_text\[256\];", hid, re.M).group(0),
         block(hid, "void hos_hid_tap("), block(hid, "static void host_taps(void) {"), block(hid, "static void stick_max("), block(hid, "static void pads_stick_in("),
         block(hid, "static int pads_in_background("),

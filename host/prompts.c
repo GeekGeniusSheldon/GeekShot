@@ -51,7 +51,7 @@
 uint8_t *hos_zs_read_romfs(const char *rel, size_t *n, size_t limit);   /* zs.c */
 uint8_t *hos_zs_decode(const uint8_t *z, size_t zn, size_t *n, size_t limit);
 int hos_zs_romfs_stream(const char *rel, int (*fn)(void *arg, const uint8_t *piece, size_t n), void *arg);
-int hos_zs_write(const char *path, const uint8_t *data, size_t n);
+int hos_zs_keep(const char *path, const uint8_t *data, size_t n);   /* zs.c: hos_zs_write, nothing written when the file holds that */
 int hos_sdl_pads(uint64_t *buttons, int32_t stick[4], int *deck_builtin_input);   /* pad_sdl.c */
 void hos_sdl_pad_first(char *out, size_t cap, int *type, int *sdl);
 
@@ -221,7 +221,7 @@ static int own_sizes(const char *key, char *out, size_t cap) {
                 uint8_t *w = restbl_raise(t, font_key, need) ? restbl_write(t, &wn) : NULL;
                 const int have = made_dir(made, sizeof made);
                 snprintf(path, sizeof path, "%srsizetable.zs", made);
-                r = w && have && hos_zs_write(path, w, wn) ? 2 : 4;
+                r = w && have && hos_zs_keep(path, w, wn) ? 2 : 4;
                 why = "cache/prompts/rsizetable.zs could not be written";
                 free(w);
             }
@@ -272,7 +272,7 @@ static int sizes(const char *key, const char *mod, char *out, size_t cap) {
             char made[MAX_PATH];
             const int have = made_dir(made, sizeof made);
             snprintf(path, sizeof path, "%srsizetable.mod.zs", made);
-            r = t && have && hos_zs_write(path, t, n) ? 2 : 4;
+            r = t && have && hos_zs_keep(path, t, n) ? 2 : 4;
             if (r == 2)
                 hos_log("prompts: %s: the button prompts' sizes merged into the mod's resource size table (%d entries raised or added)",
                         mod, raised);
@@ -964,7 +964,7 @@ static int build(char *out, size_t cap) {
     char made[MAX_PATH];
     const int have = made_dir(made, sizeof made);
     snprintf(out, cap, "%sExternal.bfotf.zs", made);
-    const int ok = have && hos_zs_write(out, b, (size_t)n);
+    const int ok = have && hos_zs_keep(out, b, (size_t)n);
     if (ok) {
         part_served(PART_FONT, face, bind);
         if (n >= 8 + 64) game_prompts_font_served((uint32_t)n, head);   /* (font.glyphRender looks for it from now on) */

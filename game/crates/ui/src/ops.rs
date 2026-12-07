@@ -460,6 +460,14 @@ pub struct NodeProps {
     pub width: Option<f32>,
     pub height: Option<f32>,
     pub resizable: bool,
+    /// A Window's `titleBar={false}`: no title bar (no title, close box or pop-out box), so the player does not drag
+    /// it; Back and its `closeOn` still close it.
+    pub no_title_bar: bool,
+    /// A Window's `popOut={false}`: its title bar has no pop-out box, so it stays in the game's picture.
+    pub no_pop_out: bool,
+    /// A Window's `popOutOnTop`: popped out, its system window is asked to stay above ordinary windows, as its mod's
+    /// author chose; else it is a window like any (the game's covers it when the game is in front).
+    pub pop_out_on_top: bool,
     pub dock: Option<Dock>,
     pub pass_input: bool,
     /// A Window's or a HUD root Box's `density`: everything in it at this scale (none: 1).
@@ -1043,13 +1051,23 @@ impl NodeProps {
                         _ => self.height = n,
                     }
                 }
-                "resizable" | "passInput" => {
+                "resizable" | "passInput" | "popOutOnTop" => {
                     only(&[K::Window])?;
                     let b = !off && boolean(v, k)?;
-                    if k == "resizable" {
-                        self.resizable = b;
+                    match k {
+                        "resizable" => self.resizable = b,
+                        "passInput" => self.pass_input = b,
+                        _ => self.pop_out_on_top = b,
+                    }
+                }
+                "titleBar" | "popOut" => {
+                    only(&[K::Window])?;
+                    // (both on unless given false: a window has its title bar and its pop-out box by default)
+                    let none = !off && !boolean(v, k)?;
+                    if k == "titleBar" {
+                        self.no_title_bar = none;
                     } else {
-                        self.pass_input = b;
+                        self.no_pop_out = none;
                     }
                 }
                 "closeOn" => {
@@ -1444,6 +1462,21 @@ mod tests {
         assert!(!p.disabled);
         let mut s = NodeProps::default();
         assert!(s.apply(Kind::Slider, json!({"min": 5, "max": 1}).as_object().unwrap(), &no_src).is_err());
+    }
+
+    #[test]
+    fn pop_out_on_top_is_a_window_s_boolean_off_unless_given_true() {
+        let mut p = NodeProps::default();
+        assert!(!p.pop_out_on_top, "off by default: a popped-out window is one like any");
+        p.apply(Kind::Window, json!({"popOutOnTop": true}).as_object().unwrap(), &no_src).unwrap();
+        assert!(p.pop_out_on_top);
+        p.apply(Kind::Window, json!({"popOutOnTop": null}).as_object().unwrap(), &no_src).unwrap();
+        assert!(!p.pop_out_on_top, "taken away: off again");
+        assert!(p.apply(Kind::Window, json!({"popOutOnTop": "yes"}).as_object().unwrap(), &no_src).is_err());
+        let e = NodeProps::default()
+            .apply(Kind::Box, json!({"popOutOnTop": true}).as_object().unwrap(), &no_src)
+            .unwrap_err();
+        assert!(e.contains("popOutOnTop"), "{e}");
     }
 
     #[test]

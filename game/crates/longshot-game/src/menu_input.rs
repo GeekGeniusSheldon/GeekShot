@@ -9,7 +9,7 @@ use game_ui::input::{Input, Output, flag, nav, out};
 use host_sys::devices as host;
 use host_sys::settings_link::{self as link, Preview};
 
-/// Whether the Insert menu is open. Any thread.
+/// Whether the Insert menu is open, 1 or 0. Any thread.
 #[unsafe(no_mangle)]
 pub extern "C" fn game_insert_menu_open() -> c_int {
     c_int::from(menu::is_open())

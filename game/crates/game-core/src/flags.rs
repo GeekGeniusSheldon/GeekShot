@@ -343,7 +343,17 @@ impl GameData {
     /// when none or unreadable. Bytes that are not UTF-8 are replaced.
     #[must_use]
     pub fn text(self, hash: u32) -> Option<String> {
-        let e = self.entry(FlagKind::Text, hash)?;
+        self.text_found(hash).flatten()
+    }
+
+    /// [`text`](Self::text) with one lookup that tells the two `None`s apart: `None` when there is no String64 flag of
+    /// that hash, `Some(None)` when there is one but its text cannot be read now.
+    #[must_use]
+    pub fn text_found(self, hash: u32) -> Option<Option<String>> {
+        Some(Self::text_at(self.entry(FlagKind::Text, hash)?))
+    }
+
+    fn text_at(e: u64) -> Option<String> {
         let p = mem::read_ptr(e, FlagKind::Text.container().value)?;
         let mut buf = [0u8; 64];
         if !mem::read_bytes(p, 0, &mut buf) {
@@ -600,6 +610,11 @@ mod tests {
         assert_eq!(GameData::at(MGR).text(0xa).map(|t| t.len()), Some(63), "at most 63 bytes");
         fake::write(ENTRIES + 0x1000, b"Hyrule\0");
         assert_eq!(GameData::at(MGR).text(0xa).as_deref(), Some("Hyrule"));
+        // (one lookup that tells no such flag from a text it cannot read)
+        assert_eq!(GameData::at(MGR).text_found(0xa), Some(Some("Hyrule".to_owned())));
+        assert_eq!(GameData::at(MGR).text_found(0xb), None, "no String64 flag of that hash");
+        fake::write_u64(ENTRIES + 0x68, 0);
+        assert_eq!(GameData::at(MGR).text_found(0xa), Some(None), "the flag is there, its text is not readable");
     }
 
     #[test]

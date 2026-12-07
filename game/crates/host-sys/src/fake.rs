@@ -424,6 +424,10 @@ pub(crate) fn mouse_state() -> MouseState {
     with(|h| h.mouse)
 }
 
+pub(crate) fn mouse_item_wheel(notches: i32) {
+    tap(&format!("item-wheel:{notches}"));
+}
+
 pub(crate) fn mouse_wheel_take() -> i32 {
     with(|h| core::mem::take(&mut h.mouse.wheel))
 }

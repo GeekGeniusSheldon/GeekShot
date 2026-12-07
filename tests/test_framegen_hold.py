@@ -89,6 +89,7 @@ WANTED
 int main(int argc, char** argv) {
     if (argc < 6) return 2;
     opts.framegen = atoi(argv[1]);   /* (as the options file had it at the start) */
+    framegen_row_publish(opts.framegen);   /* (as the settings owner does, settings/framegen.cpp) */
     const bool fg_restart = atoi(argv[2]) != 0;   /* (the replay's queue's level follows frame generation here) */
     slot_left = atoi(argv[3]);
     most = atoi(argv[4]);
@@ -100,6 +101,7 @@ int main(int argc, char** argv) {
         const int n = sscanf(argv[i], "%d:%d:%d:%d:%d", &menu, &now, &on, &running, &pending);
         if (n != 3 && n != 5) return 2;
         opts.framegen = menu;
+        framegen_row_publish(menu);   /* (as the settings owner does, settings/framegen.cpp) */
         const int ran = framegen_now();
         const bool runs = framegen_on();
         const int as_runs = framegen_running();

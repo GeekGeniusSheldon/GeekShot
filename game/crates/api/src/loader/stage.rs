@@ -174,19 +174,7 @@ impl GameFiles for GameRom<'_> {
         };
         let doc = content::byml::Document::read(&bytes)
             .map_err(|e| format!("the game's schedule {file} cannot be read ({e})"))?;
-        let default = doc.root.as_ref().and_then(|r| r.get("DefaultSchedule"));
-        Ok(GameSchedule {
-            conditional: doc
-                .root
-                .as_ref()
-                .and_then(|r| r.get("ConditionalSchedule"))
-                .and_then(content::byml::Node::as_array)
-                .map(|list| list.iter().map(|c| c.get("ActionSchedule").is_some()).collect())
-                .unwrap_or_default(),
-            default: default.is_some(),
-            actions: default.is_some_and(|d| d.get("ActionSchedule").is_some()),
-            file,
-        })
+        Ok(GameSchedule::read(file, doc.root.as_ref()))
     }
 
     fn runs(&self, actor: &str) -> Result<bool, String> {
@@ -609,5 +597,252 @@ impl Loader {
         }
         let data = read(from)?;
         if disk.write_atomic(path, &data) { Ok(()) } else { Err("it cannot be written".into()) }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+    use std::path::Path;
+
+    use content::byml::{Dict, Document, Node};
+    use content::patch::flag_hash;
+    use content::plan::{Content, Game, GameFiles, GameModel, GameSchedule, OutputFile};
+
+    use super::GameRom;
+
+    /// The game's files in memory.
+    struct Files(BTreeMap<String, Vec<u8>>);
+
+    impl content::merge::Rom for Files {
+        fn game(&self, rel: &str) -> Option<Vec<u8>> {
+            self.0.get(rel).cloned()
+        }
+        fn game_list(&self, _rel: &str) -> Option<Vec<(String, bool)>> {
+            None
+        }
+        fn game_size(&self, rel: &str) -> Option<u64> {
+            self.0.get(rel).map(|d| d.len() as u64)
+        }
+        fn host(&self, _path: &Path, _zs: bool) -> Option<Vec<u8>> {
+            None
+        }
+        fn exists(&self, _path: &Path) -> bool {
+            false
+        }
+        fn write(&self, _path: &Path, _data: &[u8], _zs: bool) -> bool {
+            false
+        }
+    }
+
+    const SOLDIER: &str = "Npc_Hylia_Soldier_Test";
+    const SCHEDULE: &str = "Component/AIScheduleParam/Npc_Hylia_Soldier_Test.game__component__AIScheduleParam.bgyml";
+    /// The equipment states as the game's schedules name them (mmh3 of "Hold"; of another state, a stand-in).
+    const HOLD: u32 = 1_627_154_745;
+    const PUT_AWAY: u32 = 7;
+    /// A talk turn type, a sleeping posture: stand-ins for the game's U32 hashes, not its values.
+    const TURN: u32 = 3_000_000_011;
+    const ASLEEP: u32 = 9;
+
+    fn dict(fields: Vec<(&str, Node)>) -> Node {
+        let mut d = Dict::new();
+        for (k, v) in fields {
+            d.insert(k.as_bytes(), v);
+        }
+        Node::Dict(d)
+    }
+
+    fn byml(root: Node) -> Vec<u8> {
+        Document { big_endian: false, version: 7, root: Some(root) }.write().unwrap()
+    }
+
+    fn action(kind: &str, setting: Vec<(&str, Node)>) -> Node {
+        dict(vec![
+            ("ActionTimeDivision", Node::UInt(flag_hash(b"Free"))),
+            ("ActionType", Node::UInt(flag_hash(kind.as_bytes()))),
+            ("Setting", dict(setting)),
+            ("StartTime", Node::UInt(6)),
+        ])
+    }
+
+    /// A soldier's schedule as the game's are made: the default's day starts asleep in bed, then a run along his
+    /// rail (holding his spear), then a seat at a place; the story's one schedule is a night asleep, the spear held
+    /// too.
+    fn soldier_schedule() -> Document {
+        let asleep = |equipment: u32| {
+            action(
+                "Sleep",
+                vec![
+                    ("CanAwake", Node::Bool(false)),
+                    ("EquipmentStateWhenWalk", Node::UInt(equipment)),
+                    ("IsSleepInBed", Node::Bool(true)),
+                    ("PostureTypeWhenWait", Node::UInt(ASLEEP)),
+                ],
+            )
+        };
+        let walk = action(
+            "Wander1",
+            vec![
+                ("EquipmentStateWhenWait", Node::UInt(HOLD)),
+                ("EquipmentStateWhenWalk", Node::UInt(HOLD)),
+                ("EventTurnTypeWhenWait", Node::UInt(TURN)),
+                ("IsTurnToTargetFromVeryClose", Node::Bool(true)),
+                ("IsTurnToTerror", Node::Bool(false)),
+                ("MovingAS", Node::string("Run")),
+                ("WaitBehaviorPostTalkTime", Node::Int(2)),
+                ("WaitMovePostTalkTime", Node::Int(3)),
+            ],
+        );
+        let seat = action(
+            "Action1",
+            vec![
+                ("ArrivalAS", Node::string("Sit")),
+                ("EquipmentStateWhenWalk", Node::UInt(HOLD)),
+                ("IsAlignmentWaitPosition", Node::Bool(true)),
+            ],
+        );
+        let story = dict(vec![
+            ("ActionSchedule", Node::Array(vec![asleep(HOLD)])),
+            ("ConditionFlag", Node::string("Story_IsNight")),
+        ]);
+        Document {
+            big_endian: false,
+            version: 7,
+            root: Some(dict(vec![
+                ("ConditionalSchedule", Node::Array(vec![story])),
+                ("DefaultSchedule", dict(vec![("ActionSchedule", Node::Array(vec![asleep(PUT_AWAY), walk, seat]))])),
+            ])),
+        }
+    }
+
+    /// A game with the soldier: his pack (an ActorParam naming his schedule) and his schedule, a file of the RomFS.
+    fn soldier_game() -> Files {
+        let param =
+            byml(dict(vec![("Components", dict(vec![("AIScheduleRef", Node::string(&format!("?{SCHEDULE}")))]))]));
+        let pack =
+            content::sarc::build(&[(&format!("Actor/{SOLDIER}.engine__actor__ActorParam.bgyml"), &param)]).unwrap();
+        let mut files = BTreeMap::new();
+        files.insert(format!("Pack/Actor/{SOLDIER}.pack.zs"), pack);
+        files.insert(SCHEDULE.to_owned(), soldier_schedule().write().unwrap());
+        Files(files)
+    }
+
+    /// The player's game as the stage reads it, its soldier's run taken as there (his animation files are not made
+    /// here).
+    struct Running<'a>(GameRom<'a>);
+
+    impl GameFiles for Running<'_> {
+        fn model_of(&self, name: &str) -> Result<GameModel, String> {
+            self.0.model_of(name)
+        }
+        fn file(&self, path: &str) -> Option<Vec<u8>> {
+            self.0.file(path)
+        }
+        fn schedule_of(&self, actor: &str) -> Result<GameSchedule, String> {
+            self.0.schedule_of(actor)
+        }
+        fn runs(&self, _actor: &str) -> Result<bool, String> {
+            Ok(true)
+        }
+    }
+
+    /// A mod's copy of the soldier placed in the field with a patrol along its path, `gait` its patrol's own; the
+    /// copy's schedule as its pack's patch makes it from the game's.
+    fn patrolled(gait: &str) -> Node {
+        let mut c = Content::new("a/b", "");
+        let rail = c
+            .declare("path", br#"{"id": "Round", "map": "Field", "age": "adult", "points": [[0, 0, 0], [8, 0, 0]]}"#)
+            .unwrap();
+        let guard = c.declare("actor", format!(r#"{{"id": "Guard", "from": "{SOLDIER}"}}"#).as_bytes()).unwrap();
+        let placed = c
+            .declare(
+                "place",
+                format!(
+                    r#"{{"id": "Post", "map": "Field", "age": "adult", "layer": "static", "actor": "{guard}",
+                        "position": [2, 0, 0]}}"#
+                )
+                .as_bytes(),
+            )
+            .unwrap();
+        let def = format!(r#"{{"path": "{rail}", "actor": "{guard}", "placement": "{placed}"{gait}}}"#);
+        c.declare("patrol", def.as_bytes()).unwrap();
+        let rom = soldier_game();
+        let out = c.outputs(&Game { files: Some(&Running(GameRom(&rom))), ..Game::default() }).unwrap();
+        let path = format!("packs/{guard}/AIScheduleRef.json");
+        let Some(OutputFile::Bytes(patch)) = out.iter().find(|o| o.path == path).map(|o| &o.file) else {
+            panic!("no {path}")
+        };
+        let patch = content::patch::Patch::parse(patch).unwrap();
+        let mut schedule = soldier_schedule();
+        let a = content::patch::apply(&mut schedule, &[content::patch::PatchUse { patch: &patch, layer: 1 }]);
+        assert!(a.failures.is_empty(), "{:?}", a.failures);
+        schedule.root.unwrap()
+    }
+
+    /// The Setting of the first action of the default schedule (`None`) or of the story's schedule of that index.
+    fn setting(root: &Node, story: Option<usize>) -> Dict {
+        let at = match story {
+            None => root.get("DefaultSchedule").unwrap(),
+            Some(n) => &root.get("ConditionalSchedule").unwrap().as_array().unwrap()[n],
+        };
+        let actions = at.get("ActionSchedule").unwrap().as_array().unwrap();
+        assert_eq!(actions.len(), 1, "the patrol's one walk in place of the game's day");
+        assert_eq!(actions[0].get("ActionType"), Some(&Node::UInt(flag_hash(b"Wander1"))));
+        match actions[0].get("Setting") {
+            Some(Node::Dict(d)) => d.clone(),
+            other => panic!("a Setting dictionary: {other:?}"),
+        }
+    }
+
+    /// A Setting's keys and values, for a failure's message.
+    fn shown(d: &Dict) -> Vec<String> {
+        d.iter().map(|(k, v)| format!("{}: {v:?}", String::from_utf8_lossy(k))).collect()
+    }
+
+    #[test]
+    fn a_patrol_keeps_the_characters_own_settings_of_the_games_walk() {
+        let root = patrolled("");
+        let walk = setting(&root, None);
+        // (the soldier's own: his spear held walking and waiting, how he turns to a talk, after a talk, at a fright;
+        // each of the type the game's file has, a U32 kept a U32)
+        assert_eq!(
+            walk.get("EquipmentStateWhenWalk"),
+            Some(&Node::UInt(HOLD)),
+            "his spear held as he walks: {:?}",
+            shown(&walk)
+        );
+        assert_eq!(walk.get("EquipmentStateWhenWait"), Some(&Node::UInt(HOLD)));
+        assert_eq!(walk.get("EventTurnTypeWhenWait"), Some(&Node::UInt(TURN)));
+        assert_eq!(walk.get("WaitBehaviorPostTalkTime"), Some(&Node::Int(2)));
+        assert_eq!(walk.get("IsTurnToTerror"), Some(&Node::Bool(false)));
+        // (the walk's defaults yield to the game's own values where it has them)
+        assert_eq!(walk.get("IsTurnToTargetFromVeryClose"), Some(&Node::Bool(true)));
+        assert_eq!(walk.get("WaitMovePostTalkTime"), Some(&Node::Int(3)));
+        // (from the game's walk, not the day's first action, his sleep: nothing of a bed, and not put away)
+        for key in ["CanAwake", "IsSleepInBed", "PostureTypeWhenWait"] {
+            assert_eq!(walk.get(key), None, "{key} is the game's sleep's: {:?}", shown(&walk));
+        }
+        // (the game's walk runs, the patrol's walks: the gait is the patrol's alone)
+        assert_eq!(walk.get("MovingAS"), None, "a walk is the game's own gait: {:?}", shown(&walk));
+        // (a place's keys are the game's place's)
+        assert_eq!(walk.get("ArrivalAS"), None);
+        assert_eq!(walk.get("IsAlignmentWaitPosition"), None);
+        // (the story's schedule has no walk of the game's: its first action, a sleep, with only the character's own)
+        let night = setting(&root, Some(0));
+        assert_eq!(night.get("EquipmentStateWhenWalk"), Some(&Node::UInt(HOLD)), "{:?}", shown(&night));
+        for key in ["CanAwake", "IsSleepInBed", "PostureTypeWhenWait"] {
+            assert_eq!(night.get(key), None, "{key} is the game's sleep's: {:?}", shown(&night));
+        }
+        // (and where the game's has none, the walk's own)
+        assert_eq!(night.get("IsTurnToTargetFromVeryClose"), Some(&Node::Bool(false)));
+        assert_eq!(night.get("WaitMovePostTalkTime"), Some(&Node::Int(0)));
+    }
+
+    #[test]
+    fn a_patrols_run_is_its_own() {
+        let root = patrolled(r#", "gait": "run""#);
+        let walk = setting(&root, None);
+        assert_eq!(walk.get("MovingAS"), Some(&Node::string("Run")));
+        assert_eq!(walk.get("EquipmentStateWhenWalk"), Some(&Node::UInt(HOLD)), "{:?}", shown(&walk));
     }
 }

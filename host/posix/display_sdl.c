@@ -57,11 +57,16 @@ __attribute__((visibility("default"))) volatile int hos_posix_bridge_held;
 #include "../background_pause.h"
 int hos_window_minimized(void) { return 0; }
 
-static volatile LONG mouse_dx, mouse_dy, mouse_captured;
+static volatile LONG mouse_dx, mouse_dy;
+static LONG mouse_captured;
+
+/* (nn_hid.c, the item carousel) captured at this moment, the motion left where it is */
+int hos_mouse_captured_now(void) { return __atomic_load_n(&mouse_captured, __ATOMIC_RELAXED); }
+
 int hos_mouse_take(int32_t *dx, int32_t *dy) {
     *dx = InterlockedExchange(&mouse_dx, 0);
     *dy = InterlockedExchange(&mouse_dy, 0);
-    return mouse_captured;
+    return hos_mouse_captured_now();
 }
 
 /* (nn_hid.c) the game's menus do not take the mouse here: its capture, and with it its buttons, stay the game's */
@@ -116,10 +121,11 @@ static void pointer_publish_at(float x, float y, uint32_t pressed, int wheel) {
     if (__atomic_load_n(&bridge_ptr_on, __ATOMIC_ACQUIRE)) {   /* (the bridge's point and buttons; the window's size still) */
         sample.x = __atomic_load_n(&bridge_ptr_x, __ATOMIC_RELAXED), sample.y = __atomic_load_n(&bridge_ptr_y, __ATOMIC_RELAXED);
         sample.held = __atomic_load_n(&bridge_ptr_held, __ATOMIC_RELAXED), sample.pressed = 0;
-        hos_pointer_publish(&pointer, sample, pw > 0 && ph > 0 && !mouse_captured);
+        hos_pointer_publish(&pointer, sample, pw > 0 && ph > 0 && !__atomic_load_n(&mouse_captured, __ATOMIC_RELAXED));
         return;
     }
-    hos_pointer_publish(&pointer, sample, valid && ptr_in && !mouse_captured && hos_posix_window[0]);
+    hos_pointer_publish(&pointer, sample, valid && ptr_in && !__atomic_load_n(&mouse_captured, __ATOMIC_RELAXED) &&
+                       hos_posix_window[0]);
 }
 static void pointer_update(uint32_t pressed, int wheel) {
     float x = 0, y = 0;
@@ -160,7 +166,8 @@ static void gm_focus_changed(int focused) {
 static void gm_idle_tick(void) {
     const int focused = hos_posix_window[0];
     gm_focus_changed(focused);
-    if (focused && gm_shown && !menu_open && !mouse_captured && hos_now_ns() - gm_mouse_ns >= GM_IDLE_HIDE_NS) gm_shown = 0;
+    if (focused && gm_shown && !menu_open && !__atomic_load_n(&mouse_captured, __ATOMIC_RELAXED) &&
+        hos_now_ns() - gm_mouse_ns >= GM_IDLE_HIDE_NS) gm_shown = 0;
 }
 /* a move to (x, y): from the last point a move counted at, any other point while shown, more than 4 units away while hidden */
 static void gm_mouse_moved(float x, float y) {
@@ -183,7 +190,8 @@ static void cursor_apply(void) {
     gm_idle_tick();
     const int hide = !menu_open && hos_posix_window[0] && !gm_cursor_shown();
     if (hide != cursor_hidden) cursor_hidden = hide, hos_sdl_cursor(!hide);
-    const int shape = hide || mouse_captured ? 0 : __atomic_load_n(&cursor_wanted, __ATOMIC_ACQUIRE);
+    const int shape = hide || __atomic_load_n(&mouse_captured, __ATOMIC_RELAXED) ?
+                      0 : __atomic_load_n(&cursor_wanted, __ATOMIC_ACQUIRE);
     if (shape != cursor_shape_set) cursor_shape_set = shape, hos_sdl_cursor_shape(shape);
 }
 
@@ -390,7 +398,7 @@ int hos_display_pointer(int action, int x, int y, uint32_t button) {
     __atomic_store_n(&bridge_ptr_y, y, __ATOMIC_RELAXED);
     __atomic_store_n(&bridge_ptr_on, 1, __ATOMIC_RELEASE);
     sample.x = x, sample.y = y, sample.held = held;
-    hos_pointer_publish(&pointer, sample, !mouse_captured);
+    hos_pointer_publish(&pointer, sample, !__atomic_load_n(&mouse_captured, __ATOMIC_RELAXED));
     return 1;
 }
 static MkwVkMonitor window_monitors[HOS_MONITOR_MAX];
@@ -424,8 +432,8 @@ static MkwVkWindow vk_window = {MKWVK_WINDOW_VERSION, create_surface, drawable_s
 static int esc_had_capture;
 static void mouse_capture(int on) {
     if (on && HOS_SETTING(mouse_camera, 0) == 2) return;   /* (Mouse camera Off: the mouse plays no part) */
-    if (on == (int)mouse_captured) return;
-    mouse_captured = on;
+    if (on == __atomic_load_n(&mouse_captured, __ATOMIC_RELAXED)) return;
+    __atomic_store_n(&mouse_captured, on, __ATOMIC_RELAXED);
     InterlockedExchange(&mouse_dx, 0);
     InterlockedExchange(&mouse_dy, 0);
     if (on) esc_had_capture = 0;
@@ -522,7 +530,8 @@ static void menu_mouse(int request) {
     menu_open = open;
     if (open) {
         hos_input_clear_toggles();
-        captured_before_menu = (int)mouse_captured || (request == 2 && esc_had_capture);   /* (opened by Esc, which let it go) */
+        /* (opened by Esc, which let it go) */
+        captured_before_menu = __atomic_load_n(&mouse_captured, __ATOMIC_RELAXED) || (request == 2 && esc_had_capture);
         esc_had_capture = 0;
         mouse_capture(0);
         hos_pointer_reset(&pointer);
@@ -658,7 +667,30 @@ void hos_display_wait_windowless(HANDLE game) {
    corners here) and routes their events to them (popout_event), apart from the game window's. Borderless, moved by the
    title bar UI says (SDL_SetWindowHitTest); their place kept for the run, by key (Wayland: the compositor places them).
    None under gamescope (Steam Deck's Game Mode, a nested gamescope): one window is all it shows ---- */
-enum { POP_MAX = 8, POP_PLACES = 16 };
+enum { POP_MAX = 8, POP_PLACES = 16, POP_TOP_TRIES = 3 };
+/* (pop_lock) a pop-out's popOutOnTop: what its mod asks (on; each change a new ask, gen), what was last asked of SDL for
+   its window (set), and how many times SDL refused the current ask (tries) */
+typedef struct PopTop {
+    int on, set, tries;
+    uint32_t gen;
+} PopTop;
+/* (pop_lock) its mod's ask this present: a change is a new ask, with tries of its own */
+static void pop_top_ask(PopTop *t, int on) {
+    if (t->on != on) t->on = on, t->tries = 0, t->gen++;
+}
+/* (pop_lock) what this turn asks of SDL, while the window is not as last asked and that ask has tries left: 1, the value
+   (*on), its ask (*gen) and what was asked before (*was); the window is taken as asked meanwhile */
+static int pop_top_take(PopTop *t, int *on, uint32_t *gen, int *was) {
+    if (t->set == t->on || t->tries >= POP_TOP_TRIES) return 0;
+    *on = t->on, *gen = t->gen, *was = t->set, t->set = t->on;
+    return 1;
+}
+/* (pop_lock) SDL refused the value asked for gen: the window as it was before, so a later turn asks again; a try is
+   counted only for that ask while it is still the current one (a newer ask keeps its own tries). Its tries (0: none) */
+static int pop_top_refused(PopTop *t, uint32_t gen, int was) {
+    t->set = was;
+    return t->gen == gen ? ++t->tries : 0;
+}
 typedef struct Pop {
     uint64_t key;
     void *w;
@@ -667,6 +699,7 @@ typedef struct Pop {
     float size[2], drag[4];
     char title[128];
     int titled, units_w, units_h;
+    PopTop top;   /* (MKW_UI_POPOUT_ON_TOP: asked by its mod, asked of SDL) */
     float scale, density;   /* (this thread's reading, for the renderer's thread) */
     int focused, pointer_in;
     float x, y;
@@ -674,6 +707,8 @@ typedef struct Pop {
     int wheel;   /* 1/120 notches */
     uint32_t nkeys, ntext;
     uint16_t keys[MKW_VK_POPOUT_KEYS];
+    uint32_t nrepeats;
+    uint16_t repeats[MKW_VK_POPOUT_REPEATS];
     uint32_t text[MKW_VK_POPOUT_TEXT];
     uint8_t *pix;
     uint32_t pw, ph, pcap;
@@ -729,6 +764,8 @@ int hos_display_popouts(const struct MkwUiPopoutAsk *want, uint32_t nwant, MkwVk
         if (nt) memcpy(t, want[a].title, nt);
         t[nt] = 0;
         if (strcmp(t, p->title)) strcpy(p->title, t), p->titled = 0, sync = 1;
+        const int top = (want[a].flags & MKW_UI_POPOUT_ON_TOP) != 0;   /* (this thread's next turn sets it on the window) */
+        pop_top_ask(&p->top, top);
     }
     for (int i = 0; i < POP_MAX; i++) {
         Pop *p = &pops[i];
@@ -742,10 +779,11 @@ int hos_display_popouts(const struct MkwUiPopoutAsk *want, uint32_t nwant, MkwVk
         g->focused = (uint32_t)p->focused, g->pointer_in = (uint32_t)(p->pointer_in || p->pressed || p->released);
         g->x = p->x, g->y = p->y, g->held = p->held, g->pressed = p->pressed, g->released = p->released;
         g->wheel = p->wheel / 120, p->wheel %= 120;
-        g->nkeys = p->nkeys, g->ntext = p->ntext;
+        g->nkeys = p->nkeys, g->ntext = p->ntext, g->nrepeats = p->nrepeats;
         memcpy(g->keys, p->keys, sizeof g->keys);
+        memcpy(g->repeats, p->repeats, sizeof g->repeats);
         memcpy(g->text, p->text, sizeof g->text);
-        p->pressed = p->released = 0, p->nkeys = p->ntext = 0;
+        p->pressed = p->released = 0, p->nkeys = p->ntext = p->nrepeats = 0;
     }
     ReleaseSRWLockExclusive(&pop_lock);
     if (sync) __atomic_store_n(&pop_sync_asked, 1, __ATOMIC_RELEASE);
@@ -837,7 +875,10 @@ static int popout_event(const HosSdlEvent *e) {
             int vk = ui_key_vk(e->key, e->scancode);
             if (vk == VK_LSHIFT || vk == VK_RSHIFT) vk = VK_SHIFT;
             if (vk == VK_LCONTROL || vk == VK_RCONTROL) vk = VK_CONTROL;
-            if (vk && !e->repeat && !(e->mod & 0x300) && p->nkeys < MKW_VK_POPOUT_KEYS) p->keys[p->nkeys++] = (uint16_t)vk;
+            if (vk && !(e->mod & 0x300)) {
+                if (e->repeat) mkw_vk_popout_repeat(p->repeats, &p->nrepeats, (uint16_t)vk);
+                else if (p->nkeys < MKW_VK_POPOUT_KEYS) p->keys[p->nkeys++] = (uint16_t)vk;
+            }
             /* (a text field's editing keys, repeats too; UI's select all, copy, cut) */
             int edit = 0;
             if ((e->key == 'a' || e->key == 'c' || e->key == 'x') && (e->mod & 0xC0) && !(e->mod & 0x300))
@@ -868,7 +909,10 @@ static int popout_event(const HosSdlEvent *e) {
         ReleaseSRWLockExclusive(&pop_lock);
         hos_sdl_free(t);
     }
-    return ours;
+    /* (one of a pop-out window gone: SDL2 sends a destroyed window's focus lost and leave as it goes, after popouts_turn
+       emptied its slot. No window's: not the game window's, whose close ends the game) */
+    const uint32_t game = hos_sdl_window_id(window);
+    return ours || (game && e->window != game);
 }
 
 /* this thread's turn: the windows made, closed, sized and titled as last asked; their scales read; the newest pictures shown */
@@ -930,13 +974,15 @@ static void popouts_turn(void) {
         const float scale = hos_sdl_window_scale(w), density = hos_sdl_window_density(w);
         uint8_t *pix = NULL;
         uint32_t pw = 0, ph = 0;
-        int resize = 0, retitle = 0, first = 0, uw = 0, uh = 0;
+        int resize = 0, retitle = 0, first = 0, uw = 0, uh = 0, retop = 0, top = 0, top_was = 0;
+        uint32_t top_gen = 0;
         AcquireSRWLockExclusive(&pop_lock);
         p->scale = scale, p->density = density;
         const float k = scale / density;
         uw = (int)(p->size[0] * k + 0.5f), uh = (int)(p->size[1] * k + 0.5f);
         if (uw > 0 && uh > 0 && (uw != p->units_w || uh != p->units_h)) p->units_w = uw, p->units_h = uh, resize = 1;
         if (!p->titled) strcpy(title, p->title), p->titled = 1, retitle = 1;
+        retop = pop_top_take(&p->top, &top, &top_gen, &top_was);
         if (p->fresh && p->pix) {   /* (copied out: the blit runs without the lock; no copy: still fresh, tried next turn) */
             pix = (uint8_t *)malloc((size_t)p->pw * p->ph * 4);
             if (pix) {
@@ -948,6 +994,25 @@ static void popouts_turn(void) {
         ReleaseSRWLockExclusive(&pop_lock);
         if (resize) hos_sdl_set_window_size(w, uw, uh);
         if (retitle) hos_sdl_set_window_title(w, title);
+        /* (popOutOnTop: asked to stay above ordinary windows, or back among them; before it is first shown. Where there is no
+           such ask (an old SDL, native Wayland) it is a window like any, said once) */
+        if (retop) {
+            static int unasked_said;
+            const int got = hos_sdl_window_on_top(w, top);
+            if (got < 0 && top && !unasked_said)
+                unasked_said = 1, hos_log("display: pop-out windows cannot be asked to stay on top here (video driver %s, or no "
+                                          "SDL_SetWindowAlwaysOnTop): they stay windows like any", hos_sdl_video_driver());
+            else if (!got) {   /* (refused: the window as it was, asked again on the next turns, POP_TOP_TRIES times for an ask) */
+                int tries = 0;
+                AcquireSRWLockExclusive(&pop_lock);
+                if (p->w == w) tries = pop_top_refused(&p->top, top_gen, top_was);
+                ReleaseSRWLockExclusive(&pop_lock);
+                if (tries) hos_log("display: a pop-out window's stay-on-top (%s) was refused (try %d of %d): %s", top ? "on" : "off",
+                                   tries, (int)POP_TOP_TRIES, hos_sdl_error());
+                else hos_log("display: a pop-out window's stay-on-top (%s) was refused, for an ask since changed: %s", top ? "on" : "off",
+                             hos_sdl_error());
+            }
+        }
         if (pix) {
             if (first) hos_sdl_show_window(w);
             hos_sdl_window_blit(w, pix, (int)pw, (int)ph, (int)pw * 4, POP_BACKGROUND);
@@ -1091,7 +1156,7 @@ void hos_display_loop(void) {
                         const int counts = hos_keyboard_counts(0);
                         if (!e.repeat && !counts) hos_keyboard_note_dropped();
                         if (ui_key_vk(e.key, scancode) == VK_ESCAPE && counts) {   /* Esc, a remapped one too (it may open the Insert menu: the capture comes back) */
-                            if (!menu_open && mouse_captured) esc_had_capture = 1;
+                            if (!menu_open && __atomic_load_n(&mouse_captured, __ATOMIC_RELAXED)) esc_had_capture = 1;
                             mouse_capture(0);
                         }
                     }
@@ -1105,7 +1170,7 @@ void hos_display_loop(void) {
                     ptr_held |= sdl_button_bit(e.button);
                     gm_mouse_used();
                     if (menu_open) pointer_publish_at(e.x, e.y, sdl_button_bit(e.button), 0);   /* (the menu's click) */
-                    else if (renderer && !mouse_captured) mouse_capture(1);
+                    else if (renderer && !__atomic_load_n(&mouse_captured, __ATOMIC_RELAXED)) mouse_capture(1);
                     break;
                 case HOS_SDL_EV_MOUSE_UP:
                     ptr_held &= ~sdl_button_bit(e.button);
@@ -1114,8 +1179,8 @@ void hos_display_loop(void) {
                     if (menu_open) pointer_update(0, (int)(e.wheel * 120));
                     break;
                 case HOS_SDL_EV_MOUSE_MOTION:
-                    if (!mouse_captured) ptr_in = 1, gm_mouse_moved(e.x, e.y);
-                    if (mouse_captured) {   /* (SDL3's motion comes in fractions of a pixel: the remainders kept for the next) */
+                    if (!__atomic_load_n(&mouse_captured, __ATOMIC_RELAXED)) ptr_in = 1, gm_mouse_moved(e.x, e.y);
+                    else {   /* (SDL3's motion comes in fractions of a pixel: the remainders kept for the next) */
                         static float rx, ry;
                         rx += e.dx, ry += e.dy;
                         const LONG dx = (LONG)rx, dy = (LONG)ry;

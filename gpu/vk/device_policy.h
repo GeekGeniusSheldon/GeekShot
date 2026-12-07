@@ -45,6 +45,7 @@
 #include "target_pool.h"
 #include "texture_budget.h"
 #include "threaded_rendering.h"
+#include "upscaler_rows.h"
 #include "vram_compact.h"
 
 namespace mkwvk {
@@ -374,6 +375,7 @@ enum class Sw : unsigned {
     sparse_keep,
     mirror_small,
     present_gate,
+    vsync_auto_fifo,
     count
 };
 
@@ -650,6 +652,13 @@ struct DevicePolicy {
     // 4K DLSS from 1080p, an RTX 3090: real present intervals p99 18.1 ms against 9.7 ms gated, 1% low 80 against 100 fps, fps
     // the same). On there, measured; elsewhere off until measured. RX_VK_PRESENT_GATE over it
     bool present_gate = false;
+    // V-Sync Auto as FIFO (vk_main.cpp create_swapchain), as V-Sync On, where Auto is otherwise mailbox. With NVIDIA's driver
+    // on Linux mailbox made the render thread stall now and then: a game frame's replay took 3-4x its time for the same draws
+    // and the game waited for it, 40-70 ms frames every 1-3 s while moving (issue 3372: RTX 3060, 620.73, KDE Wayland, a
+    // 60 Hz TV, 60 fps cap; the player's own A/B, the same walk in Hyrule Field: Auto 112 frames of 40 ms or more in 120 s,
+    // p99 47-53 ms each 10 s; On none in 70 s, p99 18-19 ms). On there; elsewhere off, Auto's mailbox as measured before.
+    // RX_VK_VSYNC_AUTO_FIFO over it
+    bool vsync_auto_fifo = false;
     // The replay's queue's global priority (VK_KHR_global_priority), asked once at the device's creation and kept for the
     // run (policy_rule::replay_queue_priority). None by default (0, the driver's own), on every PC. The Debug tab's Game
     // queue priority row at Low (DeviceFacts::game_queue_low) asks low with NVIDIA's driver on Windows and a fixed frame
@@ -722,8 +731,8 @@ struct DevicePolicy {
     // Linux's memory hold caps the texture budget only on an integrated GPU, whose textures are that memory. No switch.
     // Site (texture_frame), step 3
     bool linux_hold_caps_budget = false;
-    // DLSS's model K row draws with the CNN preset E on a card under 7 GB (upscaler_rows.h cnn_for_vram). RX_VK_DLSS_PRESET.
-    // Site (vk_dlss.cpp, gpu/vk/settings/), step 2
+    // The heap qualifies for CNN preset E with model K in DLSS Quality. The feature's mode and RX_VK_DLSS_PRESET decide
+    // the preset in play (vk_dlss.cpp). Site, step 2
     bool dlss_cnn = false;
     // The Quality preset Auto (this PC)'s tier, 1 Minimum to 5 Ultra (auto_settings.h tier_of): by the heap, Minimum on an
     // integrated GPU, a handheld or a card without mesh shaders, Low at most under 12 GB of RAM. Site (auto_profile), step 2
@@ -845,6 +854,7 @@ inline DevicePolicy device_policy(const DeviceFacts& f) {
     p.readback_late_newest = f.handheld();
     p.acquire_ahead = true;   // (every driver; not under frame generation or FIFO: vk_replay.cpp acquire_ahead_wanted)
     p.present_gate = !f.windows && f.driver_id == VK_DRIVER_ID_NVIDIA_PROPRIETARY;
+    p.vsync_auto_fifo = !f.windows && f.driver_id == VK_DRIVER_ID_NVIDIA_PROPRIETARY;
     p.replay_queue_priority = policy_rule::replay_queue_priority(f.game_queue_low, f.windows, f.driver_id, f.framegen);
     p.pcache_small_pc = !f.windows && f.driver_id == VK_DRIVER_ID_NVIDIA_PROPRIETARY && (f.ram >> 20) && (f.ram >> 20) <= 20480;
     p.bc_small_runs = f.radv() || f.driver_id == VK_DRIVER_ID_NVIDIA_PROPRIETARY || f.amd_win();
@@ -865,7 +875,7 @@ inline DevicePolicy device_policy(const DeviceFacts& f) {
     p.room_in_blocks_rule = !integrated;
     p.squeeze_damped = squeeze_damped(allowed);
     p.linux_hold_caps_budget = !f.windows && integrated;
-    p.dlss_cnn = heap && heap < 7 * kGB;
+    p.dlss_cnn = upscaler_rows::cnn_for_vram(upscaler_rows::MODEL_K, f.vram_heap, true);
     {
         ::auto_settings::Hardware hw;
         hw.integrated = integrated, hw.handheld = f.handheld(), hw.mesh_native = f.mesh_shader;
@@ -970,6 +980,10 @@ template <class Get> void device_policy_env(DevicePolicy& p, const DeviceFacts& 
     if (const char* e = get("RX_VK_PRESENT_GATE"); e && *e) {
         p.present_gate = !env_value_off(e);
         mark(Sw::present_gate, "RX_VK_PRESENT_GATE", e);
+    }
+    if (const char* e = get("RX_VK_VSYNC_AUTO_FIFO"); e && *e) {
+        p.vsync_auto_fifo = !env_value_off(e);
+        mark(Sw::vsync_auto_fifo, "RX_VK_VSYNC_AUTO_FIFO", e);
     }
     if (const char* e = get("RX_VK_ASTC_CPU"); e && *e) {
         p.astc_on_cpu = !env_value_off(e);
@@ -1100,6 +1114,7 @@ template <class Line> void device_policy_log(const DevicePolicy& p, const Device
         l.flag("readback_late_newest", p.readback_late_newest);
         l.flag("acquire_ahead", p.acquire_ahead, p.set(Sw::acquire_ahead));
         l.flag("present_gate", p.present_gate, p.set(Sw::present_gate));
+        l.flag("vsync_auto_fifo", p.vsync_auto_fifo, p.set(Sw::vsync_auto_fifo));
         l.add(" replay_queue_priority=%s%s", policy_rule::queue_priority_name(p.replay_queue_priority),
               p.set(Sw::replay_queue_priority) ? "*" : "");
         l.flag("pcache_small_pc", p.pcache_small_pc);

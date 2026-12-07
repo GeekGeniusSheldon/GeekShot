@@ -368,7 +368,10 @@ impl Build<'_, '_, '_, '_> {
                 measure = Some(Measure::Fixed(0.0, h));
             }
             Kind::Window if p.fullscreen => {
-                s.padding.top = top_plus(&s, TITLE_BAR);
+                // (no bar: the style's own top padding as it is, a percentage too)
+                if !p.no_title_bar {
+                    s.padding.top = top_plus(&s, TITLE_BAR);
+                }
                 s.size.width = Dimension::percent(1.0);
                 s.size.height = Dimension::percent(1.0);
             }
@@ -380,14 +383,16 @@ impl Build<'_, '_, '_, '_> {
                 s.display = taffy::style::Display::Grid;
             }
             Kind::Window => {
-                s.padding.top = top_plus(&s, TITLE_BAR);
+                if !p.no_title_bar {
+                    s.padding.top = top_plus(&s, TITLE_BAR);
+                }
                 if s.size.width.is_auto() {
                     s.size.width = Dimension::length(p.width.unwrap_or(WINDOW_W));
                 }
                 if s.size.height.is_auto()
                     && let Some(h) = p.height
                 {
-                    s.size.height = Dimension::length(h + TITLE_BAR);
+                    s.size.height = Dimension::length(h + title_bar(p));
                 }
             }
             Kind::Tabs if self.cx.bar_tabs != Some(id) => s.padding.top = top_plus(&s, TAB_STRIP),
@@ -524,6 +529,12 @@ impl Build<'_, '_, '_, '_> {
 }
 
 /// A node's top padding with `v` more above it: a window's title bar, a Tabs' strip.
+/// A Window's title bar's height, virtual px: 0 for one with `titleBar={false}`.
+#[must_use]
+pub fn title_bar(p: &NodeProps) -> f32 {
+    if p.no_title_bar { 0.0 } else { TITLE_BAR }
+}
+
 fn top_plus(s: &Style, v: f32) -> LengthPercentage {
     let top = match s.padding.top.expand() {
         taffy::style::ExpandedLengthPercentage::Length(px) => px,

@@ -27,6 +27,7 @@
 //! and the key %-escaped and `-` for none. A line of five fields (an older file's, with no slot) reads as belonging to
 //! none, and a saved one with a key as known in every slot (`*`), so nothing granted before is granted twice in any slot.
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 
 use game_sites::MainThread;
@@ -47,7 +48,7 @@ use super::Services;
 pub const GRANTS_MAX: usize = 65_536;
 /// The longest key, in bytes.
 pub const KEY_MAX: usize = 200;
-/// Grants with a key one mod keeps at most.
+/// Distinct grant keys one mod keeps at most, across all slots.
 pub const KEYED_PER_MOD: usize = 16_384;
 /// Frames after a give in which a reload only the flags tell of leaves it given (giving can read as a load).
 pub const GIVEN_GRACE_FRAMES: i64 = 600;
@@ -784,13 +785,20 @@ impl ItemsApi for Services {
                 crate::bindings::resolve::items_grant(promise, GrantResult::Known);
                 return Ok(());
             }
-            if it.grants.iter().filter(|g| g.owner == owner && !g.key.is_empty()).count() >= KEYED_PER_MOD {
-                host_sys::log::warn(&format!(
-                    "items: {owner} has {KEYED_PER_MOD} grants with a key, the most a mod keeps: more are refused"
-                ));
-                return Err(ApiError::limit(format!(
-                    "the mod has {KEYED_PER_MOD} grants with a key, the most it may keep"
-                )));
+            if it.grants.len() >= KEYED_PER_MOD {
+                let keys: HashSet<_> = it
+                    .grants
+                    .iter()
+                    .filter_map(|g| (g.owner == owner && !g.key.is_empty()).then_some(g.key.as_str()))
+                    .collect();
+                if keys.len() >= KEYED_PER_MOD && !keys.contains(key.as_str()) {
+                    host_sys::log::warn(&format!(
+                        "items: {owner} has {KEYED_PER_MOD} distinct grant keys, the most a mod keeps: more are refused"
+                    ));
+                    return Err(ApiError::limit(format!(
+                        "the mod has {KEYED_PER_MOD} distinct grant keys, the most it may keep"
+                    )));
+                }
             }
         }
         if it.grants.len() >= GRANTS_MAX {
@@ -858,6 +866,25 @@ impl ItemsApi for Services {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::call::{CallHost, Context, HeapCharge, HeapCounter, Settlements};
+    use crate::value::{CallbackId, Value};
+
+    struct Host(std::sync::Arc<Settlements>);
+
+    impl CallHost for Host {
+        fn promise(&mut self) -> Promise {
+            self.0.promise(1)
+        }
+        fn call_now(&mut self, _cb: CallbackId) -> ApiResult<Value> {
+            Err(ApiError::host("none"))
+        }
+        fn keep(&mut self, _cb: CallbackId) {}
+        fn release(&mut self, _cb: CallbackId) {}
+        fn charge(&mut self, bytes: usize) -> Option<HeapCharge> {
+            HeapCharge::take(&HeapCounter::new(1 << 20), bytes)
+        }
+        fn fault(&mut self, _at: &str, _what: &str) {}
+    }
 
     #[test]
     fn keys_escape_and_come_back() {
@@ -966,6 +993,61 @@ mod tests {
     }
 
     #[test]
+    fn rotating_through_fresh_slots_leaves_room_for_new_grant_keys() {
+        use crate::storage::Note;
+        const SAVED_KEYS: usize = 3_000;
+
+        let main = MainThread::for_tests();
+        let mut s = Services::for_tests(std::sync::Arc::new(crate::disk::MemDisk::new()));
+        let storage = s.storage.get_mut();
+        storage.watch(&main);
+        let notes = storage.notes();
+        notes.note(Note::Read(0));
+        for slot in 1..=5 {
+            notes.note(Note::Request);
+            notes.note(Note::Created(slot));
+            notes.note(Note::Staged(slot));
+            notes.note(Note::Written(slot));
+        }
+        storage.frame(&main, 0, None, s.journal.get_mut());
+
+        let it = s.items.get_mut();
+        it.grants.extend((0..SAVED_KEYS).map(|i| keyed(&format!("k{i}"), GrantState::Saved, Some(0))));
+        for change in storage.take_slot_changes(&main) {
+            it.slot_changed(change);
+        }
+        for slot in 0..=5 {
+            assert_eq!(it.grants.iter().filter(|g| g.slot == Some(slot)).count(), SAVED_KEYS);
+        }
+
+        let id = ModId::new("me/mod");
+        let mut h = Host(std::sync::Arc::default());
+        let mut cx = CallCx::on_main(&main, &id, &mut h);
+        let mut grant = |key: &str| {
+            let opts = GrantOptions { count: None, key: Some(key.into()) };
+            let p = cx.host.promise();
+            ItemsApi::grant(&s, &mut cx, "Item_Bomb", &opts, p)
+        };
+        grant("new").unwrap();
+        let mut it = s.items.borrow_mut();
+        let added = it.grants.last().unwrap();
+        assert_eq!((added.key.as_str(), added.state, added.slot), ("new", GrantState::Queued, Some(5)));
+        it.grants.extend((SAVED_KEYS..KEYED_PER_MOD - 1).map(|i| keyed(&format!("k{i}"), GrantState::Saved, Some(0))));
+        drop(it);
+
+        let other_slots_key = format!("k{SAVED_KEYS}");
+        grant(&other_slots_key).unwrap(); // (known in slot 0 only: slot 5 can queue it at the limit)
+        let it = s.items.borrow();
+        let added = it.grants.last().unwrap();
+        assert_eq!(
+            (added.key.as_str(), added.state, added.slot),
+            (other_slots_key.as_str(), GrantState::Queued, Some(5))
+        );
+        drop(it);
+        assert_eq!(grant("over-the-limit").unwrap_err().class, ErrorClass::Limit);
+    }
+
+    #[test]
     fn an_older_files_saved_keys_are_known_in_every_slot() {
         let g = parse_line("s 1 me/mod Item_Bomb k").unwrap();
         assert_eq!(g.slot, Some(EVERY_SLOT));
@@ -1002,23 +1084,6 @@ mod tests {
 
     #[test]
     fn a_grant_off_the_main_thread_is_refused() {
-        use crate::call::{CallHost, Context, HeapCharge, HeapCounter, Settlements};
-        use crate::value::{CallbackId, Value};
-        struct Host(std::sync::Arc<Settlements>);
-        impl CallHost for Host {
-            fn promise(&mut self) -> Promise {
-                self.0.promise(1)
-            }
-            fn call_now(&mut self, _cb: CallbackId) -> ApiResult<Value> {
-                Err(ApiError::host("none"))
-            }
-            fn keep(&mut self, _cb: CallbackId) {}
-            fn release(&mut self, _cb: CallbackId) {}
-            fn charge(&mut self, bytes: usize) -> Option<HeapCharge> {
-                HeapCharge::take(&HeapCounter::new(1 << 20), bytes)
-            }
-            fn fault(&mut self, _at: &str, _what: &str) {}
-        }
         let s = Services::for_tests(std::sync::Arc::new(crate::disk::MemDisk::new()));
         let id = ModId::new("me/mod");
         let mut h = Host(std::sync::Arc::default());

@@ -331,6 +331,7 @@
  "Invert motion X": "Инверсия гиро X",
  "Invert motion Y": "Инверсия гиро Y",
  "Invert mouse horizontal": "Инверсия мыши по X",
+ "Mouse turns items": "Мышь листает предметы",
  "Invert mouse vertical": "Инверсия мыши по Y",
  "Inverts horizontal look (left/right) on the right analog stick.": "Инвертирует обзор по горизонтали (влево/вправо) на правом стике.",
  "Inverts vertical look (up/down) on the right analog stick.": "Инвертирует обзор по вертикали (вверх/вниз) на правом стике.",
@@ -431,7 +432,7 @@
  "NVIDIA Streamline runs until the game restarts, and no other maker can run beside it: until then no frames are made. This choice applies after a restart.": "NVIDIA Streamline работает до перезапуска игры, и никакой другой генератор не может работать рядом с ним: до тех пор кадры не создаются. Этот выбор применится после перезапуска.",
  "NVIDIA default": "По умолч. NVIDIA",
  "NVIDIA default (RX_VK_DLSS_PRESET)": "По умолч. NVIDIA (RX_VK_DLSS_PRESET)",
- "NVIDIA's CNN model, chosen for graphics cards with less than 7 GB of memory: less video memory and GPU time than the transformer.": "Модель CNN от NVIDIA, выбранная для видеокарт с памятью меньше 7 ГБ: меньше видеопамяти и времени GPU, чем у трансформера.",
+ "NVIDIA's CNN model, chosen for graphics cards with less than 9 GB of memory: less video memory and GPU time than the transformer.": "Модель CNN от NVIDIA, выбранная для видеокарт с памятью меньше 9 ГБ: меньше видеопамяти и времени GPU, чем у трансформера.",
  "NVIDIA's NGX makes DLSS FG's frames, as in a game without NVIDIA Streamline.": "Кадры DLSS FG создаёт NGX от NVIDIA, как в игре без NVIDIA Streamline.",
  "NVIDIA's runtime did not start DLSS Frame Generation: it needs an RTX 40 or newer, and nvngx_dlssg.dll in the game's ngx folder (the builder's NVIDIA DLSS tick).": "Среда выполнения NVIDIA не запустила DLSS Frame Generation: нужна RTX 40 или новее и nvngx_dlssg.dll в папке ngx игры (опция NVIDIA DLSS в сборщике).",
  "NVIDIA's second-generation transformer, its pick for Performance: sharper, at a little more GPU time.": "Трансформер второго поколения от NVIDIA, её выбор для режима «Производительность»: чётче, ценой чуть большего времени GPU.",
@@ -449,7 +450,7 @@
  "No controller": "Нет геймпада",
  "No controller is connected.": "Геймпад не подключён.",
  "No picture from a temporal Upscaler to make them from: NVIDIA DLSS or DLAA, or AMD FSR, on the Upscaler row. The game's own menus have none.": "Нет изображения от временного Upscaler, из которого их создать: NVIDIA DLSS или DLAA либо AMD FSR в строке Upscaler. В собственных меню игры его нет.",
- "No tearing and no wait where the driver allows it (mailbox); otherwise as On, or on Windows as Off.": "Без разрывов и без ожидания, где драйвер это позволяет (mailbox); иначе как «Вкл.», а в Windows как «Выкл.».",
+ "No tearing and no wait where the driver allows it (mailbox); otherwise as On, or on Windows as Off. On Linux with NVIDIA's driver, as On.": "Без разрывов и без ожидания, где драйвер это позволяет (mailbox); иначе как «Вкл.», а в Windows как «Выкл.». В Linux с драйвером NVIDIA — как «Вкл.».",
  "No upscaler, not even the game's network: the 3D is stretched to the output with a plain linear filter. The fastest choice and the roughest picture, softer below 100%: edges are smoothed only as the Anti-aliasing row says.": "Без апскейлера, даже без сети игры: 3D растягивается до выходного размера простым линейным фильтром. Самый быстрый вариант и самая грубая картинка, ниже 100% — мягче: края сглаживаются только так, как задано в строке «Сглаживание».",
  "No-clip flight": "Полёт no-clip",
  "None": "Нет",
@@ -579,6 +580,7 @@
  "Sun shadow bias": "Смещение теней солнца",
  "Swap Face": "Замена A/B",
  "Swaps left and right for the mouse.": "Меняет местами лево и право для мыши.",
+ "While L or R shows the row of items, moving the captured mouse left or right turns it, one item at a time. Needs Mouse camera on Native or As the stick.": "Пока L или R показывает ряд предметов, движение захваченной мыши влево или вправо листает его по одному предмету. Камера мышью должна быть «Нативная» или «Как стик».",
  "Swaps up and down for the mouse.": "Меняет местами верх и низ для мыши.",
  "Switch Pro controllers and pads in Switch mode, DualSense and DualShock 4. The value says whether the connected pad has a gyroscope.": "Контроллеры Switch Pro и геймпады в режиме Switch, DualSense и DualShock 4. Значение показывает, есть ли у подключённого геймпада гироскоп.",
  "Switch age": "Сменить возраст",
@@ -1041,5 +1043,6 @@
  "Ultra": "Ультра",
  "Ray tracing settings": "Настройки трассировки лучей",
  "[EXPERIMENTAL] Opens the Ray tracing settings page: ambient occlusion, sun and lamp shadows, global illumination, lantern lights and reflections, each set on its own.": "[ЭКСПЕРИМЕНТАЛЬНО] Открывает страницу «Настройки трассировки лучей»: фоновое затенение, тени солнца и ламп, глобальное освещение, свет фонарей и отражения, каждое по отдельности.",
- "Plays the chosen game sounds on a DualSense's speaker. Turn off to play all of them on the TV without losing your per-sound choices.": "Воспроизводит выбранные звуки игры через динамик DualSense. Отключите, чтобы воспроизводить их все на телевизоре без потери настроек по отдельным звукам."
+ "Plays the chosen game sounds on a DualSense's speaker. Turn off to play all of them on the TV without losing your per-sound choices.": "Воспроизводит выбранные звуки игры через динамик DualSense. Отключите, чтобы воспроизводить их все на телевизоре без потери настроек по отдельным звукам.",
+ "Frame generation keeps Reflex on: Off is On here.": "Генерация кадров держит Reflex включённым: здесь «Выкл.» означает «Вкл.»."
 }

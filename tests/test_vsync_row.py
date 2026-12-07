@@ -17,6 +17,11 @@ Frame generation's Auto with Frame generation by DLSS FG, where DLSS FG's 2x fit
 runs DLSS-G at the fixed multiplier the rule settled on (vk_framegen.cpp auto_dlss_settled): framegen_now gives it, so
 the swapchain is made for DLSS-G and V-Sync Auto is FIFO, as at that fixed multiplier. Settled at 1 (2x does not fit), 0
 (not DLSS FG's) or not yet, and once NGX gave up, Auto is the renderer's own, as before.
+
+With NVIDIA's driver on Linux V-Sync Auto is FIFO too, mailbox or not, with or without frame generation (device_policy.h
+vsync_auto_fifo, RX_VK_VSYNC_AUTO_FIFO=0 turns it off): there mailbox made the render thread stall now and then, 40-70 ms
+frames every 1-3 s while moving, gone with V-Sync On (issue 3372: RTX 3060, 620.73, KDE Wayland, a 60 Hz TV; the
+player's two profiles, 112 frames of 40 ms or more in 120 s with Auto, none in 70 s with On). On and Off are as before.
 """
 import argparse
 import os
@@ -103,6 +108,9 @@ bool temporal_wanted() { return temporal; }
 DlssWhy dlss_why() { return why; }
 void logf(const char*, ...) {}
 namespace headset { bool is = false; bool on() { return is; } }   // (vk_headset.h)
+// (the device's policy, device_policy.h: vsync_auto_fifo, on with NVIDIA's driver on Linux)
+enum class Sw { vsync_auto_fifo };
+struct { struct { bool vsync_auto_fifo = false; bool set(Sw) const { return false; } } policy; } dev;
 /* RUNS */
 /* MOST */
 /* CAPPED */
@@ -246,6 +254,27 @@ int main() {
                                 "%d, V-Sync Auto chose mode %d\n", f, framegen_now(), (int)swapchain_dlssg(), (int)choose(all)), 1;
     }
     streamline = false;
+    // (NVIDIA's driver on Linux, device_policy.h vsync_auto_fifo: Auto is FIFO, mailbox or not, frame generation's or not;
+    // On FIFO and Off immediate as everywhere. Issue 3372: mailbox there stalled the render thread, 40-70 ms frames)
+    dev.policy.vsync_auto_fifo = true, asked = false, why = DLSS_OK, fgs().start_failed = false, fgs().most_known = 1;
+    for (int f : {0, 1, 3}) {   // (off, Auto, the renderer's own 3x)
+        opts.framegen = f;
+        const Case nv[] = {
+            {0, &all, F}, {0, &no_mailbox, F}, {0, &fifo_only, F},
+            {1, &all, F}, {1, &no_mailbox, F},
+            {2, &all, I}, {2, &no_mailbox, I}, {2, &fifo_only, F},
+        };
+        for (const Case& c : nv) {
+            row = c.row;
+            if (choose(*c.modes) != c.want)
+                return std::fprintf(stderr, "FAIL: NVIDIA's driver on Linux, frame generation %d: V-Sync %d chose mode %d, "
+                                    "wanted %d\n", f, c.row, (int)choose(*c.modes), (int)c.want), 1;
+        }
+    }
+    asked = true, opts.framegen = 2, row = 0;   // (DLSS-G making the frames: FIFO as before)
+    if (choose(all) != F) return std::fprintf(stderr, "FAIL: NVIDIA on Linux with DLSS-G: V-Sync Auto not FIFO\n"), 1;
+    dev.policy.vsync_auto_fifo = false, asked = false, opts.framegen = 0;   // (switched off: Auto's mailbox again)
+    if (choose(all) != M) return std::fprintf(stderr, "FAIL: vsync_auto_fifo off: V-Sync Auto not mailbox\n"), 1;
     std::puts(windows ? "PASS: the present mode for each V-Sync choice (Windows)" : "PASS: the present mode for each V-Sync choice (Linux)");
 }
 """

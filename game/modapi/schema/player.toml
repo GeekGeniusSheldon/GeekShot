@@ -1,4 +1,6 @@
-# The module "longshot/player": Link: read (state.read), and his life and rupees written (state.write). set() writes the
+# The module "longshot/player": Link: read (state.read), and his life and rupees written (state.write). His air peak
+# (resetAirPeak) is set by the site actors.write too, on his own thread before his update reads it (game_core::player's
+# reset_air_peak_of). set() writes the
 # flag each field of its record is (game.flags.toml's [[range]] names it) with the same checks as game.flags.set. His
 # position (setPosition) goes through his character controller's own method, a request it applies at its next step, made on
 # his own thread by the site actors.write as longshot/actors' setPosition is (game_core::actors; docs/dev/reference/actors.md).
@@ -6,7 +8,7 @@
 [namespace]
 name = "player"
 since = "0.1"
-doc = "Link: position, velocity, health and rupees."
+doc = "Link: position, velocity, health, rupees and the highest point of his jump."
 
 [[function]]
 name = "state"
@@ -65,6 +67,23 @@ map does, as does the title). Each mod's own: a call while this mod's is pending
 when its mod stops, its hits still waiting are taken back. The mods' damage rules (`rules.damageTaken`) apply to it as \
 to any hit. Seen in a game: his death, then a fairy or the game over; heart protection keeping him."""
 returns = { type = "bool", doc = "True when the hit is asked for (made at his next update); false when it cannot be now." }
+throws = ["LimitError"]
+
+[[function]]
+name = "resetAirPeak"
+since = "0.1"
+permission = "state.write"
+contexts = ["mod"]
+doc = """Sets the highest point of Link's jump (`state().airPeakY`) to where he is now, as the game does each frame \
+he stands on the ground: a jump after it peaks from here, and a fall is measured from here, for his fall damage too. \
+For a practice tool that measures each try from the same start. Made at his next update, on the game's own thread \
+for him, with his y then (before that update moves him): `state()` shows it from a frame or two after. In play only: \
+outside play, with no Link, or when his air peak cannot be read (`state().airPeakY` null), nothing is queued and it \
+returns false. True means the reset was accepted into the queue, not that it was made: one he does not take within \
+three frames (frozen, gone) is dropped. A write of its own, never joined to the mod's other writes to him (a move \
+that cannot be made does not hold it back); a second call in the frame is the first. It counts toward the writes to \
+actors a mod may make each frame (64; LimitError past them, or when the game's table of waiting writes is full)."""
+returns = { type = "bool", doc = "True when the reset is accepted into the queue (made at his next update, unless he does not take it within three frames); false when it cannot be now." }
 throws = ["LimitError"]
 
 [[function]]

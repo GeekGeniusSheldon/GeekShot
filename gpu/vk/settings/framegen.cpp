@@ -54,6 +54,7 @@ ON_SETTINGS(framegen, "frame_generation", "frame_generation_multiplier") {
     const int v = now.frame_generation < 2 ? now.frame_generation
                                            : std::min(now.frame_generation_multiplier, fgr::fixed_top(dlss_fg_most()));
     take_setting(opts.framegen, v);
+    framegen_row_publish(opts.framegen);   // (for the threads that read it without settings_mu: framegen_running)
 }
 
 // (#2434: Frame generation by and NVIDIA Reflex, which the renderer holds (with nothing to choose, an Output resolution
@@ -62,6 +63,7 @@ ON_SETTINGS(framegen, "frame_generation", "frame_generation_multiplier") {
 ON_SETTINGS(framegen_rows, "frame_generation_by", "nvidia_reflex", "amd_anti-lag_2") {
     take_setting(opts.framegen_by, now.frame_generation_by);
     take_setting(opts.reflex, now.nvidia_reflex);
+    reflex_row_publish(opts.reflex);   // (vk_reflex.cpp decide_mode: read on the presentation threads)
     antilag_row_changed(now.amd_anti_lag_2);
 }
 

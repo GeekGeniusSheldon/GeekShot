@@ -331,6 +331,7 @@
  "Invert motion X": "모션 X 반전",
  "Invert motion Y": "모션 Y 반전",
  "Invert mouse horizontal": "마우스 좌우 반전",
+ "Mouse turns items": "마우스로 아이템 넘기기",
  "Invert mouse vertical": "마우스 상하 반전",
  "Inverts horizontal look (left/right) on the right analog stick.": "오른쪽 아날로그 스틱의 좌우 시점(왼쪽/오른쪽)을 반전합니다.",
  "Inverts vertical look (up/down) on the right analog stick.": "오른쪽 아날로그 스틱의 상하 시점(위/아래)을 반전합니다.",
@@ -431,7 +432,7 @@
  "NVIDIA Streamline runs until the game restarts, and no other maker can run beside it: until then no frames are made. This choice applies after a restart.": "게임을 재시작할 때까지 NVIDIA Streamline이 계속 실행되고 다른 방식은 함께 실행할 수 없으므로, 그때까지 프레임이 만들어지지 않습니다. 이 선택은 재시작 후 적용됩니다.",
  "NVIDIA default": "NVIDIA 기본값",
  "NVIDIA default (RX_VK_DLSS_PRESET)": "NVIDIA 기본값 (RX_VK_DLSS_PRESET)",
- "NVIDIA's CNN model, chosen for graphics cards with less than 7 GB of memory: less video memory and GPU time than the transformer.": "NVIDIA의 CNN 모델로, 메모리가 7GB 미만인 그래픽 카드에서 선택됩니다. 트랜스포머보다 비디오 메모리와 GPU 시간을 덜 씁니다.",
+ "NVIDIA's CNN model, chosen for graphics cards with less than 9 GB of memory: less video memory and GPU time than the transformer.": "NVIDIA의 CNN 모델로, 메모리가 9GB 미만인 그래픽 카드에서 선택됩니다. 트랜스포머보다 비디오 메모리와 GPU 시간을 덜 씁니다.",
  "NVIDIA's NGX makes DLSS FG's frames, as in a game without NVIDIA Streamline.": "NVIDIA Streamline이 없는 게임처럼 NVIDIA의 NGX가 DLSS FG의 프레임을 만듭니다.",
  "NVIDIA's runtime did not start DLSS Frame Generation: it needs an RTX 40 or newer, and nvngx_dlssg.dll in the game's ngx folder (the builder's NVIDIA DLSS tick).": "NVIDIA 런타임이 DLSS Frame Generation을 시작하지 않았습니다. RTX 40 이상과 게임 ngx 폴더의 nvngx_dlssg.dll(빌더의 NVIDIA DLSS 옵션)이 필요합니다.",
  "NVIDIA's second-generation transformer, its pick for Performance: sharper, at a little more GPU time.": "NVIDIA가 성능 모드용으로 고른 2세대 트랜스포머입니다. 더 선명하지만 GPU 시간이 조금 더 듭니다.",
@@ -449,7 +450,7 @@
  "No controller": "컨트롤러 없음",
  "No controller is connected.": "연결된 컨트롤러가 없습니다.",
  "No picture from a temporal Upscaler to make them from: NVIDIA DLSS or DLAA, or AMD FSR, on the Upscaler row. The game's own menus have none.": "만들 재료가 될 시간적 Upscaler 화면이 없습니다. Upscaler 항목을 NVIDIA DLSS나 DLAA, 또는 AMD FSR로 하세요. 게임 자체 메뉴에는 없습니다.",
- "No tearing and no wait where the driver allows it (mailbox); otherwise as On, or on Windows as Off.": "드라이버가 허용하면 화면 찢김도 대기도 없습니다(mailbox). 그렇지 않으면 켬과 같고, Windows에서는 끔과 같습니다.",
+ "No tearing and no wait where the driver allows it (mailbox); otherwise as On, or on Windows as Off. On Linux with NVIDIA's driver, as On.": "드라이버가 허용하면 화면 찢김도 대기도 없습니다(mailbox). 그렇지 않으면 켬과 같고, Windows에서는 끔과 같습니다. NVIDIA 드라이버를 쓰는 Linux에서는 켬과 같습니다.",
  "No upscaler, not even the game's network: the 3D is stretched to the output with a plain linear filter. The fastest choice and the roughest picture, softer below 100%: edges are smoothed only as the Anti-aliasing row says.": "업스케일러를 쓰지 않으며 게임의 네트워크도 쓰지 않습니다. 3D를 단순 선형 필터로 출력 크기에 늘립니다. 가장 빠르고 가장 거친 화면이며 100% 미만에서는 흐려집니다. 가장자리는 '안티앨리어싱' 항목의 설정대로만 완화됩니다.",
  "No-clip flight": "벽 통과 비행",
  "None": "없음",
@@ -579,6 +580,7 @@
  "Sun shadow bias": "태양 그림자 바이어스",
  "Swap Face": "A/B 교체",
  "Swaps left and right for the mouse.": "마우스의 좌우를 바꿉니다.",
+ "While L or R shows the row of items, moving the captured mouse left or right turns it, one item at a time. Needs Mouse camera on Native or As the stick.": "L 또는 R로 아이템 줄이 표시되는 동안 캡처된 마우스를 좌우로 움직이면 한 칸씩 넘어갑니다. 마우스 카메라가 네이티브 또는 스틱 방식이어야 합니다.",
  "Swaps up and down for the mouse.": "마우스의 상하를 바꿉니다.",
  "Switch Pro controllers and pads in Switch mode, DualSense and DualShock 4. The value says whether the connected pad has a gyroscope.": "Switch Pro 컨트롤러, Switch 모드의 패드, DualSense, DualShock 4를 지원합니다. 값은 연결된 패드에 자이로스코프가 있는지 보여 줍니다.",
  "Switch age": "나이 전환",
@@ -1040,5 +1042,6 @@
  "Ultra": "울트라",
  "Ray tracing settings": "레이 트레이싱 설정",
  "[EXPERIMENTAL] Opens the Ray tracing settings page: ambient occlusion, sun and lamp shadows, global illumination, lantern lights and reflections, each set on its own.": "[실험적] 레이 트레이싱 설정 페이지를 엽니다: 앰비언트 오클루전, 태양과 램프 그림자, 전역 조명, 랜턴 조명, 반사를 각각 따로 설정합니다.",
- "Plays the chosen game sounds on a DualSense's speaker. Turn off to play all of them on the TV without losing your per-sound choices.": "선택한 게임 소리를 DualSense 스피커로 재생합니다. 끄면 소리별 선택을 잃지 않고 모두 TV로 재생합니다."
+ "Plays the chosen game sounds on a DualSense's speaker. Turn off to play all of them on the TV without losing your per-sound choices.": "선택한 게임 소리를 DualSense 스피커로 재생합니다. 끄면 소리별 선택을 잃지 않고 모두 TV로 재생합니다.",
+ "Frame generation keeps Reflex on: Off is On here.": "프레임 생성은 Reflex를 켠 상태로 유지합니다: 여기서는 끔이 켬입니다."
 }

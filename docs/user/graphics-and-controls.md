@@ -72,7 +72,7 @@ preset.
 | | Custom output size | A size of your own, typed as `<width>x<height>` (most changes apply after a restart) | None |
 | | Profile | Docked, Handheld (after a restart) | Docked; a quality preset sets it (Minimum: Handheld) |
 | | Upscaler | Off (no upscaling), Game's own, NVIDIA DLSS (only in builds with NVIDIA's DLSS SDK, on NVIDIA RTX GPUs), AMD FSR 3.1 (every build, on GPUs it runs on), AMD FSR 4 (only in builds with FSR 4, on GPUs AMD's files cover), Intel XeSS (Windows, with Intel's `libxess.dll` beside the game); only those that run on this PC and build are listed. One saved that cannot run here (another GPU, a build without it) stays the choice, shown by its name with its line saying why, and the game's own runs, Snapdragon GSR 2 (Qualcomm's lightweight temporal upscaler, in every build, on any GPU), MAKO Scaler ([MAKO](https://github.com/eugeniosegala/MAKO)'s spatial upscaler, in every build, on any GPU: each frame on its own, with no anti-aliasing). NVIDIA DLAA, AMD FSR 4 Native AA and Intel XeSS Native AA are DLSS's, FSR 4's and XeSS's 100%, chosen on the Render resolution row; while one runs, the Upscaler row shows its engine. Changes at once; in a game built with NVIDIA Streamline (Windows, [advanced](advanced.md#optional-upscalers)) running DLSS Frame Generation, a change to another Upscaler than NVIDIA DLSS or DLAA applies when the game next starts: DLSS goes on until then, and the row says After restart | Game's own; Auto (this PC) chooses DLSS or FSR 4 where they run, never XeSS |
-| | DLSS model | Transformer (K) (CNN (E) in its place on cards with less than 7 GB of video memory), Transformer 2 (M), Transformer 2 (L), NVIDIA default, CNN (E), CNN (F) (shown where DLSS runs, with DLSS or DLAA chosen as the Upscaler) | Transformer (K); CNN (E) under 7 GB |
+| | DLSS model | Transformer (K), Transformer 2 (M), Transformer 2 (L), NVIDIA default, CNN (E), CNN (F) (shown where DLSS runs, with DLSS or DLAA chosen as the Upscaler) | Transformer (K) with CNN (E) in its place below 7 GiB of video memory, or below 9 GiB while DLSS runs in Quality |
 | | FSR 4 model | Auto (AMD's), Lite (INT8). Shown only on AMD GPUs that run FSR 4, on Windows with FSR SDK 2.4's upscaler DLL (the one the build fetches, checked by its SHA-256). On a GPU AMD lists no FSR 4 model for, Lite stands in and the row is not shown. Linux retains a saved Lite value but uses Auto. | Auto (AMD's) |
 | | DLAA before the bloom | Off, On: where NVIDIA DLAA smooths the picture, after the game's bloom and tone map or before them (shown with DLAA only, that is NVIDIA DLSS at Render resolution 100%; changes at once) | Off |
 | | Anti-aliasing | Game's own, Off: the game's smoothing of jagged edges, after its tone map. Off leaves it out for crisper detail and harder edges; an upscaler's own anti-aliasing is not affected. While NVIDIA DLSS or DLAA draws, it is left out either way, except with DLAA before the bloom, where Game's own keeps it (changes at once) | Game's own |
@@ -89,7 +89,7 @@ preset.
 | | DLSS FG through | Streamline, NGX: who runs NVIDIA DLSS Frame Generation's frames. Shown only with both NVIDIA Streamline's files (beside `longshot-game.exe`, with NVIDIA's signature) and NGX's DLSS FG runtime (`nvngx_dlssg.dll` in the game folder's `ngx` folder or your own, [advanced](advanced.md#optional-upscalers)), on an NVIDIA GPU that runs DLSS FG, and shown while Frame generation is on by DLSS FG with a temporal Upscaler. Streamline shows the frames at even times, with its own NVIDIA Reflex; NGX makes them as in a game without Streamline. A change applies when the game next starts (named DLSS FG through), which the menu asks for when it closes; until then, the one the game started with makes them, and the row's line says so. Locked, its line saying why, at Frame generation's Auto (Streamline makes a Fixed multiplier's frames only), and with an Upscaler other than NVIDIA DLSS or DLAA (NGX makes the frames then) | Streamline |
 | | Game frame rate cap | Uncapped, 30, 40, 45, 48, 50, 60 (the console's), 72, 80, 90, 100, 120, 144, 165, 180, 240, Custom (changes at once) | 60 |
 | | Custom frame rate cap | 30 to 240 FPS, in steps of 1 (shown while Game frame rate cap is Custom; changes at once) | 45 FPS |
-| | NVIDIA Reflex | Off, On, On + Boost (shown only on NVIDIA GPUs with `VK_NV_low_latency2`). While NVIDIA Streamline runs, whether or not it makes DLSS FG's frames, Reflex runs at least at On (Off is On then), at On + Boost with the GPU's clocks kept up, with its frame limit under V-Sync On or Auto while frames are made (at Off too), and with the menu closed: the menu turns DLSS FG's frames off while it is open; the row's line says so | Off |
+| | NVIDIA Reflex | Off, On, On + Boost (shown only on NVIDIA GPUs with `VK_NV_low_latency2`). While frame generation runs (Built-in, FSR 3.1 or DLSS FG through NGX), Reflex runs at least at On (Off is On then; the row keeps its value), as NVIDIA's frame generation guidelines ask. While NVIDIA Streamline runs, whether or not it makes DLSS FG's frames, Reflex runs at least at On (Off is On then), at On + Boost with the GPU's clocks kept up, with its frame limit under V-Sync On or Auto while frames are made (at Off too), and with the menu closed: the menu turns DLSS FG's frames off while it is open; the row's line says so | Off |
 | | AMD Anti-Lag 2 | Off, On (shown only on AMD GPUs with `VK_AMD_anti_lag`) | Off |
 | | Fullscreen | Off, On (the same as <kbd>F11</kbd>) | Off |
 | | Fullscreen monitor | Auto (current monitor), or a named connected screen. While windowed, chooses the next fullscreen destination; while fullscreen, moves the game. An unavailable choice is retained with a temporary fallback. | Auto (current monitor) |
@@ -206,6 +206,7 @@ preset.
 | | Mouse aim sensitivity | 25% to 400% of Mouse sensitivity, in steps of 5; with Mouse camera on Native | 100% (as the camera) |
 | | Invert mouse vertical | Off, On | Off |
 | | Invert mouse horizontal | Off, On | Off |
+| | Mouse turns items | Off, On: moving the mouse left or right turns the row of items while L or R is held | On |
 | | Walk mode | Hold, Toggle | Hold |
 | | Walk speed | 15% to 90%, in steps of 5 | 45% |
 | | Menu shortcut | Insert or F1; F1 only; Insert, F1 or Esc | Insert, F1 or Esc |
@@ -333,12 +334,13 @@ holds workarounds to try when a helper asks you to, and its **FPS counter** rows
 - **Game frame rate cap** limits the frames the game renders: with a cap of 60 and Frame generation at 2x, the output
   reaches 120 FPS. A cap above 60 is experimental: the game keeps real time, but some cutscenes and bosses count frames
   and can misbehave. **Uncapped** renders as fast as the PC can; with V-Sync on, the display's refresh still holds it.
-  Not every screen follows the cap. Menus (the title screen and file select, the pause menu, the game over screen and the
-  menu) run at the display's refresh rate, whether that is above or below the cap. Movies play at 60. A loading
-  screen runs at the cap, 60 at most.
+  Not every screen follows the cap. The pause menu, the game over screen and the Insert menu run at the cap, but at 60
+  at least, and never above the display's refresh rate: on a display under 60 Hz they run at its refresh. The title screen and file select run at 60, as their movie does
+  (the Insert menu opened over them runs at its own rate). Movies play at 60. A loading screen runs at the cap, 60 at most.
   The 30 and 45 FPS caps keep the game at real-time speed, even when Game speed is Per frame.
-- **V-Sync:** Auto is mailbox where the driver has it (no tearing, no wait), else On, or Off on Windows. On waits for
-  each refresh; Off shows each frame at once and can tear.
+- **V-Sync:** Auto is mailbox where the driver has it (no tearing, no wait), else On, or Off on Windows. With NVIDIA's
+  driver on Linux Auto is On: mailbox there made the game stutter now and then (`RX_VK_VSYNC_AUTO_FIFO=0` gives Auto's
+  mailbox back). On waits for each refresh; Off shows each frame at once and can tear.
 - **HDR:** Expanded expands the game's SDR picture; Native is the game's own HDR, with the **HDR tone mapper** row.
   With PsychoV35 the game's scene is also drawn at higher precision, so skies and the sun's glow have no bands (with frame
   generation on, its frames keep them until its own 10-bit fix).
@@ -562,8 +564,10 @@ Point at an entry and left-click to choose it (A), right-click to go back (B); a
 right (Select, Back, Default Settings ...) presses its button; the wheel turns the pause menu's pages,
 and the map screen's on Key Items or over its tabs, scrolls lists and zooms the map, and dragging pans the map.
 
-**Item carousel (Windows):** while <kbd>Q</kbd> or <kbd>R</kbd> (L or R) is held, the wheel turns the row of items a
-notch at a time, and moving the mouse leaves the choice where it is.
+**Item carousel:** while <kbd>Q</kbd> or <kbd>R</kbd> (L or R) is held, moving the mouse left or right turns the row of
+items one item at a time (Controls' **Mouse turns items**, on by default; off, moving the mouse leaves the choice where
+it is). The mouse must be captured (click in the window) and **Mouse camera** on Native or As the stick. On Windows the
+wheel turns the row too, a notch at a time, whatever that setting says.
 
 **Rumble:** a Switch Pro Controller plays the game's HD rumble as the console does (on Linux it needs Steam's
 udev rules, the `steam-devices` package on most distributions). A third-party pad in Switch mode that turns it into

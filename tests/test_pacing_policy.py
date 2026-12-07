@@ -52,7 +52,7 @@ void game_phase_run(GamePhase, uint64_t) {}   // (game/phases.h, through vk_api.
 void hos_background_pause_point() {}   // (host/background_pause.c: Pause in background, never held here)
 void hos_sleep_ns(int64_t ns) { slept_ns = ns; }
 int hos_ab_value(const char*, int normal) { return normal; }   // (host/hos.h: no HOS_AB run here)
-static void realtime_step(int64_t now);   // (nn_vi.c's, cut in below: the display queue's step calls it)
+static void realtime_step(int64_t now, int cap);   // (nn_vi.c's, cut in below: the display queue's step calls it)
 bool per_frame = false;
 int setting_value(const char* field, int fallback) {
     if (!std::strcmp(field, "frame_rate_cap")) return opts.fps_cap;
@@ -73,6 +73,8 @@ int64_t movie_seen_ns;
 int64_t game_movie_seen_ns() { return movie_seen_ns; }
 int menu_up_now;   // (game/game.h game_menu_up: the title and file select, the pause menu or game over)
 int game_menu_up() { return menu_up_now; }
+int title_up_now;   // (game/game.h game_title_up: the title and file select)
+int game_title_up() { return title_up_now; }
 int insert_menu_now;   // (rx_menu_open: the Insert menu)
 int rx_menu_open() { return insert_menu_now; }
 int loading_now;   // (game/game.h game_loading: a map loads)
@@ -120,7 +122,10 @@ struct VkSwapchainCreateInfoKHR {
     uint32_t minImageCount = 0;
 };
 enum { VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR };
-struct { int surface = 1; } dev;
+// (dev.policy.vsync_auto_fifo: V-Sync Auto as FIFO, on with NVIDIA's driver on Linux, device_policy.h; off here, the
+// cases' Auto is mailbox as before, test_vsync_row.py has it on)
+enum class Sw { vsync_auto_fifo };
+struct { int surface = 1; struct { bool vsync_auto_fifo = false; bool set(Sw) const { return false; } } policy; } dev;
 '''
 
 # (the renderer's read of the game's snapshot, settings_now: the cap the host's rx_option has, the row's one value)
@@ -134,6 +139,12 @@ const LsSettings& settings_now() {
 '''
 
 CHECKS = r'''
+// (a present's refresh and game step alone, without its schedule: the present path's first and last part)
+void present_step(int64_t now) {
+    fps_refresh();
+    realtime_step(now, fps_max());
+}
+
 void expect(bool ok, const char* row, const char* field) {
     if (!ok) {
         std::fprintf(stderr, "FAIL (%s): %s\n", row, field);
@@ -151,7 +162,7 @@ void host_row(char** args) {
     const int host_cap = atoi(args[5]), overlay_cap = atoi(args[6]), interval = atoi(args[7]);
     const bool no_pacing = atoi(args[8]) != 0;
 
-    realtime_step(clock_ns);
+    present_step(clock_ns);
     expect(fps_max() == host_cap && presented_cap == (uint32_t)host_cap, name, "host cap, handed to the game");
     const int64_t tick = 1000000000LL / host_cap;
     try { vsync_main(nullptr); } catch (TickerStop) {}
@@ -187,29 +198,41 @@ void host_row(char** args) {
     }
 
     {
-        // (a menu is presented at the display's refresh, over or under the cap, a movie behind it or not, the game's
-        // limiter with it; a refresh not known leaves the cap or the movie's 60; a load comes first)
+        // (a menu is presented at the cap, 60 at least, the display's refresh at most, the game's limiter with it, a movie's
+        // raise kept; the title screen at 60, its limiter at 60 or a movie's 240, the Insert menu over it at the menu's
+        // rate. HOS_MENU_CAP=0: the title and every menu
+        // at the display's refresh, a refresh not known leaving the cap or the movie's 60. A load comes first)
+        const char* menu_cap_env = getenv("HOS_MENU_CAP");
+        const bool menu_cap = !menu_cap_env || std::strcmp(menu_cap_env, "0") != 0;
+        const int row_cap = overlay_cap ? overlay_cap : 1000;
         const int cap_period_rows = host_cap < 60 ? 1 : interval;
-        for (const int insert : {0, 1}) {
+        for (const int screen : {0, 1, 2, 3}) {   // (the pause menu, the Insert menu, the title, the Insert menu over it)
             for (const int mhz : {0, 59940, 120000, 360000}) {
-                menu_up_now = !insert, insert_menu_now = insert, refresh_mhz_now = mhz;
+                const bool on_title = screen >= 2, insert = screen == 1 || screen == 3;
+                menu_up_now = screen != 1, insert_menu_now = insert, title_up_now = on_title;
+                refresh_mhz_now = mhz;
                 clock_ns += 1000000000LL;
                 if (movie_raised) movie_seen_ns = clock_ns;
-                realtime_step(clock_ns);
-                const int hz = (mhz + 500) / 1000;
-                const int limit = !mhz ? host_cap : movie_raised && hz < 240 ? 240 : hz;
+                const bool title = menu_cap && on_title && !insert;
+                const int want_mhz = (row_cap < 60 ? 60 : row_cap) * 1000;
+                const int menu_mhz = title ? 0 : !menu_cap ? mhz : mhz && mhz < want_mhz ? mhz : want_mhz;
+                const int hz = (menu_mhz + 500) / 1000;
+                const int limit = title ? (movie_raised ? 240 : 60)
+                                  : !menu_mhz ? host_cap : movie_raised && hz < 240 ? 240 : hz;
+                schedule_show(clock_ns);   // (the first present with the menu up: its refresh, schedule and game step)
                 expect(fps_max() == limit && presented_cap == (uint32_t)limit, name, "the game's rate in a menu");
-                schedule_show(clock_ns);
                 slept_ns = 0;
                 hos_vi_native_acquire(1);
-                const int64_t want = mhz ? 1000000000000LL / mhz : movie_raised ? 1000000000LL / 60 : tick * cap_period_rows;
+                const int64_t want = menu_mhz ? 1000000000000LL / menu_mhz
+                                     : title || movie_raised ? 1000000000LL / 60 : tick * cap_period_rows;
                 expect(slept_ns == (no_pacing ? 0 : want), name, "presents in a menu");
             }
         }
+        title_up_now = 0;
         if (!movie_raised) {
             loading_now = 1;
             clock_ns += 1000000000LL;
-            realtime_step(clock_ns);
+            present_step(clock_ns);
             schedule_show(clock_ns);
             slept_ns = 0;
             hos_vi_native_acquire(1);
@@ -217,10 +240,10 @@ void host_row(char** args) {
             expect(slept_ns == (no_pacing ? 0 : loads) && fps_max() == host_cap, name, "a load comes before a menu");
             loading_now = 0;
         }
-        menu_up_now = insert_menu_now = refresh_mhz_now = 0;
+        menu_up_now = insert_menu_now = title_up_now = refresh_mhz_now = 0;
         clock_ns += 1000000000LL;
         if (movie_raised) movie_seen_ns = clock_ns;
-        realtime_step(clock_ns);
+        present_step(clock_ns);
         expect(fps_max() == host_cap, name, "the menu closed: the rate before it");
     }
 
@@ -229,7 +252,7 @@ void host_row(char** args) {
         {
             const int64_t period = 1000000000LL / 60;
             movie_seen_ns = clock_ns;
-            realtime_step(clock_ns);
+            present_step(clock_ns);
             for (int i = 0; i < 4; ++i) { clock_ns += period; movie_seen_ns = clock_ns; schedule_show(clock_ns); }
             clock_ns += 3 * period;   // one frame three periods long
             movie_seen_ns = clock_ns;
@@ -239,10 +262,10 @@ void host_row(char** args) {
             expect(slept_ns == 0, name, "a movie's late frame is not waited after");
         }
         clock_ns = movie_seen_ns + 249999999LL;
-        realtime_step(clock_ns);
+        present_step(clock_ns);
         expect(fps_max() == 240 && presented_cap == 240, name, "last ns of movie override");
         ++clock_ns;
-        realtime_step(clock_ns);
+        present_step(clock_ns);
         expect(fps_max() == overlay_cap && presented_cap == (uint32_t)overlay_cap, name, "movie expiry gives the game its cap back");
         // (an interval the game asked for during the movie does not divide a cap under 60 after it)
         clock_ns += 1000000000LL;
@@ -295,6 +318,22 @@ void mode_rows() {
     expect(std::abs(fps_target_ms() - 1000.0 / 60) < 1e-7, "On, FG off", "overlay can use display refresh");
     refresh_mhz = 0;
     expect(std::abs(fps_target_ms() - 1000.0 / 120) < 1e-7, "On, refresh unknown", "overlay uses the cap");
+    // V-Sync Auto as FIFO (dev.policy.vsync_auto_fifo, NVIDIA's driver on Linux): the refresh as with On; off, the cap
+    refresh_mhz = 59940;
+    opts.vsync = 0;
+    dev.policy.vsync_auto_fifo = true;
+    expect(std::abs(fps_target_ms() - 1000.0 / 60) < 1e-7, "Auto as FIFO, cap 120", "overlay uses the display refresh");
+    opts.fps_cap = 6;
+    expect(std::abs(fps_target_ms() - 1000.0 / 60) < 1e-7, "Auto as FIFO, Uncapped", "overlay uses the display refresh");
+    dev.policy.vsync_auto_fifo = false;
+    expect(fps_target_ms() == 0, "Auto as mailbox, Uncapped", "overlay has no target");
+    opts.fps_cap = 2;
+    expect(std::abs(fps_target_ms() - 1000.0 / 120) < 1e-7, "Auto as mailbox, cap 120", "overlay uses the cap");
+    opts.framegen = 2;
+    dev.policy.vsync_auto_fifo = true;
+    expect(std::abs(fps_target_ms() - 1000.0 / 120) < 1e-7, "Auto as FIFO + FG", "overlay ignores refresh with FG selected");
+    dev.policy.vsync_auto_fifo = false;
+    opts.framegen = 0;
 }
 
 void fg_rows(bool timeline_off) {
@@ -355,7 +394,7 @@ def source_cuts():
         between(host, "static int64_t shown_at", "/* (mkw-recomp) MKW's frame pacer"),
         "void schedule_show(int64_t now) {",
         between(host, "    fps_refresh();   /* (the menu's cap, in play: this present",
-                "    const int64_t n = InterlockedIncrement64(&presents);").split("\n", 1)[1],
+                "    const int64_t n = InterlockedIncrement64(&presents);"),
         "}",
         block(host, "static void realtime_step("),
         block(host, "HLE(_ZN2nn2vi24QueryDisplayVrrSupported"),
@@ -398,6 +437,8 @@ HOST_ROWS = [
     ("72 preset",            11, 0,        -1,   72,  72, 1, {}),
     ("180 preset",           14, 0,        -1,  180, 180, 1, {}),
     ("unknown cap row",      15, 0,        -1,   60,  60, 1, {}),
+    ("120, menus at refresh", 2, 0,        -1,  120, 120, 1, {"HOS_MENU_CAP": "0"}),
+    ("30 movie, menus at refresh", -1, 1,   0,  240,  30, 2, {"HOS_MENU_CAP": "0"}),
 ]
 
 

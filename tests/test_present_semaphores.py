@@ -128,6 +128,7 @@ struct VkImageFormatListCreateInfo {int sType;const void* pNext=nullptr;uint32_t
 VkFormat unorm_of(VkFormat f) {return f;}
 void reflex_swapchain_info(CreateInfo&) {}
 struct Reflex {uint64_t swapchain=0,swapchain_generation=0;bool latency=false,frame_marked=false;int mode=-1;std::mutex mu;} cached;
+std::atomic<int> mode_taken{-1};   // (vk_reflex.cpp: the mode the driver took on this chain, for the row's hint)
 Reflex& rx(){return cached;}
 void reflex_swapchain_created(uint64_t sc) {cached.swapchain=sc;cached.latency=cached.frame_marked=true;cached.mode=1;}
 ''' + reset + r'''

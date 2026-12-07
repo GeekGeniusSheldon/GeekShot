@@ -68,7 +68,7 @@ id = "vsync"
 type = "choice"
 options = ["Auto", "On", "Off"]
 hints = [
-  "No tearing and no wait where the driver allows it (mailbox); otherwise as On, or on Windows as Off.",
+  "No tearing and no wait where the driver allows it (mailbox); otherwise as On, or on Windows as Off. On Linux with NVIDIA's driver, as On.",
   "Each frame waits for the display's refresh: no tearing, at most the display's rate.",
   "Each frame is shown at once: the least delay, and it can tear. Where the driver cannot, as Auto.",
 ]
@@ -315,6 +315,7 @@ hintWhen = [
   { when = "bit(status.fgBits, 1) && max(min(value, 2), 0) == 1", text = "Through NVIDIA Streamline: the driver paces the frames for less latency." },
   { when = "bit(status.fgBits, 1) && max(min(value, 2), 0) == 2 && status.fgMaker == 2", text = "Through NVIDIA Streamline, the GPU's clocks kept up. With this menu closed and V-Sync On or Auto, the frames shown stay just under the display's refresh (116 FPS at 120 Hz)." },
   { when = "bit(status.fgBits, 1) && max(min(value, 2), 0) == 2", text = "Through NVIDIA Streamline: the driver paces the frames for less latency, and the GPU's clocks are kept up." },
+  { when = "bit(status.rowBits, 128) && max(min(value, 2), 0) == 0", text = "Frame generation keeps Reflex on: Off is On here." },
 ]
 type = "choice"
 options = ["Off", "On", "On + Boost"]
@@ -579,7 +580,7 @@ textWhen = [
   { when = "status.dlssEnvPreset != 0", text = "Preset %c (RX_VK_DLSS_PRESET)", vars = ["dlss.envPresetLetter"] },
 ]
 hintWhen = [
-  { when = "status.dlssEnvPreset == 0 && bit(status.rowBits, 32) && value == 0", text = "NVIDIA's CNN model, chosen for graphics cards with less than 7 GB of memory: less video memory and GPU time than the transformer." },
+  { when = "status.dlssEnvPreset == 0 && bit(status.rowBits, 32) && value == 0", text = "NVIDIA's CNN model, chosen for graphics cards with less than 9 GB of memory: less video memory and GPU time than the transformer." },
 ]
 type = "choice"
 options = ["Transformer (K)", "Transformer 2 (M)", "Transformer 2 (L)", "NVIDIA default", "CNN (E)", "CNN (F)"]

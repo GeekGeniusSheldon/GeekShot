@@ -566,6 +566,7 @@ impl Host for Player<'_> {
         );
         #[cfg(target_os = "linux")]
         drop(playing);
+        let framegen_for_run = framegen_set_for_run(&c);
         drop(c);
         if let Some(output) = json_output {
             output.finish();
@@ -579,11 +580,13 @@ impl Host for Player<'_> {
                 return Err(e);
             }
         };
-        let restart = channel.map_or(build_driver::channel::Restart::No, GameChannel::end);
+        let (restart, settled) = channel.map_or((build_driver::channel::Restart::No, true), GameChannel::end_settled);
         // (the log finished: the crash record and its report read it whole)
         drop(stderr_tee);
         if let Some((pid, watch)) = run {
-            let paths = crate::after::paths(&crate::after::folder_of(program), profile);
+            let mut paths = crate::after::paths(&crate::after::folder_of(program), profile);
+            paths.keep_settings = !settled;
+            paths.framegen_for_run = framegen_for_run;
             let end = block.as_ref().map(build_core::crash_block::Block::end).unwrap_or_default();
             crate::after::after_game(&paths, pid, started, status, watch.oom(), end);
         }
@@ -657,6 +660,55 @@ pub fn confirm(c: &modhook::Confirmation) -> bool {
     false
 }
 
+/// Whether the game `cmd` starts has frame generation set for this run alone, so that the settings file's rows are not
+/// what it ran with: `RX_VK_FRAMEGEN=0` or `LONGSHOT_SET` in its environment, `--set` or a `--settings` file among its
+/// arguments. Known from what the builder starts, whenever the game then stops.
+fn framegen_set_for_run(cmd: &std::process::Command) -> bool {
+    // (the entries read as the game reads them)
+    let sets = |v: &str| {
+        api::settings::run_entries::parse(v).0.keys().any(|(id, key)| {
+            id == "system/graphics" && matches!(key.as_str(), "frame_generation" | "frame_generation_multiplier")
+        })
+    };
+    let env = build_core::game_env::effective(cmd).into_iter().any(|(name, value)| {
+        (build_core::game_env::same_name(&name, "RX_VK_FRAMEGEN") && value.trim() == "0")
+            || (build_core::game_env::same_name(&name, "LONGSHOT_SET") && sets(&value))
+    });
+    if env {
+        return true;
+    }
+    let cwd = build_core::game_env::cwd_of(cmd);
+    // (a plain file only: a pipe would hold the builder after the game has ended)
+    let file = |path: &str| {
+        let path = cwd.join(path);
+        std::fs::metadata(&path).is_ok_and(|m| m.is_file())
+            && std::fs::read_to_string(&path).is_ok_and(|t| crash::names_frame_generation(&t))
+    };
+    let mut args = cmd.get_args().filter_map(std::ffi::OsStr::to_str);
+    while let Some(a) = args.next() {
+        let found = match a.split_once('=') {
+            Some(("--set", v)) => sets(v),
+            Some(("--settings", v)) => file(v),
+            _ if a == "--set" => args.next().is_some_and(sets),
+            _ if a == "--settings" => args.next().is_some_and(file),
+            _ => false,
+        };
+        if found {
+            return true;
+        }
+    }
+    false
+}
+
+/// How long the serving thread's end is waited for, and how much longer while a write may still be going.
+const SERVED_SOON: std::time::Duration = std::time::Duration::from_millis(500);
+const SERVED_LATE: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Whether the serving thread said its end within `soon`, or `late` after it.
+fn wait_served<T>(served: &std::sync::mpsc::Receiver<T>, soon: std::time::Duration, late: std::time::Duration) -> bool {
+    served.recv_timeout(soon).or_else(|_| served.recv_timeout(late)).is_ok()
+}
+
 /// The channel to the game being started, until it ends ([`open_channel`]).
 pub(crate) struct GameChannel {
     /// The game's ends, until it is started.
@@ -672,18 +724,24 @@ pub(crate) struct GameChannel {
 impl GameChannel {
     /// The game ended: nothing more is served. What it asked of its next start (`restart`).
     pub(crate) fn end(self) -> build_driver::channel::Restart {
+        self.end_settled().0
+    }
+
+    /// [`GameChannel::end`], and whether the serving thread ended: it writes the settings the game last gave as it does,
+    /// so only then is the settings file the builder's alone.
+    pub(crate) fn end_settled(self) -> (build_driver::channel::Restart, bool) {
         self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
         drop(self.child);
         // (the thread ends with the game's end of the pipe, which closed with it; one that something else holds open is
         // left, not waited for long. The restart is the shared flag's either way)
-        let _ = self.served.recv_timeout(std::time::Duration::from_millis(500));
+        let settled = wait_served(&self.served, SERVED_SOON, SERVED_LATE);
         let restart = self.restart.get();
         match restart {
             build_driver::channel::Restart::Build => crate::output::log("the game asked to be built again"),
             build_driver::channel::Restart::Start => crate::output::log("the game asked to be started again"),
             build_driver::channel::Restart::No => {}
         }
-        restart
+        (restart, settled)
     }
 }
 
@@ -1128,5 +1186,56 @@ mod tests {
         assert_eq!(status, FAILED);
         assert!(!prof.join(play::PROFILE_FILE).exists());
         std::fs::remove_dir_all(&d).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod served_tests {
+    use super::wait_served;
+    use std::time::Duration;
+
+    #[test]
+    fn a_settings_write_still_going_is_waited_for_and_one_that_never_ends_is_said() {
+        let ms = Duration::from_millis;
+        let (done, served) = std::sync::mpsc::channel();
+        let writer = std::thread::spawn(move || {
+            std::thread::sleep(ms(100));
+            done.send(()).unwrap();
+        });
+        assert!(wait_served(&served, ms(10), Duration::from_secs(10)), "past the first wait");
+        writer.join().unwrap();
+        let (_held, served) = std::sync::mpsc::channel::<()>();
+        assert!(!wait_served(&served, ms(10), ms(10)));
+    }
+}
+
+#[cfg(test)]
+mod framegen_for_run_tests {
+    use super::framegen_set_for_run;
+    use std::process::Command;
+
+    fn game(args: &[&str], env: &[(&str, &str)]) -> bool {
+        let mut c = Command::new("game");
+        c.env_remove("RX_VK_FRAMEGEN").env_remove("LONGSHOT_SET").args(args).envs(env.iter().copied());
+        framegen_set_for_run(&c)
+    }
+
+    #[test]
+    fn the_runs_own_frame_generation_is_known_from_what_it_is_started_with() {
+        assert!(game(&[], &[("RX_VK_FRAMEGEN", "0")]));
+        let long = format!("{},system/graphics:frame_generation=0", "system/graphics:vsync=1,".repeat(400));
+        assert!(game(&[], &[("LONGSHOT_SET", &long)]));
+        assert!(game(&["--set", "system/graphics:frame_generation_multiplier=2"], &[]));
+        assert!(game(&["--set=system/graphics:frame_generation=0"], &[]));
+        // (spaces the game's reader takes)
+        assert!(game(&["--set", " system/graphics : frame_generation = 0"], &[]));
+        assert!(game(&[], &[("LONGSHOT_SET", "system/graphics:frame_generation_multiplier =2")]));
+        assert!(!game(&["--set", "someone/mod:frame_generation=0"], &[]));
+        let file = std::env::temp_dir().join(format!("longshot-fg-run-{}.toml", std::process::id()));
+        std::fs::write(&file, "[\"system/graphics\"]\nframe_generation = \"off\"\n").unwrap();
+        assert!(game(&["--settings", file.to_str().unwrap()], &[]));
+        std::fs::remove_file(&file).unwrap();
+        assert!(!game(&["--set", "system/graphics:vsync=1"], &[("RX_VK_FRAMEGEN", "1")]));
+        assert!(!game(&[], &[]));
     }
 }

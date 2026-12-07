@@ -20,12 +20,13 @@ struct TestEngine {
     bool feature_hdr = false, requested_hdr = false;
     uint32_t feature_ow = 0, feature_oh = 0, feature_rw = 0, feature_rh = 0;
     uint32_t min_rw = 0, min_rh = 0;
-    unsigned feature_preset = 0, creations = 0;
+    unsigned feature_preset = 0, feature_model = 0, creations = 0;
 
     int prepare(int, uint32_t rw, uint32_t rh, uint32_t ow, uint32_t oh, bool native_aa,
                 uint32_t* in_w, uint32_t* in_h, const char**) {
         auto& s = *this;
-        const unsigned preset = 0;
+        const unsigned retained_preset = 0;
+        const unsigned model = 0;
         const bool hdr = requested_hdr;
         (void)native_aa;
         const bool other_mode = false;   // (the Render resolution row's quality mode: tests/dlss_feature_size_test.cpp)

@@ -1212,8 +1212,12 @@ void framegen_hold() {
     held_last.store(opts.framegen);
     held_kind.store(framegen_restart_value(opts.framegen));
 }
+namespace {
+std::atomic<int> framegen_row{0};   // (opts.framegen as the settings owner applied it: framegen_row_publish; its default, Off)
+}
+void framegen_row_publish(int v) { framegen_row.store(v, std::memory_order_release); }
 int framegen_running() {
-    const int v = opts.framegen, kind = held_kind.load(std::memory_order_relaxed);
+    const int v = framegen_row.load(std::memory_order_acquire), kind = held_kind.load(std::memory_order_relaxed);
     if (kind < 0) return v;
     // (NVIDIA Streamline makes the frames, from the row as it is: vk_dlssg.cpp rows_now. No hold then: each change runs at
     // once, and the last value seen is what ran, should Streamline give up during the run and the hold come back)

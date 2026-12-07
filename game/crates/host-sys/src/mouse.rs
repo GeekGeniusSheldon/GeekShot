@@ -187,14 +187,26 @@ pub fn game_menu() {
     }
 }
 
-/// The item carousel ran a frame: the captured mouse's motion steers nothing meanwhile (host/nn_hid.c), as a pointing
-/// right stick held over it ran its choice to the row's end.
+/// The item carousel ran a frame: meanwhile the captured mouse's motion is no right stick, which held over it ran its
+/// choice to the row's end, but turns it a step at a time (host/nn_hid.c).
 pub fn item_choice_shown() {
-    #[cfg(all(windows, not(feature = "fake")))]
+    #[cfg(not(feature = "fake"))]
     // SAFETY: a value call.
     unsafe {
         crate::ffi::hos_mouse_item_choice_shown();
     }
+}
+
+/// The wheel's notches over the item carousel, positive away from the player: the host presses the row with them, in turn
+/// with the mouse's motion (host/nn_hid.c).
+pub fn item_wheel(notches: i32) {
+    #[cfg(not(feature = "fake"))]
+    // SAFETY: a value call.
+    unsafe {
+        crate::ffi::hos_mouse_item_wheel(notches);
+    }
+    #[cfg(feature = "fake")]
+    crate::fake::mouse_item_wheel(notches);
 }
 
 /// The frames go on with none of the game's menus open: the mouse goes back.
