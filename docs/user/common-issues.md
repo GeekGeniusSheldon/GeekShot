@@ -80,7 +80,12 @@ A false alarm on unsigned programs: Longshot isn't code-signed yet.
 3. **AMD cards** have known crashes. To try the other drawing path, add the line `RX_VK_MESH_SHADERS=compute` to your
    profile's [`longshot_env.txt`](advanced.md#switches-longshot_envtxt) (usually a little slower; delete the line to
    undo it).
-4. **Read the end of the log.** **Settings → Troubleshooting → Open logs** in the launcher shows the game's last run;
+4. **Frame generation at 3x or more** can be more than a card takes. When the game crashes or is stopped before you
+   are in the world, with Frame generation **Fixed** at 3x or more, Longshot turns it off for the next start by itself
+   and says so; turn it on again in the menu at a lower multiplier. It leaves Auto and 2x alone, and does nothing when
+   you quit or when the PC ran out of memory. To turn it off by hand, open `settings/settings.toml` in your profile's folder, delete the
+   `frame_generation` and `frame_generation_multiplier` lines under `["system/graphics"]` and save it.
+5. **Read the end of the log.** **Settings → Troubleshooting → Open logs** in the launcher shows the game's last run;
    its last lines usually say what failed.
 
 [Search crash reports](https://git.magicbean.dev/MagicBeanDev/Longshot/issues?q=crash) · [Search black-screen reports](https://git.magicbean.dev/MagicBeanDev/Longshot/issues?q=black+screen)

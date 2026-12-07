@@ -21,6 +21,10 @@ pub struct Paths {
     pub log: Option<PathBuf>,
     /// The run's settings file (a profile's `settings/settings.toml`), None for the game folder's.
     pub options: Option<PathBuf>,
+    /// The settings file may still be written for the run that ended: leave it as it is.
+    pub keep_settings: bool,
+    /// The builder started this run with frame generation set for it alone (its switches or arguments).
+    pub framegen_for_run: bool,
     /// `longshot_crash.ini` (`send=1`: reports sent with no window), written by the launcher.
     pub crash_ini: PathBuf,
     /// What the diagnostics bundle adds to the logs: the build's record, the profile's profile.json, the update's log
@@ -29,6 +33,11 @@ pub struct Paths {
 }
 
 impl Paths {
+    /// Where the last change to the settings file is kept for a record shown at a later start.
+    pub(crate) fn notice(&self) -> PathBuf {
+        self.reports.join("turned-off.txt")
+    }
+
     /// The game's own places in `game`: `bug-reports/`, `logs/longshot_log.txt`, `longshot_crash.ini`, the options file
     /// the game folder's.
     pub fn of_game(game: &Path) -> Paths {
@@ -37,6 +46,8 @@ impl Paths {
             reports: build_core::game_layout::diagnostics(game).join("bug-reports"),
             log: Some(build_core::game_layout::diagnostics(game).join("logs").join("longshot_log.txt")),
             options: None,
+            keep_settings: false,
+            framegen_for_run: false,
             crash_ini: build_core::game_layout::config(game).join("longshot_crash.ini"),
             extra: Vec::new(),
         }
@@ -318,17 +329,25 @@ pub fn ledger_add(paths: &Paths, name: Option<&str>, all: bool) -> bool {
 /// The newest record nobody showed (no builder watched its run, or no window could open): its name; None when there
 /// is none, or when there is no ledger yet (then every record pending is listed as shown: not news).
 pub fn unshown(paths: &Paths, now: i64) -> Option<String> {
+    let pending = paths.pending();
+    let changed = read_text(&paths.notice(), 300 << 10).and_then(|t| t.lines().next().map(str::to_owned));
     let Some(shown) = read_text(&paths.ledger(), 64 << 10) else {
         ledger_add(paths, None, true);
-        return None;
+        // (nothing pending is news, except an end the settings were changed for: left out of the ledger until it has
+        // been shown, so a window that cannot open tries again)
+        let news = changed.filter(|n| pending.join(n).is_file() && names::show_at_start(n, "", now, true))?;
+        let listed = read_text(&paths.ledger(), 64 << 10)?;
+        let others: String = listed.lines().filter(|l| *l != news).map(|l| format!("{l}\n")).collect();
+        replace_text(&paths.ledger(), &others);
+        return Some(news);
     };
-    let pending = paths.pending();
     names(&pending)
         .into_iter()
         .filter(|n| {
             let oom = names::record_name(n).is_some_and(|(k, _)| k == 2)
                 && read_text(&pending.join(n), 64 << 10).is_some_and(|t| crate::facts::Record::parse(&t).oom);
-            names::show_at_start(n, &shown, now, oom)
+            // (one the settings were changed for is told as an out-of-memory end is)
+            names::show_at_start(n, &shown, now, oom || changed.as_deref() == Some(n.as_str()))
         })
         .max()
 }

@@ -127,7 +127,11 @@ pub fn after_game(
     let run = crash::Run { pid, started, exit, oom, end };
     if let Some(s) = crash::after_run(paths, &run) {
         // (sent with no window (send=1) when it can be, whatever the output)
-        if output() != crate::output::Output::User && crash::flow::send_quietly(&s, &mut crash::Desk::system()) {
+        // (and still said when it changed the settings)
+        if output() != crate::output::Output::User
+            && crash::flow::send_quietly(&s, &mut crash::Desk::system())
+            && s.turned_off_text("").is_empty()
+        {
             crash::mark_shown(&s);
             return;
         }
