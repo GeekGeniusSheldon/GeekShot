@@ -167,12 +167,16 @@ function CheatLines({ cx, folder }: { cx: Cx; folder: string }) {
   const lines = cx.tab.cheats.filter((c) => c.folder === folder);
   return (
     <>
-      {lines.map((c) => c.kind === "data"
-        ? <Checkbox key={`cheat${c.index}`} label={c.name} {...focusOf(cx, `@cheat:${c.index}`, join(c.note))}
-            value={c.on} disabled={!cx.writable} onChange={(on) => edit("cheat", { index: c.index, on })} />
-        : <Note key={`cheat${c.index}`} tone={c.kind === "heading" ? "plain" : "muted"}>
-            {c.kind === "heading" ? c.name : `${c.name}${c.note ? `: ${c.note}` : ""}`}
-          </Note>)}
+      {lines.map((c) => {
+        const name = t(c.name);
+        const note = c.note ? t(c.note) : "";
+        return c.kind === "data"
+          ? <Checkbox key={`cheat${c.index}`} label={name} {...focusOf(cx, `@cheat:${c.index}`, join(note))}
+              value={c.on} disabled={!cx.writable} onChange={(on) => edit("cheat", { index: c.index, on })} />
+          : <Note key={`cheat${c.index}`} tone={c.kind === "heading" ? "plain" : "muted"}>
+              {c.kind === "heading" ? name : `${name}${note ? `: ${note}` : ""}`}
+            </Note>;
+      })}
     </>
   );
 }
