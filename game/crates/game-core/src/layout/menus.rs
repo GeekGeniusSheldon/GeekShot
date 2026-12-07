@@ -83,6 +83,10 @@ pub const BUTTON_BOX: Field<u64> = Field::new(0x58);
 pub const BOX_MATRIX: u64 = 0x28;
 /// ... its rectangle (x, y, w, h about the box's origin).
 pub const BOX_RECT: u64 = 0x84;
+/// ... its layout (a pause menu slot's own: `PaItemMenuBtn_00`, `PaEquipmentBtn_00` ...).
+pub const BOX_LAYOUT: Field<u64> = Field::new(0x18);
+/// A layout's panes, 0xb0 bytes each in its order: the first is its root pane (a slot's: at the slot's centre).
+pub const LAYOUT_PANES: Field<u64> = Field::new(0x100);
 
 // ---- the overlays' prompts (their button guides: a key icon and a label, bottom right)
 
