@@ -176,9 +176,6 @@ variants = [
     { name = "accumulate", source = "ffx_fsr3upscaler_accumulate_pass.glsl" },
     { name = "accumulate_sharpen", source = "ffx_fsr3upscaler_accumulate_pass.glsl", defines = ["FFX_FSR3UPSCALER_OPTION_APPLY_SHARPENING=1"] },
     { name = "rcas", source = "ffx_fsr3upscaler_rcas_pass.glsl" },
-    { name = "luma_pyramid_fp16", source = "ffx_fsr3upscaler_luma_pyramid_pass.glsl", defines = ["FFX_HALF=1"] },
-    { name = "shading_change_pyramid_fp16", source = "ffx_fsr3upscaler_shading_change_pyramid_pass.glsl", defines = ["FFX_HALF=1"] },
-    { name = "accumulate_fp16", source = "ffx_fsr3upscaler_accumulate_pass.glsl", defines = ["FFX_HALF=1", "FFX_FSR3UPSCALER_OPTION_REPROJECT_SAMPLERS_USE_DATA_HALF=1"] },
 ]
 
 # (longshot) Frame interpolation and the optical flow it runs on, the same arrangement: AMD ships

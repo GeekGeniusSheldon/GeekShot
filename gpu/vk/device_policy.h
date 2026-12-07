@@ -1146,12 +1146,4 @@ template <class Line> void device_policy_log(const DevicePolicy& p, const Device
     }
 }
 
-/// Whether FSR 3.1 upscaler passes should use FFX_HALF=1 (FP16) shaders:
-/// gated on Vulkan 1.2 shaderFloat16, Vulkan 1.0 shaderInt16 (accumulate_fp16), Vulkan 1.1 16-bit storage,
-/// Vulkan 1.2 shaderSubgroupExtendedTypes (16-bit OpGroupNonUniformQuadSwap in SPD pyramids), and AMD RDNA 3 / 3.5 / 4.
-inline bool fsr3_half_wanted(const DeviceFacts& f, bool shader_float16, bool shader_int16, bool storage_16bit,
-                             bool subgroup_extended_types) {
-    return shader_float16 && shader_int16 && storage_16bit && subgroup_extended_types && (f.rdna3() || f.rdna4());
-}
-
 }  // namespace mkwvk
