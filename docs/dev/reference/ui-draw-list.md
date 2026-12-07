@@ -23,7 +23,7 @@ overlays' own. A coverage page is an R8 texture seen as white with its coverage 
 RGBA8 one (sRGB for an sRGB target). It is an approximation of this contract on purpose: an SDF drawer with the formulas
 below may replace the tessellation later, against the same frames.
 
-`MKW_UI_VERSION` is 14 (14: separate pop-out navigation repeats in the input; 13: no `host_rect`, `host_mod`, `host_surface`, `bar_rect` or `menu_*` in the input: what is hosted is the game's; 2: a border's width a side; 3: the output's copy, label, help, Back and close, the root groups, the hosted page's input; 4: the input's `bar_rect`, the hosted page's banner group; 5: the input's `taken`; 6: the output's `focus`; 7: the input's `menu_unit` and `menu_safe`; 8: the GRADIENT quad; 9: the input's `now_ns`; 10: the output's `cursor`; 11: the input's `menu_share`; 12: the windows popped out, the input's `popouts`, `pointer_in` and `focus_in` and the output's `popouts`). It changes with any struct or rule below; a renderer draws nothing of a frame whose `version` is
+`MKW_UI_VERSION` is 15 (15: the pop-out ask's `flags`, `MKW_UI_POPOUT_ON_TOP`, where its padding was; 14: separate pop-out navigation repeats in the input; 13: no `host_rect`, `host_mod`, `host_surface`, `bar_rect` or `menu_*` in the input: what is hosted is the game's; 2: a border's width a side; 3: the output's copy, label, help, Back and close, the root groups, the hosted page's input; 4: the input's `bar_rect`, the hosted page's banner group; 5: the input's `taken`; 6: the output's `focus`; 7: the input's `menu_unit` and `menu_safe`; 8: the GRADIENT quad; 9: the input's `now_ns`; 10: the output's `cursor`; 11: the input's `menu_share`; 12: the windows popped out, the input's `popouts`, `pointer_in` and `focus_in` and the output's `popouts`). It changes with any struct or rule below; a renderer draws nothing of a frame whose `version` is
 not its own.
 
 ## Getting a frame
@@ -293,6 +293,14 @@ controller: the Insert menu's controller bar shows in the controller's alone; ev
 resize and move shapes while a slider, a divider or a window is dragged; a node's `cursor` prop over its kind's; the
 arrow in the keys' and the controller's mode and with the pointer away). The renderer hands it to `MkwVkHost.cursor` when
 it changes; the host's window thread sets it while the cursor shows over the window (`SDL_SetCursor`, `WM_SETCURSOR`).
+`popouts` (`npopouts`, version 12) are the windows popped out that are mounted, every present while they are
+(`MkwUiPopoutAsk`, 48 bytes: `key`, `size` and `drag` in virtual px, `title`, `flags`); the renderer hands them to
+`MkwVkHost.popouts`, which opens a system window for a new key, closes one no longer asked and sizes and titles each as
+asked. `flags` (version 15) holds `MKW_UI_POPOUT_ON_TOP` while the window's mod gives it `popOutOnTop`: the host asks
+for that system window to stay above ordinary windows (Windows: `WS_EX_TOPMOST`, then `HWND_TOPMOST` or `HWND_NOTOPMOST`,
+recorded once `SetWindowPos` took it, a refusal tried again; SDL: `SDL_SetWindowAlwaysOnTop`, not asked on native
+Wayland or an SDL without it), and asks the one open again when it changes. It is a request: how it stacks with a
+full-screen game is the system's (the window manager's under X11; the driver's with exclusive full screen on Windows).
 
 ## Idle frames
 

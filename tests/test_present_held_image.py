@@ -45,6 +45,7 @@ RUN_ALL_ARGS = ["--cxx", "{cxx}"]
 ROOT = Path(__file__).resolve().parents[1]
 
 FIXTURE_HEAD = r'''
+#include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>

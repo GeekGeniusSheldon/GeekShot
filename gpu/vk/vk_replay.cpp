@@ -7239,6 +7239,18 @@ static bool acquire_fence_ready() {
     return true;
 }
 
+// VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT (an acquire's, the acquire ahead's or a present's): Windows took exclusive
+// full screen back (Alt+Tab, a window kept above the game). Where it showed and the run's count in a log line of its own
+// (the 1st to 8th, then each power of two), then out of date as before: what the caller does with that is its own (the
+// swapchain made again says so itself: its surface caps, exclusive fullscreen taken).
+static VkResult exclusive_lost_as_out_of_date(VkResult res, const char* where) {
+    if (res != VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT) return res;
+    static std::atomic<uint32_t> lost{0};
+    const uint32_t n = lost.fetch_add(1, std::memory_order_relaxed) + 1;
+    if (n <= 8 || (n & (n - 1)) == 0) logf("vk: exclusive fullscreen lost at the %s (%u in the run)", where, n);
+    return VK_ERROR_OUT_OF_DATE_KHR;
+}
+
 // A retired swapchain may never release its held image. Only consume the old signal after the CPU fence is ready,
 // and destroy the semaphore once the consuming copy's fence says its wait has completed.
 static VkSemaphore take_retired_acquire() {
@@ -7414,7 +7426,7 @@ void present_image_with_trial(VkImage src, uint32_t sw, uint32_t sh, const int c
     // the present's fence)
     if (!was_held) { FpsRtWait rt_acquire(-1); res = vkAcquireNextImageKHR(dev.device, dev.swapchain, acquire_timeout, acquire_semaphore, acquire_fence, &index); }
     if (res == VK_ERROR_DEVICE_LOST) device_lost();
-    if (res == VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT) res = VK_ERROR_OUT_OF_DATE_KHR;   // (Alt+Tab: made again)
+    res = exclusive_lost_as_out_of_date(res, "acquire");   // (Alt+Tab: made again)
     if (acquire_t0) fps_wait(fps_stats::kPace, fps_clock() - acquire_t0);
     if (res == VK_ERROR_SURFACE_LOST_KHR) {
         present_thread_drain();   // (before the queue's lock: the presenter takes it)
@@ -7744,6 +7756,7 @@ static void acquire_ahead(VkSwapchainKHR sc, uint64_t generation) {
         res = vkAcquireNextImageKHR(dev.device, sc, 0, acquire_semaphore, acquire_fence, &index);
         if (res == VK_ERROR_DEVICE_LOST) device_lost();
     }
+    res = exclusive_lost_as_out_of_date(res, "acquire ahead");   // (said where it first shows; no image here, as before)
     if (res != VK_SUCCESS && res != VK_SUBOPTIMAL_KHR) {   // (no image: the fence untouched, the next present acquires)
         image_waits.ahead_not_given++;
         return;
@@ -7849,7 +7862,7 @@ static bool present_out(uint32_t index, std::unique_lock<decltype(dev.present_mu
     } else {
         res = probed ? probe_present(dev.queue, pi, index, reflex_present_frame) : vkQueuePresentKHR(dev.queue, &pi);
     }
-    if (res == VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT) res = VK_ERROR_OUT_OF_DATE_KHR;
+    res = exclusive_lost_as_out_of_date(res, "present");
     if (present_t0) {
         const bool waited_gpu = copy && !copy_was_done && copy_done();
         fps_wait(waited_gpu ? fps_stats::kGpuWait : fps_stats::kPace, fps_clock() - present_t0);
@@ -8103,7 +8116,7 @@ void presenter_loop() {
                 res = vkQueuePresentKHR(own ? dev.present_queue : dev.queue, &pi);
             }
             if (!gate_signalled) gate_signal();
-            if (res == VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT) res = VK_ERROR_OUT_OF_DATE_KHR;
+            res = exclusive_lost_as_out_of_date(res, "present");
             if (reflex) reflex_present_end(id);
             if (res == VK_ERROR_DEVICE_LOST) device_lost();
             const auto ts = std::chrono::steady_clock::now();

@@ -2648,7 +2648,8 @@ impl Core {
                 // (its own density, not the system window's scale: what it is laid out at, over that scale)
                 let own = r.density / self.popped.get(k).map_or(1.0, |s| s / self.scale.max(1e-3));
                 let size = r.layout.size.map(|v| v * own);
-                let title = d.nodes.get(&k.1).and_then(|n| n.props.title.clone());
+                let node = d.nodes.get(&k.1);
+                let title = node.and_then(|n| n.props.title.clone());
                 Some(PopoutAsk {
                     key: u64::from(k.0) << 32 | u64::from(k.1),
                     title: Arc::from(match title {
@@ -2657,6 +2658,7 @@ impl Core {
                     }),
                     size,
                     drag: [0.0, 0.0, (size[0] - 2.0 * TITLE_BAR * own).max(0.0), TITLE_BAR * own],
+                    on_top: node.is_some_and(|n| n.props.pop_out_on_top),
                 })
             })
             .collect();

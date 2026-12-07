@@ -42,6 +42,7 @@ static struct {
     /* (longshot: the pop-out windows; optional, without them none: hos_sdl_popout_window NULL) */
     void *DestroyWindow, *GetWindowID, *SetWindowSize, *SetWindowTitle, *SetWindowHitTest, *GetWindowSurface,
         *UpdateWindowSurface, *GetWindowDisplayScale, *GetWindowPixelDensity, *SizeInPixels;
+    void *SetWindowAlwaysOnTop;   /* (longshot: a pop-out window's popOutOnTop; optional, SDL2 2.0.16 on, SDL3) */
     /* sound */
     void *OpenAudioDevice, *PauseAudioDevice, *OpenAudioDeviceStream, *ResumeAudioStreamDevice, *PutAudioStreamData;
     /* controllers */
@@ -140,6 +141,7 @@ static int get_all(HMODULE m, int three) {
     *(FARPROC *)&f.GetWindowSurface = GetProcAddress(m, "SDL_GetWindowSurface");
     *(FARPROC *)&f.UpdateWindowSurface = GetProcAddress(m, "SDL_UpdateWindowSurface");
     *(FARPROC *)&f.SizeInPixels = GetProcAddress(m, "SDL_GetWindowSizeInPixels");
+    *(FARPROC *)&f.SetWindowAlwaysOnTop = GetProcAddress(m, "SDL_SetWindowAlwaysOnTop");
     if (three) {
         *(FARPROC *)&f.GetWindowDisplayScale = GetProcAddress(m, "SDL_GetWindowDisplayScale");
         *(FARPROC *)&f.GetWindowPixelDensity = GetProcAddress(m, "SDL_GetWindowPixelDensity");
@@ -338,6 +340,18 @@ int hos_sdl_window_drag(void *window, int (*drag)(void *window, int x, int y, vo
     drag_of = drag;
     if (version == 3) return CALL(_Bool (*)(void *, int (*)(void *, const int *, void *), void *), SetWindowHitTest)(window, hit_test, data);
     return CALL(int (*)(void *, int (*)(void *, const int *, void *), void *), SetWindowHitTest)(window, hit_test, data) == 0;
+}
+const char *hos_sdl_video_driver(void) {
+    const char *driver = version && f.GetCurrentVideoDriver ? CALL(const char *(*)(void), GetCurrentVideoDriver)() : NULL;
+    return driver ? driver : "none";
+}
+int hos_sdl_window_on_top(void *window, int on) {
+    if (!window) return 0;
+    /* (no such ask here: an SDL older than 2.0.16, or native Wayland, whose compositors keep no client window on top) */
+    if (!f.SetWindowAlwaysOnTop || !strcmp(hos_sdl_video_driver(), "wayland")) return -1;
+    if (version == 3) return CALL(_Bool (*)(void *, _Bool), SetWindowAlwaysOnTop)(window, on != 0) ? 1 : 0;
+    CALL(void (*)(void *, int), SetWindowAlwaysOnTop)(window, on != 0);   /* (SDL2: an SDL_bool, said nothing back) */
+    return 1;
 }
 int hos_sdl_window_blit(void *window, const uint8_t *bgra, int w, int h, int stride, uint32_t background) {
     if (!window || !bgra || w <= 0 || h <= 0 || !f.GetWindowSurface || !f.UpdateWindowSurface) return 0;

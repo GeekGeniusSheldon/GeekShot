@@ -436,6 +436,13 @@ declare module "longshot/ui" {
     titleBar?: boolean;
     /** false: no pop-out box in its title bar, so it stays in the game's picture (one popped out comes back). */
     popOut?: boolean;
+    /** true: popped out, its window asks to stay above ordinary windows, other programs' too (Windows: topmost;
+     *  Linux on X11: always on top; native Wayland has no such request). Over the game in full screen the system
+     *  decides: Windows keeps it above borderless full screen, the driver may give up exclusive full screen while it
+     *  shows, and an X11 window manager may put the focused full-screen game above it. Left out: a window like any,
+     *  which the game's covers when the player clicks the game (in full screen on one monitor it is gone from view
+     *  until Alt+Tab). A change applies to the window out. */
+    popOutOnTop?: boolean;
     /** Everything in it at this scale, 0.5 to 1 (1 left out): its text, controls, paddings and its own width and
      *  height, as the compact Insert menu's page is. No text goes under 11 px of the screen for it: it wraps, is cut or
      *  scrolls instead. */

@@ -65,7 +65,7 @@ and `margin`, `hideWithGame`. A slot's: `mod` and `name` (the slot's owner and i
 | `Scroll` | its children scrolled (`axis`: `"block"`, `"inline"`, `"both"`; `follow: "end"` for a log) |
 | `Canvas` | free drawing, `onDraw(d)` as [below](#free-drawing-canvas), its colours tokens too (`"$accent"`) |
 | `ButtonPrompt` | the player's controller's glyph for an action, or a key cap (`action`, `keyName`) |
-| `Window` | a window: `title`, `x`, `y`, `width`, `height`, `resizable`, `dock` (`"top"`, `"bottom"`, `"start"`, `"end"`), `passInput`, `closeOn`, `titleBar`, `popOut`, `onClose`, `onMove`, `onResize` |
+| `Window` | a window: `title`, `x`, `y`, `width`, `height`, `resizable`, `dock` (`"top"`, `"bottom"`, `"start"`, `"end"`), `passInput`, `closeOn`, `titleBar`, `popOut`, `popOutOnTop`, `onClose`, `onMove`, `onResize` |
 | `TabsBase` | the kit's `Tabs`, for now drawn by the engine: use the kit's |
 | `World` | a label over a point of the world: `at` (a point, or an actor the game follows), `offset`, `maxDistance`, `fade`, `occlude` (`"hide"`, `"fade"`, `"none"`, `"depth"`: drawn in the scene), `metres`; display only |
 | `Slot` | a place other mods fill by its `name` (`mount(el, { surface: "slot", mod, name })`), as tall as they are; their controls join its window's focus |
@@ -859,6 +859,16 @@ The player closing a window always closes it: `isOpen` turns false and `onClose`
 Where the host can show a window in a system window of its own (a desktop), the title bar has a pop-out box left of the
 close box: the player moves the window out of the game's picture, and the same box (or its close box, Esc or B) puts it
 back. `popOut={false}` takes that box away, for a window made for the game's picture (a popped-out one comes back).
+A popped-out window is a window like any: when the player clicks the game, the game's window covers it, so with the game
+in full screen on one monitor it is out of view until the player switches to it (Alt+Tab). `popOutOnTop` asks the system
+to keep it above ordinary windows instead, other programs' too while it is out (Windows: a topmost window; Linux under
+X11: SDL's always on top): for a window the player keeps an eye on while playing (a timer, a tracker). It is a request,
+and over the game in full screen the system decides: on Windows the game's window is an ordinary one, so the pop-out stays
+above it in borderless full screen, while in exclusive full screen the driver may give exclusive mode up while the pop-out
+shows (in our runs on NVIDIA it kept it and the pop-out stayed visible); under X11 the window manager decides, and one
+that puts a focused full-screen window above every other covers it as soon as the player clicks the game. Two windows on
+top cannot both be above each other. Native Wayland has no such request, so there it is a window like any. Leave it out
+for a window the player puts on a second monitor or looks at now and then. A change applies to the window already out.
 `titleBar={false}` takes the whole bar away (its title, close box and pop-out box), its contents starting at its top: a
 popup or a menu of the mod's own (a window draws no fill of its own: give it a `background` in its style, such as
 `$card`). The player cannot drag it, so place it with `x`, `y` or `dock`; Esc, B and its

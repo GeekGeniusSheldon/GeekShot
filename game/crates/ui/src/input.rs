@@ -73,6 +73,16 @@ pub struct PopoutAsk {
     /// Its title bar but for its boxes, virtual px (left, top, right, bottom): a press there moves the system window,
     /// which the host does (the UI moves no popped-out window).
     pub drag: [f32; 4],
+    /// Its mod's `popOutOnTop`: the system window asked to stay above ordinary windows ([`popout::ON_TOP`]; with
+    /// a full-screen game the system decides); a change applies to the one open.
+    pub on_top: bool,
+}
+
+/// `MKW_UI_POPOUT_*`: a popped-out window's flags ([`PopoutAskC::flags`]).
+pub mod popout {
+    /// The system window asked to stay above ordinary windows (Windows: topmost; SDL: always on top); with a
+    /// full-screen game the system decides.
+    pub const ON_TOP: u32 = 1;
 }
 
 /// `MKW_UI_OUT_*`: what the UI asks of the renderer after a present.
@@ -243,8 +253,8 @@ pub struct PopoutAskC {
     pub title: *const u8,
     /// Likewise.
     pub ntitle: u32,
-    /// (padding)
-    pub pad: u32,
+    /// (version 15) [`popout`]: how the host shows it.
+    pub flags: u32,
 }
 
 impl PopoutAsk {
@@ -257,7 +267,7 @@ impl PopoutAsk {
             drag: self.drag,
             title: self.title.as_ptr(),
             ntitle: u32::try_from(self.title.len()).unwrap_or(0),
-            pad: 0,
+            flags: if self.on_top { popout::ON_TOP } else { 0 },
         }
     }
 }

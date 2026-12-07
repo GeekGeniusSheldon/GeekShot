@@ -1132,6 +1132,9 @@ typedef struct Pop {
     float size[2], drag[4];
     wchar_t title[128];
     int titled;   /* (the title set on the window is this one) */
+    int on_top, topped;   /* (MKW_UI_POPOUT_ON_TOP asked; set on the window: topmost, once SetWindowPos took it) */
+    int top_tries;        /* (SetWindowPos refused on_top this many times: tried again up to POP_TOP_TRIES) */
+    uint32_t top_gen;     /* (each change of on_top a new ask, with tries of its own) */
     /* what it did since the last hos_display_popouts */
     int focused, pointer_in;
     float x, y;
@@ -1152,6 +1155,10 @@ static Pop pops[POP_MAX];
 static SRWLOCK pop_lock = SRWLOCK_INIT;
 static struct { uint64_t key; POINT at; } pop_places[POP_PLACES];   /* (where each was last: the run's) */
 static int pop_place_next;
+/* (pop_lock) WM_APP + 17: a sync asked, and its message in the game window's queue. One message at a time: a post that
+   failed (the queue full) leaves it asked, posted again on the next present; popouts_sync takes both as it starts */
+static int pop_sync_asked, pop_sync_queued;
+enum { POP_TOP_TRIES = 3 };
 
 int hos_display_popouts_able(void) {
     return hwnd && renderer && !env_on("HOS_HEADLESS") && !env_on("HOS_NO_POPOUTS");
@@ -1189,6 +1196,8 @@ int hos_display_popouts(const struct MkwUiPopoutAsk *want, uint32_t nwant, MkwVk
                               ? MultiByteToWideChar(CP_UTF8, 0, (const char *)want[a].title, (int)want[a].ntitle, t, 127) : 0;
         t[units > 0 ? units : 0] = 0;
         if (wcscmp(t, p->title)) wcscpy(p->title, t), p->titled = 0, sync = 1;
+        const int top = (want[a].flags & MKW_UI_POPOUT_ON_TOP) != 0;
+        if (p->on_top != top) p->on_top = top, p->top_tries = 0, p->top_gen++, sync = 1;
     }
     for (int i = 0; i < POP_MAX; i++) {
         Pop *p = &pops[i];
@@ -1208,8 +1217,15 @@ int hos_display_popouts(const struct MkwUiPopoutAsk *want, uint32_t nwant, MkwVk
         memcpy(g->text, p->text, sizeof g->text);
         p->pressed = p->released = 0, p->nkeys = p->ntext = p->nrepeats = 0;
     }
+    if (sync) pop_sync_asked = 1;
+    const int post = pop_sync_asked && !pop_sync_queued && hwnd;
+    if (post) pop_sync_queued = 1;
     ReleaseSRWLockExclusive(&pop_lock);
-    if (sync && hwnd) PostMessageA(hwnd, WM_APP + 17, 0, 0);
+    if (post && !PostMessageA(hwnd, WM_APP + 17, 0, 0)) {   /* (still asked: the next present posts it again) */
+        AcquireSRWLockExclusive(&pop_lock);
+        pop_sync_queued = 0;
+        ReleaseSRWLockExclusive(&pop_lock);
+    }
     return n;
 }
 
@@ -1456,6 +1472,9 @@ static LRESULT CALLBACK pop_wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
 /* WM_APP + 17 (the game window's thread): the windows made, closed, sized and titled as last asked */
 static void popouts_sync(void) {
     static int registered;
+    AcquireSRWLockExclusive(&pop_lock);
+    pop_sync_asked = pop_sync_queued = 0;   /* (what is asked from here on, a present posts again) */
+    ReleaseSRWLockExclusive(&pop_lock);
     if (!registered) {
         WNDCLASSW wc;
         memset(&wc, 0, sizeof wc);
@@ -1475,15 +1494,19 @@ static void popouts_sync(void) {
         Pop *p = &pops[i];
         HWND gone = NULL, made = NULL;
         wchar_t title[128];
-        int retitle = 0, make = p->made && !p->w && !p->failed;
+        int retitle = 0, make = p->made && !p->w && !p->failed, retop = 0;
+        const int top = p->on_top;
+        const uint32_t top_gen = p->top_gen;
         uint64_t key = p->key;
         float size[2] = {p->size[0], p->size[1]};
         if (!p->made && p->w) {
             gone = p->w;
             free(p->pix);
             memset(p, 0, sizeof *p);
-        } else if (p->made && p->w && !p->titled) {
-            wcscpy(title, p->title), p->titled = 1, retitle = 1, made = p->w;
+        } else if (p->made && p->w) {
+            if (!p->titled) wcscpy(title, p->title), p->titled = 1, retitle = 1;
+            retop = p->topped != top && p->top_tries < POP_TOP_TRIES;
+            made = p->w;
         }
         ReleaseSRWLockExclusive(&pop_lock);
         if (gone) {
@@ -1495,12 +1518,34 @@ static void popouts_sync(void) {
             DestroyWindow(gone);
         }
         if (retitle) SetWindowTextW(made, title);
+        /* (popOutOnTop changed while it is out: asked topmost, or back among the windows like any. What Windows took is
+           recorded, even when the mod asked otherwise meanwhile; a refusal counts a try only for its ask while it is still the
+           current one (top_gen: a newer ask of the same value keeps its own tries). Either
+           way, while the window is not as last asked, the next present's sync asks again, POP_TOP_TRIES times for an ask) */
+        if (retop) {
+            const BOOL ok = SetWindowPos(made, top ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            const DWORD error = ok ? 0 : GetLastError();
+            int tries = 0;
+            AcquireSRWLockExclusive(&pop_lock);
+            if (p->w == made) {
+                if (ok) p->topped = top;
+                if (p->top_gen == top_gen) {
+                    if (ok) p->top_tries = 0;
+                    else tries = ++p->top_tries;
+                }
+                if (p->topped != p->on_top && p->top_tries < POP_TOP_TRIES) pop_sync_asked = 1;
+            }
+            ReleaseSRWLockExclusive(&pop_lock);
+            if (tries) hos_log("display: a pop-out window was not set %s (error %lu, try %d of %d)", top ? "topmost" : "back from topmost",
+                               (unsigned long)error, tries, (int)POP_TOP_TRIES);
+        }
         if (!make) continue;
         const float s = (float)window_dpi(hwnd) / 96.0f;
         const int w = (int)(size[0] * s + 0.5f), h = (int)(size[1] * s + 0.5f);
         const POINT at = pop_place(key, w, h);
-        HWND nw = CreateWindowExW(WS_EX_LAYERED | WS_EX_APPWINDOW, L"LongshotPopout", L"", WS_POPUP | WS_MINIMIZEBOX | WS_SYSMENU,
-                                  at.x, at.y, w > 0 ? w : 1, h > 0 ? h : 1, NULL, NULL, GetModuleHandleA(NULL), NULL);
+        HWND nw = CreateWindowExW(WS_EX_LAYERED | WS_EX_APPWINDOW | (top ? WS_EX_TOPMOST : 0), L"LongshotPopout", L"",
+                                  WS_POPUP | WS_MINIMIZEBOX | WS_SYSMENU, at.x, at.y, w > 0 ? w : 1, h > 0 ? h : 1, NULL, NULL,
+                                  GetModuleHandleA(NULL), NULL);
         if (!nw) {   /* (never shown: the window stays in the game's picture, UI never told it is out) */
             hos_log("display: a pop-out window was not made (error %lu)", (unsigned long)GetLastError());
             AcquireSRWLockExclusive(&pop_lock);
@@ -1510,7 +1555,7 @@ static void popouts_sync(void) {
         }
         AcquireSRWLockExclusive(&pop_lock);
         if (p->made && p->key == key && !p->w) {
-            p->w = nw;
+            p->w = nw, p->topped = top;
             wcscpy(title, p->title), p->titled = 1;
             ReleaseSRWLockExclusive(&pop_lock);
             SetWindowTextW(nw, title);

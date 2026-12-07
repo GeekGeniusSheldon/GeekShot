@@ -3119,6 +3119,50 @@ fn pop_out_false_takes_the_pop_out_box_away_keeps_the_close_box_and_brings_a_pop
 }
 
 #[test]
+fn pop_out_on_top_rides_on_the_ask_and_its_change_reaches_the_window_out() {
+    let mut u = Ui::new();
+    window(&mut u);
+    let can = Input { flags: flag::POPOUTS, ..Input::default() };
+    u.tick(&can);
+    pop_box_pressed(&mut u, &can);
+    let asks = u.core.output().popouts;
+    assert_eq!(asks.len(), 1, "asked");
+    assert!(!asks[0].on_top, "off unless its mod says so: a window like any");
+    assert_eq!(asks[0].c().flags, 0);
+    let shown = Input { popouts: vec![Popout { key: POPPED, scale: 1.0, close: false }], ..can.clone() };
+    u.tick(&shown);
+    // (its mod turns it on while it is out: the same window, asked on top; its host sets it on the one open)
+    u.commit(json!([["set", 1, {"title": "W", "onClose": true, "popOutOnTop": true}]]));
+    u.tick(&shown);
+    let asks = u.core.output().popouts;
+    assert_eq!(asks.len(), 1, "still out");
+    assert_eq!(asks[0].key, POPPED);
+    assert!(asks[0].on_top);
+    assert_eq!(asks[0].c().flags, crate::input::popout::ON_TOP);
+    // (and taken away again: null, as a prop left out of the next render is sent)
+    u.commit(json!([["set", 1, {"popOutOnTop": null}]]));
+    u.tick(&shown);
+    let asks = u.core.output().popouts;
+    assert_eq!(asks.len(), 1, "still out");
+    assert!(!asks[0].on_top, "back among the others");
+}
+
+#[test]
+fn a_window_with_pop_out_on_top_is_asked_on_top_from_its_first_present_out() {
+    let mut u = Ui::new();
+    u.commit(json!([["create", 1, "Window", {"title": "W", "onClose": true, "popOutOnTop": true}],
+        ["style", 1, {"size": {"height": 60}}], ["create", 2, "Pressable", {"onPress": true, "style": 1}],
+        ["insert", 1, 2, 0], ["mount", 1, "window", {"focus": true}]]));
+    let can = Input { flags: flag::POPOUTS, ..Input::default() };
+    u.tick(&can);
+    assert!(u.core.output().popouts.is_empty(), "in the game's picture: nothing asked, on top or not");
+    pop_box_pressed(&mut u, &can);
+    let asks = u.core.output().popouts;
+    assert_eq!(asks.len(), 1);
+    assert!(asks[0].on_top, "on top as its system window is made");
+}
+
+#[test]
 fn a_placed_window_brought_back_by_its_props_returns_to_its_place() {
     for prop in ["popOut", "titleBar"] {
         let mut u = Ui::new();

@@ -64,6 +64,7 @@ FIXTURE_HEAD = r'''
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
+#include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
