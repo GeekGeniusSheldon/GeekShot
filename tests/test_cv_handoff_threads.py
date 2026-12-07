@@ -48,6 +48,12 @@ With HOS_NO_HANDOFF=1 there are no reservations, and B gets the mutex first in a
 - Semaphore: a release made while a 60 s TimedAcquireSemaphore sleeps wakes it (not its timeout); a
   TimedAcquireLightSemaphore of 30 ms with no release times out after 30 ms; TryAcquireLightSemaphore takes a count only
   when there is one; four threads timed-acquire 2,000 counts released one at a time, all taken, none left.
+- The host's lock of a guest mutex (hos_guest_mutex_lock and hos_guest_mutex_unlock, the sound stop queue's fix,
+  game_core::fixes::sound_queue): free, it takes the mutex and says it did not wait; while another thread holds the
+  mutex through the game's LockMutex, the host's lock sleeps on it until UnlockMutex, then says it waited; it is
+  recursive for its own thread (a second lock counts 2, one unlock leaves it held); and while the host's lock holds it,
+  the game's LockMutex sleeps on it until the host's unlock (each unlock made once the other thread is asleep). Broken
+  variants: a host lock that does not wait for the owner, and one that says it did not wait.
 - bury_locked (its own fixture, the real struct and code over a fake clock): an object dead 30 s with a condition
   variable waiter still in is not made a spare (its lock and condition variable made again under the waiter); it is
   looked at again, and made a spare once the waiter is out.
@@ -109,10 +115,14 @@ FUNCS = ["static int handoff_on(void) {", "static int cv_signal_always(void) {",
          "static int cv_leave(Obj *cv, Obj *m, uint64_t gen, unsigned life) {", "static void cv_reserve(Obj *cv) {",
          "static int wait_until(Obj *o, int64_t deadline) {",
          "static int mutex_take(Obj *m, HosThread *self) {", "static int mutex_take_owed(Obj *m, HosThread *self) {",
-         "static void mutex_give(Obj *m) {", "static void mutex_lock(Obj *m, uint64_t guest, Ctx *c) {",
+         "static void mutex_give(Obj *m) {", "static void mutex_lock(Obj *m, uint64_t guest, uint64_t lr) {",
          "static void mutex_lock_owed(Obj *m, uint64_t guest, int owed) {", "static int mutex_unlock(Obj *m) {",
          "static int mutex_release_all(Obj *m) {", "static void sema_release(Obj *s, int n) {",
          "static int sema_acquire_for(Obj *s, int64_t ns) {"]
+# (the host's lock of a guest mutex: game_core::fixes::sound_queue's)
+HOSTLOCK = ["static void host_watch(const char *what, uint64_t guest, uint64_t lr, Obj *m) {",
+            "int hos_guest_mutex_lock(uint64_t guest, uint64_t lr) {",
+            "void hos_guest_mutex_unlock(uint64_t guest, uint64_t lr) {"]
 # (obj_lookup's branch for an address made again, run by the fixture as remake_tomb(o, kind))
 TOMB = "if (!o && (o = find_dead_locked(key))) {"
 LIFE = "__atomic_store_n(&o->life, o->life + 1, __ATOMIC_SEQ_CST);"
@@ -313,6 +323,7 @@ static int wake_hook(CONDITION_VARIABLE *cv) {   /* 1 for the hooked wake */
 @TACQUIRE@
 @TLACQUIRE@
 @TRYLACQUIRE@
+@HOSTLOCK@
 
 static void lock_k(uint64_t m) { Ctx c = {{m}}; _ZN2nn2os9LockMutexEPNS0_9MutexTypeE(&c); }
 static void unlock_k(uint64_t m) { Ctx c = {{m}}; _ZN2nn2os11UnlockMutexEPNS0_9MutexTypeE(&c); }
@@ -936,6 +947,53 @@ static void trace_cases(void) {
     trace_wait();
 }
 
+/* the host's lock (hos_guest_mutex_lock) against the game's LockMutex, both ways */
+static int hl_entered, hl_said;
+static void *hl_adder(void *arg) {   /* (the adder: the host's lock, while the game's update may hold the mutex) */
+    (void)arg;
+    hl_said = hos_guest_mutex_lock(0x2000, 0x1234);
+    __atomic_store_n(&hl_entered, 1, __ATOMIC_SEQ_CST);
+    CHECK(__atomic_load_n(&mo.owner, __ATOMIC_SEQ_CST) == hos_self() && mo.count == 1);
+    CHECK(hos_guest_mutex_lock(0x2000, 0x1234) == 0 && mo.count == 2);   /* (recursive: its own) */
+    hos_guest_mutex_unlock(0x2000, 0x1234);
+    CHECK(__atomic_load_n(&mo.owner, __ATOMIC_SEQ_CST) == hos_self() && mo.count == 1);   /* (still held) */
+    hos_guest_mutex_unlock(0x2000, 0x1234);
+    return NULL;
+}
+static int gl_entered;
+static void *gl_update(void *arg) {   /* (the game's update: LockMutex while the host's lock holds the mutex) */
+    (void)arg;
+    lock_m();
+    __atomic_store_n(&gl_entered, 1, __ATOMIC_SEQ_CST);
+    unlock_m();
+    return NULL;
+}
+static void host_lock_cases(void) {
+    reset();
+    CHECK(hos_guest_mutex_lock(0x2000, 0) == 0);   /* (free: taken, no wait) */
+    CHECK(owns_m());
+    hos_guest_mutex_unlock(0x2000, 0);
+    CHECK(!__atomic_load_n(&mo.owner, __ATOMIC_SEQ_CST));
+    lock_m();   /* (the game's update holds it) */
+    pthread_t t;
+    __atomic_store_n(&hl_entered, 0, __ATOMIC_SEQ_CST);
+    CHECK(pthread_create(&t, NULL, hl_adder, NULL) == 0);
+    CHECK(wait_sleepers(&mo.cv, 1));   /* (the adder asleep on the mutex) */
+    CHECK(!__atomic_load_n(&hl_entered, __ATOMIC_SEQ_CST));   /* (the host's lock waits for UnlockMutex) */
+    unlock_m();
+    CHECK(pthread_join(t, NULL) == 0);
+    CHECK(hl_entered && hl_said == 1);
+    CHECK(!__atomic_load_n(&mo.owner, __ATOMIC_SEQ_CST));
+    CHECK(hos_guest_mutex_lock(0x2000, 0) == 0);   /* (the host's lock holds it) */
+    __atomic_store_n(&gl_entered, 0, __ATOMIC_SEQ_CST);
+    CHECK(pthread_create(&t, NULL, gl_update, NULL) == 0);
+    CHECK(wait_sleepers(&mo.cv, 1));   /* (the update asleep on the mutex) */
+    CHECK(!__atomic_load_n(&gl_entered, __ATOMIC_SEQ_CST));   /* (the game's LockMutex waits for the host's unlock) */
+    hos_guest_mutex_unlock(0x2000, 0);
+    CHECK(pthread_join(t, NULL) == 0);
+    CHECK(gl_entered && !__atomic_load_n(&mo.owner, __ATOMIC_SEQ_CST));
+}
+
 int main(int argc, char **argv) {
     CHECK(argc == 2 || argc == 3);
     const int handoff = atoi(argv[1]);   /* (HOS_NO_HANDOFF set by the caller) */
@@ -968,6 +1026,7 @@ int main(int argc, char **argv) {
     if (GROUP("steal") && handoff) for (int i = 0; i < 2; i++) remade_steal();
     if (GROUP("many")) many_rounds();
     if (GROUP("sema")) semaphores();
+    if (GROUP("hostlock")) for (int i = 0; i < 3; i++) host_lock_cases();
     return 0;
 }
 '''
@@ -1023,7 +1082,8 @@ def main():
     tomb = between(lookup, TOMB, "    if (!o) {")
     tomb = "static void remake_tomb(Obj *o, int kind) {\n" + tomb[tomb.index("\n") + 1:]
     check(LIFE in tomb, "obj_lookup's branch for an address made again no longer counts its life ('%s')" % LIFE)
-    parts = {"@STRUCT@": struct, "@FUNCS@": funcs, "@TOMB@": tomb}
+    hostlock = "\n".join(block(src, marker) for marker in HOSTLOCK)
+    parts = {"@STRUCT@": struct, "@FUNCS@": funcs, "@TOMB@": tomb, "@HOSTLOCK@": hostlock}
     parts.update({key: block(src, marker) for key, marker in HLE.items()})
     env = {k: v for k, v in os.environ.items() if not k.startswith("HOS_")}
 
@@ -1136,6 +1196,12 @@ def main():
                "a TimedWait not telling cv_leave the life it came in at passes", "remade")
         broken("release-no-wake", "@FUNCS@", "    WakeAllConditionVariable(&s->cv);\n    poke_multiwait(s);",
                "    poke_multiwait(s);", "acq_done", "a semaphore release that does not wake a timed acquire passes", "sema")
+        broken("host-lock-no-wait", "@HOSTLOCK@", "        else mutex_lock(m, guest, lr);", "        else m->count = 1;",
+               "wait_sleepers(&mo.cv, 1) | __atomic_load_n(&mo.owner, __ATOMIC_SEQ_CST) == hos_self() && mo.count == 1",
+               "a host lock that goes on while the game's update holds the mutex passes",
+               "hostlock")
+        broken("host-lock-no-say", "@HOSTLOCK@", "            if (!took) seen = none;", "", "hl_said == 1",
+               "a host lock that waited for another owner and says it did not passes", "hostlock")
 
 
 if __name__ == "__main__":

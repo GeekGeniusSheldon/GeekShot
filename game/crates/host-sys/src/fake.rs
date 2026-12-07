@@ -56,6 +56,10 @@ struct Host {
     own_sp: Option<u64>,
     own_ctx: Option<Box<Ctx>>,
     wakes: Vec<(u64, bool)>,
+    /// Guest mutexes `sync::guest_mutex_lock` locked and `sync::guest_mutex_unlock` has not unlocked yet, in order.
+    guest_mutexes: Vec<u64>,
+    /// Guest mutexes whose next lock finds another thread holding them (`guest_mutex_busy`).
+    guest_mutexes_busy: Vec<u64>,
     locations: Vec<(String, u64)>,
     sys_next: u64,
     sys_fail: bool,
@@ -111,6 +115,33 @@ pub fn reset() {
     run::reset();
     crate::movies::fake::reset();
     crate::bindings::fake::reset();
+}
+
+/// The guest mutexes [`crate::sync::guest_mutex_lock`] holds now, in the order they were locked.
+#[must_use]
+pub fn guest_mutexes_held() -> Vec<u64> {
+    with(|h| h.guest_mutexes.clone())
+}
+
+/// The next [`crate::sync::guest_mutex_lock`] of `mutex` finds it held by another thread (it answers that it waited).
+pub fn guest_mutex_busy(mutex: u64) {
+    with(|h| h.guest_mutexes_busy.push(mutex));
+}
+
+pub(crate) fn guest_mutex_locked(mutex: u64) -> bool {
+    with(|h| {
+        h.guest_mutexes.push(mutex);
+        let busy = h.guest_mutexes_busy.iter().position(|&m| m == mutex);
+        busy.map(|i| h.guest_mutexes_busy.remove(i)).is_some()
+    })
+}
+
+pub(crate) fn guest_mutex_unlocked(mutex: u64) {
+    with(|h| {
+        if let Some(i) = h.guest_mutexes.iter().rposition(|&m| m == mutex) {
+            h.guest_mutexes.remove(i);
+        }
+    });
 }
 
 /// Maps `len` bytes of guest memory at `addr`, zeroed.

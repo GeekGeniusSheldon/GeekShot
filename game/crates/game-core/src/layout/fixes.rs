@@ -279,6 +279,13 @@ pub mod box_light {
     pub const DIRTY: Field<u8> = Field::new(632);
 }
 
+/// A module of the sound manager with a queue of sounds to stop ([`crate::fixes::sound_queue`]), as its update
+/// (f_83330fc0) and its adder (f_833316a0) use it.
+pub mod sound_queue {
+    /// Its nn::os mutex, which the update and the module's other users hold around the queue.
+    pub const MUTEX: u64 = 0x30;
+}
+
 /// The preload manager, OptimizeChangeBancMgr ([`crate::fixes::ocb_hold`]), as f_80d32c00 builds it and f_832b9880,
 /// f_832ba540 and f_832ba400 read it.
 pub mod ocb {

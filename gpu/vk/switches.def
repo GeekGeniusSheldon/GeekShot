@@ -206,6 +206,7 @@ SW(HOS_SLOW_FRAMES, diag, string, "off", "The slow-frame recorder: all threads s
 SW(HOS_SLOW_FRAMES_EVERY_MS, diag, int, "4", "The slow-frame recorder's sampling period in ms.")
 SW(HOS_SLOW_FRAMES_MAX, diag, int, "40", "The most slow frames the recorder writes in a run.")
 SW(HOS_SLOW_FRAME_MS, diag, int, "50", "How long a frame must take, in ms, for the slow-frame recorder to write it out.")
+SW(HOS_SOUND_QUEUE_LOCK, kill, bool, "on: the sound stop queue's adder (f_833316a0) runs with the queue's own mutex held, as the queue's update and its other users run (game_core::fixes::sound_queue; the crash entering adult Lost Woods, #3455)", "=0: the adder runs with no lock, as the game shipped.")
 SW(HOS_SPIN_ALWAYS, kill, bool, "adaptive: an object whose spins keep missing is spun on 1 time in 32", "Spins before every sleep on every object, without the adaptive back-off.")
 SW(HOS_SPIN_OTHER_US, hw, int, "5 us with more logical processors than the short-sleep limit, else HOS_SPIN_US's", "Sets the spin before a wait sleeps on threads other than the frame's serial ones, in us (never above HOS_SPIN_US).")
 SW(HOS_SPIN_US, tune, int, "20 us", "Sets the spin before a wait sleeps on the frame's serial threads, in us (0: no spin).")
