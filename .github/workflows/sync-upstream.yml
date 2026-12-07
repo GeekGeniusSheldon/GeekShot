@@ -40,13 +40,14 @@ jobs:
           echo "Upstream default branch: $UPSTREAM_BRANCH"
 
           git remote add upstream "$UPSTREAM"
-          git fetch upstream "$UPSTREAM_BRANCH"
+          git fetch upstream "+refs/heads/$UPSTREAM_BRANCH:refs/remotes/upstream/$UPSTREAM_BRANCH"
+          git fetch origin \
+            "+refs/heads/main:refs/remotes/origin/main" \
+            "+refs/heads/fix/nightly-cjk-cheats:refs/remotes/origin/fix/nightly-cjk-cheats"
 
-          git fetch origin main fix/nightly-cjk-cheats
-
-          git switch -C main origin/main
-          if git merge-base HEAD FETCH_HEAD >/dev/null 2>&1; then
-            git merge --no-edit --no-ff FETCH_HEAD
+          git switch -C main refs/remotes/origin/main
+          if git merge-base HEAD "refs/remotes/upstream/$UPSTREAM_BRANCH" >/dev/null 2>&1; then
+            git merge --no-edit --no-ff "refs/remotes/upstream/$UPSTREAM_BRANCH"
           else
             echo "::error::The upstream and GitHub main histories do not share a common ancestor. Stopped without overwriting anything."
             exit 1
@@ -58,11 +59,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          git fetch origin main fix/nightly-cjk-cheats
-          git switch -C fix/nightly-cjk-cheats origin/fix/nightly-cjk-cheats
+          git fetch origin \
+            "+refs/heads/main:refs/remotes/origin/main" \
+            "+refs/heads/fix/nightly-cjk-cheats:refs/remotes/origin/fix/nightly-cjk-cheats"
+          git switch -C fix/nightly-cjk-cheats refs/remotes/origin/fix/nightly-cjk-cheats
 
-          if git merge-base HEAD origin/main >/dev/null 2>&1; then
-            git merge --no-edit --no-ff origin/main
+          if git merge-base HEAD refs/remotes/origin/main >/dev/null 2>&1; then
+            git merge --no-edit --no-ff refs/remotes/origin/main
           else
             echo "::error::The translation branch and main do not share a common ancestor. Stopped without overwriting translations."
             exit 1
