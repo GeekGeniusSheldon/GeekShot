@@ -584,7 +584,15 @@ def cmd_game_rust(a):
                     # (a dependency that is also a cdylib, crates.io's oxc_sourcemap, is linked too)
                     "CARGO_TARGET_%s_LINKER" % under.upper(): os.path.join(mbin, "x86_64-w64-mingw32-clang" + exe),
                     "PATH": os.pathsep.join([bin_dir, mbin, os.environ.get("PATH", "")])})
-    cmd = [os.path.join(bin_dir, "cargo" + exe), "build", "--profile", "game", "--locked", "--offline",
+    cargo = os.path.join(bin_dir, "cargo" + exe)
+    # System-mod shaders are source-generated, not checked into the repository.
+    # Build them with the same pinned host Rust and pinned glslang before the
+    # Windows cross-build, otherwise api/build.rs rejects missing .spv files.
+    shaders = [cargo, "run", "-q", "--locked", "--offline", "-p", "gen-shaders", "--", "all", "--pinned"]
+    print("longshot_builder: generating pinned shaders", flush=True)
+    if subprocess.run(shaders, cwd=ROOT, env=env).returncode:
+        fail("cargo run -p gen-shaders failed")
+    cmd = [cargo, "build", "--profile", "game", "--locked", "--offline",
            "-p", "longshot-rs", "--target", triple] + (["--jobs", str(a.jobs)] if a.jobs else [])
     print("longshot_builder: %s (Rust %s)" % (" ".join(cmd[1:]), rust_toolchain.RUST_VERSION), flush=True)
     if subprocess.run(cmd, cwd=ROOT, env=env).returncode:

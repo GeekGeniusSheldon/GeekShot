@@ -88,6 +88,18 @@ jobs:
             --jobs 2 \
             --symbols "$RUNNER_TEMP/longshot-builder.exe.debug"
 
+      - name: Install pinned Linux shader compiler
+        run: |
+          set -euo pipefail
+
+          # The game crate's build.rs requires gen/shaders/mods/*.spv.
+          # These are generated from source with the Linux-pinned glslang,
+          # before the Windows cross-compilation starts.
+          "$LS_PACKAGER" tools install . \
+            --system linux-x64 \
+            --only glslang \
+            --cache "$LS_TOOLS_CACHE"
+
       - name: Build Windows game Rust library
         run: |
           set -euo pipefail
