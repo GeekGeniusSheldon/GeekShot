@@ -42,6 +42,17 @@ use crate::{fog_profiles, settings_file};
 
 /// How long after a change the file is written: a slider dragged writes once.
 const WRITE_AFTER: Duration = Duration::from_millis(500);
+/// Index of Auto in the Layout preset row. The manual presets keep their original indices.
+const AUTO_LAYOUT: i64 = 5;
+const FACE_CONTROLS: [usize; 4] = [binds::control::A, binds::control::B, binds::control::X, binds::control::Y];
+
+fn controller_preset() -> i64 {
+    use host_sys::input::Device;
+    match host_sys::input::pad_device() {
+        Device::Switch | Device::Keyboard => 0,
+        Device::Xbox | Device::Ps4 | Device::Ps5 | Device::SteamDeck => 1,
+    }
+}
 
 /// The options file as the game owns it.
 pub struct DocOptions {
@@ -663,15 +674,57 @@ impl DocOptions {
         }
     }
 
-    /// The bindings read from the lines. Nothing is laid out here: a file's inputs are the player's, none among them
+    /// The bindings read from the lines. A file's explicit inputs are the player's, even when empty
     /// (nightlies from #2822 saved Sprint's row without its buttons, and such a file reads the same as one whose player
     /// cleared them; turning the row off and on gives them back).
     fn load_binds(&self) {
-        let (table, walk_taken) = binds::Table::from_lines(|k| self.file_line(k));
+        let (mut table, walk_taken) = binds::Table::from_lines(|k| self.file_line(k));
         if walk_taken {
             host_sys::log::info("game: no Walk key: the settings give its default key to another control");
         }
+        {
+            let mut doc = self.doc();
+            // Older files omitted the Nintendo preset when it was the default, but kept the chosen bindings.
+            if doc.value_text("layout_preset").is_none()
+                && FACE_CONTROLS.iter().any(|&i| doc.value_text(&format!("pad_{}", binds::NAMES[i])).is_some())
+            {
+                let preset = table.detect_preset(0, 0).to_string();
+                doc.set("layout_preset", &preset);
+                self.dirty.store(true, Ordering::Release);
+            }
+        }
+        if self.layout_is_auto() {
+            table.apply_preset(controller_preset());
+        }
         *lock(&self.binds) = table;
+    }
+
+    fn layout_is_auto(&self) -> bool {
+        self.line("layout_preset").map_or(AUTO_LAYOUT, |t| options_store::atoi(&t)) == AUTO_LAYOUT
+    }
+
+    pub(crate) fn controller_defaults_use_pc(&self) -> bool {
+        self.layout_is_auto() && controller_preset() == 1
+    }
+
+    /// The controller can become available after settings load or change while the game is open.
+    fn refresh_controller_layout(&self) {
+        let preset = controller_preset();
+        let changed = {
+            let mut table = lock(&self.binds);
+            if !self.layout_is_auto() {
+                return;
+            }
+            if table.detect_preset(0, 0) == preset {
+                return;
+            }
+            let before = *table.slots();
+            table.apply_preset(preset);
+            *table.slots() != before
+        };
+        if changed {
+            self.publish_host();
+        }
     }
 
     /// The bindings now.
@@ -686,7 +739,7 @@ impl DocOptions {
 
     /// The bindings' lines and the Layout preset put as `table` makes them: true when one changed. The caller holds the
     /// table's lock, so that two changes are written in the order they were made.
-    fn write_binds(&self, table: &binds::Table) -> bool {
+    fn write_binds(&self, table: &binds::Table, keep_auto: bool) -> bool {
         let mut changed = false;
         for (k, v) in table.lines() {
             // (no line for an empty value there was none for)
@@ -695,22 +748,26 @@ impl DocOptions {
             }
         }
         let int = |k: &str| self.line(k).map_or(0, |t| options_store::atoi(&t));
-        let layout = table.detect_preset(int("button_prompts"), int("layout_preset"));
+        let layout =
+            if keep_auto { AUTO_LAYOUT } else { table.detect_preset(int("button_prompts"), int("layout_preset")) };
         changed |= self.put("layout_preset", &layout.to_string());
         changed
     }
 
     /// The bindings changed by `f` and its lines written, as one step: what `f` gave, and whether a line changed.
-    fn edit_binds<R>(&self, f: impl FnOnce(&mut binds::Table) -> R) -> (R, bool) {
+    fn edit_binds<R>(&self, f: impl FnOnce(&mut binds::Table) -> R, keep_auto: bool) -> (R, bool) {
         let mut held = lock(&self.binds);
+        let faces = |t: &binds::Table| FACE_CONTROLS.map(|i| t.slots().pad[i]);
+        let before = faces(&held);
         let r = f(&mut held);
-        let changed = self.write_binds(&held);
+        let keep_auto = self.layout_is_auto() && (keep_auto || before == faces(&held));
+        let changed = self.write_binds(&held, keep_auto);
         (r, changed)
     }
 
     /// The bindings changed by `f` and written: a change the menu or the control bridge makes.
     pub(crate) fn change_binds<R>(&self, f: impl FnOnce(&mut binds::Table) -> R) -> R {
-        let (r, changed) = self.edit_binds(f);
+        let (r, changed) = self.edit_binds(f, false);
         if changed {
             self.dirty.store(true, Ordering::Release);
             writer_wake();
@@ -723,7 +780,7 @@ impl DocOptions {
 
     /// A change of the bindings that follows a setting's, made before its snapshot goes out.
     fn bind_rule(&self, f: impl FnOnce(&mut binds::Table)) {
-        self.edit_binds(f);
+        self.edit_binds(f, true);
     }
 
     /// The Controls page's Reset to defaults: every control's inputs and Toggle (Sprint's on, the buttons' off) back,
@@ -735,9 +792,13 @@ impl DocOptions {
                 self.put(&key, if name == "sprint" { "1" } else { "0" });
             }
         }
-        self.put("layout_preset", "0");
+        self.put("layout_preset", &AUTO_LAYOUT.to_string());
         let sprint = self.sprint_on();
-        self.change_binds(|t| t.reset_all(sprint));
+        let preset = controller_preset();
+        self.bind_rule(|t| {
+            t.reset_all(sprint);
+            t.apply_preset(preset);
+        });
         self.changed();
     }
 
@@ -779,6 +840,7 @@ impl DocOptions {
             if preset == 3 {
                 self.put("button_prompts", "1");
             }
+            let preset = if preset == AUTO_LAYOUT { controller_preset() } else { preset };
             self.bind_rule(|t| t.apply_preset(preset));
             return;
         }
@@ -1134,6 +1196,9 @@ pub fn frame() -> bool {
     opened().is_some_and(|doc| {
         // SAFETY: a published snapshot is never freed in the run ([`DocOptions::publish_host`]); null before the first.
         if let Some(s) = unsafe { game_settings().as_ref() } {
+            if i64::from(s.layout_preset) == AUTO_LAYOUT {
+                doc.refresh_controller_layout();
+            }
             api::services::devices::frame(s);
         }
         doc.take_facts();
@@ -1413,6 +1478,62 @@ mod tests {
 
     const SPRINT_LAID_OUT: [i32; 4] = [7, 0x10, -1, 0x56];
     const SPRINT_UNBOUND: [i32; 4] = [-1, 0, 7, 0x10];
+
+    #[test]
+    fn a_new_profile_confirms_with_its_controllers_primary_face_button() {
+        let _one = lock(&FAKE_LINK);
+        use binds::{Set, control, pad};
+        use host_sys::fake::set_pad_device;
+        let face =
+            |d: &DocOptions| d.with_binds(|t| [t.binding(Set::Pad, control::A, 0), t.binding(Set::Pad, control::B, 0)]);
+        for controller in [1, 2, 3, 4] {
+            set_pad_device(controller);
+            assert_eq!(face(&doc("", &[])), [pad::SOUTH, pad::EAST], "PC-style controller {controller}");
+        }
+        let saved = doc("layout_preset=0\npad_a=1\npad_b=0\n", &[]);
+        assert_eq!(face(&saved), [pad::EAST, pad::SOUTH], "an explicit Nintendo layout stays");
+        let old_toml = DocOptions::from_file(
+            "[\"system/controls\"]\nlayout_preset = \"Nintendo (Def)\"\n",
+            None,
+            options_store::area_decls(),
+            &[],
+        );
+        assert_eq!(face(&old_toml), [pad::EAST, pad::SOUTH], "the old Nintendo choice name is accepted");
+        let saved = doc("pad_a=3\n", &[]);
+        assert_eq!(face(&saved)[0], pad::NORTH, "an older file's manual binding stays");
+        set_pad_device(0);
+        assert_eq!(face(&doc("", &[])), [pad::EAST, pad::SOUTH], "Switch");
+        set_pad_device(5);
+        assert_eq!(face(&doc("", &[])), [pad::EAST, pad::SOUTH], "keyboard and mouse");
+    }
+
+    #[test]
+    fn auto_follows_a_new_controller_after_start_and_preserves_a_manual_face_binding() {
+        let _one = lock(&FAKE_LINK);
+        use binds::{Set, control, pad};
+        use host_sys::fake::set_pad_device;
+        let confirm = |d: &DocOptions| d.with_binds(|t| t.binding(Set::Pad, control::A, 0));
+        set_pad_device(5);
+        let d = doc("", &[]);
+        assert_eq!(confirm(&d), pad::EAST);
+        set_pad_device(1);
+        d.refresh_controller_layout();
+        assert_eq!(confirm(&d), pad::SOUTH);
+        d.change_binds(|t| t.set(Set::Key, control::A, 0, 71));
+        set_pad_device(0);
+        let reopened = next_start(&d);
+        assert_eq!(confirm(&reopened), pad::EAST);
+        assert_eq!(reopened.with_binds(|t| t.binding(Set::Key, control::A, 0)), 71);
+        assert!(reopened.layout_is_auto());
+        reopened.change_binds(|t| t.set(Set::Pad, control::A, 0, pad::NORTH));
+        set_pad_device(1);
+        reopened.refresh_controller_layout();
+        assert_eq!(confirm(&reopened), pad::NORTH);
+        reopened.reset_controls();
+        assert_eq!(confirm(&reopened), pad::SOUTH);
+        assert!(reopened.layout_is_auto());
+        assert!(reopened.with_binds(|t| t.is_default(control::A, false, true)));
+    }
 
     #[test]
     fn sprint_turned_on_is_saved_with_its_buttons() {

@@ -12,17 +12,19 @@ system = { enabled = "always", required = true }
 [[settings]]
 id = "layout_preset"
 type = "choice"
-options = ["Nintendo (Def)", "Xbox / PC", "Swap Face", "Switch 2 Pro", "Custom"]
+options = ["Nintendo", "Xbox / PC", "Swap Face", "Switch 2 Pro", "Custom", "Auto"]
 hints = [
   "The Switch's order: A on the right, B at the bottom, X at the top, Y on the left.",
   "A at the bottom (action and talk), B on the right, X on the left, Y at the top.",
   "A at the bottom, B on the right; X and Y as on the Switch.",
   "For a Switch 2 Pro Controller, or any Switch pad: every button its own (the sticks, shoulders, triggers, + and -, the D-pad too, whatever was bound before), and the Switch's button icons.",
   "Bindings of your own, from the Controls page.",
+  "Follows the first controller. Confirm is on the right on Switch controllers and on the bottom on Xbox, PlayStation, Steam and other PC controllers.",
 ]
+default = 5
 notPickable = [4]
 label = "Layout preset"
-help = "Which face button is which. Binding one yourself on the Controls page makes it Custom."
+help = "Which face button is which. Rebinding a face button on the Controls page chooses a fixed layout."
 store = "options"
 presetExempt = true
 abi = ["host"]
@@ -33,7 +35,7 @@ id = "button_prompts"
 type = "choice"
 options = ["Auto", "Switch", "Xbox", "PlayStation 4", "PlayStation 5", "Steam Deck", "Keyboard"]
 hints = [
-  "Those of the first controller, from its type and name (SDL's). With none, the keyboard's (the Switch's with XInput alone).",
+  "Those of the first controller, from its type and name. XInput alone uses Xbox icons. With no controller, it shows the keyboard's.",
   "The Switch's buttons.",
   "An Xbox controller's.",
   "A PlayStation 4 controller's.",

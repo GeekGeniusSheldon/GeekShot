@@ -146,7 +146,8 @@ pub extern "C" fn game_binding_is_default(button: c_int) -> c_int {
     let Some(button) = control(button) else { return 1 };
     let d = doc();
     let sprint = d.sprint_on();
-    c_int::from(d.with_binds(|t| t.is_default(button, sprint)))
+    let pc_layout = d.controller_defaults_use_pc();
+    c_int::from(d.with_binds(|t| t.is_default(button, sprint, pc_layout)))
 }
 
 /// One control's inputs back to its defaults.
@@ -158,5 +159,6 @@ pub extern "C" fn game_binding_reset(button: c_int) {
     if button == binds::control::SPRINT {
         SPRINT_RESETS.fetch_add(1, Ordering::AcqRel);
     }
-    d.change_binds(|t| t.reset(button, sprint));
+    let pc_layout = d.controller_defaults_use_pc();
+    d.change_binds(|t| t.reset(button, sprint, pc_layout));
 }

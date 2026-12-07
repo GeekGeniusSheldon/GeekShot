@@ -6,8 +6,7 @@ DualShock 4 that SDL names "Wireless Controller" got the Xbox's. A Steam Control
 Deck does: SDL3 names it "Steam Controller", which fell through to the Xbox's. Under Steam, Steam Input's stand-in pad
 for a Steam Controller has the same name, so it gets the Deck's face too. A pad named "Steam Virtual Gamepad" stays on
 the Xbox's, since any controller can be behind it. And hos_prompts_auto_face, which host/prompts.c's choose_face and
-live_face ask: with no controller, the keyboard's face when the build made it and XInput has no controller either, else
-the Switch's.
+live_face ask: Xbox when there is only an XInput controller, otherwise the keyboard's face or the Switch's when there is no controller.
 
 python -I -B tests/test_prompt_auto_face.py [--cc gcc]
 """
@@ -85,7 +84,7 @@ def main():
         '    printf("%d %d\\n", auto_face("", 0, 0), HOS_PROMPT_KEYBOARD);',
         '    printf("%d %d\\n", auto_face("Xbox 360 Controller", 3, 0), HOS_PROMPT_XBOX);',
         "    pads_xinput = 1;",
-        '    printf("%d %d\\n", auto_face("", 0, 0), HOS_PROMPT_SWITCH);',
+        '    printf("%d %d\\n", auto_face("", 0, 0), HOS_PROMPT_XBOX);',
         "    pads_xinput = 0, keyboard_built = 0;",
         '    printf("%d %d\\n", auto_face("", 0, 0), HOS_PROMPT_SWITCH);',
         '    printf("%d %d\\n", auto_face("Wireless Controller", 3, 6), HOS_PROMPT_PS5);',
@@ -104,7 +103,7 @@ def main():
         got, want = line.split()
         check(got == want, '"%s", SDL%d type %d: face %s, not %s (%s)' % (name, sdl, kind, got, want, face))
     autos = ["no controller, the keyboard face built: the keyboard's", "a controller: its face, the keyboard face built",
-             "no controller through SDL, one through XInput: the Switch's", "no controller, no keyboard face built: the Switch's",
+             "no controller through SDL, one through XInput: the Xbox's", "no controller, no keyboard face built: the Switch's",
              "a pad SDL3 says is a DualSense, by another name: the PlayStation 5's",
              "a pad SDL2 says is a DualSense (7), by another name: the PlayStation 5's",
              "SDL2's 6 (virtual), not SDL3's DualSense: by its name, the Xbox's",

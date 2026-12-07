@@ -38,7 +38,7 @@ int hos_prompts_face_of_type(int sdl, int type) {
 }
 
 /* the face of a controller by its name (SDL's) and type (hos_prompts_face_of_type), HOS_PROMPT_*: "" no controller, the
-   Switch's (the keyboard, the game's own icons; or XInput without SDL). A name that says the maker's buttons wins, then the
+   Switch's (the game's own icons). A name that says the maker's buttons wins, then the
    type (a name that says none of them: "Wireless Controller", Steam Input's "Steam Virtual Gamepad"), else the Xbox's */
 int hos_prompts_face_of_pad(const char *name, int sdl, int type) {
     if (!name[0]) return HOS_PROMPT_SWITCH;
@@ -55,5 +55,7 @@ int hos_prompts_face_of_pad(const char *name, int sdl, int type) {
 /* Auto's face: the first controller's (by SDL's name and type: sdl, the SDL it came from); with none, and none through XInput
    either, the keyboard's (keyboard_built: the build made the keyboard face, prompts/keyboard/) */
 int hos_prompts_auto_face(const char *name, int sdl, int type, int keyboard_built) {
-    return !name[0] && keyboard_built && !hos_xinput_pads() ? HOS_PROMPT_KEYBOARD : hos_prompts_face_of_pad(name, sdl, type);
+    if (!name[0] && hos_xinput_pads()) return HOS_PROMPT_XBOX;
+    if (!name[0] && keyboard_built) return HOS_PROMPT_KEYBOARD;
+    return hos_prompts_face_of_pad(name, sdl, type);
 }

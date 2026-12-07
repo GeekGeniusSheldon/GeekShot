@@ -23,15 +23,12 @@ const SHELL_MODAL: u32 = 1;
 const SHELL_DEBUG: u32 = 2;
 const SHELL_KEYS: u32 = 4;
 const SHELL_PAD: u32 = 8;
-/// `HOS_BIND_PAD` and the Switch's A and B (`gpu/vk/vk_api.h`).
-const BIND_PAD: c_int = 1;
-const SW_A: c_int = 0;
-const SW_B: c_int = 1;
 /// `HOS_PROMPT_SWITCH`.
 const PROMPT_SWITCH: i32 = 0;
 
 fn bound() -> (i32, i32) {
-    (crate::binds::game_binding(BIND_PAD, SW_A, 0), crate::binds::game_binding(BIND_PAD, SW_B, 0))
+    use binds::{Set, control};
+    crate::options::early_doc().with_binds(|t| (t.binding(Set::Pad, control::A, 0), t.binding(Set::Pad, control::B, 0)))
 }
 
 fn clock_ns() -> u64 {

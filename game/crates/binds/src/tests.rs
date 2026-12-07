@@ -173,19 +173,26 @@ fn a_key_is_taken_from_the_others_but_not_by_notes_or_the_hud() {
 #[test]
 fn defaults_and_one_controls_reset() {
     let mut t = Table::default();
-    assert!((0..N).all(|i| t.is_default(i, false)));
-    assert!(t.is_default(N, false));
+    assert!((0..N).all(|i| t.is_default(i, false, false)));
+    assert!(t.is_default(N, false, false));
     t.set(Set::Pad, A, 1, PADDLE);
-    assert!(!t.is_default(A, false));
-    assert!(!t.is_default(SPRINT, true), "Sprint on: Shift and the left stick, not yet bound");
+    assert!(!t.is_default(A, false, false));
+    assert!(!t.is_default(SPRINT, true, false), "Sprint on: Shift and the left stick, not yet bound");
     t.set(Set::Pad, ZL, 1, LPADDLE);
     t.set(Set::Key, ZL, 0, key(b'Q'));
     t.set(Set::Key, ZL, 1, 0);
     t.set(Set::Key, R, 0, key(b'P'));
-    t.reset(ZL, false);
-    assert!(t.is_default(ZL, false) && !t.is_default(R, false));
-    t.reset(N, false);
+    t.reset(ZL, false, false);
+    assert!(t.is_default(ZL, false, false) && !t.is_default(R, false, false));
+    t.reset(N, false, false);
     assert_eq!(t.key(R, 0), key(b'P'));
+
+    t.apply_preset(1);
+    t.set(Set::Key, A, 0, key(b'Q'));
+    t.reset(A, false, true);
+    assert!(t.is_default(A, false, true));
+    assert_eq!(t.pad(A, 0), pad::SOUTH);
+    assert_eq!(t.pad(B, 0), pad::EAST);
 }
 
 #[test]
