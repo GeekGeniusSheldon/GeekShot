@@ -146,7 +146,8 @@ class CursorHiddenLinuxTests(unittest.TestCase):
 
     def test_the_window_loop_feeds_it(self):
         motion = case("HOS_SDL_EV_MOUSE_MOTION")
-        self.assertIn("if (!mouse_captured) ptr_in = 1, gm_mouse_moved(e.x, e.y);", motion)   # (a captured move is the camera's)
+        self.assertIn("if (!__atomic_load_n(&mouse_captured, __ATOMIC_RELAXED)) ptr_in = 1, gm_mouse_moved(e.x, e.y);",
+                      motion)   # (a captured move is the camera's)
         self.assertIn("gm_mouse_used();", case("HOS_SDL_EV_MOUSE_DOWN"))
         self.assertNotIn("gm_mouse", case("HOS_SDL_EV_MOUSE_WHEEL"))   # (the wheel works hidden and does not show it, as on Windows)
         self.assertIn("gm_rebase = 1;", case("HOS_SDL_EV_RESIZED"))

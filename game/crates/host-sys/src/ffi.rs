@@ -453,6 +453,10 @@ unsafe extern "C" {
     /// The entry the button prompts' font needs in a size table whose entry for the game's font is `entry`: `entry`
     /// when that fits, 0 when no prompts' font is served.
     pub fn hos_prompts_font_entry(entry: u32) -> u32;
+    /// The item carousel ran a frame (host/nn_hid.c): the mouse's motion is no right stick meanwhile, but steps it.
+    pub fn hos_mouse_item_choice_shown();
+    /// The wheel's notches over the item carousel (host/nn_hid.c presses the row with them), positive away from the player.
+    pub fn hos_mouse_item_wheel(notches: c_int);
 
     // ---- the mouse in the game's own menus (host/display.c): Windows only, as the game's menus' mouse is (game-core's menus.rs has it under `_WIN32`; host/posix's display has none of it). ----
 }
@@ -463,8 +467,6 @@ unsafe extern "C" {
     pub fn hos_mouse_game_menu();
     /// Frames go on with none of the game's menus open.
     pub fn hos_mouse_game_menu_gone();
-    /// The item carousel ran a frame (host/nn_hid.c): the mouse's motion steers nothing meanwhile.
-    pub fn hos_mouse_item_choice_shown();
     /// The wheel's notches since the last call, for a screen that takes only the wheel.
     pub fn hos_mouse_wheel_take() -> c_int;
     /// The free mouse over the game's menus: 1 shown, 2 hidden (the wheel only), 0 not the game's (and nothing).

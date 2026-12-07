@@ -125,6 +125,17 @@ abi = ["host"]
 place = { tab = "controls", section = "keyboard_mouse", order = 50 }
 
 [[settings]]
+id = "mouse_item_choice"
+type = "toggle"
+default = true
+label = "Mouse turns items"
+help = "While L or R shows the row of items, moving the captured mouse left or right turns it, one item at a time. Needs Mouse camera on Native or As the stick."
+store = "options"
+presetExempt = true
+abi = ["host"]
+place = { tab = "controls", section = "keyboard_mouse", order = 55 }
+
+[[settings]]
 id = "invert_camera_x"
 type = "toggle"
 label = "Invert camera X"

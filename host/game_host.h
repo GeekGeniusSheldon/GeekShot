@@ -529,6 +529,11 @@ int hos_prompts_romfs(const char *key, const char *mod_file, char *out, size_t c
    when that fits, 0 when no prompts' font is served. */
 uint32_t hos_prompts_font_entry(uint32_t entry);
 
+/* The item carousel ran a frame (host/nn_hid.c): the mouse's motion is no right stick meanwhile, but steps it. */
+void hos_mouse_item_choice_shown(void);
+/* The wheel's notches over the item carousel (host/nn_hid.c presses the row with them), positive away from the player. */
+void hos_mouse_item_wheel(int notches);
+
 /* ---- the mouse in the game's own menus (host/display.c): Windows only, as the game's menus' mouse is (game-core's
    menus.rs has it under `_WIN32`; host/posix's display has none of it). */
 #ifdef _WIN32
@@ -536,8 +541,6 @@ uint32_t hos_prompts_font_entry(uint32_t entry);
 void hos_mouse_game_menu(void);
 /* Frames go on with none of the game's menus open. */
 void hos_mouse_game_menu_gone(void);
-/* The item carousel ran a frame (host/nn_hid.c): the mouse's motion steers nothing meanwhile. */
-void hos_mouse_item_choice_shown(void);
 /* The wheel's notches since the last call, for a screen that takes only the wheel. */
 int hos_mouse_wheel_take(void);
 /* The free mouse over the game's menus: 1 shown, 2 hidden (the wheel only), 0 not the game's (and nothing). */

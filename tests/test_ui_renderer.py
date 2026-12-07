@@ -150,7 +150,8 @@ def check_cursor(c):
     linux = (ROOT / "host/posix/display_sdl.c").read_text(encoding="utf-8")
     apply = block(linux, "static void cursor_apply(void) {")
     c.true("host/posix/display_sdl.c: the shape set by the window's turn only when it changed, the arrow while hidden or captured",
-           "hide || mouse_captured ? 0 :" in apply and "if (shape != cursor_shape_set)" in apply, apply)
+           "hide || __atomic_load_n(&mouse_captured, __ATOMIC_RELAXED) ?\n                      0 :" in apply
+           and "if (shape != cursor_shape_set)" in apply, apply)
     win = (ROOT / "host/display.c").read_text(encoding="utf-8")
     of = block(win, "static HCURSOR cursor_of(LONG shape) {")
     idc = {"DEFAULT": "IDC_ARROW", "POINTER": "IDC_HAND", "TEXT": "IDC_IBEAM", "NOT_ALLOWED": "IDC_NO",

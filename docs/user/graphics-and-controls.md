@@ -206,6 +206,7 @@ preset.
 | | Mouse aim sensitivity | 25% to 400% of Mouse sensitivity, in steps of 5; with Mouse camera on Native | 100% (as the camera) |
 | | Invert mouse vertical | Off, On | Off |
 | | Invert mouse horizontal | Off, On | Off |
+| | Mouse turns items | Off, On: moving the mouse left or right turns the row of items while L or R is held | On |
 | | Walk mode | Hold, Toggle | Hold |
 | | Walk speed | 15% to 90%, in steps of 5 | 45% |
 | | Menu shortcut | Insert or F1; F1 only; Insert, F1 or Esc | Insert, F1 or Esc |
@@ -563,8 +564,10 @@ Point at an entry and left-click to choose it (A), right-click to go back (B); a
 right (Select, Back, Default Settings ...) presses its button; the wheel turns the pause menu's pages,
 and the map screen's on Key Items or over its tabs, scrolls lists and zooms the map, and dragging pans the map.
 
-**Item carousel (Windows):** while <kbd>Q</kbd> or <kbd>R</kbd> (L or R) is held, the wheel turns the row of items a
-notch at a time, and moving the mouse leaves the choice where it is.
+**Item carousel:** while <kbd>Q</kbd> or <kbd>R</kbd> (L or R) is held, moving the mouse left or right turns the row of
+items one item at a time (Controls' **Mouse turns items**, on by default; off, moving the mouse leaves the choice where
+it is). The mouse must be captured (click in the window) and **Mouse camera** on Native or As the stick. On Windows the
+wheel turns the row too, a notch at a time, whatever that setting says.
 
 **Rumble:** a Switch Pro Controller plays the game's HD rumble as the console does (on Linux it needs Steam's
 udev rules, the `steam-devices` package on most distributions). A third-party pad in Switch mode that turns it into

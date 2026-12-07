@@ -887,8 +887,6 @@ struct Mouse {
     last_cur: i32,
     arrive_ns: i64,
     keys: Keys,
-    /// When the last press the item choice queued has been let go.
-    dpad_free_ns: i64,
     /// The panel's wheel turn waiting (its direction, 0 none): the current turn and one waiting are the most that can
     /// be outstanding, and the next press waits for the page to settle.
     panel_pending: i32,
@@ -923,7 +921,6 @@ impl Mouse {
             last_cur: -9,
             arrive_ns: 0,
             keys: Keys { adult: false, keys_ns: 0, click_ns: 0, click_item: -1 },
-            dpad_free_ns: 0,
             panel_pending: 0,
             panel_next_ns: 0,
         }
@@ -1021,22 +1018,7 @@ impl Mouse {
         if wheel == 0 {
             return;
         }
-        let now = host_sys::time::now_ns();
-        let k = wheel.unsigned_abs();
-        self.dpad_free_ns = self.dpad_free_ns.max(now);
-        let dir = if wheel < 0 { "RIGHT" } else { "LEFT" };
-        let mut taps = String::new();
-        let mut i = 0;
-        #[allow(clippy::cast_precision_loss, reason = "under a second of nanoseconds")]
-        while i < k && i < 6 && self.dpad_free_ns - now < 720_000_000 {
-            let comma = if taps.is_empty() { "" } else { "," };
-            taps.push_str(&format!("{comma}{:.3}:{dir}/60", (self.dpad_free_ns - now) as f64 / 1e9));
-            self.dpad_free_ns += 120_000_000;
-            i += 1;
-        }
-        if !taps.is_empty() {
-            host_sys::input::tap(&taps);
-        }
+        host_sys::mouse::item_wheel(wheel);
         if trace() {
             let way = if wheel < 0 { "right" } else { "left" };
             host_sys::log::info(&format!("menu: wheel {wheel}: the item choice turned {way}"));
@@ -1793,11 +1775,12 @@ pub fn tick(c: &mut impl Caller, screen: u64) {
     }
     sprint_menu_tick(screen);
     title_tick(screen);
-    if !MOUSE_MENUS {
-        return;
-    }
+    // (before the mouse menus' gate: the mouse's motion turns the item carousel on every platform, host/nn_hid.c)
     if peek64(screen) == layout::ITEM_CHOICE_VTABLE {
         host_sys::mouse::item_choice_shown();
+    }
+    if !MOUSE_MENUS {
+        return;
     }
     let now = host_sys::time::now_ns();
     let (mine, gone, panel) = lock(&SCREENS).update(screen, now);

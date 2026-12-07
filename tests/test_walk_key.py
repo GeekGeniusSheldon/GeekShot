@@ -182,6 +182,9 @@ static void pads_read(uint64_t *b, int32_t s[4], int *deck_builtin_input) { (voi
 int hos_mouse_native(void) { return -1; }
 int hos_mouse_in_game_menu(void) { return 0; }
 int hos_mouse_item_choice(void) { return 0; }   /* (the item carousel not shown) */
+static int item_row_live, item_mouse_live;   /* (nn_hid.c's, npad_states' to read) */
+int hos_mouse_captured_now(void) { return 0; }
+static int hos_pointer_held(void) { return 0; }
 void hos_mouse_native_free(int free) { (void)free; }
 void hos_mouse_native_stick(int held) { (void)held; }
 void hos_mouse_native_held(int zr, int wheel) { (void)zr, (void)wheel; }   /* (#352: ZR and the item wheel, held) */

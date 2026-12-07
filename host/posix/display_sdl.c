@@ -57,11 +57,16 @@ __attribute__((visibility("default"))) volatile int hos_posix_bridge_held;
 #include "../background_pause.h"
 int hos_window_minimized(void) { return 0; }
 
-static volatile LONG mouse_dx, mouse_dy, mouse_captured;
+static volatile LONG mouse_dx, mouse_dy;
+static LONG mouse_captured;
+
+/* (nn_hid.c, the item carousel) captured at this moment, the motion left where it is */
+int hos_mouse_captured_now(void) { return __atomic_load_n(&mouse_captured, __ATOMIC_RELAXED); }
+
 int hos_mouse_take(int32_t *dx, int32_t *dy) {
     *dx = InterlockedExchange(&mouse_dx, 0);
     *dy = InterlockedExchange(&mouse_dy, 0);
-    return mouse_captured;
+    return hos_mouse_captured_now();
 }
 
 /* (nn_hid.c) the game's menus do not take the mouse here: its capture, and with it its buttons, stay the game's */
@@ -116,10 +121,11 @@ static void pointer_publish_at(float x, float y, uint32_t pressed, int wheel) {
     if (__atomic_load_n(&bridge_ptr_on, __ATOMIC_ACQUIRE)) {   /* (the bridge's point and buttons; the window's size still) */
         sample.x = __atomic_load_n(&bridge_ptr_x, __ATOMIC_RELAXED), sample.y = __atomic_load_n(&bridge_ptr_y, __ATOMIC_RELAXED);
         sample.held = __atomic_load_n(&bridge_ptr_held, __ATOMIC_RELAXED), sample.pressed = 0;
-        hos_pointer_publish(&pointer, sample, pw > 0 && ph > 0 && !mouse_captured);
+        hos_pointer_publish(&pointer, sample, pw > 0 && ph > 0 && !__atomic_load_n(&mouse_captured, __ATOMIC_RELAXED));
         return;
     }
-    hos_pointer_publish(&pointer, sample, valid && ptr_in && !mouse_captured && hos_posix_window[0]);
+    hos_pointer_publish(&pointer, sample, valid && ptr_in && !__atomic_load_n(&mouse_captured, __ATOMIC_RELAXED) &&
+                       hos_posix_window[0]);
 }
 static void pointer_update(uint32_t pressed, int wheel) {
     float x = 0, y = 0;
@@ -160,7 +166,8 @@ static void gm_focus_changed(int focused) {
 static void gm_idle_tick(void) {
     const int focused = hos_posix_window[0];
     gm_focus_changed(focused);
-    if (focused && gm_shown && !menu_open && !mouse_captured && hos_now_ns() - gm_mouse_ns >= GM_IDLE_HIDE_NS) gm_shown = 0;
+    if (focused && gm_shown && !menu_open && !__atomic_load_n(&mouse_captured, __ATOMIC_RELAXED) &&
+        hos_now_ns() - gm_mouse_ns >= GM_IDLE_HIDE_NS) gm_shown = 0;
 }
 /* a move to (x, y): from the last point a move counted at, any other point while shown, more than 4 units away while hidden */
 static void gm_mouse_moved(float x, float y) {
@@ -183,7 +190,8 @@ static void cursor_apply(void) {
     gm_idle_tick();
     const int hide = !menu_open && hos_posix_window[0] && !gm_cursor_shown();
     if (hide != cursor_hidden) cursor_hidden = hide, hos_sdl_cursor(!hide);
-    const int shape = hide || mouse_captured ? 0 : __atomic_load_n(&cursor_wanted, __ATOMIC_ACQUIRE);
+    const int shape = hide || __atomic_load_n(&mouse_captured, __ATOMIC_RELAXED) ?
+                      0 : __atomic_load_n(&cursor_wanted, __ATOMIC_ACQUIRE);
     if (shape != cursor_shape_set) cursor_shape_set = shape, hos_sdl_cursor_shape(shape);
 }
 
@@ -390,7 +398,7 @@ int hos_display_pointer(int action, int x, int y, uint32_t button) {
     __atomic_store_n(&bridge_ptr_y, y, __ATOMIC_RELAXED);
     __atomic_store_n(&bridge_ptr_on, 1, __ATOMIC_RELEASE);
     sample.x = x, sample.y = y, sample.held = held;
-    hos_pointer_publish(&pointer, sample, !mouse_captured);
+    hos_pointer_publish(&pointer, sample, !__atomic_load_n(&mouse_captured, __ATOMIC_RELAXED));
     return 1;
 }
 static MkwVkMonitor window_monitors[HOS_MONITOR_MAX];
@@ -424,8 +432,8 @@ static MkwVkWindow vk_window = {MKWVK_WINDOW_VERSION, create_surface, drawable_s
 static int esc_had_capture;
 static void mouse_capture(int on) {
     if (on && HOS_SETTING(mouse_camera, 0) == 2) return;   /* (Mouse camera Off: the mouse plays no part) */
-    if (on == (int)mouse_captured) return;
-    mouse_captured = on;
+    if (on == __atomic_load_n(&mouse_captured, __ATOMIC_RELAXED)) return;
+    __atomic_store_n(&mouse_captured, on, __ATOMIC_RELAXED);
     InterlockedExchange(&mouse_dx, 0);
     InterlockedExchange(&mouse_dy, 0);
     if (on) esc_had_capture = 0;
@@ -522,7 +530,8 @@ static void menu_mouse(int request) {
     menu_open = open;
     if (open) {
         hos_input_clear_toggles();
-        captured_before_menu = (int)mouse_captured || (request == 2 && esc_had_capture);   /* (opened by Esc, which let it go) */
+        /* (opened by Esc, which let it go) */
+        captured_before_menu = __atomic_load_n(&mouse_captured, __ATOMIC_RELAXED) || (request == 2 && esc_had_capture);
         esc_had_capture = 0;
         mouse_capture(0);
         hos_pointer_reset(&pointer);
@@ -1091,7 +1100,7 @@ void hos_display_loop(void) {
                         const int counts = hos_keyboard_counts(0);
                         if (!e.repeat && !counts) hos_keyboard_note_dropped();
                         if (ui_key_vk(e.key, scancode) == VK_ESCAPE && counts) {   /* Esc, a remapped one too (it may open the Insert menu: the capture comes back) */
-                            if (!menu_open && mouse_captured) esc_had_capture = 1;
+                            if (!menu_open && __atomic_load_n(&mouse_captured, __ATOMIC_RELAXED)) esc_had_capture = 1;
                             mouse_capture(0);
                         }
                     }
@@ -1105,7 +1114,7 @@ void hos_display_loop(void) {
                     ptr_held |= sdl_button_bit(e.button);
                     gm_mouse_used();
                     if (menu_open) pointer_publish_at(e.x, e.y, sdl_button_bit(e.button), 0);   /* (the menu's click) */
-                    else if (renderer && !mouse_captured) mouse_capture(1);
+                    else if (renderer && !__atomic_load_n(&mouse_captured, __ATOMIC_RELAXED)) mouse_capture(1);
                     break;
                 case HOS_SDL_EV_MOUSE_UP:
                     ptr_held &= ~sdl_button_bit(e.button);
@@ -1114,8 +1123,8 @@ void hos_display_loop(void) {
                     if (menu_open) pointer_update(0, (int)(e.wheel * 120));
                     break;
                 case HOS_SDL_EV_MOUSE_MOTION:
-                    if (!mouse_captured) ptr_in = 1, gm_mouse_moved(e.x, e.y);
-                    if (mouse_captured) {   /* (SDL3's motion comes in fractions of a pixel: the remainders kept for the next) */
+                    if (!__atomic_load_n(&mouse_captured, __ATOMIC_RELAXED)) ptr_in = 1, gm_mouse_moved(e.x, e.y);
+                    else {   /* (SDL3's motion comes in fractions of a pixel: the remainders kept for the next) */
                         static float rx, ry;
                         rx += e.dx, ry += e.dy;
                         const LONG dx = (LONG)rx, dy = (LONG)ry;

@@ -54,13 +54,16 @@ int hos_window_minimized(void) {
 
 /* mouse capture: raw motion accumulated here, taken by nn_hid.c */
 static volatile LONG mouse_dx, mouse_dy;
-static volatile LONG mouse_captured;
+static LONG mouse_captured;
 static int cursor_hidden;
+
+/* (nn_hid.c, the item carousel) captured at this moment, the motion left where it is */
+int hos_mouse_captured_now(void) { return __atomic_load_n(&mouse_captured, __ATOMIC_RELAXED); }
 
 int hos_mouse_take(int32_t *dx, int32_t *dy) {
     *dx = InterlockedExchange(&mouse_dx, 0);
     *dy = InterlockedExchange(&mouse_dy, 0);
-    return mouse_captured;
+    return hos_mouse_captured_now();
 }
 
 /* (mouse_native.c) motion taken and not used, put back for the next taker (the player camera's) */
@@ -117,7 +120,7 @@ static void gm_focus_changed(int focused) {
 static void gm_idle_tick(HWND w) {
     const int focused = GetForegroundWindow() == w;
     gm_focus_changed(focused);
-    if (focused && gm_shown && !menu_open && !game_menu_open && !mouse_captured &&
+    if (focused && gm_shown && !menu_open && !game_menu_open && !__atomic_load_n(&mouse_captured, __ATOMIC_RELAXED) &&
         (LONG64)hos_now_ns() - InterlockedCompareExchange64(&gm_mouse_ns, 0, 0) >= GM_IDLE_HIDE_NS)
         InterlockedExchange(&gm_shown, 0);
 }
@@ -134,7 +137,7 @@ int hos_mouse_pointer(MkwVkPointer *out) { return hos_pointer_take(&pointer, out
 
 /* Publish client coordinates on the DPI-aware window thread, including the exact button event point. */
 static void pointer_publish_at(HWND w, POINT at, uint32_t pressed, int wheel) {
-    if (mouse_captured) return;
+    if (__atomic_load_n(&mouse_captured, __ATOMIC_RELAXED)) return;
     RECT rc = {0};
     POINT screen = at;
     const int valid = GetClientRect(w, &rc) && ClientToScreen(w, &screen);
@@ -157,7 +160,7 @@ static void pointer_publish_at(HWND w, POINT at, uint32_t pressed, int wheel) {
 
 /* Moving/resizing with a stationary cursor also changes its client point. */
 static void pointer_update(HWND w, uint32_t pressed, int wheel) {
-    if (mouse_captured) return;   /* mouse_capture cleared both mailboxes on entry */
+    if (__atomic_load_n(&mouse_captured, __ATOMIC_RELAXED)) return;   /* mouse_capture cleared both mailboxes on entry */
     POINT at = {0};
     if (!GetCursorPos(&at) || !ScreenToClient(w, &at)) {
         hos_pointer_reset(&pointer);
@@ -324,7 +327,7 @@ static void set_fullscreen(HWND w, int on) {
         if (framed_fullscreen) fullscreen_frame_plain(w,0);
         framed_fullscreen=0;
     }
-    if (mouse_captured) { mouse_capture(w,0); mouse_capture(w,1); }
+    if (__atomic_load_n(&mouse_captured, __ATOMIC_RELAXED)) { mouse_capture(w,0); mouse_capture(w,1); }
     refresh_monitors();
     hos_log("display: %s", on ? "fullscreen (F11 for a window)" : "windowed");
 }
@@ -360,8 +363,8 @@ static int builder_clip;
 
 static void mouse_capture(HWND w, int on) {
     if (on && HOS_SETTING(mouse_camera, 0) == 2) return;   /* (Mouse camera Off: the mouse plays no part) */
-    if (on == (int)mouse_captured) return;
-    mouse_captured = on;
+    if (on == __atomic_load_n(&mouse_captured, __ATOMIC_RELAXED)) return;
+    __atomic_store_n(&mouse_captured, on, __ATOMIC_RELAXED);
     InterlockedExchange(&mouse_dx, 0);
     InterlockedExchange(&mouse_dy, 0);
     if (on) esc_had_capture = 0;   /* (captured again: Esc's note is spent) */
@@ -427,7 +430,8 @@ static HCURSOR cursor_of(LONG shape) {
 static void cursor_shape_now(HWND w) {
     POINT p;
     RECT rc;
-    if (mouse_captured || (!menu_open && !gm_cursor_shown()) || GetForegroundWindow() != w) return;
+    if (__atomic_load_n(&mouse_captured, __ATOMIC_RELAXED) || (!menu_open && !gm_cursor_shown()) ||
+        GetForegroundWindow() != w) return;
     if (GetCursorPos(&p) && ScreenToClient(w, &p) && GetClientRect(w, &rc) && PtInRect(&rc, p))
         SetCursor(cursor_of(cursor_shape));
 }
@@ -448,7 +452,8 @@ static void menus_mouse(HWND w, int insert_open, int game_open) {
         InterlockedExchange(&gm_shown, 0), gm_mx = at.x, gm_my = at.y;
     }
     if (now && !was) {
-        captured_before_menu = (int)mouse_captured || (insert_open && esc_had_capture);   /* (opened by Esc, which let it go) */
+        /* (opened by Esc, which let it go) */
+        captured_before_menu = __atomic_load_n(&mouse_captured, __ATOMIC_RELAXED) || (insert_open && esc_had_capture);
         esc_had_capture = 0;
         mouse_capture(w, 0);
     } else if (!now && was) {
@@ -729,7 +734,7 @@ static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         popouts_sync();
         return 0;
     case WM_MOUSEMOVE: {
-        if (mouse_captured) return 0;
+        if (__atomic_load_n(&mouse_captured, __ATOMIC_RELAXED)) return 0;
         gm_mouse_moved(w);
         if (!pointer_tracking) {
             TRACKMOUSEEVENT t = {sizeof t, TME_LEAVE, w, 0};
@@ -826,7 +831,8 @@ static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_INPUT: {
         RAWINPUT ri;
         UINT size = sizeof ri;
-        if (mouse_captured && GetRawInputData((HRAWINPUT)lp, RID_INPUT, &ri, &size, sizeof(RAWINPUTHEADER)) != (UINT)-1 &&
+        if (__atomic_load_n(&mouse_captured, __ATOMIC_RELAXED) &&
+            GetRawInputData((HRAWINPUT)lp, RID_INPUT, &ri, &size, sizeof(RAWINPUTHEADER)) != (UINT)-1 &&
             ri.header.dwType == RIM_TYPEMOUSE && !(ri.data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE)) {
             InterlockedExchangeAdd(&mouse_dx, ri.data.mouse.lLastX);
             InterlockedExchangeAdd(&mouse_dy, ri.data.mouse.lLastY);
@@ -836,7 +842,7 @@ static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_LBUTTONDOWN:
         if (menu_open) menu_press(w, lp, HOS_MOUSE_LEFT);
         else if (game_menu_open) game_menu_press(lp, HOS_MOUSE_LEFT);
-        else if (renderer && !mouse_captured) mouse_capture(w, 1);
+        else if (renderer && !__atomic_load_n(&mouse_captured, __ATOMIC_RELAXED)) mouse_capture(w, 1);
         return 0;
     case WM_KEYDOWN: {
         extern void hos_vk_note_key_press(unsigned key);
@@ -855,7 +861,7 @@ static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         if (first && (counts || way_out)) hos_vk_note_key_press((unsigned)wp);
         if (first && !counts && !way_out) hos_keyboard_note_dropped();
         if (wp == VK_ESCAPE && counts) {   /* (it may open the Insert menu too: a capture let go here comes back. Suppressed, it must not let the capture go: nothing would open the menu to give it back) */
-            if (!menu_open && !game_menu_open && mouse_captured) esc_had_capture = 1;
+            if (!menu_open && !game_menu_open && __atomic_load_n(&mouse_captured, __ATOMIC_RELAXED)) esc_had_capture = 1;
             mouse_capture(w, 0);
         }
         if (wp == VK_F11 && !(lp & (1 << 30))) {
@@ -956,7 +962,7 @@ static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         break;
     case WM_SETCURSOR:
         gm_idle_tick(w);
-        if ((mouse_captured || (!menu_open && !gm_cursor_shown())) && LOWORD(lp) == HTCLIENT) {
+        if ((__atomic_load_n(&mouse_captured, __ATOMIC_RELAXED) || (!menu_open && !gm_cursor_shown())) && LOWORD(lp) == HTCLIENT) {
             SetCursor(NULL);
             return TRUE;
         }
@@ -966,13 +972,14 @@ static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         }
         break;
     case WM_MOVE:
-        if (mouse_captured) { mouse_capture(w, 0); mouse_capture(w, 1); }   /* (the clip follows the window) */
+        /* (the clip follows the window) */
+        if (__atomic_load_n(&mouse_captured, __ATOMIC_RELAXED)) { mouse_capture(w, 0); mouse_capture(w, 1); }
         pointer_update(w, 0, 0);
         break;
     case WM_SIZE:
         if (wp == SIZE_MINIMIZED || wp == SIZE_RESTORED || wp == SIZE_MAXIMIZED) hos_background_focus_changed();
         pointer_update(w, 0, 0);
-        if (mouse_captured) { mouse_capture(w, 0); mouse_capture(w, 1); }
+        if (__atomic_load_n(&mouse_captured, __ATOMIC_RELAXED)) { mouse_capture(w, 0); mouse_capture(w, 1); }
         if (renderer) rx_resize(LOWORD(lp), HIWORD(lp));
         return 0;
     case WM_PAINT:

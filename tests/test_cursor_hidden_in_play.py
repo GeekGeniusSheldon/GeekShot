@@ -211,8 +211,8 @@ class CursorHiddenInPlayTests(unittest.TestCase):
 
     def test_set_cursor_hides_it_outside_the_game_menus(self):
         body = case("WM_SETCURSOR")
-        self.assertIn("gm_idle_tick(w);\n        if ((mouse_captured", body)   # (the idle delay asked first, as the timer does)
-        self.assertIn("(mouse_captured || (!menu_open && !gm_cursor_shown()))", body)
+        self.assertIn("gm_idle_tick(w);\n        if ((__atomic_load_n(&mouse_captured, __ATOMIC_RELAXED)"
+                      " || (!menu_open && !gm_cursor_shown()))", body)
         self.assertNotIn("game_menu_open", body)
 
     def test_focus_events_feed_the_idle_rule(self):
@@ -221,7 +221,7 @@ class CursorHiddenInPlayTests(unittest.TestCase):
 
     def test_a_move_counts_in_play_and_under_the_insert_menu(self):
         body = case("WM_MOUSEMOVE")
-        self.assertIn("if (mouse_captured) return 0;\n        gm_mouse_moved(w);", body)
+        self.assertIn("if (__atomic_load_n(&mouse_captured, __ATOMIC_RELAXED)) return 0;\n        gm_mouse_moved(w);", body)
         self.assertNotIn("menu_open", body.split("gm_mouse_moved(w);")[0])
 
     def test_the_pads_hide_it_at_once_in_play(self):
