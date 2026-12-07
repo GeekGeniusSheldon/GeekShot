@@ -156,6 +156,8 @@ unsafe fn input_of(c: &InputC) -> Input {
         },
         pointer_in: if c.version >= 12 { c.pointer_in } else { 0 },
         focus_in: if c.version >= 12 { c.focus_in } else { 0 },
+        parked: Vec::new(),
+        early: game_ui::input::Typed::default(),
     }
 }
 

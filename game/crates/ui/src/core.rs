@@ -233,6 +233,10 @@ struct Root {
     /// Painted again this tick, not laid out (an animation steps).
     repaint: bool,
     shown: bool,
+    /// A window laid out with its title bar, and with room for its pop-out box (`titleBar` and `popOut` not false), as
+    /// it was last painted: what a click is tested against until its new props are laid out and painted.
+    titled: bool,
+    poppable: bool,
 }
 
 impl Default for Root {
@@ -247,6 +251,8 @@ impl Default for Root {
             dirty: false,
             repaint: false,
             shown: false,
+            titled: true,
+            poppable: true,
         }
     }
 }
@@ -431,6 +437,12 @@ pub struct Core {
     popped: HashMap<Key, f32>,
     /// The popped-out window the pointer is in this tick (`Input::pointer_in`): its pixels are the pointer's.
     pointer_in: Option<Key>,
+    /// The pointer is in a system window that is no popped-out window of ours this tick (one just brought back): its
+    /// buttons and wheel are dropped, its points being that window's pixels.
+    stray_pointer: bool,
+    /// The system's focus is in a system window that is no popped-out window of ours this tick (one just brought
+    /// back): its keys, typed text and Back are dropped, as that window's own (Back there was a pop-in, not a close).
+    stray_focus: bool,
     /// The host can pop windows out ([`flag::POPOUTS`]): each window's title bar has its box.
     can_pop: bool,
 }
@@ -607,6 +619,8 @@ impl Core {
             pop_want: HashMap::new(),
             popped: HashMap::new(),
             pointer_in: None,
+            stray_pointer: false,
+            stray_focus: false,
             can_pop: false,
         }
     }
@@ -1394,10 +1408,57 @@ impl Core {
         self.clock_ms = if input.now_ns > 0 { ms } else { 0.0 };
         let clocked = self.step_clock(input.dt);
         let before = (self.hover, self.focus, self.press, self.window_focus, self.serial);
+        // (a window dragged by its title bar whose mod takes the bar away: the drag ends where it is, before this tick's
+        //  moves and release, so no onMove; the bar's new prop, not its painting, since the drag is already under way)
+        if let Some(Drag::Move(w, _)) = self.widgets.drag
+            && (!self.has_title_bar(w)
+                || self.mods.get(&w.0).and_then(|d| d.nodes.get(&w.1)).is_some_and(|n| n.props.no_title_bar))
+        {
+            self.end_drag();
+        }
+        let stray;
+        let input = if self.stray_pointer || self.stray_focus {
+            let mut s = input.clone();
+            if self.stray_pointer {
+                s.pressed = 0;
+                s.released = 0;
+                s.buttons = 0;
+                s.wheel = [0.0; 2];
+                s.flags &= !flag::POINTER_IN;
+            }
+            if self.stray_focus {
+                s.nav = 0;
+                s.keys.clear();
+                s.text.clear();
+                s.compose.clear();
+                s.compose_caret = None;
+                s.early = crate::input::Typed::default();
+            }
+            stray = s;
+            &stray
+        } else {
+            input
+        };
+        // (typing merged from presents before this one's press: taken first, where the pointer and the buttons were, so it
+        //  reaches the field being typed into before the press may move the editing to another)
+        let early = (!input.early.is_empty()).then(|| Input {
+            nav: input.early.nav,
+            keys: input.early.keys.clone(),
+            text: input.early.text.clone(),
+            pressed: 0,
+            released: 0,
+            buttons: self.last.buttons,
+            wheel: [0.0; 2],
+            pointer: self.last.pointer,
+            early: crate::input::Typed::default(),
+            ..input.clone()
+        });
         if !input.has(flag::MENU_OPEN) || (hosted.is_some() && input.has(flag::HOSTED)) {
-            match self.menu_keys(input, hosted) {
-                Some(moved) => self.input(&moved),
-                None => self.input(input),
+            for inp in early.iter().chain(std::iter::once(input)) {
+                match self.menu_keys(inp, hosted) {
+                    Some(moved) => self.input(&moved),
+                    None => self.input(inp),
+                }
             }
         }
         self.caret_t += input.dt.max(0.0);
@@ -1638,6 +1699,19 @@ impl Core {
         if !can {
             self.pop_want.clear();
         }
+        // (a window its mod gave `titleBar={false}` or `popOut={false}` since it popped out: back in the picture, where
+        //  it was, as its pop-in box brings it back; its place is kept in `pop_want` until it is put back below)
+        let kept_in: Vec<Key> = self
+            .pop_want
+            .keys()
+            .copied()
+            .filter(|k| {
+                self.mods
+                    .get(&k.0)
+                    .and_then(|d| d.nodes.get(&k.1))
+                    .is_some_and(|n| n.props.no_title_bar || n.props.no_pop_out)
+            })
+            .collect();
         for p in input.popouts.iter().filter(|p| p.close) {
             self.pop_want.remove(&key(p.key));
         }
@@ -1646,7 +1720,7 @@ impl Core {
             .iter()
             .filter(|p| !p.close && p.scale.is_finite() && p.scale > 0.0)
             .map(|p| (key(p.key), p.scale))
-            .filter(|(k, _)| self.pop_want.contains_key(k) && self.roots.contains_key(k))
+            .filter(|(k, _)| self.pop_want.contains_key(k) && self.roots.contains_key(k) && !kept_in.contains(k))
             .collect();
         if now != self.popped {
             let mut moved: Vec<Key> = now.keys().chain(self.popped.keys()).copied().collect();
@@ -1669,16 +1743,39 @@ impl Core {
             self.popped = now;
             self.serial += 1;
         }
+        for k in kept_in {
+            self.pop_want.remove(&k);
+        }
         self.pointer_in = Some(key(input.pointer_in)).filter(|k| input.pointer_in != 0 && self.popped.contains_key(k));
+        // (the pointer in a system window that is no popped-out window of ours now, as one just brought back: its
+        //  points are that window's pixels, not the game picture's, so this tick takes none of its buttons or wheel, and
+        //  a press or a drag it held ends)
+        self.stray_pointer = input.pointer_in != 0 && self.pointer_in.is_none();
+        if self.stray_pointer {
+            self.end_drag();
+            self.press = None;
+        }
         // (the keys: a popped-out window's while its system window has the system's focus, and the game's once it is
-        //  gone from it)
+        //  gone from it; while that system window is one just brought back, its keys are dropped: an Esc pressed there
+        //  as it came back was a pop-in, and the window stays open and focused, so the next Back in the game closes it)
         let focus_in = Some(key(input.focus_in)).filter(|k| input.focus_in != 0 && self.popped.contains_key(k));
+        self.stray_focus = input.focus_in != 0 && focus_in.is_none();
         if focus_in.is_some() && self.window_focus != focus_in {
             self.window_focus = focus_in;
             self.z.retain(|x| Some(*x) != focus_in);
             self.z.extend(focus_in);
         } else if focus_in.is_none() && self.window_focus.is_some_and(|w| self.popped.contains_key(&w)) {
             self.window_focus = None;
+        }
+    }
+
+    /// A drag ended before its release (its window brought back, its bar taken away): a slider's value shown while it
+    /// was dragged goes back to the mod's, with no change told.
+    fn end_drag(&mut self) {
+        if let Some(Drag::Slider(k)) = self.widgets.drag.take()
+            && self.widgets.pending.remove(&k).is_some()
+        {
+            self.dirty_root_of(k);
         }
     }
 
@@ -1693,7 +1790,11 @@ impl Core {
             return None;
         }
         let n = self.mods.get(&w.0).and_then(|d| d.nodes.get(&w.1))?;
-        if !matches!(n.mount, Some(Surface::Window { .. })) || n.props.fullscreen {
+        // (as it was laid out and painted: a click is tested against what the player sees)
+        if !matches!(n.mount, Some(Surface::Window { .. }))
+            || n.props.fullscreen
+            || !self.roots.get(&w).is_some_and(|r| r.poppable)
+        {
             return None;
         }
         let s = self.scale_of(w);
@@ -1701,10 +1802,27 @@ impl Core {
         Some([f[2] - 2.0 * TITLE_BAR * s, f[1], f[2] - TITLE_BAR * s, f[1] + TITLE_BAR * s])
     }
 
+    /// Window `w` has its title bar (and its close box): not the hosted page (its host draws its frame), not one laid
+    /// out with `titleBar={false}`. As it was last laid out and painted, so a click that comes in the same tick as a
+    /// change of the prop is tested against the bar the player saw.
+    #[must_use]
+    pub fn has_title_bar(&self, w: Key) -> bool {
+        !self.hosted.is_some_and(|h| h.0 == w) && self.roots.get(&w).is_some_and(|r| r.titled)
+    }
+
     /// The pop-out box pressed: window `w` asked of the host popped out, or popped back in.
     fn toggle_pop(&mut self, w: Key) {
         match self.pop_want.remove(&w) {
             None => {
+                // (a click on the box as painted, in the tick its mod took it away: taken, and nothing asked of the host)
+                if self
+                    .mods
+                    .get(&w.0)
+                    .and_then(|d| d.nodes.get(&w.1))
+                    .is_some_and(|n| n.props.no_pop_out || n.props.no_title_bar)
+                {
+                    return;
+                }
                 let at = self.roots.get(&w).map_or([0.0; 2], |r| r.at);
                 self.pop_want.insert(w, at);
             }
@@ -2364,12 +2482,14 @@ impl Core {
             let s = self.scale_of(w);
             let frame = self.window_frame(w).unwrap_or_default();
             let node = self.mods.get(&w.0).and_then(|d| d.nodes.get(&w.1));
-            if inside([frame[2] - TITLE_BAR * s, frame[1], frame[2], frame[1] + TITLE_BAR * s], p)
-                || self.pop_box(w).is_some_and(|b| inside(b, p))
+            let bar = self.has_title_bar(w);
+            if bar
+                && (inside([frame[2] - TITLE_BAR * s, frame[1], frame[2], frame[1] + TITLE_BAR * s], p)
+                    || self.pop_box(w).is_some_and(|b| inside(b, p)))
             {
                 return c::POINTER; // (its close box, its pop-out box)
             }
-            if inside([frame[0], frame[1], frame[2], frame[1] + TITLE_BAR * s], p) {
+            if bar && inside([frame[0], frame[1], frame[2], frame[1] + TITLE_BAR * s], p) {
                 return c::DEFAULT;
             }
             if node.is_some_and(|n| n.props.resizable)
@@ -2688,10 +2808,13 @@ impl Core {
             }
             _ => self.roots.get(&k).map_or([0.0, 0.0], |r| r.at),
         };
+        let chrome =
+            self.mods.get(&k.0).and_then(|d| d.nodes.get(&k.1)).map(|n| (n.props.no_title_bar, n.props.no_pop_out));
         let r = self.roots.entry(k).or_default();
         r.layout = lay;
         r.at = at;
         r.surface = surface;
+        (r.titled, r.poppable) = chrome.map_or((true, true), |(no_bar, no_pop)| (!no_bar, !no_bar && !no_pop));
         if self.retarget(k) {
             // (laid out at the size it eases from, not at the one it eases to)
             self.relayout_avail(k, surface, cascade, avail);
@@ -3891,11 +4014,13 @@ impl Core {
                 // (the hosted page has no title bar, close box or grip of its own: its host draws its frame, and a
                 //  click at its top is its first row's)
                 let chrome = !self.hosted.is_some_and(|h| h.0 == w);
-                if chrome && inside(close, p) {
+                // (a window with `titleBar={false}`: no close box or bar to drag, a click at its top is its contents')
+                let titled = chrome && self.has_title_bar(w);
+                if titled && inside(close, p) {
                     self.close_box(w);
-                } else if chrome && self.pop_box(w).is_some_and(|b| inside(b, p)) {
+                } else if titled && self.pop_box(w).is_some_and(|b| inside(b, p)) {
                     self.toggle_pop(w);
-                } else if chrome
+                } else if titled
                     && inside(bar, p)
                     && !self.popped_out(w) // (its system window is moved by its host: `PopoutAsk::drag`)
                     && !self.mods.get(&w.0).and_then(|d| d.nodes.get(&w.1)).is_some_and(|n| n.props.fullscreen)
@@ -4069,7 +4194,9 @@ impl Core {
             Some(Drag::Resize(k, _)) => {
                 if let Some(r) = self.roots.get(&k) {
                     let size = r.layout.size;
-                    self.post_if(k, want::RESIZE, Ev::Resize, Payload::Size(size[0], size[1] - TITLE_BAR));
+                    // (its height under its title bar, as its `height` prop says it: all of it with no title bar)
+                    let bar = if r.titled { TITLE_BAR } else { 0.0 };
+                    self.post_if(k, want::RESIZE, Ev::Resize, Payload::Size(size[0], size[1] - bar));
                 }
             }
             Some(Drag::Slider(k)) => {
@@ -4773,7 +4900,8 @@ impl Core {
     }
 
     /// Where the player presses on a window, target px: its title bar's middle, its close box's and its resize
-    /// grip's (what `game.ui.close`, `move` and `resize` press); none until it is drawn.
+    /// grip's (what `game.ui.close`, `move` and `resize` press; a window with no title bar has only its grip); none
+    /// until it is drawn.
     #[must_use]
     pub fn window_handles(&self, k: Key) -> Option<[[f32; 2]; 3]> {
         let f = self.window_frame(k)?;

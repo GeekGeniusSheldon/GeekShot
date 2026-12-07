@@ -425,29 +425,108 @@ pub struct Input {
     pub pointer_in: u64,
     /// The popped-out window with the system's focus (its key; 0: none): the keys and the text are its.
     pub focus_in: u64,
+    /// What was typed while another system window had the focus, in presents merged into this one ([`Input::absorb`]),
+    /// kept aside by that focus, in order: given back if a present merged later has that focus again, else never
+    /// delivered. The UI reads only `nav`, `keys` and `text`.
+    pub parked: Vec<Typed>,
+    /// Typing of presents merged into this one ([`Input::absorb`]) that came before this present's own press: the UI
+    /// takes it first, so it reaches the field being typed into, not one this present's click moves the editing to.
+    pub early: Typed,
+}
+
+/// Keys, text and navigation typed while one system window had the focus (`focus_in`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Typed {
+    /// The system window that had the focus ([`Input::focus_in`]).
+    pub focus_in: u64,
+    /// Its navigation ([`Input::nav`]).
+    pub nav: u32,
+    /// Its keys, in order ([`Input::keys`]).
+    pub keys: Vec<u16>,
+    /// Its typed text ([`Input::text`]).
+    pub text: String,
+}
+
+impl Typed {
+    /// Nothing typed.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.nav == 0 && self.keys.is_empty() && self.text.is_empty()
+    }
+
+    fn take(&mut self, g: Typed) {
+        self.nav |= g.nav;
+        self.keys.extend(g.keys);
+        self.text.push_str(&g.text);
+    }
 }
 
 impl Input {
     /// This present's input over `earlier`, a present the UI did not take yet: what happened in that one (its presses,
     /// its moves, its keys and text, its wheel, its time) is kept in this one, never lost because the UI's thread was
-    /// behind; the state (the pointer, the buttons held, the flags, the host) is this one's.
+    /// behind; the state (the pointer, the buttons held, the flags, the host) is this one's. What went to another place
+    /// than this one's does not reach this one's: keys, text and navigation typed while another system window had the
+    /// focus (`focus_in`: a popped-out window's, or the game's) are parked by that focus (given back when a later merged
+    /// present has it again: the focus away and back while the UI was behind loses nothing), and presses and the wheel
+    /// over another pointer target (`pointer_in`) are left out (its releases are kept, so a press held ends). So an Esc
+    /// pressed in a popped-out window as its mod brings it back is never a Back in the game's picture.
     pub fn absorb(&mut self, earlier: Input) {
-        self.pressed |= earlier.pressed;
+        // (this present's own press: typing before it is taken before it, `early`; and the earlier present's own press,
+        //  carried into this one: its own typing came after it and stays after it)
+        let pressed_here = self.pressed;
+        let pressed_earlier = earlier.pointer_in == self.pointer_in && earlier.pressed != 0;
+        // (a release is kept wherever it was: a press held must still end)
         self.released |= earlier.released;
-        self.nav |= earlier.nav;
-        self.wheel = [self.wheel[0] + earlier.wheel[0], self.wheel[1] + earlier.wheel[1]];
+        if earlier.pointer_in == self.pointer_in {
+            self.pressed |= earlier.pressed;
+            self.wheel = [self.wheel[0] + earlier.wheel[0], self.wheel[1] + earlier.wheel[1]];
+        }
         self.dt += earlier.dt;
-        if !earlier.keys.is_empty() {
-            let mut keys = earlier.keys;
-            keys.append(&mut self.keys);
-            self.keys = keys;
-        }
-        if !earlier.text.is_empty() {
-            self.text.insert_str(0, &earlier.text);
-        }
         if self.taken.is_none() {
             self.taken = earlier.taken;
         }
+        // (the earlier present's own typing after what it had parked and what came before its own press: oldest first; no
+        //  list made for it, as this runs under the UI handoff's lock)
+        let before = Typed { focus_in: earlier.focus_in, ..earlier.early };
+        let own = Typed { focus_in: earlier.focus_in, nav: earlier.nav, keys: earlier.keys, text: earlier.text };
+        let mut mine = Typed::default(); // (before the earlier present's own press, or all of it when it had none)
+        let mut after = Typed::default(); // (the earlier present's own typing after its own press)
+        for (g, is_own) in earlier.parked.into_iter().map(|g| (g, false)).chain([(before, false), (own, true)]) {
+            if g.is_empty() {
+                continue;
+            }
+            if g.focus_in == self.focus_in {
+                if is_own && pressed_earlier { after.take(g) } else { mine.take(g) }
+            } else if let Some(p) = self.parked.iter_mut().find(|p| p.focus_in == g.focus_in) {
+                p.take(g);
+            } else {
+                self.parked.push(g);
+            }
+        }
+        if pressed_here != 0 || pressed_earlier {
+            // (typed before the presses now in this one, which may move the editing to another field: taken first)
+            if !mine.is_empty() {
+                let mut early = mine;
+                early.take(std::mem::take(&mut self.early));
+                self.early = early;
+            }
+        } else {
+            self.prepend(mine);
+        }
+        // (typed after the earlier present's own press (a click on a field, then text there): after the presses, as its
+        //  present had it, ahead of this present's own typing)
+        self.prepend(after);
+    }
+
+    /// `g` ahead of this present's own keys and text.
+    fn prepend(&mut self, mut g: Typed) {
+        if g.is_empty() {
+            return;
+        }
+        self.nav |= g.nav;
+        g.keys.append(&mut self.keys);
+        self.keys = g.keys;
+        self.text.insert_str(0, &g.text);
     }
 
     /// Nothing at all happened: no tick is needed for it.
@@ -459,6 +538,7 @@ impl Input {
             && self.wheel == [0.0, 0.0]
             && self.keys.is_empty()
             && self.text.is_empty()
+            && self.early.is_empty()
             && self.compose == last.compose
             && self.pointer == last.pointer
             && self.buttons == last.buttons

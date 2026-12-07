@@ -460,6 +460,11 @@ pub struct NodeProps {
     pub width: Option<f32>,
     pub height: Option<f32>,
     pub resizable: bool,
+    /// A Window's `titleBar={false}`: no title bar (no title, close box or pop-out box), so the player does not drag
+    /// it; Back and its `closeOn` still close it.
+    pub no_title_bar: bool,
+    /// A Window's `popOut={false}`: its title bar has no pop-out box, so it stays in the game's picture.
+    pub no_pop_out: bool,
     pub dock: Option<Dock>,
     pub pass_input: bool,
     /// A Window's or a HUD root Box's `density`: everything in it at this scale (none: 1).
@@ -1050,6 +1055,16 @@ impl NodeProps {
                         self.resizable = b;
                     } else {
                         self.pass_input = b;
+                    }
+                }
+                "titleBar" | "popOut" => {
+                    only(&[K::Window])?;
+                    // (both on unless given false: a window has its title bar and its pop-out box by default)
+                    let none = !off && !boolean(v, k)?;
+                    if k == "titleBar" {
+                        self.no_title_bar = none;
+                    } else {
+                        self.no_pop_out = none;
                     }
                 }
                 "closeOn" => {

@@ -731,9 +731,11 @@ declare module "longshot/testing" {
       depth: number; alpha: number; point: { x: number; y: number; z: number } | null }[];
     /** A window by its title, open or closed by the player; null none. */
     window(title: string): UiWindow | null;
-    /** The player presses its close box. */
+    /** The player presses its close box. A window with titleBar false has none (an error): focus it and nav("back"),
+     *  or press the mod's own Close control. */
     close(window: UiWindow | string): void;
-    /** The player drags its title bar by dx, dy target px. */
+    /** The player drags its title bar by dx, dy target px. A window with titleBar false has none (an error): the
+     *  player cannot move it; its place is its x, y or dock. */
     move(window: UiWindow | string, dx: number, dy: number): void;
     /** The player drags its resize grip by dx, dy target px. */
     resize(window: UiWindow | string, dx: number, dy: number): void;
