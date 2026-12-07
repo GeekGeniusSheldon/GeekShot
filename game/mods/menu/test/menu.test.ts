@@ -492,6 +492,7 @@ const PLACED: Record<string, readonly string[]> = {
     "motion_deadzone",
   ],
   controller_speaker: [
+    "pad_speaker_enabled",
     "pad_speaker_volume", "pad_speaker_sync", "pad_speaker_headphones", "pad_speaker_headphone_volume",
     "pad_speaker_navi_voice", "pad_speaker_navi_sound", "pad_speaker_target", "pad_speaker_ocarina",
     "pad_speaker_pickup", "pad_speaker_item", "pad_speaker_fairy", "pad_speaker_ui", "pad_speaker_agony",

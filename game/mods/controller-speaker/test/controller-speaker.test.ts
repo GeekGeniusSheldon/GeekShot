@@ -100,4 +100,52 @@ export default {
     assert.equal(game.audio.padRouteOf("DropItem", "x")!.mode, "both");
     assert.deepEqual(game.faults, [], "no fault");
   },
+
+  "master toggle silences all routes without losing per-sound choices": async (game, assert) => {
+    await game.frames(1);
+    const master = game.menuRow("pad_speaker_enabled");
+    assert.ok(master, "pad_speaker_enabled: its row");
+    assert.equal(master!.tab, "controller_speaker", "on the Controller speaker page");
+    assert.equal(game.setting("pad_speaker_enabled"), true, "default is on");
+
+    game.setSetting("pad_speaker_ocarina", 1);
+    await game.frames(1);
+    assert.equal(game.audio.padRouteOf("Ocarina", "PlayNote")!.mode, "pad");
+
+    game.setSetting("pad_speaker_enabled", false);
+    await game.frames(1);
+    assert.equal(game.optionsLine("pad_speaker_enabled"), "0", "kept as pad_speaker_enabled= in longshot_options.ini");
+    for (const [archive, asset, row] of CASES) {
+      if (row === null) continue;
+      assert.equal(game.audio.padRouteOf(archive, asset)!.mode, "tv", `${archive} ${asset}: silenced while off`);
+    }
+
+    game.setSetting("pad_speaker_pickup", 2);
+    await game.frames(1);
+    assert.equal(game.audio.padRouteOf("Obj_Rupee_Green", "x")!.mode, "tv", "per-row change stays silenced while off");
+    assert.equal(game.setting("pad_speaker_ocarina"), 1, "per-row choice preserved");
+    assert.equal(game.setting("pad_speaker_pickup"), 2, "per-row change kept");
+
+    game.setSetting("pad_speaker_enabled", true);
+    await game.frames(1);
+    assert.equal(game.optionsLine("pad_speaker_enabled"), "1");
+    assert.equal(game.audio.padRouteOf("Ocarina", "PlayNote")!.mode, "pad", "customized choice restored");
+    assert.equal(game.audio.padRouteOf("Obj_Rupee_Green", "x")!.mode, "both", "choice changed while off applied");
+    assert.equal(game.audio.padRouteOf("NV_USen_Custom_Navi", "NV_USen_Custom_Navi_Attention01")!.mode, "pad", "default restored");
+    assert.deepEqual(game.faults, [], "no fault");
+  },
+
+  "starting with master toggle off keeps all routes silenced until turned on": async (game, assert) => {
+    game.setSetting("pad_speaker_enabled", false);
+    await game.frames(1);
+    for (const [archive, asset, row] of CASES) {
+      if (row === null) continue;
+      assert.equal(game.audio.padRouteOf(archive, asset)!.mode, "tv", `${archive} ${asset}: silenced on startup`);
+    }
+    game.setSetting("pad_speaker_enabled", true);
+    await game.frames(1);
+    assert.equal(game.audio.padRouteOf("Ocarina", "PlayNote")!.mode, "both");
+    assert.equal(game.audio.padRouteOf("Npc_Navi", "SE_Navi_LockOn")!.mode, "pad");
+    assert.deepEqual(game.faults, [], "no fault");
+  },
 } satisfies Tests;

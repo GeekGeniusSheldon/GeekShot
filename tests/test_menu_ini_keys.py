@@ -180,6 +180,7 @@ FROZEN = {   # (a key: the value its row saves, as players' files hold them)
     "motion_deadzone": "&opts.gyro_deadzone",
     "motion_sensitivity_x": "&opts.gyro_sens_x",
     "motion_sensitivity_y": "&opts.gyro_sens_y",
+    "pad_speaker_enabled": "game:CONTROLLER_SPEAKER",
     "pad_speaker_volume": "&opts.pad_speaker_volume",
     "pad_speaker_sync": "&opts.pad_speaker_sync",
     "pad_speaker_headphones": "&opts.pad_speaker_headphones",

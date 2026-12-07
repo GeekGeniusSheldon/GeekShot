@@ -1036,5 +1036,6 @@
  "[EXPERIMENTAL] With Ray-traced reflections on: the roughest surface that still reflects the scene itself; rougher ones keep the game's environment map. Higher reflects on more surfaces (duller metal, stone, wet ground) for more GPU time: High and Max also trace rough metal with several rays. Low keeps them to water, glass and polished metal. Applies at once.": "[实验性] 开启光线追踪反射时：仍反射场景本身的最粗糙表面；更粗糙的表面保留游戏的环境贴图。越高则越多表面（哑光金属、石头、湿地）产生反射，更耗 GPU 时间：高和最高还会用多条光线追踪粗糙金属。低仅限水、玻璃和抛光金属。立即生效。",
  "Ultra": "极高",
  "Ray tracing settings": "光线追踪设置",
- "[EXPERIMENTAL] Opens the Ray tracing settings page: ambient occlusion, sun and lamp shadows, global illumination, lantern lights and reflections, each set on its own.": "[实验性] 打开“光线追踪设置”页面：环境光遮蔽、太阳和灯光阴影、全局光照、灯笼光照和反射，各自单独设置。"
+ "[EXPERIMENTAL] Opens the Ray tracing settings page: ambient occlusion, sun and lamp shadows, global illumination, lantern lights and reflections, each set on its own.": "[实验性] 打开“光线追踪设置”页面：环境光遮蔽、太阳和灯光阴影、全局光照、灯笼光照和反射，各自单独设置。",
+ "Plays the chosen game sounds on a DualSense's speaker. Turn off to play all of them on the TV without losing your per-sound choices.": "通过 DualSense 手柄的扬声器播放所选游戏声音。关闭后将全部改由电视播放，且不会丢失各项声音的单独设置。"
 }

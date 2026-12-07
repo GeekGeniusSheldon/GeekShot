@@ -910,6 +910,12 @@ fn skip_title_passes_its_tests() {
     assert!(r.counts().0 >= 4, "its tests ran: {:?}", r.counts());
 }
 
+/// Controller speaker (`game/mods/controller-speaker`) passes its own tests on the fake game.
+#[test]
+fn controller_speaker_passes_its_tests() {
+    system_mod_passes_its_tests("controller-speaker");
+}
+
 /// The test of a made-up mod (`dir`'s mod.toml and src/main.js beside its other files) run alone: it must pass.
 fn passes(s: &Scratch, dir: &str) {
     let r = run(&s.path().join(dir), None, false, &mut |_| {}).expect("a run");

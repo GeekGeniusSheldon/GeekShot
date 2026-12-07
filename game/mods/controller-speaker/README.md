@@ -8,9 +8,10 @@ alarm, fishing and bottles, each where its row of the Controller speaker page sa
 
 ## Settings and keys
 
-Twelve choices on the Controller speaker page (Audio tab), each Off, Controller only or Controller + TV, kept in
+A master On/Off toggle (`pad_speaker_enabled`, default on) and twelve choices on the Controller speaker page (Audio tab), each Off, Controller only or Controller + TV, kept in
 `longshot_options.ini` under the keys the Insert menu's rows had (`pad_speaker_navi_voice` ... `pad_speaker_bottle`,
-`tests/test_menu_ini_keys.py`). No keys. The speaker's volume, its sync and the headphones' rows are the Audio area
+`tests/test_menu_ini_keys.py`). Turning `pad_speaker_enabled` off routes all twelve categories to the TV without
+erasing their choices. No keys. The speaker's volume, its sync and the headphones' rows are the Audio area
 mod's: the host reads them.
 
 ## API and permissions
