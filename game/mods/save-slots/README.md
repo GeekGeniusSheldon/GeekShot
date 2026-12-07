@@ -73,7 +73,7 @@ The sites, all the mod's own ([`sites.toml`](sites.toml), each row's comment say
 | `save.listOpen` | `f_832e2810`, SeqExecuteOpenScreen's enter | before, after the hash (handler) | the same | and opens it |
 | `save.listCount` | `f_83420810`, the list's OnOpen | after its length's load (handler) | a Save's: the entries' count; Continue's and Load's: the saves held, at least 6 | the list's own length is every slot, empty ones included |
 | `save.listRecord` | `f_833cd490`, the caption lookup | entry, can return (engine) | entry i is the entry's record | each card is filled from it |
-| `save.listWaitOpen` | `f_832e8d70`, SeqExecuteWaitScreenButtonInputIgnoreDecideAnim's enter | before, after the name's hash (handler) | the list's hash | the Save waits on the list's buttons |
+| `save.listWaitOpen` | `f_832e8d70`, SeqExecuteWaitScreenButtonInputIgnoreDecideAnim's enter | before the lookup, the hash copied into w1 (handler) | the list's hash | the Save waits on the list's buttons; hooked past the copy, which an ExeFS mod may make a call to its own code |
 | `save.listBack` | `f_83399160`, the button wait request's process | entry, can return (engine) | B answers Cancel; X (with room) answers Save, the new save's slot picked, and the confirm asked for in the list's place | the list has no Yes and No of its own |
 | `save.listName` | the same, after the decided part's name | before (handler) | a card answers Save, its slot picked, and the confirm asked for in the list's place | the save is the confirm's: its card, its caption, its animations |
 | `save.listDecideAnim` | `f_832e7710`, SeqExecuteWaitInputButtonDecideAnim's update | after its hash's load (handler) | the list's hash, kept in the node | the decide animation is the list's |

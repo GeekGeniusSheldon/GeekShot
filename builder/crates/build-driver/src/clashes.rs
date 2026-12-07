@@ -229,4 +229,28 @@ mod tests {
             assert_eq!(stopped(&n, &changed(word, 0x9461_2345)), Some(word), "{form:?}: the call itself");
         }
     }
+
+    /// The repository's own Save slots site at a screen button wait's enter (`save.listWaitOpen`, as the supported
+    /// build has it): a mod that makes the copy of the screen name's hash (`mov w1, w0`, at +0x34) a call to its own
+    /// code, which makes the copy and returns (Unrestricted Items & Equipment's `bl age_title`), leaves the site found
+    /// and hooked, so its patch file is not refused. The site swaps the hash where the lookup reads it, in w1 before
+    /// +0x38, so it still reaches the lookup. Refused: a change to the hash's call, to the instruction the site is
+    /// hooked at, or to the lookup that reads w1.
+    #[test]
+    fn a_call_in_place_of_the_save_list_wait_s_hash_copy_is_no_clash() {
+        let tables = sites::Tables::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../game"));
+        let host = tables.host().unwrap();
+        let loaded = sites::load(&tables, "e0f3ccfaf50065ae4ea01eb5aeb13b1a45da3348", host.as_ref()).unwrap().unwrap();
+        let s = loaded.sites.iter().find(|s| s.name == "save.listWaitOpen").expect("save.listWaitOpen");
+        let c = s.code().expect("a code site");
+        // (the function's entry at a made-up word index; its signature where the table says)
+        let entry = 0x400_i64;
+        let need = needs(c, Some((entry + c.signature_offset / 4) as usize), entry);
+        let word = |off: i64| entry + off / 4;
+        let changed = |k: i64, w: u32| BTreeMap::from([(k, w)]);
+        assert_eq!(stopped(&need, &changed(word(0x34), 0x9461_2345)), None, "a call in place of the hash's copy");
+        assert_eq!(stopped(&need, &changed(word(0x30), 0x1461_2345)), Some(word(0x30)), "the hash's call, a branch");
+        assert_eq!(stopped(&need, &changed(word(0x38), 0x9461_2345)), Some(word(0x38)), "where the site is hooked");
+        assert_eq!(stopped(&need, &changed(word(0x44), 0x9461_2345)), Some(word(0x44)), "the lookup's call");
+    }
 }

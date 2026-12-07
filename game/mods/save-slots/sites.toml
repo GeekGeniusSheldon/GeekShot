@@ -184,20 +184,23 @@ builds.e0f3ccfa = { fn = "f_833cd490" }
 
 [[site]]
 name = "save.listWaitOpen"
-doc = "A screen button wait (its decide animation left out) has hashed its screen's name (x19 the node, w0 the hash), before it looks the screen up"
+doc = "A screen button wait (its decide animation left out) has hashed its screen's name and copied the hash for the lookup (x19 the node, w1 the hash), before it looks the screen up"
 at = "before"
 shape = "data"
 thread = "worker"
-args = ["x19:ptr:node", "w0:u32:hash"]
+args = ["x19:ptr:node", "w1:u32:hash"]
 # e0f3ccfa: SeqExecuteWaitScreenButtonInputIgnoreDecideAnim's enter (f_832e8d70; the Skip title mod's
 # menu.buttonWaitNoDecideAnim is at its screen's lookup, later in it): the Save's [41] waits on the list. Found by the
-# lookup's words (as Skip title's); the guard is the name's loads and the hash's call, before the point.
+# lookup's words (as Skip title's); the guards are the name's loads and the hash's call, and the lookup's call, which
+# reads the hash in w1. Hooked before the lookup's first load, not at the hash's copy between them (mov w1, w0, +0x34):
+# an ExeFS mod may make that copy a call to its own code that makes it and returns (Unrestricted Items & Equipment).
 signature_offset = 0x58
 signature = "f868d928 b4000008/ff00001f 52800029 91008261 9102e100 39038269"   # (ldr x8, [x9, w8, sxtw #3]; cbz x8, *; mov w9, #1; add x1, x19, #0x20; add x0, x8, #0xb8; strb w9, [x19, #0xe0])
 guards = [
-    { offset = 0x24, signature = "f9407408 927ef508 f9400100 94000000/fc000000 2a0003e1" },   # (ldr x8, [x0, #0xe8]; and x8, x8, #~3; ldr x0, [x8]; bl *; mov w1, w0)
+    { offset = 0x24, signature = "f9407408 927ef508 f9400100 94000000/fc000000" },   # (ldr x8, [x0, #0xe8]; and x8, x8, #~3; ldr x0, [x8]; bl *)
+    { offset = 0x38, signature = "f9402680 f9400008 f9402908 d63f0100" },   # (ldr x0, [x20, #0x48]; ldr x8, [x0]; ldr x8, [x8, #0x50]; blr x8)
 ]
-builds.e0f3ccfa = { fn = "f_832e8d70", offset = 0x34 }   # (mov w1, w0)
+builds.e0f3ccfa = { fn = "f_832e8d70", offset = 0x38 }   # (ldr x0, [x20, #0x48])
 
 [[site]]
 name = "save.listBack"

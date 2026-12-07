@@ -642,10 +642,10 @@ pub fn on_list_record(cx: &mut SiteCx<'_, '_>) -> i32 {
     1
 }
 
-/// `save.listWaitOpen` (the button wait's enter, after the name's hash; x19 the node, w0 the hash).
+/// `save.listWaitOpen` (the button wait's enter, the name's hash copied for the lookup; x19 the node, w1 the hash).
 pub fn on_list_wait_open(cx: &mut SiteCx<'_, '_>) -> i32 {
     if listing() {
-        swap_hash(cx.guest(), 19, 0);
+        swap_hash(cx.guest(), 19, 1);
     }
     cx.next()
 }
