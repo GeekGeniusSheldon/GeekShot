@@ -514,7 +514,7 @@ it reads none, in one `info` event; a few file reads, no hashing, no network:
 | `program`, `platform` | this program, and `linux-x64` or `windows-x64` |
 | `capabilities` | `builder`: what this builder can do (`play`, `profiles`, `fetch`, `from_source`, `info`, `verify`, `doctor`, `mod` (the `mod` command is dispatched; whether the Mod API's tools are behind it, `mod` itself says), `channel` ([the game's channel to its builder](#the-games-channel-to-its-builder)), `storage` ([the cache's budget](#the-caches-budget)), `streamline` (`build --streamline on\|off` writes the profile's choice, and a build of a profile that takes it puts Streamline's runtime in its game folder, [the upscalers' runtimes](#the-upscalers-runtimes)), `dev_runtime` ([`dev runtime`](#a-runtime-for-development-dev-runtime))); `game`: what the game in the profile's game folder can do, from the sources it was built from (the build record's `features`, `game/features.txt`'s names: `profile`; for a folder built before the record kept them, `longshot_version.txt`'s `features=` line). A launcher asks for a name, never a version |
 | `profile` | `dir`, `exists`, `readable`, the keys the builder knows (`name`, `color`, `version`, `game`, `last_played`, `copy_of`, `start_slot` as a number, `upscalers`) and `keys`, every key in the file |
-| `build` | the profile's game folder: `folder`, `present`, `up_to_date` (the fast check's answer, as play's: with the installed version's upscalers, and for a launcher's id its installation's cache), `stale` (why not, in its words), the record's `builder`, `stamp`, `game`, `upscalers` and `streamline` (`placed`, `kept`, `skipped`, or null: [the upscalers' runtimes](#the-upscalers-runtimes)) |
+| `build` | the profile's game folder: `folder`, `present`, `up_to_date` (the fast check's answer, as play's: with the installed version's upscalers, and for a launcher's id its installation's cache), `stale` (why not, in its words), the record's `builder`, `stamp`, `game`, `upscalers`, `left_out` (upscalers asked for that the build left out for files it could not download: a launcher offers to add them by hand; while one is, `up_to_date`'s check reads the upscalers' cached files whole, about 100 MB for DLSS) and `streamline` (`placed`, `kept`, `skipped`, `deferred`, or null: [the upscalers' runtimes](#the-upscalers-runtimes)) |
 | `features` | the game's capabilities again (`capabilities.game`), for a launcher that read `features=` |
 | `game` | the profile's copy, resolved (`path`), and whether it is there (`exists`) |
 | `upscalers` | the effective build choices from the installed version or standalone profile |
@@ -1045,6 +1045,39 @@ release's, its `PROVENANCE.md`), and every Windows build with `dlss` compiles DL
 with them (a developer's `LONGSHOT_SL_SDK` in their place). None of Streamline's runtime is in the repository or comes
 with them: without it beside `longshot-game.exe` the game runs as a build without Streamline.
 
+Every download the builder makes goes through curl (these, the tools' store, a release's fetch, `mod`'s), which takes a
+proxy the environment names (`HTTPS_PROXY`, `ALL_PROXY`, with `NO_PROXY`); on Windows, with none there, the user's proxy
+setting (Settings, Network, Proxy) is applied to each URL as Windows applies it to HTTPS (`build_core::curl::proxy_args`):
+its server for every scheme, or the `https=` one, else the `socks=` one (one for `http=` alone leaves HTTPS direct), and
+not for a host its bypass list names (`*` wildcards, `<local>` for a name without a dot). A redirect keeps the first
+host's answer; a setup script (PAC) is not read. The Longshot Launcher's own downloads went through it before the
+builder took them over.
+
+A DLSS, FSR 4 or XeSS file that can't be downloaded (offline, a network that does not reach GitHub, not the pinned
+file) leaves that upscaler out of the build, never the build itself: `upscaler_left_out` (a warning; in the builder's
+windows, a page before the game starts) says why, and how to add its files by hand. Streamline's runtime goes with
+DLSS: none when DLSS was left out. A failure of this PC's (the cache's file not written or read: curl's write or read
+error, wget's file error) stops the build, `runtimes_write_failed`, as any other does. The game folder's record keeps it
+apart (`longshot_build.json`'s `left_out`, beside `upscalers`, what the build has). A play builds it in (`stale`: an
+upscaler left out of the last build has its files now) once every file of every upscaler the profile asks for is in
+`<cache>/runtimes/` with its pin's SHA-256 (read whole, only while one is left out), and that build takes them from the
+cache alone (BuildOptions' `cache_only`): a file not there stops it before the game folder is touched, and nothing is
+downloaded; Streamline's runtime not there is left out of it without a try (the record's `streamline`: `deferred`, no
+retry at a play). A launcher's Rebuild (`build --profile`) builds again whenever the record has an upscaler left out or
+Streamline deferred, and downloads what is missing. A cached file that is not its pin's is deleted when a build finds
+it.
+
+By hand, with no connection to GitHub on this PC: the warning names the ZIP of the vendor's repository at the pinned
+commit (`https://github.com/<repository>/archive/<commit>.zip`, GitHub's download of it), which the player gets on any
+device, then gives the builder: `longshot-builder runtimes import <that zip | the folder it was unpacked into>
+[--profile <id | dir>]` (`runtimes_cmd.rs`; a launcher's id names its installation's cache, the one its plays use). It
+takes the pinned files out of it, for either system, each checked against its SHA-256, into `<cache>/runtimes/`: a ZIP's
+members by their names first, a folder's only where a pinned file would be (in it or in the one folder GitHub puts
+everything in), a regular file reached by no link, at most 512 MB read of each, nothing left behind when it stops; its answer, an `info` event, says how many it took and the upscalers whose
+files on this system are all there now (`{"files": 31, "ready": ["dlss"]}`), or an error, `no_vendor_files` (none of the
+pinned files in it) or `not_a_vendor_zip`. The player still accepts the vendor's license first and downloads from the
+vendor: nothing of theirs comes from Longshot.
+
 Streamline's runtime is NVIDIA's, under NVIDIA's licenses (Streamline's, the NVIDIA RTX SDKs license for DLSS Frame
 Generation, Reflex's), and comes only to a Windows build with `dlss` of a profile that takes it: the profile's choice
 (`profile.json`'s `"streamline": true`, which `build --profile <id | dir> --streamline on|off` writes) and its receipt
@@ -1055,7 +1088,8 @@ runtime out (`sl.interposer.dll`, `sl.common.dll`, `sl.dlss_g.dll`, `sl.reflex.d
 zip, and puts them beside `longshot-game.exe`, the licenses as `LICENSE-NVIDIA-STREAMLINE.txt`, `LICENSE-NVIDIA-DLSS-FG.txt`
 and `LICENSE-NVIDIA-REFLEX.txt`. The record says what came of it (`longshot_build.json`'s `streamline`, absent when not
 asked): `placed`; `kept` (a file of it there is not the builder's, another release's: all of it is left as it is and
-nothing is downloaded); `skipped`. A build not asked for it downloads none of it and takes out what an earlier build of
+nothing is downloaded); `skipped`; `deferred` (a play's recovery of an upscaler, which downloads nothing, found it
+not in the cache: a Rebuild gets it). A build not asked for it downloads none of it and takes out what an earlier build of
 the builder's put there.
 
 A file of the runtime that can't be had leaves Streamline out of that build (`streamline_skipped`, a

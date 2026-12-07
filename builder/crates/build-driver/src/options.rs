@@ -267,6 +267,10 @@ pub struct BuildOptions {
     /// Only the shaders prepared again in the built folder (crate::play::ensure_built for
     /// crate::play::RebuildReason::Shaders): no read, lift, compile or swap.
     pub shaders_only: bool,
+    /// The upscalers' files taken from the runtimes cache alone, nothing downloaded (crate::play::ensure_built for a
+    /// play's crate::play::RebuildReason::Upscaler): one not there stops the build before the game folder is touched;
+    /// Streamline's runtime not there is deferred (crate::runtimes::SL_DEFERRED) to a Rebuild.
+    pub cache_only: bool,
     /// `dev runtime`'s build (crate::dev_runtime): the base's files linked where they are the same, the caches seeded
     /// before and published after a preparation. `None`: an ordinary build.
     pub runtime: Option<crate::dev_runtime::Runtime>,
@@ -294,6 +298,7 @@ impl BuildOptions {
             guest_profile: GuestProfile::Shipped,
             stamp: None,
             shaders_only: false,
+            cache_only: false,
             runtime: None,
         }
     }

@@ -28,6 +28,7 @@ pub fn download(url: &str, to: &Path, most: u64) -> Result<(), String> {
     let output = build_core::child::output(
         build_core::child::command(curl()?)
             .args(crate::runtimes::CURL)
+            .args(build_core::curl::proxy_args(url))
             .args(["-A", "longshot-tools", "--max-filesize", &most.to_string(), "-o"])
             .arg(to)
             .arg(url),
@@ -66,6 +67,7 @@ pub fn json(url: &str) -> Result<serde_json::Value, String> {
         let out = build_core::child::output(
             build_core::child::command(curl()?)
                 .args(crate::runtimes::CURL_SAFE)
+                .args(build_core::curl::proxy_args(url))
                 .args(["-fsSL", "--max-time", "120", "-A", "longshot-tools", "-H", "Accept: application/json"])
                 .arg(url),
         );
@@ -134,6 +136,7 @@ pub fn exists(p: &Part) -> InStore {
         let out = build_core::child::output(
             build_core::child::command(&c)
                 .args(crate::runtimes::CURL_SAFE)
+                .args(build_core::curl::proxy_args(&api))
                 .args(["-sSL", "--max-time", "60", "-A", "longshot-tools", "-H", "Accept: application/json"])
                 .args(["-w", "\n%{http_code}"])
                 .arg(&api),

@@ -319,6 +319,18 @@ pub fn game_missing(
     }
 }
 
+/// After a build in the builder's windows that left an upscaler out (`texts`: each `upscaler_left_out` warning's,
+/// which names the ZIP to add by hand): said before the game starts, which it does without them. Nothing without
+/// windows (the warnings are in the output then) or with none left out.
+pub fn left_out(texts: &[String]) {
+    if texts.is_empty() || !output().windows() {
+        return;
+    }
+    let text = texts.join("\n\n");
+    let page = Page { title: "Longshot: an upscaler was left out", text: &text, block: None, buttons: &["Continue"] };
+    let _ = ui().page(&page);
+}
+
 /// What the player is told when their copy is not at `game` any more.
 pub fn missing_text(game: &Path) -> String {
     format!(

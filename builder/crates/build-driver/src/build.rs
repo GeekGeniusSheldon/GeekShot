@@ -528,10 +528,19 @@ pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<
         env_settings.ngx_sdk.as_deref(),
         env_settings.sl_sdk.is_some(),
         o.streamline,
+        o.cache_only,
         &layout::cache_root(crate::env_os),
         &p.out,
         r,
     )?;
+    // (an upscaler whose files could not be downloaded: left out of this build, said, not refused: the player's Play
+    // must not stop on it; built in at a later play once its files are on this PC, crate::play::RebuildReason::Upscaler)
+    let mut o = o.clone();
+    for (u, why) in &fetched.left_out {
+        r.warn("upscaler_left_out", runtimes::left_out_text(*u, why, env_settings.windows));
+        o.upscalers.retain(|x| x != u);
+    }
+    let o = &o;
     let _read = st.game.read_exefs(&o.game, &p.work.exefs, &p.work.finish(), r)?;
     r.progress(0.3);
     let mut compile_opts = compile_options(p, &o.upscalers, fetched.ngx_sdk.as_deref())?;
@@ -898,6 +907,7 @@ pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<
         r.log(format!("the note of what the builder put in the game folder could not be written ({why})"));
     }
     let mut record = Record::new(&release, &o.game, &o.upscalers);
+    record.left_out = fetched.left_out.iter().map(|(u, _)| *u).collect();
     record.stamp = o.stamp.clone();
     record.features = folder::features(&features);
     if !windows {

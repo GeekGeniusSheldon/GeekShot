@@ -11,6 +11,7 @@
 //! longshot-builder perf-report <folder> [--send | --tick on|off [--keep-sent on|off]]
 //! longshot-builder from-source (--archive <file> | --commit <40 hex>) --out <version folder>   (from_source/)
 //! longshot-builder fetch <tag | stable | nightly> --out <version folder>   (fetch_cmd.rs)
+//! longshot-builder runtimes import <zip | folder>         (runtimes_cmd.rs)
 //! longshot-builder info [--profile <id | dir>]             (info.rs: its protocol among it)
 //! longshot-builder mod [--profile <id | dir>] <command> ...   (modhook.rs)
 //! longshot-builder dev build|runtime|image|index|compile|prepare|share|sources|stamps|storage ...   (developers: here)
@@ -54,6 +55,7 @@ mod output;
 mod play;
 mod progress;
 mod romfs;
+mod runtimes_cmd;
 mod single;
 
 const USAGE: &str =
@@ -88,6 +90,8 @@ const USAGE: &str =
        longshot-builder fetch <tag | stable | nightly> --out <version folder> [--from <version folder> ...]
                             [--platform linux-x64|windows-x64]
                             (a release's builder installed into a version folder, its signature checked)
+       longshot-builder runtimes import <zip | folder>
+                            (an upscaler's files added by hand: its vendor's repository ZIP at the pinned commit)
        longshot-builder info [--profile <id | dir>]
                             (this builder's version, protocol and capabilities, the profile and its game folder)
        longshot-builder mod [--profile <id | dir>] [--output ..] <command> [its arguments]
@@ -619,7 +623,10 @@ fn build_cmd(a: &Args, exe: &Path, release: Option<&str>, builder: &str) -> Exit
         after::build_ended(&done, release, builder);
         done
     };
-    let done = build_driver::play::ensure_built(&version, &dir, &p, builder, None, &env, &mut checked, &mut build);
+    // (an upscaler the last build left out: a Rebuild tries its download again, whatever the cache holds)
+    let force = build_driver::play::left_out_pending(&version, &dir, &p, builder)
+        .then_some(build_driver::play::RebuildReason::Upscaler);
+    let done = build_driver::play::ensure_built(&version, &dir, &p, builder, force, &env, &mut checked, &mut build);
     after::wait_sent();
     match done {
         Ok(Some(_)) => ExitCode::SUCCESS,
@@ -1464,6 +1471,7 @@ fn main_inner() -> ExitCode {
         Some("game") => return game_cmd(&args[1..]),
         Some("diagnostics") => return ExitCode::from(after::diagnostics(&exe, &args[1..]) as u8),
         Some("fetch") => return fetch_cmd::run(&args[1..]),
+        Some("runtimes") => return runtimes_cmd::run(&args[1..]),
         Some("info") => {
             let carries = build_driver::sources::carried_release(carried);
             let stamp = builder_stamp(&exe, carried);
@@ -1906,7 +1914,19 @@ mod tests {
             let said = args(c).err().map(|u| u.0).unwrap_or_default();
             assert!(!said.contains("unknown command") && !said.contains("developer"), "{c}: {said}");
         }
-        taken.extend(["dev", "game", "diagnostics", "mod", "fetch", "info", "--version", "--help", "-h", "help"]);
+        taken.extend([
+            "dev",
+            "game",
+            "diagnostics",
+            "mod",
+            "fetch",
+            "runtimes",
+            "info",
+            "--version",
+            "--help",
+            "-h",
+            "help",
+        ]);
         for c in &taken {
             assert!(play::COMMANDS.contains(c), "{c} is a command, missing from play.rs's COMMANDS");
             let exe = Path::new("/v/Longshot.exe");

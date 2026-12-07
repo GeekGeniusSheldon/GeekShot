@@ -49,7 +49,7 @@ const TITLE: &str = "Longshot";
 
 /// The builder's commands: under a play name, a first word that is none of these starts the game with it. Every
 /// command main.rs takes is here (main.rs's `every_command_it_takes_is_one_play_leaves_alone` checks it).
-pub const COMMANDS: [&str; 21] = [
+pub const COMMANDS: [&str; 22] = [
     "game",
     "sandbox-revoke",
     "build",
@@ -63,6 +63,7 @@ pub const COMMANDS: [&str; 21] = [
     "doctor",
     "from-source",
     "fetch",
+    "runtimes",
     "info",
     "diagnostics",
     "mod",
@@ -428,8 +429,14 @@ pub fn shown_build(
         ui.lock().unwrap_or_else(|p| p.into_inner()).show(&shown);
     }
     let shown = ui.clone();
+    // (the upscalers the build left out, said once it is done: after::left_out)
+    let left_out = Arc::new(Mutex::new(Vec::<String>::new()));
+    let noted = left_out.clone();
     let observer: build_core::report::Observer = Arc::new(move |e| {
         crate::after::build_event(e);
+        if let build_core::report::Event::Warning { code: "upscaler_left_out", text } = e {
+            noted.lock().unwrap_or_else(|p| p.into_inner()).push(text.clone());
+        }
         if !windows {
             return;
         }
@@ -447,6 +454,7 @@ pub fn shown_build(
     let done = run_build(o, format, Some(observer), launching);
     if done.is_ok() {
         ui.lock().unwrap_or_else(|p| p.into_inner()).done();
+        crate::after::left_out(&left_out.lock().unwrap_or_else(|p| p.into_inner()));
     }
     done
 }
@@ -471,6 +479,11 @@ fn update_text(why: RebuildReason, new_release: bool) -> Option<&'static str> {
         RebuildReason::Streamline => Some(
             "Longshot is getting NVIDIA's files for DLSS Frame Generation (a few minutes). The game starts by \
              itself when it's done.",
+        ),
+        // (an upscaler a build left out, its files on this PC now: built in)
+        RebuildReason::Upscaler => Some(
+            "Longshot is adding the upscaler whose files you added (a few minutes). The game starts by itself when \
+             it's done.",
         ),
         // (an update that only prepares the shaders again: a driver update, another GPU. Minutes, said)
         RebuildReason::Shaders => Some(

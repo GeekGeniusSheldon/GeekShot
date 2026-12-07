@@ -18,7 +18,7 @@ BUILDER = "builder/crates/longshot-builder/src"
 COMMANDS = {
     f"{BUILDER}/main.rs": [
         "build", "check", "perf-report", "verify", "steam-art", "doctor", "from-source", "panic-test", "dev",
-        "diagnostics", "fetch", "info", "mod", "help", "extract-romfs", "game", "sandbox-revoke",
+        "diagnostics", "fetch", "info", "mod", "help", "extract-romfs", "game", "sandbox-revoke", "runtimes",
     ],
     f"{BUILDER}/play.rs": ["play"],
 }
