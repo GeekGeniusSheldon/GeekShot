@@ -252,10 +252,11 @@ your sandboxed game uses.
 - `dev.py`'s builds take the game from `LONGSHOT_DEV_GAME`, else `"game"` in `config/dev_build.json` in the
   development folder, else the newest .nup up to two folders under `~/Games`; a dump folder with `romfs/` and
   `exefs/` works too. They build with the checkout's own `longshot-builder` (compiled into the development folder's
-  `cargo/`; `LONGSHOT_CARGO` names the cargo, `LONGSHOT_BUILD` a ready-made `longshot-builder`), pass it `--root <tree>
-  --store <dev folder>/store` (`LONGSHOT_STORE` moves it), and take `tools.lock`'s build tools; a variable you set
-  yourself, such as `LONGSHOT_HEADERS`, wins. DLSS goes in when an NGX SDK is found, FSR 4 with `--fsr`. The queue's settings
-  are `config/job_queue.json`.
+  `cargo/`; `LONGSHOT_CARGO` names the cargo for the game's Rust, `LONGSHOT_DEV_CARGO` the one `dev.py` runs its own
+  crates with, `LONGSHOT_BUILD` a ready-made `longshot-builder`), pass it `--root <tree> --store <dev folder>/store`
+  (`LONGSHOT_STORE` moves it), and take `tools.lock`'s build tools; a variable you set yourself, such as
+  `LONGSHOT_HEADERS`, wins. DLSS goes in when an NGX SDK is found, FSR 4 with `--fsr`. The queue's settings are
+  `config/job_queue.json`.
 
 ### Spend less of the queue
 

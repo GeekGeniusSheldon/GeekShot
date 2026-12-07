@@ -90,6 +90,16 @@ def cargo():
     return c
 
 
+def dev_cargo():
+    """The cargo dev.py runs its own crates with (`gen-shaders`, `build-tools`): LONGSHOT_DEV_CARGO's, else the PATH's,
+    else None. Never LONGSHOT_CARGO's: that is the cargo longshot-builder compiles the game's Rust with (build.md, "what
+    builds again"), and the Test Farm's is its game-cargo, a shim that answers only `cargo build --manifest-path
+    <tree>/Cargo.toml` and exits 2 asked for `-p gen-shaders`, which is where every Linux and Steam Deck base build died
+    before it built anything (main d984fd704). Nothing is asked of a tester's tree, whose builder is named and whose
+    gen/shaders are made"""
+    return os.environ.get("LONGSHOT_DEV_CARGO") or shutil.which("cargo")
+
+
 def system():
     """tools.lock's name for this system"""
     return "windows-x64" if common.WINDOWS else "linux-x64"
@@ -122,7 +132,8 @@ def install_tools(tree):
         sys.exit("%s is from before tools.lock named everything a build takes: build it with its own scripts/dev.py" % tree)
     env = dict(os.environ, CARGO_TARGET_DIR=builder_target(ROOT), **rust_cache_env())
     with common.Lock(b + ".lock"):   # (two checkouts at once: the second waits, then finds them there)
-        r = subprocess.run([cargo(), "run", "-q", "--release", "--locked", "-p", "build-tools", "--", "install", b,
+        dev = dev_cargo() or cargo()
+        r = subprocess.run([dev, "run", "-q", "--release", "--locked", "-p", "build-tools", "--", "install", b,
                             "--lock", os.path.join(tree, "tools.lock"), "--system", system(),
                             "--cache", os.path.join(common.dev_path("tools-store"), "downloads"), "--only"] + names,
                            cwd=ROOT, env=env, capture_output=True, text=True)
@@ -189,7 +200,11 @@ def cargo_env(tree, **more):
 def gen_shaders(tree):
     """The tree's generated shaders made current (its gen-shaders crate: nothing when their STAMP says they are; the builder
     refuses a tree without them), with tools.lock's glslang"""
-    cmd = [cargo(), "run", "-q", "--locked", "-p", "gen-shaders", "--", "all", "--pinned"]
+    c = dev_cargo()
+    if not c:
+        sys.exit("no cargo to make %s's gen/shaders with: `mise install` (mise.toml pins Rust), or set LONGSHOT_DEV_CARGO "
+                 "to a cargo of dev.py's own, or LONGSHOT_BUILD to a longshot-builder of a tree that already has them" % tree)
+    cmd = [c, "run", "-q", "--locked", "-p", "gen-shaders", "--", "all", "--pinned"]
     env = cargo_env(tree, CARGO_TARGET_DIR=builder_target(tree), **rust_cache_env())
     if subprocess.run(cmd, cwd=tree, env=env, stdout=sys.stderr if JSON else None).returncode:
         sys.exit("gen-shaders failed for %s: the builder needs its gen/shaders" % tree)
@@ -203,9 +218,16 @@ def builder(tree, keep):
     waited for (a running job that wants the lock, a build inside a job, would wait for it while this waited for that job's
     slot: neither ever went on)"""
     named = os.environ.get("LONGSHOT_BUILD")
-    # (a ready builder needs no Rust here: a tree whose gen/shaders is made, as a tester's is, is built as it is)
-    if not named or os.environ.get("LONGSHOT_CARGO") or shutil.which("cargo"):
+    # (a named ready builder needs no Rust of dev.py's own: a tester's tree, whose gen/shaders are made, is built as it is.
+    # dev.py's own crates (`-p gen-shaders`, `-p build-tools`) want a cargo of their own, which is dev_cargo()'s and never
+    # LONGSHOT_CARGO's: on the Test Farm that is its game-cargo, a shim that finds no --manifest-path for these crates and
+    # exits 2, and every Linux and Steam Deck base build died there before it built anything (main d984fd704). A developer
+    # who named only the game's cargo hears why the shaders are not refreshed, rather than the builder refusing plainly)
+    if not named or dev_cargo():
         gen_shaders(tree)
+    elif os.environ.get("LONGSHOT_CARGO"):
+        print("dev.py: LONGSHOT_CARGO is the game's cargo, not one of dev.py's own: %s's gen/shaders are not refreshed. "
+              "Set LONGSHOT_DEV_CARGO (or `mise install`) to refresh them" % tree, file=sys.stderr, flush=True)
     if named:
         if not os.path.isfile(named):
             sys.exit("LONGSHOT_BUILD names %s, which is not there" % named)

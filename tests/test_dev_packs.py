@@ -73,7 +73,7 @@ class Packs(unittest.TestCase):
         cargo.chmod(0o755)
         env = {k: v for k, v in os.environ.items() if not k.startswith(("LONGSHOT_", "FAKE_"))}
         env.update(LONGSHOT_BUILD=str(self.fake), LONGSHOT_STORE=str(self.d / "store"), FAKE_LOG=str(self.log),
-                   LONGSHOT_DEV_HOME=str(self.d / "home"), LONGSHOT_CARGO=str(cargo),
+                   LONGSHOT_DEV_HOME=str(self.d / "home"), LONGSHOT_CARGO=str(cargo), LONGSHOT_DEV_CARGO=str(cargo),
                    LONGSHOT_GLSLANG="glslang", SHADERC_LIB_DIR="shaderc")
         e = mock.patch.dict(os.environ, env, clear=True)
         e.start()
@@ -142,6 +142,39 @@ class Packs(unittest.TestCase):
 
     def test_base_prepared(self):
         self.assertNotIn("not_prepared", self.make_base())
+
+    def test_a_named_builder_takes_no_cargo_of_dev_pys(self):
+        """A tester's `packs base` (LONGSHOT_BUILD names a ready longshot-builder, no cargo of dev.py's own: no
+        LONGSHOT_DEV_CARGO and none on its PATH) runs no cargo at all. The Test Farm sets LONGSHOT_CARGO to its
+        game-cargo, which answers only `cargo build --manifest-path <tree>/Cargo.toml` and exits 2 asked for
+        `-p gen-shaders`, so its Steam Deck and Linux base builds died there before building anything (main d984fd704). A
+        tree whose gen/shaders is made is built as it is"""
+        asked = self.d / "cargo-asked"
+        game = self.d / "game-cargo"
+        game.write_text('#!/bin/sh\necho asked >> "%s"\necho "game-cargo: no --manifest-path or CARGO_TARGET_DIR" >&2\n'
+                        'exit 2\n' % asked, encoding="utf-8")
+        game.chmod(0o755)
+        empty = self.d / "path-without-cargo"
+        empty.mkdir()
+        self.make_base(LONGSHOT_CARGO=str(game), LONGSHOT_DEV_CARGO="", PATH=str(empty))
+        self.assertFalse(asked.exists(), "no cargo of dev.py's own was run for a ready builder")
+        a, = self.argv()
+        self.assertEqual(a[:3], ["dev", "runtime", str(self.base / "game")], "the base was still built")
+
+    def test_a_named_dev_cargo_refreshes_a_ready_tree_shaders(self):
+        """A developer who names no cargo on the PATH but names one for dev.py's own crates (LONGSHOT_DEV_CARGO) still has
+        the tree's gen/shaders refreshed, as #2822 meant, even with a ready LONGSHOT_BUILD named; the game's cargo
+        (LONGSHOT_CARGO) is never asked for dev.py's crates"""
+        args = self.d / "dev-cargo-args"
+        dev_c = self.d / "dev-cargo"
+        dev_c.write_text('#!/bin/sh\nprintf "%%s\\n" "$@" >> "%s"\nexit 0\n' % args, encoding="utf-8")
+        dev_c.chmod(0o755)
+        empty = self.d / "path-without-cargo"
+        empty.mkdir()
+        self.make_base(LONGSHOT_DEV_CARGO=str(dev_c), PATH=str(empty))
+        self.assertIn("gen-shaders", args.read_text().split("\n"), "the tree's gen/shaders were refreshed by that cargo")
+        a, = self.argv()
+        self.assertEqual(a[:3], ["dev", "runtime", str(self.base / "game")], "the base was still built")
 
     def test_the_dev_folders_cache(self):
         """A hand-run `dev.py packs` gives longshot-builder the development folder's builder-cache/ (where its shared
