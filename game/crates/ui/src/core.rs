@@ -2356,7 +2356,7 @@ impl Core {
             None => {}
         }
         let p = input.pointer;
-        if self.popup_at().is_some_and(|(r, _)| inside(r, p)) {
+        if self.popup_hit_at().is_some_and(|r| inside(r, p)) {
             return c::POINTER; // (an open dropdown's options)
         }
         let Some(w) = self.window_at(p) else { return c::DEFAULT };
@@ -2997,6 +2997,36 @@ impl Core {
         })
     }
 
+    /// Whether window `w` (or the hosted page) shows control `k`, for the pointer over its open list: a control of its
+    /// own mod's, or of a filler of its slots (the Insert menu's Mods tab, another mod's root in the menu's slot),
+    /// theirs included. The first is the old rule, by mod and not by root, kept: a mod's own second window over a list
+    /// it opened in another mod's slot still loses the pointer to the list there, as before.
+    fn shows(&self, w: Key, k: Key) -> bool {
+        w.0 == k.0 || self.mods.get(&k.0).is_some_and(|d| self.fills(w, (k.0, d.root_of(k.1))))
+    }
+
+    /// Whether root `r` fills a slot of root `w`, or of a filler of its, as deep as [`Core::fillers_in`] follows them.
+    fn fills(&self, w: Key, r: Key) -> bool {
+        let mut fillers = Vec::new();
+        self.fillers_in(w, 0, &mut fillers);
+        fillers.iter().any(|(f, _)| *f == r)
+    }
+
+    /// The box node `k`'s root is drawn cut to (target px): the visible part of the slot it fills, as `push_root` cuts
+    /// a filler's list, its open dropdown's (at clip 0) too; none for a root that fills no slot.
+    fn drawn_cut(&self, k: Key) -> Option<[f32; 4]> {
+        let root = self.mods.get(&k.0).map(|d| (k.0, d.root_of(k.1)))?;
+        self.filler_of.get(&root).and_then(|slot| self.slot_at.get(slot)).map(|sa| sa.visible)
+    }
+
+    /// The open dropdown's box as the pointer meets it (target px): cut as it is drawn, so the part of a filler's list
+    /// its slot hides takes no hover, wheel or click.
+    fn popup_hit_at(&self) -> Option<[f32; 4]> {
+        let (r, _) = self.popup_at()?;
+        let k = self.widgets.popup?.key;
+        Some(self.drawn_cut(k).map_or(r, |c| crate::draw::intersect(r, c)))
+    }
+
     /// Whether root `k`, a system mod's, fills a slot of the focused window's own tree (the hosted page's, while no
     /// window has the focus), the focus being nowhere or on a control of that window's document.
     fn fills_focused_window(&self, k: Key) -> bool {
@@ -3473,8 +3503,8 @@ impl Core {
         let (took_press, took_wheel, took_back) = self.popup_input(inp);
         // (the pointer: hover, drags, presses)
         let over_window = self.window_at(p);
-        let over_popup = self.popup_at().is_some_and(|(r, _)| inside(r, p))
-            && self.widgets.popup.is_some_and(|pk| over_window.is_none_or(|w| w.0 == pk.key.0));
+        let over_popup = self.popup_hit_at().is_some_and(|r| inside(r, p))
+            && self.widgets.popup.is_some_and(|pk| over_window.is_none_or(|w| self.shows(w, pk.key)));
         let top = over_window
             .filter(|_| !over_popup)
             .and_then(|w| self.top_hit(w, p, &|h| h.kind.focusable() && !h.props.disabled));
@@ -3564,17 +3594,19 @@ impl Core {
 
     /// The room a dropdown of control `k` may take, target px (left, top, right, bottom): the screen; in the hosted page,
     /// the page's own (the Insert menu's card, full or compact, its bottom at the host's hint bar while it shows), so a
-    /// list never runs under the bar or out of its card.
+    /// list never runs under the bar or out of its card; in a filler of its slots (the Mods tab), the part of the card
+    /// its slot shows, which its list is drawn cut to, so the list turns up or scrolls there rather than run out of it.
     fn popup_room(&self, k: Key) -> [f32; 4] {
         #[allow(clippy::cast_precision_loss)]
         let screen = [0.0, 0.0, self.size[0] as f32, self.size[1] as f32];
-        let Some(((hs, hr), [x, y, w, h])) = self.hosted else { return screen };
-        let ours = hs == k.0 && self.mods.get(&k.0).is_some_and(|d| d.root_of(k.1) == hr);
-        if !ours {
+        let Some((hosted, [x, y, w, h])) = self.hosted else { return screen };
+        let Some(root) = self.mods.get(&k.0).map(|d| (k.0, d.root_of(k.1))) else { return screen };
+        if root != hosted && !self.fills(hosted, root) {
             return screen;
         }
         let s = self.scale;
-        [x * s, y * s, (x + w) * s, (y + h) * s]
+        let card = [x * s, y * s, (x + w) * s, (y + h) * s];
+        self.drawn_cut(k).map_or(card, |c| crate::draw::intersect(card, c))
     }
 
     /// The open dropdown takes the input it is for: a click on an option chooses it and closes it, a click elsewhere
@@ -3590,22 +3622,28 @@ impl Core {
         let p = inp.pointer;
         let s = self.scale_of(pk.key);
         let n = self.hit(pk.key).map_or(0, |h| h.props.options.len());
-        // (its list is its own root's top: where another mod's window is over it, the window has the pointer)
-        let r = if self.window_at(p).is_none_or(|w| w.0 == pk.key.0) { r } else { [0.0; 4] };
+        // (its list is its own root's top: where another mod's window is over it, the window has the pointer; the
+        //  window it is shown in, its slots' fillers' included, does not. A filler's list is drawn cut to its slot's
+        //  view, and the pointer meets only what is drawn)
+        let hit = if self.window_at(p).is_none_or(|w| self.shows(w, pk.key)) {
+            self.popup_hit_at().unwrap_or(r)
+        } else {
+            [0.0; 4]
+        };
+        let row_at = |scroll: f32| popup_row_at(r, row, scroll, n, p).filter(|_| inside(hit, p));
         #[allow(clippy::cast_precision_loss)]
         let most = (n as f32 * POPUP_ROW - (r[3] - r[1]) / s).max(0.0);
         if p != self.last.pointer {
             self.dirty_root_of(pk.key);
             // (the pointer over a row: the cursor there)
-            let scroll = pk.scroll * s;
-            if let Some(i) = popup_row_at(r, row, scroll, n, p)
+            if let Some(i) = row_at(pk.scroll * s)
                 && let Some(pp) = self.widgets.popup.as_mut()
             {
                 pp.cursor = i;
             }
         }
         let mut took = (false, false, false);
-        if inp.wheel[1] != 0.0 && inside(r, p) {
+        if inp.wheel[1] != 0.0 && inside(hit, p) {
             if let Some(pp) = self.widgets.popup.as_mut() {
                 // (as every Scroll's: a notch glides, a touchpad's fine delta follows 1:1)
                 let units = -inp.wheel[1];
@@ -3631,6 +3669,7 @@ impl Core {
             let track = paint::scrollbar_track(r, s);
             if let Some(thumb) = paint::scrollbar_thumb(r, view, all, pp.scroll, s)
                 && inside(track, p)
+                && inside(hit, p)
             {
                 let travel = ((track[3] - track[1]) - (thumb[3] - thumb[1])).max(1.0);
                 let from = if inside(thumb, p) {
@@ -3649,8 +3688,7 @@ impl Core {
             }
         }
         if inp.pressed & button::LEFT != 0 {
-            let scroll = self.widgets.popup.map_or(0.0, |pp| pp.scroll) * s;
-            if let Some(i) = popup_row_at(r, row, scroll, n, p) {
+            if let Some(i) = row_at(self.widgets.popup.map_or(0.0, |pp| pp.scroll) * s) {
                 #[allow(clippy::cast_precision_loss)]
                 self.post_if(pk.key, want::CHANGE, Ev::Change, Payload::Number(i as f64));
             }

@@ -1598,6 +1598,265 @@ fn a_click_at_the_hosted_pages_top_is_its_rows_and_opens_its_dropdown() {
     assert!(u.core.dropdown().is_none());
 }
 
+/// The Insert menu's Mods tab (#3348): the hosted page (mod 1) holds a Slot, another mod (2) fills it with a Choice (6)
+/// and six rows (11 on) under it, which its open list covers. The host's input at `p`, pressed and released.
+fn mods_tab_choice(u: &mut Ui) -> impl Fn([f32; 2], u32, u32) -> Input + use<> {
+    mods_tab(u, plain_page(), ChoiceAt { over: 0, under: 6, nested: false }).1
+}
+
+/// The hosted page of [`mods_tab`]: a Box the card's size, the Slot (3) in it.
+fn plain_page() -> Value {
+    let column = json!({"flexDirection": "column", "size": {"width": "100%", "height": "100%"}});
+    json!([["style", 1, column], ["create", 1, "Box", {"style": 1}],
+        ["create", 3, "Slot", {"name": "body"}], ["insert", 1, 3, 0], ["mount", 1, "settings", null]])
+}
+
+/// Where [`mods_tab`]'s Choice is in its filler's column: `over` and `under` it rows (Pressables 60 high, 10 on, its
+/// own place skipped); in a filler (mod 3) of a slot of the filler's own (mod 2) when `nested`.
+struct ChoiceAt {
+    over: u32,
+    under: u32,
+    nested: bool,
+}
+
+/// [`mods_tab_choice`] with the hosted page `page` (mod 1's ops: a Slot "body" in it) and the Choice where `c` says,
+/// opened by a click on the part of it shown. The Choice's key, and the host's input at `p`, pressed and released.
+fn mods_tab(u: &mut Ui, page: Value, c: ChoiceAt) -> (Key, impl Fn([f32; 2], u32, u32) -> Input + use<>) {
+    u.commit(page);
+    let mount = |u: &mut Ui, serial: u32, id: &str, b: Vec<Value>| {
+        let changes = Shadow::default().commit(&Value::Array(b), ALL, &|_| Ok(())).unwrap();
+        u.core.apply(Msg::Batch { mod_serial: serial, id: Arc::from(id), name: Arc::from(id), changes });
+    };
+    let column = json!(["style", 1, {"flexDirection": "column", "size": {"width": "100%"}}]);
+    let body = format!("{:x}", crate::ops::slot_hash("test", "body"));
+    let (serial, hash) = if c.nested {
+        // (the Mods tab's page a Slot of its own, which a third mod fills)
+        let inner = json!(["create", 4, "Slot", {"name": "inner"}]);
+        let b = [inner, json!(["insert", 5, 4, 0]), json!(["mount", 5, "slot", {"hash": body}])];
+        mount(
+            u,
+            2,
+            "mods-tab",
+            [column.clone(), json!(["create", 5, "Box", {"style": 1}])].into_iter().chain(b).collect(),
+        );
+        (3, format!("{:x}", crate::ops::slot_hash("mods-tab", "inner")))
+    } else {
+        (2, body)
+    };
+    let mut b = vec![
+        column,
+        json!(["style", 2, {"size": {"width": 540, "height": 60}, "flexShrink": 0}]),
+        json!(["create", 5, "Box", {"style": 1}]),
+    ];
+    let choice = json!({"style": 2, "options": ["Small", "Medium", "Large", "Huge"], "value": 0, "onChange": true});
+    let row = json!({"onPress": true, "style": 2});
+    for i in 0..=c.over + c.under {
+        let (id, kind, props) = if i == c.over { (6, "Choice", &choice) } else { (10 + i, "Pressable", &row) };
+        b.extend([json!(["create", id, kind, props]), json!(["insert", 5, id, 0])]);
+    }
+    b.push(json!(["mount", 5, "slot", {"hash": hash}]));
+    mount(u, serial, "filler", b);
+    let host = Some(Host {
+        rect: [100.0, 100.0, 900.0, 700.0],
+        mod_id: "test".into(),
+        surface: 1,
+        bar: None,
+        fallback: None,
+        unhosted: None,
+        hint_bar: 0.0,
+        lift: false,
+        action: None,
+        density: 1.0,
+    });
+    let at = move |p: [f32; 2], pressed, released| Input {
+        flags: flag::MENU_OPEN | flag::HOSTED | flag::POINTER_IN,
+        pointer: p,
+        pressed,
+        released,
+        buttons: if pressed != 0 { button::LEFT } else { 0 },
+        host: host.clone(),
+        ..Input::default()
+    };
+    for _ in 0..5 {
+        u.tick(&at([0.0, 0.0], 0, 0));
+    }
+    let k = (serial, 6);
+    let r = u.core.hit(k).expect("the filler's Choice is shown").visible;
+    let m = [(r[0] + r[2]) * 0.5, (r[1] + r[3]) * 0.5];
+    u.tick(&at(m, 0, 0));
+    u.tick(&at(m, button::LEFT, 0));
+    u.tick(&at(m, 0, button::LEFT));
+    assert_eq!(u.core.dropdown().map(|d| d.0), Some(k), "open");
+    (k, at)
+}
+
+/// #3348: a click on an option of a Choice in a slot's filler (a mod's setting in the Insert menu's Mods tab) chooses
+/// it, as the keys do; the hosted page under the pointer is the filler's window, not another mod's over the list.
+#[test]
+fn a_click_on_an_option_of_a_choice_in_a_slots_filler_chooses_it() {
+    let mut u = Ui::new();
+    let at = mods_tab_choice(&mut u);
+    u.core.take_events();
+    let p = u.core.dropdown_option_at(2).unwrap();
+    u.tick(&at(p, 0, 0));
+    u.tick(&at(p, button::LEFT, 0));
+    u.tick(&at(p, 0, button::LEFT));
+    let evs = u.core.take_events();
+    assert!(
+        evs.iter()
+            .any(|e| e.mod_serial == 2 && e.node == 6 && e.kind == Ev::Change && e.payload == Payload::Number(2.0)),
+        "the clicked option reaches the filler's Choice: {evs:?}"
+    );
+    assert!(!evs.iter().any(|e| e.kind == Ev::Press), "the rows under the list hear nothing: {evs:?}");
+    assert!(u.core.dropdown().is_none(), "closed");
+}
+
+/// #3348: the pointer over the open list of a filler's Choice is the list's: its cursor follows it, and the filler's
+/// rows under the list are not hovered.
+#[test]
+fn the_pointer_over_the_list_of_a_choice_in_a_slots_filler_is_the_lists() {
+    let mut u = Ui::new();
+    let at = mods_tab_choice(&mut u);
+    let p = u.core.dropdown_option_at(3).unwrap();
+    assert!((10..20).filter_map(|id| u.core.hit((2, id))).any(|h| inside(h.visible, p)), "the list covers a row");
+    u.tick(&at(p, 0, 0));
+    assert_eq!(u.core.hover, None, "no row under the list hovered");
+    assert_eq!(u.core.dropdown_cursor(), Some(3), "the cursor under the pointer");
+}
+
+/// #3348's rule kept: where another mod's window is over the open list of a Choice in a window's slot filler, the
+/// pointer there is that window's (its row hovered), and a click there chooses nothing.
+#[test]
+fn another_mods_window_over_the_list_of_a_fillers_choice_has_the_pointer() {
+    let mut u = Ui::new();
+    u.commit(json!([["create", 1, "Window", {"title": "W", "width": 600, "x": 100, "y": 100}],
+        ["create", 3, "Slot", {"name": "body"}], ["insert", 1, 3, 0], ["mount", 1, "window", {"focus": true}]]));
+    let hash = format!("{:x}", crate::ops::slot_hash("test", "body"));
+    let mount = |u: &mut Ui, serial, id: &str, b: Value| {
+        let changes = Shadow::default().commit(&b, ALL, &|_| Ok(())).unwrap();
+        u.core.apply(Msg::Batch { mod_serial: serial, id: Arc::from(id), name: Arc::from(id), changes });
+        for _ in 0..3 {
+            u.tick(&Input::default());
+        }
+    };
+    mount(
+        &mut u,
+        2,
+        "filler",
+        json!([["style", 1, {"size": {"width": 540, "height": 60}}],
+        ["create", 6, "Choice", {"style": 1, "options": ["A", "B", "C", "D", "E", "F"], "value": 0, "onChange": true}],
+        ["mount", 6, "slot", {"hash": hash}]]),
+    );
+    // (a third mod's window just under the first, which the list opens over)
+    let below = u.core.window_frame((1, 1)).unwrap()[3] + 5.0;
+    mount(
+        &mut u,
+        3,
+        "third",
+        json!([["style", 1, {"size": {"width": 600, "height": 400}}],
+        ["create", 1, "Window", {"title": "T", "width": 600, "x": 100, "y": below}],
+        ["create", 2, "Pressable", {"onPress": true, "style": 1}], ["insert", 1, 2, 0], ["mount", 1, "window", null]]),
+    );
+    let r = u.core.hit((2, 6)).unwrap().rect;
+    click(&mut u, &Input::default(), [(r[0] + r[2]) * 0.5, (r[1] + r[3]) * 0.5]);
+    assert_eq!(u.core.dropdown().map(|d| d.0), Some((2, 6)), "open");
+    let row = u.core.hit((3, 2)).unwrap().visible;
+    let p = (0..6).filter_map(|i| u.core.dropdown_option_at(i)).find(|p| inside(row, *p)).expect("an option over it");
+    assert_eq!(u.core.window_at(p), Some((3, 1)), "the other window over the list there");
+    u.core.take_events();
+    u.tick(&Input { pointer: p, flags: flag::POINTER_IN, ..Input::default() });
+    assert_eq!(u.core.hover, Some((3, 2)), "its row hovered");
+    click(&mut u, &Input::default(), p);
+    let evs = u.core.take_events();
+    assert!(!evs.iter().any(|e| e.kind == Ev::Change), "nothing chosen: {evs:?}");
+    assert!(u.core.dropdown().is_none(), "closed");
+}
+
+/// #3348, as deep as fillers go: a click on an option of a Choice in a filler of the Mods tab's own slot (a third mod's
+/// page in it) chooses it too.
+#[test]
+fn a_click_on_an_option_of_a_choice_in_a_fillers_filler_chooses_it() {
+    let mut u = Ui::new();
+    let (k, at) = mods_tab(&mut u, plain_page(), ChoiceAt { over: 0, under: 6, nested: true });
+    u.core.take_events();
+    let p = u.core.dropdown_option_at(2).unwrap();
+    u.tick(&at(p, 0, 0));
+    assert_eq!(u.core.dropdown_cursor(), Some(2), "the cursor under the pointer");
+    u.tick(&at(p, button::LEFT, 0));
+    u.tick(&at(p, 0, button::LEFT));
+    let evs = u.core.take_events();
+    assert!(
+        evs.iter().any(|e| (e.mod_serial, e.node) == k && e.kind == Ev::Change && e.payload == Payload::Number(2.0)),
+        "the clicked option reaches the inner filler's Choice: {evs:?}"
+    );
+    assert!(!evs.iter().any(|e| e.kind == Ev::Press), "the rows under the list hear nothing: {evs:?}");
+}
+
+/// The hosted page of [`mods_tab`] as the Insert menu's: its Slot (3) in a Scroll (2) `view` high, a Pressable (4)
+/// `above` high over it and one (7) 250 high under it.
+fn scroll_page(above: f32, view: f32) -> Value {
+    let column = json!({"flexDirection": "column", "size": {"width": "100%", "height": "100%"}});
+    let tall = |h: f32| json!({"flexShrink": 0, "size": {"width": "100%", "height": h}});
+    json!([["style", 1, column], ["style", 2, tall(view)], ["style", 3, tall(above)], ["style", 4, tall(250.0)],
+        ["create", 1, "Box", {"style": 1}], ["create", 4, "Pressable", {"onPress": true, "style": 3}],
+        ["create", 2, "Scroll", {"style": 2}], ["create", 3, "Slot", {"name": "body"}],
+        ["create", 7, "Pressable", {"onPress": true, "style": 4}],
+        ["insert", 2, 3, 0], ["insert", 1, 4, 0], ["insert", 1, 2, 0], ["insert", 1, 7, 0],
+        ["mount", 1, "settings", null]])
+}
+
+/// The box of [`scroll_page`]'s Scroll, target px.
+fn scroll_box(u: &Ui) -> [f32; 4] {
+    let v = u.core.layout_of(1, 2).unwrap();
+    let s = u.core.scale;
+    [v[0] * s, v[1] * s, (v[0] + v[2]) * s, (v[1] + v[3]) * s]
+}
+
+/// #3348: a filler's list is drawn cut to what its slot shows (the menu's Scroll): the part of it the Scroll hides is
+/// not the list's but the page's under it. Here the Scroll shows less of the Choice than a row of its list, so the list
+/// is all outside it: the pointer there hovers the page's control and a click there chooses nothing.
+#[test]
+fn the_part_of_a_fillers_list_its_slot_hides_has_no_pointer() {
+    let mut u = Ui::new();
+    let (_, at) = mods_tab(&mut u, scroll_page(250.0, 40.0), ChoiceAt { over: 0, under: 0, nested: false });
+    let shown = scroll_box(&u);
+    let p = u.core.dropdown_option_at(0).unwrap();
+    assert!(!inside(shown, p), "the option outside the Scroll: {p:?} {shown:?}");
+    let under = [4, 7].into_iter().find(|id| inside(u.core.hit((1, *id)).unwrap().visible, p));
+    assert!(under.is_some(), "a control of the page under it");
+    u.core.take_events();
+    u.tick(&at(p, 0, 0));
+    assert_eq!(u.core.hover, under.map(|id| (1, id)), "the page's control hovered");
+    u.tick(&at(p, button::LEFT, 0));
+    u.tick(&at(p, 0, button::LEFT));
+    let evs = u.core.take_events();
+    assert!(!evs.iter().any(|e| e.kind == Ev::Change), "nothing chosen: {evs:?}");
+    assert!(u.core.dropdown().is_none(), "closed");
+}
+
+/// #3348: the list of a filler's Choice low in the menu's Scroll turns up, inside the card and the Scroll (which it is
+/// drawn cut to), rather than run down out of it over the page's control below; its options are then the pointer's.
+#[test]
+fn the_list_of_a_fillers_choice_low_in_its_scroll_turns_up_inside_it() {
+    let mut u = Ui::new();
+    let (k, at) = mods_tab(&mut u, scroll_page(0.0, 400.0), ChoiceAt { over: 5, under: 0, nested: false });
+    let c = u.core.hit(k).unwrap().rect;
+    let shown = scroll_box(&u);
+    let s = u.core.scale;
+    let (_, r, _) = u.core.dropdown().unwrap();
+    assert!(r[3] <= c[1], "over its Choice: {r:?} {c:?}");
+    for room in [[100.0 * s, 100.0 * s, 900.0 * s, 700.0 * s], shown] {
+        assert!(r[0] >= room[0] && r[1] >= room[1] && r[2] <= room[2] && r[3] <= room[3], "inside {room:?}: {r:?}");
+    }
+    u.core.take_events();
+    let p = u.core.dropdown_option_at(3).unwrap();
+    u.tick(&at(p, 0, 0));
+    u.tick(&at(p, button::LEFT, 0));
+    u.tick(&at(p, 0, button::LEFT));
+    let evs = u.core.take_events();
+    assert!(evs.iter().any(|e| (e.mod_serial, e.node) == k && e.payload == Payload::Number(3.0)), "chosen: {evs:?}");
+}
+
 #[test]
 fn tab_titles_take_their_texts_width_and_scroll_to_the_selected_one_when_they_pass_the_strip() {
     let mut f = crate::text::Fonts::new();
