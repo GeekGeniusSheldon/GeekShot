@@ -200,6 +200,12 @@ VkBufferUsageFlags scene_buffer_usage();
 // ---- vk_rt_mask.cpp ---------------------------------------------------------------------------------------------------
 /// The frame's view, for every part: taken from the scene's draws (vk_temporal.cpp's rule: the vertex stage's uniform
 /// buffer 3 holds the view-projection at 0x30, row major, clip = M * position)
+/// The least a scene is, in pixels: the game draws a 128 x 128 environment probe before the scene, some frames, with cameras
+/// of its own (Market_Child: at the player, 3.8 m from the scene's camera), and a model's portrait or a reflection is smaller
+/// than the scene too. Neither the view (mask_note_draw) nor the scene part takes a target under it. 1280 x 720 at a third,
+/// the lowest dynamic resolution, is 427 x 240
+constexpr uint64_t kSceneMinArea = 320 * 180;
+
 struct View {
     bool valid = false;
     uint64_t frame = 0;                 // (texture_frame_no() when taken)

@@ -3056,7 +3056,7 @@ void scene_note_draw(const NvnState& s, const Program& p, const DrawArgs& d, con
         // 128 x 128 environment probe before the scene, some frames, with cameras of its own. Taken for the frame's first
         // "scene", its mesh draws were captured and, the notes cleared when the real scene began, stayed: geometry by the
         // wrong camera, in no view, that stood between the ground and the sun (program 6ea0c171f1a7b6d8, found with tlass))
-        if (area < S.area || area < 320 * 180 || !camera_of(S, s, at)) return;
+        if (area < S.area || area < kSceneMinArea || !camera_of(S, s, at)) return;
         if (area > S.area || at.depth != S.depth) {
             if (area == S.area) return;   // (another target of the scene's size: the first one with a camera is the scene)
             S.notes.clear(), S.geos.clear();
