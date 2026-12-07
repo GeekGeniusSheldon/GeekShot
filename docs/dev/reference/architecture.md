@@ -358,7 +358,10 @@ With `RX_VK_CAP_READY` (on on Linux) the places are by size: the twelve are for 
 smaller ones have 32 of their own, within the same byte allowance. A completed capture that finds its kind's places
 full replaces a spare of that kind (the most represented size among them first, as above), so a small return never
 lets a large spare go for a place; one that finds the bytes short replaces any spare, as above. With
-`RX_VK_CAP_ARENA_MB` a capture's buffer made in the arena goes back to it and is no spare.
+`RX_VK_CAP_ARENA_MB`, an arena buffer goes to the capture free thread when
+retired. Its space in the arena becomes reusable once the worker destroys the
+buffer. Set `RX_VK_CAP_FREE_ASYNC=0` to destroy the buffer and return its space
+synchronously on the retiring thread.
 
 `unaccounted` is the driver's count less the VRAM sum. It is the memory the renderer did not allocate itself: the
 swapchain, the driver's pipelines and its own objects, memory the upscaler libraries allocate internally, two small

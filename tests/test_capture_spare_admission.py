@@ -64,7 +64,7 @@ static void release(VkBuffer b, std::vector<VkBuffer>& into) {
     into.push_back(b);
 }
 static void destroy_buffer(VkBuffer b, VmaAllocation) { release(b, destroyed); }
-static void destroy_buffer_later(VkBuffer b, VmaAllocation) { release(b, queued); }
+static bool destroy_buffer_later(VkBuffer b, VmaAllocation, uint64_t = 0) { release(b, queued); return true; }
 static void cap_prewarm_class(uint64_t) {}
 // (longshot) What the get and the free ask of RX_VK_CAP_READY: the switch (off, as on Windows: every scenario of main's
 // below, twelve places for all sizes), its counts, and the pages' touch (no buffer here is mapped memory).
@@ -82,8 +82,7 @@ static void cap_arena_start() {}
 static bool cap_arena_buffer(uint64_t, unsigned, VkBuffer&, VmaAllocation&, void**) { return false; }
 static bool cap_arena_owns(VmaAllocation) { return false; }
 static void cap_note_arena(bool) {}
-static uint64_t cap_arena_give_back() { return 0; }
-static void cap_note_arena_given_back(uint64_t) {}
+static void memory_capture_arena_pressure() {}
 static bool env_on(const char*) { return false; }
 struct StartSettings { int capture_min_mb = 0; };   // (the game's settings as the run started: Auto)
 static const StartSettings& settings_start() { static const StartSettings s; return s; }
