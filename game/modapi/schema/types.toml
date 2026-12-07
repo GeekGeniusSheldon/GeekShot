@@ -1032,6 +1032,11 @@ fields = [
   { name = "file", type = "string", doc = "Its actor file's name (`ActorInfo.file`); empty when it could not be read." },
   { name = "reaction", type = "GuardReaction?", doc = "What the block did to it; null for a reaction no run has named yet." },
   { name = "nayrusLove", type = "bool", doc = "Its Nayru's Love took the hit (Link's), not a shield." },
+  { name = "sourceKind", type = "DamageSourceKind?", doc = "Who dealt the blocked hit, as `ActorDamage.sourceKind` tells a hit's: `player` when its owner is Link (his sword on an enemy's guard), `other` when it is another actor or the game names no attacker; null when the attacker or its owner could not be read." },
+  { name = "sourceKey", type = "string?", doc = "The key of the actor that dealt it (`list({ key })` gives it): the projectile for a shot (a rock), the attacker for a blow (an enemy's own body, or Link's sword: his blow is told by the sword, not by him); null when it is not in the list or could not be read." },
+  { name = "sourceType", type = "string?", doc = "That actor's type, by the game's own name; null with it." },
+  { name = "ownerKey", type = "string?", doc = "The key of who threw, shot or wielded it, where the game links it to its creator; the attacker itself when the game names no creator; null when unknown (a creator named that cannot be told, as one already gone)." },
+  { name = "ownerType", type = "string?", doc = "The owner's type; null with it." },
   { name = "frame", type = "int", doc = "The game frame it was seen at." },
 ]
 
@@ -1049,7 +1054,7 @@ fields = [
   { name = "sourceKind", type = "DamageSourceKind?", doc = "Who dealt it: `player` for Link's blow or what he threw or shot (its owner is Link, so his own bomb's blast on him too), `other` for another actor's (its shot sent back by his shield stays its own) or a hit with no source (a fall, or a blow the game names no attacker for, such as a Deku stick breaking); null when a blow's or shot's attacker or its owner could not be read." },
   { name = "sourceKey", type = "string?", doc = "The key of the actor that hit (`list({ key })` gives it): the projectile (a rock, an arrow, a bomb) or the attacker itself for a blow; null when the hit has none the list has (a fall, fire on the ground, an enemy's hold such as a ReDead's bite, or a mod's scripted hit, which are no blow or shot), or it could not be read." },
   { name = "sourceType", type = "string?", doc = "That actor's type, by the game's own name; null with it." },
-  { name = "ownerKey", type = "string?", doc = "The key of who threw or shot it, where the game links the projectile to its creator; the attacker itself for a blow; null when unknown." },
+  { name = "ownerKey", type = "string?", doc = "The key of who threw or shot it, where the game links the projectile to its creator; the attacker itself for a blow the game names no creator for; null when unknown (a creator named that cannot be told, as one already gone)." },
   { name = "ownerType", type = "string?", doc = "The owner's type; null with it." },
   { name = "damageType", type = "DamageType?", doc = "What it was dealt with: the first of its blow's or shot's kinds of damage, in the game's order (Link's sword `smallWeapon`, a Deku stick `largeWeapon`, a seed `slingshotBullet`, a bomb `bomb`, any arrow `arrow`, Din's Fire `fire`); null for a hit with no blow or shot (a fall, fire on the ground, an enemy's hold such as a ReDead's bite, a mod's scripted hit) or when it could not be read. A damage rule's `where.damageType` matches any of the hit's kinds." },
   { name = "frame", type = "int", doc = "The game frame it was seen at." },

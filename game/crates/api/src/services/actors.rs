@@ -583,6 +583,8 @@ impl Services {
             let n = g.len();
             for block in g {
                 let Some(a) = game_core::actors::by_life(main, block.target) else { continue };
+                let src = game_core::actors::by_address(main, block.source, block.source_serial);
+                let own = game_core::actors::by_address(main, block.owner, block.owner_serial);
                 let e = ActorGuard {
                     actor: handle_of(&a),
                     key: key_of(&a),
@@ -590,6 +592,14 @@ impl Services {
                     file: a.file.clone(),
                     reaction: game_core::guard::reaction_name(block.guard_type).and_then(GuardReaction::by_name),
                     nayrus_love: block.nayrus_love,
+                    source_kind: block.from.map(|k| match k {
+                        game_core::rules::SourceKind::Player => DamageSourceKind::Player,
+                        game_core::rules::SourceKind::Other => DamageSourceKind::Other,
+                    }),
+                    source_key: src.as_ref().map(key_of),
+                    source_type: src.as_ref().map(|s| s.type_name.clone()),
+                    owner_key: own.as_ref().map(key_of),
+                    owner_type: own.as_ref().map(|s| s.type_name.clone()),
                     frame: self.frame_no(),
                 };
                 scripts.fire(main, self, EventId::ActorsGuarded as u16, &e.to_value(), None);

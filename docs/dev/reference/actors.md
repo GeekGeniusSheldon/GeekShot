@@ -330,7 +330,10 @@ read with its reader count). Which of the two a hit goes through is said in the 
   (filled before the write and kept after it, so it is left out of a write with no external part): a projectile, or
   the attacker for a blow;
 - its owner: the source's Shootable component's creator link (+0x70), else its own creator link (+0x438, what
-  QueryActorGetCreatorLink reads), else the source itself;
+  QueryActorGetCreatorLink reads), else the source itself, but only when neither link names a creator (its id all
+  ones, or no handle: never filled in): a creator
+  link that is set but stale, being deleted or unreadable leaves the owner unknown (`rules::link_source`), never the
+  source itself;
 - the source kind: `player` when the internal part is marked Link's (bit 0 of +0x1370, written with the internal part
   and copied to +0x18b8 after the write, which QueryGetLastInternalDamageIsDamagedFromPlayer reads) or the external
   part's owner is Link (`Player`); unknown when the external part's attacker link is set but stale, being deleted or
@@ -412,8 +415,28 @@ Radeon RX 7800 XT, 2026-12-05):
   written again only after the main thread has taken it, so a writer held up across a wrap cannot overwrite a newer
   note; past 256 notes between two frames the newest are dropped and counted). The main thread takes them after the
   frame's other events (`guarded` is order 32, the last).
-- Not told yet: who dealt the blocked hit and with what (whether the attacker's link and the damage kinds are fresh at a
-  guard was not checked).
+- Who dealt it: the hit's first field (`+0x00`, `game_core::layout::guard::HIT_SOURCE_AT`) is an actor link to what
+  hit. A run that logged every live actor link in the hit's first `0xa0` bytes and the record's first `0x100` at each
+  block (Windows 10, Radeon RX 7800 XT, 2026-12-06, two runs, 43 blocks) found it alone in the hit, and the same link
+  kept in the record at `+0x80` (life `+0x108`): Link's sword when a Wolfos blocked it (the Master Sword 18, Biggoron's
+  Sword 5), a Wolfos on his shield (8), a rock on his shield (2), a Tektite his Nayru's Love took (6) or his shield
+  took (4). It is read at the site as the damage's write reads its attacker (`rules::link_source`: the actor, then its
+  owner from the Shootable component's creator, else its creator link, else itself when neither names a creator, as
+  above) and told as `sourceKind`,
+  `sourceKey`, `sourceType`, `ownerKey` and `ownerType`, as `actors.damaged` has them. At a block they are read on the
+  game's worker with copies that never fault (`rules::Reads::Copied`, `host_sys::mem::copy_out`): the attacker or its
+  creator may have been released since, and on Windows a plain read of a page the game gave back would fault and commit
+  it. The actor's serial is read while its handle still names it (the handle is read again after), so a handle given to
+  another actor between the reads is unknown rather than the new actor. Link's blow is told by his
+  sword's actor (a blocked hit's link names the weapon), where `damaged` names him; its owner is Link.
+- A run of this reading (same PC, 2026-12-06, 31 blocks, a mod logging each `guarded`): a Wolfos blocking Link's
+  Master Sword (19) read `player`, source `Weapon_Sword_Master`, owner `Player`; his shield on a Wolfos's blow (5)
+  `other`, source and owner `Enemy_Wolfos`; his shield or Nayru's Love on an Octorok's rock (3) `other`, source
+  `ScrubDeku_DekuNut`, owner `Enemy_Octorok`; Nayru's Love on a Tektite (4) `other`, source and owner
+  `Enemy_Tektite_Blue`. Not run: a hit with no attacker at a block (an empty link: its id all ones, or no handle; read as `other` with no source), a
+  stale link (unknown), Linux.
+- Not told: what it was dealt with. At every block of the logging runs the defender's external damage (its attacker
+  link, its hit and its kinds of damage) was empty, so `damageType` has nothing fresh to read there.
 - In the Hall of Fallen Foes (a dream stage) a run saw neither Link nor any hit, so neither event may be told there.
 
 ### An actor's life at spawn

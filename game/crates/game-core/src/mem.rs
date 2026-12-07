@@ -62,6 +62,23 @@ pub fn read_bytes(base: u64, off: u64, out: &mut [u8]) -> bool {
     guest::read_bytes(a, out).is_ok()
 }
 
+/// Copies the bytes at `base + off` into `out` without ever faulting (`host_sys::mem::copy_out`): `false` when any of
+/// them may not be read, or, on Windows, lies on a page the game has given back. For pointers followed on a worker that
+/// may name memory released since (a blocked hit's attacker): a plain read of such a page would fault and commit it.
+#[must_use]
+pub fn copy_bytes(base: u64, off: u64, out: &mut [u8]) -> bool {
+    let Some(a) = at(base, off, out.len() as u64) else { return false };
+    host_sys::mem::copy_out(a, out)
+}
+
+/// The number at `base + off`, copied without faulting ([`copy_bytes`]): `None` when it may not be read.
+#[must_use]
+pub fn copy<T: Scalar>(base: u64, off: u64) -> Option<T> {
+    let mut b = [0u8; 8];
+    let b = &mut b[..T::SIZE];
+    copy_bytes(base, off, b).then(|| T::from_le(b))
+}
+
 /// Copies `bytes` to `base + off`, and marks the pages written: `false` (nothing written) when any byte may not be.
 #[must_use]
 pub fn write_bytes(base: u64, off: u64, bytes: &[u8]) -> bool {
@@ -147,6 +164,12 @@ impl<T: Scalar> Field<T> {
     #[must_use]
     pub fn read(self, base: u64) -> Option<T> {
         read(base, self.off)
+    }
+
+    /// The field of the record at `base`, copied without faulting ([`copy_bytes`]): `None` when it may not be read.
+    #[must_use]
+    pub fn copy(self, base: u64) -> Option<T> {
+        copy(base, self.off)
     }
 
     /// Writes the field of the record at `base`: `false` when it may not be written.

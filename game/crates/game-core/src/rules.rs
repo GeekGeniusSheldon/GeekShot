@@ -821,32 +821,182 @@ pub fn link_actor(link: u64) -> Option<u64> {
     (!layout::ACTOR_DELETING.contains(&state)).then_some(actor)
 }
 
-/// The actor the link `off` bytes into the record at `base` names.
-fn link_at(base: u64, off: u64) -> Option<u64> {
-    base.checked_add(off).and_then(link_actor)
+/// How a walk of the game's actor links reads memory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reads {
+    /// Bounded reads ([`mem::read`]): where the game holds what the walk reaches while the code runs (the damage's
+    /// write, inside the game's own hit).
+    Bounded,
+    /// Copies that never fault ([`mem::copy`], `host_sys::mem::copy_out`): for a walk on a worker that may reach an
+    /// actor or a handle the game has given back since (a blocked hit's attacker and its creator). On Windows a plain
+    /// read of a decommitted page would fault and commit it.
+    Copied,
+}
+
+impl Reads {
+    fn u32(self, field: crate::mem::Field<u32>, base: u64) -> Option<u32> {
+        match self {
+            Reads::Bounded => field.read(base),
+            Reads::Copied => field.copy(base),
+        }
+    }
+
+    /// The word a pointer field holds, 0 included (`None`: unread).
+    fn word(self, field: crate::mem::Field<u64>, base: u64) -> Option<u64> {
+        match self {
+            Reads::Bounded => field.read(base),
+            Reads::Copied => field.copy(base),
+        }
+    }
+
+    /// The pointer a field holds, `None` when unread or null.
+    fn ptr(self, field: crate::mem::Field<u64>, base: u64) -> Option<u64> {
+        self.word(field, base).filter(|&p| p != 0)
+    }
+
+    fn bytes(self, base: u64, off: u64, out: &mut [u8]) -> bool {
+        match self {
+            Reads::Bounded => mem::read_bytes(base, off, out),
+            Reads::Copied => mem::copy_bytes(base, off, out),
+        }
+    }
+}
+
+/// What an actor link holds now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Linked {
+    /// Nothing: the game named no actor there (the link's id is all ones, or it has no handle).
+    Empty,
+    /// A live actor, with its serial read while its handle still named it.
+    Actor {
+        /// The actor.
+        actor: u64,
+        /// Its serial ([`layout::ACTOR_SERIAL`]).
+        serial: u32,
+    },
+    /// Set, but stale, being deleted or unreadable: an actor the game named that cannot be told now.
+    Unknown,
+}
+
+/// What the actor link at `link` holds ([`Linked`]): the game's own lock-free test, then the actor's serial, then the
+/// handle again, so an actor deleted and its handle given to another between the reads is unknown rather than the new
+/// actor under the old link.
+#[must_use]
+pub fn link_state(link: u64, reads: Reads) -> Linked {
+    let Some(id) = reads.u32(layout::LINK_ID, link) else { return Linked::Unknown };
+    if id == u32::MAX {
+        return Linked::Empty;
+    }
+    let handle = match reads.word(layout::LINK_HANDLE, link) {
+        None => return Linked::Unknown,
+        // (a link with no handle names nothing: never filled in, as an actor no one made)
+        Some(0) => return Linked::Empty,
+        Some(h) => h,
+    };
+    if reads.u32(layout::HANDLE_ID, handle) != Some(id) {
+        return Linked::Unknown;
+    }
+    let Some(actor) = reads.ptr(layout::HANDLE_ACTOR, handle) else { return Linked::Unknown };
+    match reads.u32(layout::ACTOR_STATE, actor) {
+        Some(state) if !layout::ACTOR_DELETING.contains(&state) => {}
+        _ => return Linked::Unknown,
+    }
+    let Some(serial) = reads.u32(layout::ACTOR_SERIAL, actor) else { return Linked::Unknown };
+    if reads.u32(layout::HANDLE_ID, handle) != Some(id) || reads.ptr(layout::HANDLE_ACTOR, handle) != Some(actor) {
+        return Linked::Unknown;
+    }
+    Linked::Actor { actor, serial }
+}
+
+/// The link `off` bytes into the record at `base` ([`link_state`]).
+fn link_state_at(base: u64, off: u64, reads: Reads) -> Linked {
+    base.checked_add(off).map_or(Linked::Unknown, |l| link_state(l, reads))
+}
+
+/// The hash of an actor's type (as [`actor_type`] names it: its life component's name, else its file's), with no
+/// name made: `None` unread.
+#[must_use]
+pub fn actor_type_hash(actor: u64, reads: Reads) -> Option<u32> {
+    let mut buf = [0u8; layout::TYPE_NAME_CAP];
+    let life = reads.ptr(layout::ACTOR_COMPONENTS, actor).and_then(|c| reads.ptr(layout::COMPONENTS_LIFE, c));
+    if let Some(resource) = life.and_then(|l| reads.ptr(layout::LIFE_RESOURCE, l))
+        && reads.bytes(resource, layout::RESOURCE_NAME_AT, &mut buf)
+        && let Some(h) = type_hash(&buf)
+    {
+        return Some(h);
+    }
+    let file = reads.ptr(layout::ACTOR_FILE, actor)?;
+    if !reads.bytes(file, 0, &mut buf) {
+        return None;
+    }
+    type_hash(&buf)
+}
+
+/// [`type_name`]'s test, giving only the hash.
+fn type_hash(buf: &[u8]) -> Option<u32> {
+    let len = buf.iter().position(|&b| b == 0)?;
+    let name = &buf[..len];
+    if name.is_empty() || !name.iter().all(|&b| b.is_ascii_alphanumeric() || b == b'_') {
+        return None;
+    }
+    Some(flags::hash(name))
 }
 
 /// Who dealt the hit at a life component's damage's write (`game_hit_source`): all 0 when it cannot be read.
 #[must_use]
 pub fn hit_source(component: u64) -> HitSource {
-    let mut out = HitSource::default();
     if component == 0 {
-        return out;
+        return HitSource::default();
     }
-    let Some(a) = link_at(component, layout::LIFE_ATTACKER_AT) else { return out };
+    component.checked_add(layout::LIFE_ATTACKER_AT).map_or_else(HitSource::default, |l| link_source(l, Reads::Bounded))
+}
+
+/// The owner of actor `a` (serial `serial`): who shot or threw it (its Shootable component's creator), else who made
+/// it (its own creator link), else itself (a blow), `None` when a creator is named but cannot be told (a stale link,
+/// one being deleted, or memory that cannot be read): the owner is then unknown, never the actor itself.
+fn owner_of(a: u64, serial: u32, reads: Reads) -> Option<(u64, u32)> {
+    let shootable = match reads.word(layout::ACTOR_COMPONENTS, a) {
+        None => Linked::Unknown,
+        Some(0) => Linked::Empty,
+        Some(c) => match reads.word(layout::COMPONENTS_SHOOTABLE, c) {
+            None => Linked::Unknown,
+            Some(0) => Linked::Empty,
+            Some(s) => link_state_at(s, layout::SHOOTABLE_CREATOR_AT, reads),
+        },
+    };
+    if let Linked::Actor { actor, serial } = shootable {
+        return Some((actor, serial));
+    }
+    let creator = link_state_at(a, layout::ACTOR_CREATOR_AT, reads);
+    if let Linked::Actor { actor, serial } = creator {
+        return Some((actor, serial));
+    }
+    (shootable == Linked::Empty && creator == Linked::Empty).then_some((a, serial))
+}
+
+/// Who dealt a hit, from the actor link at `link` that names what hit (an attacker for a blow, a projectile for a shot)
+/// and that actor's owner ([`owner_of`]): all 0 when the link is empty or cannot be read, the owner's fields 0 when only
+/// the owner is unknown. The damage's write ([`hit_source`], [`Reads::Bounded`]) and a block (`game_core::guard`,
+/// [`Reads::Copied`]) read their links so. Any thread.
+#[must_use]
+pub fn link_source(link: u64, reads: Reads) -> HitSource {
+    source_of(link_state(link, reads), reads)
+}
+
+/// [`link_source`] from a link already resolved ([`link_state`]): for a caller that also needs the link's state (a
+/// block tells "no attacker" from it).
+#[must_use]
+pub fn source_of(state: Linked, reads: Reads) -> HitSource {
+    let mut out = HitSource::default();
+    let Linked::Actor { actor: a, serial } = state else { return out };
     out.source = a;
-    out.source_type = actor_type(a).map_or(0, |t| t.hash);
-    out.source_serial = layout::ACTOR_SERIAL.read(a).unwrap_or(0);
-    // (its owner: the Shootable component's creator, else the actor's own creator link, else itself: a blow)
-    let owner = layout::ACTOR_COMPONENTS
-        .read_ptr(a)
-        .and_then(|c| layout::COMPONENTS_SHOOTABLE.read_ptr(c))
-        .and_then(|s| link_at(s, layout::SHOOTABLE_CREATOR_AT))
-        .or_else(|| link_at(a, layout::ACTOR_CREATOR_AT))
-        .unwrap_or(a);
-    out.owner = owner;
-    out.owner_type = if owner == a { out.source_type } else { actor_type(owner).map_or(0, |t| t.hash) };
-    out.owner_serial = layout::ACTOR_SERIAL.read(owner).unwrap_or(0);
+    out.source_serial = serial;
+    out.source_type = actor_type_hash(a, reads).unwrap_or(0);
+    if let Some((owner, owner_serial)) = owner_of(a, serial, reads) {
+        out.owner = owner;
+        out.owner_serial = owner_serial;
+        out.owner_type = if owner == a { out.source_type } else { actor_type_hash(owner, reads).unwrap_or(0) };
+    }
     out
 }
 
@@ -872,11 +1022,15 @@ pub fn hit_parts(component: u64) -> Option<HitParts> {
         internal: layout::INTERNAL_HIT.read(component)?,
         external: layout::EXTERNAL_HIT.read(component)?,
         internal_from_player: layout::INTERNAL_FROM_PLAYER.read(component)? & 1 != 0,
-        no_attacker: component
-            .checked_add(layout::LIFE_ATTACKER_AT)
-            .and_then(|link| layout::LINK_ID.read(link))
-            .is_some_and(|id| id == u32::MAX),
+        no_attacker: component.checked_add(layout::LIFE_ATTACKER_AT).is_some_and(|l| link_empty(l, Reads::Bounded)),
     })
+}
+
+/// The actor link at `link` is empty (its id all ones): the game names no actor there, on purpose. Not so for a link
+/// that is set but stale or unreadable (nor one that cannot be read at all). Read as `reads` says.
+#[must_use]
+pub fn link_empty(link: u64, reads: Reads) -> bool {
+    reads.u32(layout::LINK_ID, link).is_some_and(|id| id == u32::MAX)
 }
 
 /// Who dealt a hit (`player` or `other`), from its parts and its source as [`hit_source`] read it. The game marks only
@@ -888,24 +1042,34 @@ pub fn hit_parts(component: u64) -> Option<HitParts> {
 /// an internal hit not his, a hit of neither part). Pure.
 #[must_use]
 pub fn source_kind(parts: &HitParts, source: &HitSource) -> Option<SourceKind> {
-    let player = flags::hash(layout::PLAYER_NAME.as_bytes());
     if parts.internal > 0 && parts.internal_from_player {
         return Some(SourceKind::Player);
     }
     if parts.external > 0 {
-        if source.source == 0 {
-            return parts.no_attacker.then_some(SourceKind::Other);
-        }
-        if source.owner == 0 {
-            return None;
-        }
-        return match source.owner_type {
-            0 => None,
-            t if t == player => Some(SourceKind::Player),
-            _ => Some(SourceKind::Other),
-        };
+        return blow_kind(source, parts.no_attacker);
     }
     Some(SourceKind::Other)
+}
+
+/// Who dealt a blow or a shot (`player` or `other`) from its source as [`link_source`] read it: Link's when its owner
+/// is Link, another's when its owner is another actor, or when the game names no attacker (`no_attacker`, as the
+/// caller decides it: a block's link is [`Linked::Empty`] from [`link_state`], its id all ones or no handle; the
+/// damage's write tests the id alone, [`link_empty`], as #3267 settled); unknown when the source or its owner cannot
+/// be read (a link set but stale, being deleted or unreadable). Pure.
+#[must_use]
+pub fn blow_kind(source: &HitSource, no_attacker: bool) -> Option<SourceKind> {
+    let player = flags::hash(layout::PLAYER_NAME.as_bytes());
+    if source.source == 0 {
+        return no_attacker.then_some(SourceKind::Other);
+    }
+    if source.owner == 0 {
+        return None;
+    }
+    match source.owner_type {
+        0 => None,
+        t if t == player => Some(SourceKind::Player),
+        _ => Some(SourceKind::Other),
+    }
 }
 
 /// Whether a life component of that type name is Link's: his component's class, and its resource named "Player".
@@ -1558,6 +1722,112 @@ mod tests {
         assert_eq!(link_actor(link), None, "the handle is another actor's now");
         fake::write_u32(link + layout::LINK_ID.offset(), u32::MAX);
         assert_eq!(link_actor(link), None, "empty");
+    }
+
+    /// A fake actor at `at` named `name` (its file's name), live, with handle id `id` and serial `serial`: no
+    /// components and an empty creator link until a test gives them. Its handle is at `at + 0xc00`.
+    fn fake_actor(at: u64, id: u32, serial: u32, name: &str) {
+        let handle = at + 0xc00;
+        fake::write_u64(handle + layout::HANDLE_ACTOR.offset(), at);
+        fake::write_u32(handle + layout::HANDLE_ID.offset(), id);
+        fake::write_u32(at + layout::ACTOR_SERIAL.offset(), serial);
+        fake::write_u32(at + layout::ACTOR_STATE.offset(), 2);
+        let mut n = name.as_bytes().to_vec();
+        n.push(0);
+        fake::write(at + 0xd00, &n);
+        fake::write_u64(at + layout::ACTOR_FILE.offset(), at + 0xd00);
+        fake::write_u64(at + layout::ACTOR_COMPONENTS.offset(), 0);
+        fake::write_u32(at + layout::ACTOR_CREATOR_AT + layout::LINK_ID.offset(), u32::MAX);
+    }
+
+    /// An actor link at `at` naming the fake actor at `actor` by its handle and `id`.
+    fn fake_link(at: u64, actor: u64, id: u32) {
+        fake::write_u64(at + layout::LINK_HANDLE.offset(), actor + 0xc00);
+        fake::write_u32(at + layout::LINK_ID.offset(), id);
+    }
+
+    /// Gives the fake actor at `at` a Shootable component whose creator link names `shooter` (id `id`).
+    fn fake_shot_by(at: u64, shooter: u64, id: u32) {
+        let (components, shootable) = (at + 0x900, at + 0xe00);
+        fake::write_u64(at + layout::ACTOR_COMPONENTS.offset(), components);
+        fake::write_u64(components + layout::COMPONENTS_SHOOTABLE.offset(), shootable);
+        fake_link(shootable + layout::SHOOTABLE_CREATOR_AT, shooter, id);
+    }
+
+    /// The owner of what hit: its shooter, else its creator, else itself only when no creator is named; a creator named
+    /// but stale makes the owner unknown (never the projectile itself), the source still told. The same in both kinds
+    /// of reads, and at the damage's write ([`hit_source`]).
+    #[test]
+    fn a_named_creator_that_cannot_be_told_leaves_the_owner_unknown() {
+        for reads in [Reads::Bounded, Reads::Copied] {
+            fake::reset();
+            fake::map(BASE, 0x10000);
+            let (rock, octorok, spawner, wolfos, hit) =
+                (BASE, BASE + 0x1000, BASE + 0x2000, BASE + 0x3000, BASE + 0x8000);
+            fake_actor(rock, 11, 111, "Octorok_Rock");
+            fake_actor(octorok, 12, 112, "Enemy_Octorok");
+            fake_actor(spawner, 13, 113, "Spawner");
+            fake_actor(wolfos, 14, 114, "Enemy_Wolfos");
+            let ty = |n: &[u8]| flags::hash(n);
+
+            // a rock its Octorok shot: the Octorok owns it
+            fake_shot_by(rock, octorok, 12);
+            fake_link(hit, rock, 11);
+            let shot = link_source(hit, reads);
+            assert_eq!(
+                (shot.source, shot.source_serial, shot.owner, shot.owner_serial),
+                (rock, 111, octorok, 112),
+                "{reads:?}: the shooter"
+            );
+            assert_eq!((shot.source_type, shot.owner_type), (ty(b"Octorok_Rock"), ty(b"Enemy_Octorok")));
+            assert_eq!(blow_kind(&shot, false), Some(SourceKind::Other));
+
+            // the Octorok gone (its handle another actor's now): the owner is unknown, not the rock
+            fake::write_u32(octorok + 0xc00 + layout::HANDLE_ID.offset(), 99);
+            let stale = link_source(hit, reads);
+            assert_eq!((stale.source, stale.source_serial), (rock, 111), "{reads:?}: the source still told");
+            assert_eq!((stale.owner, stale.owner_serial, stale.owner_type), (0, 0, 0), "{reads:?}: owner unknown");
+            assert_eq!(blow_kind(&stale, false), None, "{reads:?}: whose hit unknown");
+
+            // ... unless the rock's own creator link names a live actor: that one owns it
+            fake_link(rock + layout::ACTOR_CREATOR_AT, spawner, 13);
+            let made = link_source(hit, reads);
+            assert_eq!((made.owner, made.owner_serial), (spawner, 113), "{reads:?}: the valid alternate creator");
+
+            // a Wolfos's blow, no creator named: it owns itself; a creator named but stale: unknown
+            fake_link(hit, wolfos, 14);
+            let blow = link_source(hit, reads);
+            assert_eq!(
+                (blow.owner, blow.owner_serial, blow.owner_type),
+                (wolfos, 114, ty(b"Enemy_Wolfos")),
+                "{reads:?}"
+            );
+            fake::write_u32(wolfos + layout::ACTOR_CREATOR_AT + layout::LINK_ID.offset(), 0);
+            fake::write_u64(wolfos + layout::ACTOR_CREATOR_AT + layout::LINK_HANDLE.offset(), 0);
+            assert_eq!(link_source(hit, reads).owner, wolfos, "{reads:?}: a creator link never filled in names no one");
+            fake_link(wolfos + layout::ACTOR_CREATOR_AT, octorok, 12);
+            assert_eq!(link_source(hit, reads).owner, 0, "{reads:?}: a stale creator of a blow");
+
+            // a link set but naming no live actor: nothing told; an empty one: nothing, and empty
+            fake::write_u32(hit + layout::LINK_ID.offset(), 77);
+            assert_eq!(link_source(hit, reads), HitSource::default(), "{reads:?}: a stale link");
+            assert!(!link_empty(hit, reads));
+            fake::write_u32(hit + layout::LINK_ID.offset(), u32::MAX);
+            assert_eq!(link_state(hit, reads), Linked::Empty);
+            assert!(link_empty(hit, reads));
+        }
+        // the damage's write reads its attacker so too
+        fake::reset();
+        fake::map(BASE, 0x10000);
+        let (rock, octorok, component) = (BASE, BASE + 0x1000, BASE + 0x6000);
+        fake_actor(rock, 11, 111, "Octorok_Rock");
+        fake_actor(octorok, 12, 112, "Enemy_Octorok");
+        fake_shot_by(rock, octorok, 12);
+        fake_link(component + layout::LIFE_ATTACKER_AT, rock, 11);
+        assert_eq!(hit_source(component).owner, octorok, "the damage's attacker's owner");
+        fake::write_u32(octorok + 0xc00 + layout::HANDLE_ID.offset(), 99);
+        let h = hit_source(component);
+        assert_eq!((h.source, h.owner), (rock, 0), "a stale shooter at the damage's write: unknown, not the rock");
     }
 
     #[test]

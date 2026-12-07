@@ -180,6 +180,8 @@ pub struct World {
     link_controller: u64,
     /// The actor links' ids handed out.
     link_ids: u32,
+    /// The hit record a fake block is handed in, made once and used again (the guard site reads it at once).
+    guard_hit: u64,
     /// The actors' ids handed out (the engine's, in their handles).
     actor_ids: u32,
     /// The ModelBind component's class (`attach.modelBindVtable`).
@@ -374,6 +376,7 @@ impl World {
             link_controller: 0,
             link_held: false,
             link_ids: 0,
+            guard_hit: 0,
             actor_ids: 1000,
             model_bind_class: 0,
             link_sp: 0,
@@ -590,19 +593,62 @@ impl World {
         }
     }
 
-    /// What the next hit is dealt with, as the game's external damage records it: its kinds of damage, a bit each
-    /// (game_core::rules::DAMAGE_TYPES; 0 none).
     /// A blocked hit handed to the life component of the actor that blocked, as the game's guard function takes it: a hit
-    /// with its guard type and flags, through the core's site (`actors.guard`).
-    pub fn guard(&mut self, component: u64, guard_type: u32, nayrus_love: bool) {
+    /// with its guard type and flags and its link to what dealt it (`source`, the key of what hit, `None` none: an
+    /// empty link), that actor's creator link naming `owner` (who threw or wielded it; `None` none: the source owns
+    /// itself), through the core's site (`actors.guard`). The links name the actors' own handles and ids, and the hit
+    /// record is one kept for these calls (the site reads it before this returns).
+    pub fn guard(
+        &mut self,
+        component: u64,
+        guard_type: u32,
+        nayrus_love: bool,
+        source: Option<&str>,
+        owner: Option<&str>,
+    ) {
         use game_core::layout::guard as gl;
-        let hit = self.alloc(0x100);
+        use game_core::layout::rules as lr;
+        if self.guard_hit == 0 {
+            self.guard_hit = self.alloc(0x100);
+        }
+        let hit = self.guard_hit;
         host_sys::fake::write_u32(hit + gl::HIT_GUARD_TYPE.offset(), guard_type);
         host_sys::fake::write_u32(hit + gl::HIT_GUARDED.offset(), 2);
         host_sys::fake::write(hit + gl::HIT_GUARD_FLAGS.offset(), &[if nayrus_love { gl::NAYRUS_LOVE } else { 0 }]);
+        let src = source.and_then(|k| self.actor_address(k));
+        let own = owner.and_then(|k| self.actor_address(k));
+        Self::link_to_own(hit + gl::HIT_SOURCE_AT, src);
+        if let Some(s) = src {
+            Self::link_to_own(s + lr::ACTOR_CREATOR_AT, own.filter(|o| *o != s));
+        }
         game_core::guard::site(component + gl::RECORD_IN_LIFE, hit);
     }
 
+    /// An actor's address in the fake game's memory, by its key ("Player" is Link, while he is here), `None` for no
+    /// such actor.
+    pub fn actor_address(&self, key: &str) -> Option<u64> {
+        if key == "Player" {
+            return self.link_here.then_some(self.link);
+        }
+        self.actor(key).map(|a| a.address)
+    }
+
+    /// An actor link at `at` naming the actor at `actor` (`None`: empty) by the actor's own handle and id, as the game's
+    /// links do: no handle is made.
+    fn link_to_own(at: u64, actor: Option<u64>) {
+        use game_core::layout::attach as lt;
+        use game_core::layout::rules as lr;
+        let named = actor.and_then(|a| Some((lt::ACTOR_HANDLE.read(a)?, lt::ACTOR_ID.read(a)?)));
+        let Some((handle, id)) = named else {
+            host_sys::fake::write_u32(at + lr::LINK_ID.offset(), u32::MAX);
+            return;
+        };
+        host_sys::fake::write_u64(at + lr::LINK_HANDLE.offset(), handle);
+        host_sys::fake::write_u32(at + lr::LINK_ID.offset(), id);
+    }
+
+    /// What the next hit is dealt with, as the game's external damage records it: its kinds of damage, a bit each
+    /// (game_core::rules::DAMAGE_TYPES; 0 none).
     pub fn hit_with(&mut self, component: u64, damage_types: u32) {
         use game_core::layout::rules as lr;
         host_sys::fake::write_u32(component + lr::EXTERNAL_DAMAGE_TYPES.offset(), damage_types);
@@ -1105,6 +1151,10 @@ impl World {
             host_sys::fake::write(a.address + la::ROT.offset(), &rot);
             host_sys::fake::write_u32(a.address + ls2::ACTOR_STATE.offset(), ls2::STATE_IN_MAP);
             host_sys::fake::write_u32(a.address + ls2::ACTOR_ID.offset(), self.serial);
+            // (its handle names it by the same id, as the game's handles do: a link to it is checked against both)
+            if let Some(handle) = game_core::layout::attach::ACTOR_HANDLE.read(a.address) {
+                host_sys::fake::write_u32(handle + game_core::layout::attach::HANDLE_ID.offset(), self.serial);
+            }
             host_sys::fake::write_u64(ask.request + 0x20, a.address);
             host_sys::fake::write_u32(ask.request + ls2::REQUEST_STATE.offset(), ls2::REQUEST_MADE);
             self.spawns.push((key, ask.name.clone(), None));

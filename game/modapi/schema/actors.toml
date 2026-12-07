@@ -614,7 +614,7 @@ phase = "acquire"
 order = 32
 payload = "ActorGuard"
 filter = "ActorFilter"
-doc = """An actor blocked a hit since the last frame: once a block, with what it did to the actor (`reaction`) and whether Link's Nayru's Love took it. Seen where the game hands a blocked hit to the actor that blocked (Link's shield or Nayru's Love, an enemy's guard), noted on the game's own thread and told at the next frame, after the frame's other events: an actor the list does not have yet is left out. A blocked hit is not an `actors.damaged` hit. Who dealt it is not told yet. While no mod listens, the game's hook there has no callback: a hit costs one check of a flag."""
+doc = """An actor blocked a hit since the last frame: once a block, with what it did to the actor (`reaction`), whether Link's Nayru's Love took it, and who dealt it (`sourceKind`, `sourceKey`, `ownerKey`). Seen where the game hands a blocked hit to the actor that blocked (Link's shield or Nayru's Love, an enemy's guard), noted on the game's own thread and told at the next frame, after the frame's other events: an actor the list does not have yet is left out. A blocked hit is not an `actors.damaged` hit. While no mod listens, the game's hook there has no callback: a hit costs one check of a flag."""
 
 [[event]]
 name = "lifted"

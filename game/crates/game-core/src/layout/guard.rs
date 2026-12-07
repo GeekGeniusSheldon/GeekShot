@@ -12,6 +12,13 @@ pub const HIT_REG: usize = 1;
 /// The guard record's place in the life component: the record is the life component plus this.
 pub const RECORD_IN_LIFE: u64 = 0x88;
 
+/// Where the hit's actor link to what dealt it is (a link as `layout::rules` reads one: class, handle, id): the actor
+/// that struck for a blow, the projectile for a shot. Runs read it at each of 43 blocks, the only live link in the
+/// hit's first 0xa0 bytes: Link's sword (the Master Sword, Biggoron's Sword) when a Wolfos blocked it, a Wolfos on his
+/// shield, a rock, a Tektite his Nayru's Love took. The record keeps the same link later (life component `+0x108`);
+/// the hit is read at the entry instead.
+pub const HIT_SOURCE_AT: u64 = 0x00;
+
 /// The hit's guard type: the reaction the block gives the defender, named by [`REACTIONS`]. The guard
 /// function changes the value before it keeps the record, so it is read at the function's entry.
 pub const HIT_GUARD_TYPE: Field<u32> = Field::new(0x58);
