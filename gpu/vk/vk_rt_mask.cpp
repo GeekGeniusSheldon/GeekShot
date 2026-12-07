@@ -714,6 +714,7 @@ void run_pass(VkCommandBuffer cmd, const DrawTargets& at, bool sun, bool early) 
         if (scene_alpha()) b.alpha(hit::table(), hit::bits());
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p.pipe);
         vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p.layout, 0, b.n, b.w);
+        rt_mark(cmd, "rt mask: rays");   // (RX_VK_CHECKPOINTS: each stage named in a lost device's report)
         vkCmdDispatch(cmd, gx, gy, 1);
     }
     full_barrier(cmd, "rt mask");
@@ -724,6 +725,7 @@ void run_pass(VkCommandBuffer cmd, const DrawTargets& at, bool sun, bool early) 
         b.stored(P.hist[nxt].view);
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, k.temporal.pipe);
         vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, k.temporal.layout, 0, b.n, b.w);
+        rt_mark(cmd, "rt mask: history");
         vkCmdDispatch(cmd, gx, gy, 1);
     }
     P.hist_at = nxt;
@@ -740,6 +742,7 @@ void run_pass(VkCommandBuffer cmd, const DrawTargets& at, bool sun, bool early) 
             const int32_t pc[2] = {steps ? 1 << i : 0, i == std::max(steps, 1) - 1 && !early ? 1 : 0};
             vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, k.apply.layout, 0, b.n, b.w);
             vkCmdPushConstants(cmd, k.apply.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, pc);
+            rt_mark(cmd, "rt mask: filter and write");
             vkCmdDispatch(cmd, gx, gy, 1);
         }
     }
@@ -752,6 +755,7 @@ void run_pass(VkCommandBuffer cmd, const DrawTargets& at, bool sun, bool early) 
             b.params(up.buffer), b.sampled(P.tmp[(std::max(kFilter, 1) - 1) & 1].view), b.stored(k.ssao_view);
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, k.ssao_write.pipe);
             vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, k.ssao_write.layout, 0, b.n, b.w);
+            rt_mark(cmd, "rt mask: into the SSAO image");
             vkCmdDispatch(cmd, (sw + 7) / 8, (sh + 7) / 8, 1);
             texture_written(k.ssao, "rt mask: the AO into the game's SSAO image");
             k.ssao_written = now, k.ssao_written_image = k.ssao->image;

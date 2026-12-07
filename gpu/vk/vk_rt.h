@@ -15,6 +15,8 @@
 // Off unless the Graphics tab's Ray tracing rows or RX_VK_RT turn a part on: nothing here may cost a draw anything then (mode() is one load).
 #pragma once
 
+#include <cstddef>
+#include <cstdint>
 #include <cstdlib>
 
 #include "rt_scene_format.h"
@@ -28,6 +30,15 @@ struct Texture;
 struct Program;
 
 namespace rt {
+
+/// RX_VK_CHECKPOINTS: a marker before a ray tracing pass's GPU work, named in a lost device's report ("rt pass <name>",
+/// vk_draw.cpp's checkpoint_kind 'R'; the marker's key is the name's index in a table, never the pointer). `name` is a
+/// string literal: the table keeps it, and the report prints it after the frame that set it. Recorded through
+/// vk_work.h, as the work after it: before the boundary of a call that records into cmd itself. Nothing is recorded
+/// while the checkpoints are off (tests/test_rt_checkpoints.py: every dispatch and build here has a marker)
+template <size_t N> inline void rt_mark(VkCommandBuffer cmd, const char (&name)[N]) {
+    checkpoint_name_mark(cmd, name);
+}
 
 /// RX_VK_RT_LOG, read once: each part's extra status and probe lines (the sun gate's share, the light blocks, the alpha census, the
 /// scene's candidate draws)

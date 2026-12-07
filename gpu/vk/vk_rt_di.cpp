@@ -227,7 +227,8 @@ struct Writes {
         tlas = a, as.accelerationStructureCount = 1, as.pAccelerationStructures = &tlas;
         next(kStructure).pNext = &as;
     }
-    void run(VkCommandBuffer cmd, const Pipe& p, uint32_t width, uint32_t height, const void* push, uint32_t push_size) {
+    template <size_t N> void run(VkCommandBuffer cmd, const char (&what)[N], const Pipe& p, uint32_t width, uint32_t height, const void* push, uint32_t push_size) {
+        rt_mark(cmd, what);   // (RX_VK_CHECKPOINTS: the pass named in a lost device's report)
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p.pipeline);
         vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p.layout, 0, n, w);
         vkCmdPushConstants(cmd, p.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, push_size, push);
@@ -282,7 +283,7 @@ rt_di::Why run(VkCommandBuffer cmd, State& k, const Frame& f) {
         w.storage_buffer(grid);
         w.stored(k.gbuf.view);
         if (bits) w.storage_buffer(hit::table()), w.storage_buffer(hit::bits());
-        w.run(cmd, k.trace, k.term.width, k.term.height, &pc, sizeof pc);
+        w.run(cmd, "rt di: the lights' term", k.trace, k.term.width, k.term.height, &pc, sizeof pc);
     }
     full_barrier(cmd, "barrier (rt di: the term)");   // (the upsample reads it; global illumination's added image was written before)
     {
@@ -301,7 +302,7 @@ rt_di::Why run(VkCommandBuffer cmd, State& k, const Frame& f) {
         w.sampled(k.point, k.gbuf.view);
         w.sampled(k.point, f.depth);
         w.stored(f.added_view);
-        w.run(cmd, k.up, v.width, v.height, &pc, sizeof pc);
+        w.run(cmd, "rt di: to the scene's size", k.up, v.width, v.height, &pc, sizeof pc);
     }
     full_barrier(cmd, "barrier (rt di: the added term)");   // (before the lit draws sample it)
     k.wrote = true;

@@ -512,6 +512,7 @@ Region mesh_bake(VkCommandBuffer cmd, uint64_t key, const MeshBake& b, uint64_t 
         const HashPush hp{b.records, S.state_address + static_cast<uint64_t>(m.slot) * kStateBytes, b.words, b.prims, b.uv, 8, force ? 1u : 0u, 0};
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, S.hash_pipe);
         vkCmdPushConstants(cmd, S.hash_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof hp, &hp);
+        rt_mark(cmd, "rt alpha: a mesh draw's cards hashed");   // (RX_VK_CHECKPOINTS: named in a lost device's report)
         vkCmdDispatch(cmd, (b.prims + 63) / 64, 1, 1);
         full_barrier(cmd, "barrier (rt alpha: a mesh draw's cards' coordinates hashed)");
     }
@@ -523,8 +524,13 @@ Region mesh_bake(VkCommandBuffer cmd, uint64_t key, const MeshBake& b, uint64_t 
         vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, S.mesh_layout, 0, 1, &w);
     }
     vkCmdPushConstants(cmd, S.mesh_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof mp, &mp);
-    if (gate) vkCmdDispatchIndirect(cmd, S.state, static_cast<uint64_t>(m.slot) * kStateBytes + kStateGroups * 4);
-    else vkCmdDispatch(cmd, (b.prims + 63) / 64, 1, 1);
+    if (gate) {
+        checkpoint_mark(cmd, key, 'A');   // (RX_VK_CHECKPOINTS: the mesh draw's bits, by its key)
+        vkCmdDispatchIndirect(cmd, S.state, static_cast<uint64_t>(m.slot) * kStateBytes + kStateGroups * 4);
+    } else {
+        checkpoint_mark(cmd, key, 'A');
+        vkCmdDispatch(cmd, (b.prims + 63) / 64, 1, 1);
+    }
     full_barrier(cmd, "barrier (rt alpha: a mesh draw's bits written)");
     descriptors_disturbed();
     S.st_mesh++;
@@ -582,6 +588,7 @@ void flush(VkCommandBuffer cmd, uint32_t instances) {
             w.dstBinding = 0, w.descriptorCount = 1, w.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, w.pImageInfo = &ii;
             vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, S.layout, 0, 1, &w);
             vkCmdPushConstants(cmd, S.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof j.push, &j.push);
+            rt_mark(cmd, "rt alpha: the cut-outs' bits");   // (RX_VK_CHECKPOINTS: named in a lost device's report)
             vkCmdDispatch(cmd, (j.push.count + 63) / 64, 1, 1);
         }
         descriptors_disturbed();   // (the push constants are ours now: the next dispatch pushes all of its own again)

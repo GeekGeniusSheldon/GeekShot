@@ -567,7 +567,8 @@ struct Writes {
         tlas = a, as.accelerationStructureCount = 1, as.pAccelerationStructures = &tlas;
         next(VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR).pNext = &as;
     }
-    void run(VkCommandBuffer cmd, const Pipe& p, uint32_t width, uint32_t height, const void* push = nullptr, uint32_t push_size = 0) {
+    template <size_t N> void run(VkCommandBuffer cmd, const char (&what)[N], const Pipe& p, uint32_t width, uint32_t height, const void* push = nullptr, uint32_t push_size = 0) {
+        rt_mark(cmd, what);   // (RX_VK_CHECKPOINTS: the pass named in a lost device's report)
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p.pipeline);
         vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p.layout, 0, n, w);
         if (push_size) vkCmdPushConstants(cmd, p.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, push_size, push);
@@ -655,7 +656,7 @@ bool compute(VkCommandBuffer cmd, State& k) {
         w.stored(k.raw.view);
         w.structure(tlas), w.materials(materials, materials_size), w.cells(k.cells);
         if (scene_alpha()) w.alpha(hit::table(), hit::bits());
-        w.run(cmd, k.trace_rq, hw, hh);
+        w.run(cmd, "rt gi: rays", k.trace_rq, hw, hh);
     }
     full_barrier(cmd);
     {
@@ -669,7 +670,7 @@ bool compute(VkCommandBuffer cmd, State& k) {
         w.stored(k.history[cur].view);
         w.sampled(k.nearest, k.frames[old].view);
         w.stored(k.frames[cur].view);
-        w.run(cmd, k.temporal, hw, hh);
+        w.run(cmd, "rt gi: history", k.temporal, hw, hh);
     }
     full_barrier(cmd);
     const Image* last = &k.history[cur];
@@ -683,7 +684,7 @@ bool compute(VkCommandBuffer cmd, State& k) {
             w.sampled(k.nearest, k.gbuf[cur].view);
             w.stored(k.filtered[i & 1].view);
             const int32_t step[2] = {1 << i, 1};   // (the step, and the kernel's radius: 3 x 3 taps)
-            w.run(cmd, k.atrous, hw, hh, step, sizeof step);
+            w.run(cmd, "rt gi: filter", k.atrous, hw, hh, step, sizeof step);
         }
         full_barrier(cmd);   // (each step reads the one before)
         last = &k.filtered[i & 1], filtered = last->view;
@@ -708,7 +709,7 @@ bool compute(VkCommandBuffer cmd, State& k) {
         w.stored(k.light.view);
         w.sampled(k.linear, k.mean.view);
         w.stored(k.added.image ? k.added.view : k.raw.view);   // (not written without the added light: any image of ours)
-        w.run(cmd, k.upsample, v.width, v.height);
+        w.run(cmd, "rt gi: to the scene's size", k.upsample, v.width, v.height);
     }
     full_barrier(cmd);   // (before the lit draws sample it)
     di::inject(cmd, {&v, depth, k.added.image, k.added.view, fb.more[0] > 0.0f});   // (the lantern lights, added to the added image: vk_rt_di.cpp)
@@ -746,7 +747,7 @@ void capture(VkCommandBuffer cmd, State& k, Texture* color, uint32_t level, uint
         w.sampled(k.nearest, scene);
         w.stored(k.radiance.level0);
         const struct { int32_t size[2]; float ceiling; } pc{{(int32_t)hw, (int32_t)hh}, kCeiling * 4.0f};
-        w.run(cmd, k.capture, hw, hh, &pc, sizeof pc);
+        w.run(cmd, "rt gi: the lit colour kept", k.capture, hw, hh, &pc, sizeof pc);
     }
     make_levels(cmd, k.radiance);
     k.captured_frame = texture_frame_no();
@@ -771,7 +772,7 @@ void capture(VkCommandBuffer cmd, State& k, Texture* color, uint32_t level, uint
         w.sampled(k.nearest, k.radiance.level0);
         w.sampled(k.nearest, k.gbuf[k.turn].view);
         w.cells(k.cells);
-        w.run(cmd, k.cache, (hw + 1) / 2, (hh + 1) / 2);   // (every other half-size texel each way: rt_gi_cache.comp)
+        w.run(cmd, "rt gi: the light remembered", k.cache, (hw + 1) / 2, (hh + 1) / 2);   // (every other half-size texel each way: rt_gi_cache.comp)
     }
     // (over the lit colour: the debug pictures)
     if (t.debug >= 0 && k.light_ok && (color->usage & VK_IMAGE_USAGE_STORAGE_BIT)) {
@@ -785,7 +786,7 @@ void capture(VkCommandBuffer cmd, State& k, Texture* color, uint32_t level, uint
         const struct { int32_t size[2]; int32_t mode, view; float gain, grey; } pc{
             {(int32_t)k.width, (int32_t)k.height}, 1, t.debug, 1.0f,
             t.debug == 3 ? kHistory : t.debug == 5 ? 0.05f : 0.5f};
-        w.run(cmd, k.apply[scene_format(color->format)], k.width, k.height, &pc, sizeof pc);
+        w.run(cmd, "rt gi: the debug picture", k.apply[scene_format(color->format)], k.width, k.height, &pc, sizeof pc);
         texture_written(color);   // (no reason: the lit draw that drew it noted its page map on this thread)
     }
     full_barrier(cmd);

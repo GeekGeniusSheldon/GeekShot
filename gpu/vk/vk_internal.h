@@ -365,6 +365,9 @@ bool software_dot2_extension_wanted(VkDriverId driver, const VkPhysicalDevicePro
 /// network's program),
 /// RX_VK_CHECKPOINTS
 void checkpoint_mark(VkCommandBuffer cmd, uint64_t key, char kind);
+/// A marker of a ray tracing pass, by its name (kind R: the report prints the name), RX_VK_CHECKPOINTS. `name` is a
+/// string literal (rt_mark, vk_rt.h): it is kept, and printed after the frame that set it
+void checkpoint_name_mark(VkCommandBuffer cmd, const char* name);
 
 void memory_pool_created(uint64_t gpu, uint64_t size);
 /// Whether guest memory in [lo, hi) is in an imported pool, live or retired (the GPU may read or write it)

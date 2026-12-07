@@ -1993,10 +1993,12 @@ void capture_static_mesh(State& S, VkCommandBuffer cmd, const Program& p) {
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, S.mesh);
     mp.header = 8 | 0x40000000u | 0x20000000u, mp.cap = e.cards ? omm_words * 4 + 8 : 0;   // (the reservation)
     vkCmdPushConstants(cmd, S.mesh_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof mp, &mp);
+    checkpoint_mark(cmd, p.key, 'M');   // (RX_VK_CHECKPOINTS: the static shadow map's draw, by its program)
     vkCmdDispatch(cmd, 1, 1, 1);
     full_barrier(cmd, "barrier (rt scene: a static mesh draw's place taken)");
     mp.header = 8 | 0x40000000u, mp.cap = kStaticCorners;
     vkCmdPushConstants(cmd, S.mesh_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof mp, &mp);
+    rt_mark(cmd, "rt scene: a static mesh draw's triangles");
     vkCmdDispatch(cmd, (kStaticCorners + 63) / 64, 1, 1);
     full_barrier(cmd, "barrier (rt scene: a static mesh draw's triangles written)");
     if (e.cards) {
@@ -2015,6 +2017,7 @@ void capture_static_mesh(State& S, VkCommandBuffer cmd, const Program& p) {
             vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, S.omm_layout, 0, 1, &w);
         }
         vkCmdPushConstants(cmd, S.omm_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof op, &op);
+        rt_mark(cmd, "rt scene: a static mesh draw's opacity");
         vkCmdDispatch(cmd, (op.count + 63) / 64, 1, 1);
         full_barrier(cmd, "barrier (rt scene: a static mesh draw's opacity written)");
     }
@@ -2153,6 +2156,7 @@ void capture_mesh(State& S, VkCommandBuffer cmd, const Program& p) {
     end_pass(cmd);   // (none open: nothing)
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, S.mesh);
     vkCmdPushConstants(cmd, S.mesh_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof mp, &mp);
+    checkpoint_mark(cmd, p.key, 'M');   // (RX_VK_CHECKPOINTS: named in a lost device's report, by its program)
     vkCmdDispatch(cmd, (e.cap + 63) / 64, 1, 1);
     descriptors_disturbed();
     MeshDraw md{mix(pk, S.mesh_nth[pk] - 1), S.mesh_arena_used, e.cap, false, 0};
@@ -2191,6 +2195,7 @@ void capture_mesh(State& S, VkCommandBuffer cmd, const Program& p) {
             vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, S.omm_layout, 0, 1, &w);
         }
         vkCmdPushConstants(cmd, S.omm_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof op, &op);
+        rt_mark(cmd, "rt scene: a mesh draw's opacity");
         vkCmdDispatch(cmd, (op.count + 63) / 64, 1, 1);   // (the records alone read, as the dispatch above: no barrier between; the micromaps' build has its own)
         descriptors_disturbed();
         md.cards = true, md.omm = ostart;   // (the build finds its triangle array with omm_triangles_at, as op.triangles here)
@@ -4287,6 +4292,7 @@ VkAccelerationStructureKHR scene_tlas(VkCommandBuffer cmd) {
             const bool tinted = j.tint[0] != 1.0f || j.tint[1] != 1.0f || j.tint[2] != 1.0f;
             const struct { uint32_t slot, pad[3]; float tint[4]; } pc{j.slot, {}, {j.tint[0], j.tint[1], j.tint[2], tinted ? 2.0f : 1.0f}};
             vkCmdPushConstants(cmd, S.mean_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, &pc);
+            rt_mark(cmd, "rt scene: a material's mean colour");   // (RX_VK_CHECKPOINTS: named in a lost device's report)
             vkCmdDispatch(cmd, 1, 1, 1);
         }
         S.mean_jobs.erase(S.mean_jobs.begin(), S.mean_jobs.begin() + n);
@@ -4315,6 +4321,7 @@ VkAccelerationStructureKHR scene_tlas(VkCommandBuffer cmd) {
             uint32_t pc[8]{j.slot, 0, 0, 0};
             std::memcpy(pc + 4, j.scale, 16);
             vkCmdPushConstants(cmd, S.emission_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, pc);
+            rt_mark(cmd, "rt scene: a material's emission");
             vkCmdDispatch(cmd, 1, 1, 1);
         }
         S.emission_jobs.erase(S.emission_jobs.begin(), S.emission_jobs.begin() + n);
@@ -4348,6 +4355,7 @@ VkAccelerationStructureKHR scene_tlas(VkCommandBuffer cmd) {
             pc[0] = j.slot;
             std::memcpy(pc + 1, j.table, sizeof j.table);
             vkCmdPushConstants(cmd, S.ground_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, pc);
+            rt_mark(cmd, "rt scene: the ground's material");
             vkCmdDispatch(cmd, 1, 1, 1);
         }
         S.ground_jobs.erase(S.ground_jobs.begin(), S.ground_jobs.begin() + n);
@@ -4610,6 +4618,7 @@ VkAccelerationStructureKHR scene_tlas(VkCommandBuffer cmd) {
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, S.skin);
         for (const SkinPush& sp : skin_jobs) {
             vkCmdPushConstants(cmd, S.skin_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof sp, &sp);
+            rt_mark(cmd, "rt scene: skinning");   // (RX_VK_CHECKPOINTS: named in a lost device's report)
             vkCmdDispatch(cmd, (sp.count + 63) / 64, 1, 1);
         }
         descriptors_disturbed();   // (the push constants are ours now: the next dispatch pushes all of its own again)
@@ -4625,6 +4634,7 @@ VkAccelerationStructureKHR scene_tlas(VkCommandBuffer cmd) {
             w.dstBinding = 0, w.descriptorCount = 1, w.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, w.pImageInfo = &ii;
             vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, S.terrain_layout, 0, 1, &w);
             vkCmdPushConstants(cmd, S.terrain_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof j.push, &j.push);
+            rt_mark(cmd, "rt scene: terrain");
             vkCmdDispatch(cmd, (j.push.count + 63) / 64, 1, 1);
         }
         descriptors_disturbed();
@@ -4640,6 +4650,7 @@ VkAccelerationStructureKHR scene_tlas(VkCommandBuffer cmd) {
             w.dstBinding = 0, w.descriptorCount = 1, w.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, w.pImageInfo = &ii;
             vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, S.cut_layout, 0, 1, &w);
             vkCmdPushConstants(cmd, S.cut_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof j.push, &j.push);
+            rt_mark(cmd, "rt scene: cutouts' opacity");
             vkCmdDispatch(cmd, (j.push.count + 63) / 64, 1, 1);
         }
         descriptors_disturbed();
@@ -4650,6 +4661,7 @@ VkAccelerationStructureKHR scene_tlas(VkCommandBuffer cmd) {
         for (size_t i = 0; i < micromaps.size(); i++) micromaps[i].pUsageCounts = &micromap_usage[i];
         gpu_time::Span micromap_span(cmd, "rt scene: micromaps");
         full_barrier(cmd, "barrier (rt scene: before the micromaps)");
+        checkpoint_mark(cmd, micromaps.size(), 'O');   // (RX_VK_CHECKPOINTS; through vk_work.h: before the boundary, as the build reads it)
         ::mkwvk::rec::boundary(::mkwvk::rec::B_DIRECT);   // (the build records into cmd itself, not through vk_work.h: what this thread recorded reaches cmd first)
         mm_build(cmd, (uint32_t)micromaps.size(), micromaps.data());
         note_other_work();   // (not a draw pass's: the next pass starts with the full barrier)
@@ -4673,6 +4685,7 @@ VkAccelerationStructureKHR scene_tlas(VkCommandBuffer cmd) {
         full_barrier(cmd, "barrier (rt scene: before the bottom levels)");   // (the mirrors' syncs, the game's own writes of its buffers)
         gpu_time::Span blas_span(cmd, "rt scene: bottom levels built");
         const auto b0 = std::chrono::steady_clock::now();
+        checkpoint_mark(cmd, infos.size(), 'L');   // (RX_VK_CHECKPOINTS; through vk_work.h: before the boundary, as the build reads it)
         ::mkwvk::rec::boundary(::mkwvk::rec::B_DIRECT);   // (the build records into cmd itself, not through vk_work.h: what this thread recorded reaches cmd first)
         as_build(cmd, (uint32_t)infos.size(), infos.data(), ranges.data());
         note_other_work();   // (not a draw pass's)
@@ -4756,6 +4769,7 @@ VkAccelerationStructureKHR scene_tlas(VkCommandBuffer cmd) {
     VkAccelerationStructureBuildRangeInfoKHR tr{};
     tr.primitiveCount = count;
     const VkAccelerationStructureBuildRangeInfoKHR* trp = &tr;
+    checkpoint_mark(cmd, count, 'T');   // (RX_VK_CHECKPOINTS; through vk_work.h: before the boundary, as the build reads it)
     ::mkwvk::rec::boundary(::mkwvk::rec::B_DIRECT);   // (the build records into cmd itself, not through vk_work.h: what this thread recorded reaches cmd first)
     as_build(cmd, 1, &ti, &trp);
     note_other_work();   // (not a draw pass's)
@@ -4906,6 +4920,7 @@ void scene_xfb_end(VkCommandBuffer cmd) {
     full_barrier(cmd, "barrier (rt scene: before a captured draw's positions are read)");
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, M.mesh);
     vkCmdPushConstants(cmd, M.mesh_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof mp, &mp);
+    checkpoint_mark(cmd, x.pk, 'X');   // (RX_VK_CHECKPOINTS: named in a lost device's report, by the draw's key)
     vkCmdDispatch(cmd, (e.cap + 63) / 64, 1, 1);
     full_barrier(cmd, "barrier (rt scene: a captured draw's triangles written)");
     descriptors_disturbed();
@@ -5013,6 +5028,7 @@ void scene_after_draw(VkCommandBuffer cmd, const NvnState&, const Program& p, co
     vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, S.debug_layout, 0, scene_alpha() ? 7 : 5, w);
     descriptors_disturbed();   // (the next dispatch pushes all of its own again)
     vkCmdPushConstants(cmd, S.debug_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, &pc);
+    rt_mark(cmd, "rt scene: the debug picture");
     vkCmdDispatch(cmd, (at.width + 7) / 8, (at.height + 7) / 8, 1);
     full_barrier(cmd, "barrier (rt scene: the debug picture drawn)");
     if (S.debug_frames++ == 0)
