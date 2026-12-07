@@ -59,8 +59,19 @@ guard_end = main.index('\n        }', guard_start) + len('\n        }')
 start_guard_seq = main[guard_start:guard_end]
 # (longshot) the Windows path carries the same guard (hos_win runs the renderer on its own
 # thread: the same close race exists there): pinned by its own anchor text.
-WIN_LOCKED = '        std::lock_guard pi(present_image_mu);\n        if (dev.closing.load(std::memory_order_acquire)) return 0;\n        if (!create_swapchain((uint32_t)(r.right - r.left), (uint32_t)(r.bottom - r.top))) return 0;'
-assert WIN_LOCKED in main, "start(): the Windows initial chain is not under the close's lock and flag"
+WIN_LOCKED = (
+    '            std::lock_guard pi(present_image_mu);\n'
+    '            if (dev.closing.load(std::memory_order_acquire)) return false;\n'
+    '            if (!dev.surface) {\n'
+    '                window_size(&width, &height);\n'
+    '                if (!width || !height) return false;\n'
+    '                if (!open_window_surface(true)) return false;\n'
+    '            }\n'
+    '            last_surface_caps_result = VK_SUCCESS;\n'
+    '            if (create_swapchain(width, height)) return true;'
+)
+WIN_START_CALL = '    if (!create_startup_swapchain((uint32_t)(r.right - r.left), (uint32_t)(r.bottom - r.top))) return 0;'
+assert WIN_LOCKED in main and WIN_START_CALL in main, "start(): the Windows initial chain is not under the close's lock and flag"
 assert SDL_LOCKED in main, "start(): the SDL initial chain is not under the close's lock and flag"
 # (longshot) and the create_swapchain guard: the real function answers not-made while a present is
 # in the making, instead of retiring the chain under the presenter thread (which copies the image

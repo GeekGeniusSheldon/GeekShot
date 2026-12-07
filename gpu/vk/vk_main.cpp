@@ -1275,6 +1275,7 @@ namespace {
 bool open_window_surface(bool log_failure);
 void window_size(uint32_t* width, uint32_t* height);
 int system_hdr_on(std::string* display);
+[[maybe_unused]] VkResult last_surface_caps_result = VK_SUCCESS;
 }
 
 bool create_swapchain(uint32_t width, uint32_t height) {
@@ -1284,6 +1285,7 @@ bool create_swapchain(uint32_t width, uint32_t height) {
     // chain and clears that vector. A present still in the making keeps its chain: answer not-made,
     // and the resize path re-publishes its request for the next frame (vk_replay.cpp)
     if (!swapchain_made_ready()) return false;
+    last_surface_caps_result = VK_SUCCESS;
     if (!dev.surface) {
         window_size(&width, &height);
         if (!width || !height) return false;
@@ -1296,6 +1298,7 @@ bool create_swapchain(uint32_t width, uint32_t height) {
     }
     VkSurfaceCapabilitiesKHR caps;
     VkResult result = vkGetPhysicalDeviceSurfaceCapabilitiesKHR(dev.physical, dev.surface, &caps);
+    last_surface_caps_result = result;
     if (invalidate_lost_surface(result)) return false;
     if (result != VK_SUCCESS) {
         logf("vk: querying surface capabilities failed (VkResult %d)", (int)result);
@@ -2276,6 +2279,37 @@ void auto_profile() {
     auto_for_gpu(p, hw);
 }
 
+#ifdef _WIN32
+// (longshot, #2348) AMD Windows drivers can transiently return VK_ERROR_UNKNOWN (-13) from
+// vkGetPhysicalDeviceSurfaceCapabilitiesKHR right after window/surface creation. Retry bounded
+// (3 x 50 ms) on startup only, releasing present_image_mu across the sleep so mkwvk_close_asked
+// is never stalled and checking dev.closing on every attempt.
+bool create_startup_swapchain(uint32_t width, uint32_t height) {
+    constexpr int kMaxRetries = 3;
+    for (int attempt = 0;; ++attempt) {
+        {
+            std::lock_guard pi(present_image_mu);
+            if (dev.closing.load(std::memory_order_acquire)) return false;
+            if (!dev.surface) {
+                window_size(&width, &height);
+                if (!width || !height) return false;
+                if (!open_window_surface(true)) return false;
+            }
+            last_surface_caps_result = VK_SUCCESS;
+            if (create_swapchain(width, height)) return true;
+            if (last_surface_caps_result != VK_ERROR_UNKNOWN || attempt >= kMaxRetries) return false;
+            if (dev.surface) {
+                vkDestroySurfaceKHR(dev.instance, dev.surface, nullptr);
+                dev.surface = VK_NULL_HANDLE;
+                dev.present_queue_supported = false;
+            }
+        }
+        logf("vk: surface capabilities returned VK_ERROR_UNKNOWN on startup; retrying (%d/%d)", attempt + 1, kMaxRetries);
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+}
+#endif
+
 int start(void* hwnd) {
     main_window = (HWND)hwnd;
     {   // (which switches the run has set, and any RX_ name set that is none: switches.h)
@@ -2301,15 +2335,11 @@ int start(void* hwnd) {
     if (!open_window_surface(true)) return 0;
     RECT r{};
     GetClientRect((HWND)hwnd, &r);
-    {
-        // (longshot) the same guard as the SDL path below: hos_win runs the renderer on its own
-        // thread, so the window's close (display.c, main thread) can be asked while the initial
-        // chain is being made. The close takes present_image_mu through its retire; take it here
-        // and check its flag — a window already closing gets no chain.
-        std::lock_guard pi(present_image_mu);
-        if (dev.closing.load(std::memory_order_acquire)) return 0;
-        if (!create_swapchain((uint32_t)(r.right - r.left), (uint32_t)(r.bottom - r.top))) return 0;
-    }
+    // (longshot) the same guard as the SDL path below: hos_win runs the renderer on its own
+    // thread, so the window's close (display.c, main thread) can be asked while the initial
+    // chain is being made. create_startup_swapchain takes present_image_mu and checks dev.closing
+    // on every attempt — a window already closing gets no chain.
+    if (!create_startup_swapchain((uint32_t)(r.right - r.left), (uint32_t)(r.bottom - r.top))) return 0;
 #else
     const MkwVkWindow* w = (const MkwVkWindow*)hwnd;
     prep_window = w;
