@@ -445,7 +445,7 @@
  "No controller": "Brak pada",
  "No controller is connected.": "Nie podłączono pada.",
  "No picture from a temporal Upscaler to make them from: NVIDIA DLSS or DLAA, or AMD FSR, on the Upscaler row. The game's own menus have none.": "Brak obrazu z czasowego Upscalera, z którego mogłyby powstać: NVIDIA DLSS lub DLAA albo AMD FSR w wierszu Upscaler. Własne menu gry go nie mają.",
- "No tearing and no wait where the driver allows it (mailbox); otherwise as On, or on Windows as Off.": "Bez rozrywania i bez czekania, gdy sterownik na to pozwala (mailbox); w przeciwnym razie jak Wł., a w Windows jak Wył.",
+ "No tearing and no wait where the driver allows it (mailbox); otherwise as On, or on Windows as Off. On Linux with NVIDIA's driver, as On.": "Bez rozrywania i bez czekania, gdy sterownik na to pozwala (mailbox); w przeciwnym razie jak Wł., a w Windows jak Wył. W Linuksie ze sterownikiem NVIDIA jak Wł.",
  "No upscaler, not even the game's network: the 3D is stretched to the output with a plain linear filter. The fastest choice and the roughest picture, softer below 100%: edges are smoothed only as the Anti-aliasing row says.": "Bez upscalera, nawet bez sieci gry: obraz 3D jest rozciągany do wyjścia zwykłym filtrem liniowym. Najszybsza opcja i najbardziej surowy obraz, poniżej 100% bardziej rozmyty: krawędzie są wygładzane tylko tak, jak ustawia wiersz Wygładzanie krawędzi.",
  "No-clip flight": "Lot no-clip",
  "None": "Brak",

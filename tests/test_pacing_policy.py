@@ -120,7 +120,10 @@ struct VkSwapchainCreateInfoKHR {
     uint32_t minImageCount = 0;
 };
 enum { VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR };
-struct { int surface = 1; } dev;
+// (dev.policy.vsync_auto_fifo: V-Sync Auto as FIFO, on with NVIDIA's driver on Linux, device_policy.h; off here, the
+// cases' Auto is mailbox as before, test_vsync_row.py has it on)
+enum class Sw { vsync_auto_fifo };
+struct { int surface = 1; struct { bool vsync_auto_fifo = false; bool set(Sw) const { return false; } } policy; } dev;
 '''
 
 # (the renderer's read of the game's snapshot, settings_now: the cap the host's rx_option has, the row's one value)
@@ -295,6 +298,22 @@ void mode_rows() {
     expect(std::abs(fps_target_ms() - 1000.0 / 60) < 1e-7, "On, FG off", "overlay can use display refresh");
     refresh_mhz = 0;
     expect(std::abs(fps_target_ms() - 1000.0 / 120) < 1e-7, "On, refresh unknown", "overlay uses the cap");
+    // V-Sync Auto as FIFO (dev.policy.vsync_auto_fifo, NVIDIA's driver on Linux): the refresh as with On; off, the cap
+    refresh_mhz = 59940;
+    opts.vsync = 0;
+    dev.policy.vsync_auto_fifo = true;
+    expect(std::abs(fps_target_ms() - 1000.0 / 60) < 1e-7, "Auto as FIFO, cap 120", "overlay uses the display refresh");
+    opts.fps_cap = 6;
+    expect(std::abs(fps_target_ms() - 1000.0 / 60) < 1e-7, "Auto as FIFO, Uncapped", "overlay uses the display refresh");
+    dev.policy.vsync_auto_fifo = false;
+    expect(fps_target_ms() == 0, "Auto as mailbox, Uncapped", "overlay has no target");
+    opts.fps_cap = 2;
+    expect(std::abs(fps_target_ms() - 1000.0 / 120) < 1e-7, "Auto as mailbox, cap 120", "overlay uses the cap");
+    opts.framegen = 2;
+    dev.policy.vsync_auto_fifo = true;
+    expect(std::abs(fps_target_ms() - 1000.0 / 120) < 1e-7, "Auto as FIFO + FG", "overlay ignores refresh with FG selected");
+    dev.policy.vsync_auto_fifo = false;
+    opts.framegen = 0;
 }
 
 void fg_rows(bool timeline_off) {

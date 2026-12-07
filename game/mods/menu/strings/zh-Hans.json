@@ -448,7 +448,7 @@
  "No controller": "没有手柄",
  "No controller is connected.": "没有连接手柄。",
  "No picture from a temporal Upscaler to make them from: NVIDIA DLSS or DLAA, or AMD FSR, on the Upscaler row. The game's own menus have none.": "没有可用于生成的时间性Upscaler画面：请在Upscaler一行选择NVIDIA DLSS、DLAA或AMD FSR。游戏自身的菜单中没有该画面。",
- "No tearing and no wait where the driver allows it (mailbox); otherwise as On, or on Windows as Off.": "驱动程序允许时，既无画面撕裂也无等待（mailbox）；否则与“开启”相同，在Windows上则与“关闭”相同。",
+ "No tearing and no wait where the driver allows it (mailbox); otherwise as On, or on Windows as Off. On Linux with NVIDIA's driver, as On.": "驱动程序允许时，既无画面撕裂也无等待（mailbox）；否则与“开启”相同，在Windows上则与“关闭”相同。在使用NVIDIA驱动程序的Linux上与“开启”相同。",
  "No upscaler, not even the game's network: the 3D is stretched to the output with a plain linear filter. The fastest choice and the roughest picture, softer below 100%: edges are smoothed only as the Anti-aliasing row says.": "不使用任何超分辨率，也不使用游戏的网络：3D 画面用简单的线性滤镜拉伸到输出尺寸。最快、也最粗糙的选择，低于100%时更模糊：边缘只按“抗锯齿”一项平滑。",
  "No-clip flight": "穿墙飞行",
  "None": "无",

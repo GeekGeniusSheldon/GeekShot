@@ -68,7 +68,7 @@ id = "vsync"
 type = "choice"
 options = ["Auto", "On", "Off"]
 hints = [
-  "No tearing and no wait where the driver allows it (mailbox); otherwise as On, or on Windows as Off.",
+  "No tearing and no wait where the driver allows it (mailbox); otherwise as On, or on Windows as Off. On Linux with NVIDIA's driver, as On.",
   "Each frame waits for the display's refresh: no tearing, at most the display's rate.",
   "Each frame is shown at once: the least delay, and it can tear. Where the driver cannot, as Auto.",
 ]

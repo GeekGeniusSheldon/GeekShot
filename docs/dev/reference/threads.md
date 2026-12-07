@@ -216,6 +216,13 @@ Elsewhere the call returns at once and the thread costs a hand-off.
   ([architecture.md, Frame generation's presents](architecture.md#frame-generations-presents)); held still, the replay
   leaves the GPU to the present. Frame generation's presents stay on the replay's queue (or the Present queue row's
   compute queue). The log: `vk: the present gate: on, ...` at the first present, and `present_gate` in the policy block.
+- **V-Sync Auto as FIFO** (on with NVIDIA's driver on Linux, `RX_VK_VSYNC_AUTO_FIFO=0` turns it off, `=1` on elsewhere;
+  `device_policy.h` `vsync_auto_fifo`, read by `vk_main.cpp` `create_swapchain`): V-Sync Auto makes the swapchain FIFO,
+  as On, where it is otherwise mailbox. With mailbox there, now and then a game frame's replay took 3 to 4 times its time
+  for the same draws and the game waited for it: 40-70 ms frames every 1-3 s while moving, gone with On (issue 3372: an
+  RTX 3060, 620.73, KDE Wayland, a 60 Hz TV; the player's A/B along one walk in Hyrule Field, 112 frames of 40 ms or more
+  in 120 s with Auto, none in 70 s with On). Why mailbox stalls there is not known; the present gate was on in both runs.
+  The log: `vk: V-Sync Auto: FIFO, as On ...` at the first swapchain, and `vsync_auto_fifo` in the policy block.
 - One present out at most: the next frame's acquire waits until it is made, so the swapchain is one thread's at a time;
   under V-Sync On (FIFO) with `VK_KHR_present_wait`, until it is shown. `VK_KHR_present_id` and `VK_KHR_present_wait`
   are enabled wherever the driver has them.

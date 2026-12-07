@@ -745,6 +745,7 @@ SW(RX_VK_UPSCALE_LOD_BIAS, kill, bool, "on (upscalers add a texture LOD bias for
 SW(RX_VK_UPSCALE_LOG, diag, bool, "off", "Logs once the upscale filter's mode, source, crop and destination sizes.")
 SW(RX_VK_VALIDATION, diag, bool, "off", "Enables the Khronos validation layer on the Vulkan instance.")
 SW(RX_VK_VERIFY_DIM, diag, string, "no verification", "WxH: hashes the guest memory of textures that size at upload and every 300 frames, logging writes the tracking missed.")
+SW(RX_VK_VSYNC_AUTO_FIFO, hw, bool, "on with NVIDIA's driver on Linux, off elsewhere: V-Sync Auto is FIFO, as On, where it is otherwise mailbox; mailbox there stalled the render thread now and then, 40-70 ms frames (issue 3372; gpu/vk/vk_main.cpp create_swapchain)", "0 or 1 forces off or on: off, V-Sync Auto is mailbox where the driver has it, as before.")
 SW(RX_VK_WAIT_GPU, attempt, int, "0: the replay is not held to the GPU", "<frames> keeps the replay no further ahead of the GPU than that many frames (at most 8).")
 SW(RX_VK_WARP64, hw, bool, "long warp path where the GPU's subgroups can exceed 32 lanes, except in stages pinned to 32", "0 or 1 forces the graphics stages' long warp path off or on, whatever the GPU.")
 SW(RX_VK_WATCH_ADDRS, diag, string, "empty: none watched", "Watches fixed guest addresses (hex list) in the measured statistics frame.")

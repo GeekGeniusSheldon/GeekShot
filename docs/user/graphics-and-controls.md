@@ -337,8 +337,9 @@ holds workarounds to try when a helper asks you to, and its **FPS counter** rows
   menu) run at the display's refresh rate, whether that is above or below the cap. Movies play at 60. A loading
   screen runs at the cap, 60 at most.
   The 30 and 45 FPS caps keep the game at real-time speed, even when Game speed is Per frame.
-- **V-Sync:** Auto is mailbox where the driver has it (no tearing, no wait), else On, or Off on Windows. On waits for
-  each refresh; Off shows each frame at once and can tear.
+- **V-Sync:** Auto is mailbox where the driver has it (no tearing, no wait), else On, or Off on Windows. With NVIDIA's
+  driver on Linux Auto is On: mailbox there made the game stutter now and then (`RX_VK_VSYNC_AUTO_FIFO=0` gives Auto's
+  mailbox back). On waits for each refresh; Off shows each frame at once and can tear.
 - **HDR:** Expanded expands the game's SDR picture; Native is the game's own HDR, with the **HDR tone mapper** row.
   With PsychoV35 the game's scene is also drawn at higher precision, so skies and the sun's glow have no bands (with frame
   generation on, its frames keep them until its own 10-bit fix).

@@ -49,7 +49,7 @@ pcache_fetch_lock split_before_draw astc_on_cpu inline_deku_web_loads networks_l
 maxwell_bc4_pass_split
 allowance_at_count_rule
 mirrors ub_snapshot split_ub_flush native_float_add warp64 mesh_shared_warp batch_submits mma_unroll_try mma_stage_b_try global_table_loop occ_copy
-intel_side_by_side_auto fsr4_tune fsr4_arrays_to_buffer fsr4_postpass_wave64 fsr4_compact_builds gpu_clock_peak readback_late_newest acquire_ahead present_gate pcache_small_pc bc_small_runs small_vram_textures astc_bc_all
+intel_side_by_side_auto fsr4_tune fsr4_arrays_to_buffer fsr4_postpass_wave64 fsr4_compact_builds gpu_clock_peak readback_late_newest acquire_ahead present_gate vsync_auto_fifo pcache_small_pc bc_small_runs small_vram_textures astc_bc_all
 room_in_blocks_rule squeeze_damped linux_hold_caps_budget dlss_cnn auto_render_third rtx rdna4 threaded_auto_render
 threaded_auto_recorder drop_modules_small_ram native_zstd_keep_core""".split()
 # The numbers: the field and how the fixture prints it (sizes in whole MB; -1: no limit)
@@ -101,7 +101,7 @@ PCS = [
     dict(name="RTX 3090 (24 GB), NVIDIA's Linux driver, 24 threads",
          facts=(0x10DE, 0x2204, "NVIDIA_PROPRIETARY", 0, "DISCRETE_GPU", "580.105.08", "NVIDIA GeForce RTX 3090", 0, 0,
                 24576, 24000, 32768, 24, 24, 12, 1, 1, 1, 1, 1, 1, 1, 32, 32, 0),
-         on="bc_small_runs acquire_ahead present_gate inline_deku_web_loads nv_checkpoints allowance_at_count_rule mirrors split_ub_flush native_float_add "
+         on="bc_small_runs acquire_ahead present_gate vsync_auto_fifo inline_deku_web_loads nv_checkpoints allowance_at_count_rule mirrors split_ub_flush native_float_add "
             "room_in_blocks_rule rtx threaded_auto_render threaded_auto_recorder",
          num=(0, 0, 0, 1, 85, 4, 11000, 3072, 768, 128, 3000, -1, 256, 24, 64, 32, 97, 5, 6, 4, 8, 6, 4, 0)),
     # (an 8 GB card: every large ASTC texture as BC3, the squeeze damped, 12 blocks at the start and the 32 MB blocks)
@@ -339,7 +339,7 @@ SW = ["astc_on_cpu", "batch_submits", "compute_builds_serial", "pcache_fetch_loc
       "split_ub_flush", "occ_copy", "mirrors", "fsr4_tune", "position_invariant", "equal_depth_bias", "cap_spare_max",
       "staging_keep", "workers", "acquire_ahead", "mesh_fallback_strict_fmul", "bc_copy_per_layer",
       "a2c_in_pipeline", "replay_queue_priority", "fetch_bounds", "nan_bits", "gather_offset", "sparse_keep", "mirror_small",
-      "present_gate"]
+      "present_gate", "vsync_auto_fifo"]
 # (the settings device_policy_settings reads, by key: its choices (0 Auto, 1 Off, 2 On; the two that only turn their rule
 # off: 0 Auto, 1 Off) and its numbers (0 Auto). A case's lower-case keys are these, its upper-case ones switches)
 SETTINGS = ["buffer_mirrors", "split_ub_flush", "ub_snapshot", "batch_submits", "compute_builds_serial", "pcache_fetch_lock",
@@ -445,6 +445,12 @@ ENV = [
     (NVIDIA, {"RX_VK_PRESENT_GATE": ""}, {}, [], []),
     (RADV, {"RX_VK_PRESENT_GATE": "1"}, {"present_gate": 1}, ["present_gate"], []),
     (AMD_WIN, {"RX_VK_PRESENT_GATE": "on"}, {"present_gate": 1}, ["present_gate"], []),
+    # V-Sync Auto as FIFO (RX_VK_VSYNC_AUTO_FIFO, a kill switch): on by default with NVIDIA's driver on Linux alone (issue
+    # 3372); 0 turns it off there, 1 on anywhere, empty is the default
+    (NVIDIA, {"RX_VK_VSYNC_AUTO_FIFO": "0"}, {"vsync_auto_fifo": 0}, ["vsync_auto_fifo"], []),
+    (NVIDIA, {"RX_VK_VSYNC_AUTO_FIFO": ""}, {}, [], []),
+    (RADV, {"RX_VK_VSYNC_AUTO_FIFO": "1"}, {"vsync_auto_fifo": 1}, ["vsync_auto_fifo"], []),
+    (AMD_WIN, {"RX_VK_VSYNC_AUTO_FIFO": "on"}, {"vsync_auto_fifo": 1}, ["vsync_auto_fifo"], []),
     # the translation's three fixes, either way on any GPU
     (NVIDIA, {"fetch_bounds": 2, "nan_bits": 2, "gather_offset": 2}, {"fetch_bounds": 1, "nan_bits": 1, "gather_offset": 1},
      ["fetch_bounds", "nan_bits", "gather_offset"], []),
@@ -812,13 +818,13 @@ static void env_case(int i, const D& d) {
     std::printf("ENV %d astc_on_cpu=%d batch_submits=%d compute_builds_serial=%d pcache_fetch_lock=%d split_before_draw=%d "
                 "ub_snapshot=%d split_ub_flush=%d occ_copy=%d mirrors=%d fsr4_tune=%d position_invariant=%d equal_depth_bias=%g "
                 "cap_spare_max=%lld staging_keep=%lld workers=%u acquire_ahead=%d mesh_fallback_strict_fmul=%d bc_copy_per_layer=%d a2c_in_pipeline=%d "
-                "replay_queue_priority=%lld fetch_bounds=%d nan_bits=%d gather_offset=%d sparse_keep=%d mirror_small=%d present_gate=%d import_chunk_mb=%u texture_budget=%lld set=%u "
+                "replay_queue_priority=%lld fetch_bounds=%d nan_bits=%d gather_offset=%d sparse_keep=%d mirror_small=%d present_gate=%d vsync_auto_fifo=%d import_chunk_mb=%u texture_budget=%lld set=%u "
                 "notes=%s\n",
                 i, (int)p.astc_on_cpu, (int)p.batch_submits, (int)p.compute_builds_serial, (int)p.pcache_fetch_lock,
                 (int)p.split_before_draw, (int)p.ub_snapshot, (int)p.split_ub_flush, (int)p.occ_copy, (int)p.mirrors, (int)p.fsr4_tune,
                 (int)p.position_invariant, (double)p.equal_depth_bias, mbs(p.cap_spare_max), mbs(p.staging_keep), p.workers, (int)p.acquire_ahead,
                 (int)p.mesh_fallback_strict_fmul, (int)p.bc_copy_per_layer, (int)p.a2c_in_pipeline, queue_priority_of(p),
-                (int)p.fetch_bounds, (int)p.nan_bits, (int)p.gather_offset, (int)p.sparse_keep, (int)p.mirror_small, (int)p.present_gate, (unsigned)p.import_chunk_mb, mbs(p.texture_budget), (unsigned)p.set_by_switch, p.switch_notes);
+                (int)p.fetch_bounds, (int)p.nan_bits, (int)p.gather_offset, (int)p.sparse_keep, (int)p.mirror_small, (int)p.present_gate, (int)p.vsync_auto_fifo, (unsigned)p.import_chunk_mb, mbs(p.texture_budget), (unsigned)p.set_by_switch, p.switch_notes);
     if (i == 0 || p.set_by_switch) log_block(1000 + i, p, f);   // (the block with switches set: still six lines under their length)
 }
 template <class P>

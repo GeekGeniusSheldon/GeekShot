@@ -444,7 +444,7 @@
  "No controller": "Nenhum controle",
  "No controller is connected.": "Nenhum controle conectado.",
  "No picture from a temporal Upscaler to make them from: NVIDIA DLSS or DLAA, or AMD FSR, on the Upscaler row. The game's own menus have none.": "Sem imagem de um Upscaler temporal para gerá-los: NVIDIA DLSS ou DLAA, ou AMD FSR, na linha Upscaler. Os menus do próprio jogo não têm.",
- "No tearing and no wait where the driver allows it (mailbox); otherwise as On, or on Windows as Off.": "Sem tearing e sem espera onde o driver permite (mailbox); senão, como Ligado, ou no Windows como Desligado.",
+ "No tearing and no wait where the driver allows it (mailbox); otherwise as On, or on Windows as Off. On Linux with NVIDIA's driver, as On.": "Sem tearing e sem espera onde o driver permite (mailbox); senão, como Ligado, ou no Windows como Desligado. No Linux com o driver da NVIDIA, como Ligado.",
  "No upscaler, not even the game's network: the 3D is stretched to the output with a plain linear filter. The fastest choice and the roughest picture, softer below 100%: edges are smoothed only as the Anti-aliasing row says.": "Sem upscaler, nem mesmo a rede do jogo: o 3D é esticado até a saída com um filtro linear simples. A opção mais rápida e a imagem mais rústica, mais borrada abaixo de 100%: as bordas só são suavizadas como a linha Antisserrilhamento disser.",
  "No-clip flight": "Voo no-clip",
  "None": "Nenhum",

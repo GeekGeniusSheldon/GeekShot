@@ -449,7 +449,7 @@
  "No controller": "Нет геймпада",
  "No controller is connected.": "Геймпад не подключён.",
  "No picture from a temporal Upscaler to make them from: NVIDIA DLSS or DLAA, or AMD FSR, on the Upscaler row. The game's own menus have none.": "Нет изображения от временного Upscaler, из которого их создать: NVIDIA DLSS или DLAA либо AMD FSR в строке Upscaler. В собственных меню игры его нет.",
- "No tearing and no wait where the driver allows it (mailbox); otherwise as On, or on Windows as Off.": "Без разрывов и без ожидания, где драйвер это позволяет (mailbox); иначе как «Вкл.», а в Windows как «Выкл.».",
+ "No tearing and no wait where the driver allows it (mailbox); otherwise as On, or on Windows as Off. On Linux with NVIDIA's driver, as On.": "Без разрывов и без ожидания, где драйвер это позволяет (mailbox); иначе как «Вкл.», а в Windows как «Выкл.». В Linux с драйвером NVIDIA — как «Вкл.».",
  "No upscaler, not even the game's network: the 3D is stretched to the output with a plain linear filter. The fastest choice and the roughest picture, softer below 100%: edges are smoothed only as the Anti-aliasing row says.": "Без апскейлера, даже без сети игры: 3D растягивается до выходного размера простым линейным фильтром. Самый быстрый вариант и самая грубая картинка, ниже 100% — мягче: края сглаживаются только так, как задано в строке «Сглаживание».",
  "No-clip flight": "Полёт no-clip",
  "None": "Нет",

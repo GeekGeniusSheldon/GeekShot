@@ -440,7 +440,7 @@
  "No controller": "Geen controller",
  "No controller is connected.": "Er is geen controller verbonden.",
  "No picture from a temporal Upscaler to make them from: NVIDIA DLSS or DLAA, or AMD FSR, on the Upscaler row. The game's own menus have none.": "Geen beeld van een temporele Upscaler om ze uit te maken: NVIDIA DLSS of DLAA, of AMD FSR, in de rij Upscaler. De eigen menu's van het spel hebben er geen.",
- "No tearing and no wait where the driver allows it (mailbox); otherwise as On, or on Windows as Off.": "Geen scheuren en geen wachten waar de driver het toestaat (mailbox); anders als Aan, of op Windows als Uit.",
+ "No tearing and no wait where the driver allows it (mailbox); otherwise as On, or on Windows as Off. On Linux with NVIDIA's driver, as On.": "Geen scheuren en geen wachten waar de driver het toestaat (mailbox); anders als Aan, of op Windows als Uit. Op Linux met de driver van NVIDIA als Aan.",
  "No upscaler, not even the game's network: the 3D is stretched to the output with a plain linear filter. The fastest choice and the roughest picture, softer below 100%: edges are smoothed only as the Anti-aliasing row says.": "Geen upscaler, ook niet het netwerk van het spel: de 3D wordt met een gewoon lineair filter naar de uitvoer uitgerekt. De snelste keuze en het ruwste beeld, onder 100% waziger: randen worden alleen verzacht zoals de regel Anti-aliasing aangeeft.",
  "No-clip flight": "No-clip-vlucht",
  "None": "Geen",

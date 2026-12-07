@@ -36,7 +36,10 @@ int fps_cap_now() {
 }
 double fps_target_ms() {
     const int cap = fps_cap_now();
-    const bool fifo = vsync_row() == 1 && framegen_running() == 0;
+    // (V-Sync On, or Auto where dev.policy.vsync_auto_fifo makes it FIFO, as create_swapchain: set at the device's setup,
+    // before the first present, and not changed after)
+    const int row = vsync_row();
+    const bool fifo = (row == 1 || (row == 0 && dev.policy.vsync_auto_fifo)) && framegen_running() == 0;
     return fps_stats::target_ms_for(cap, fifo, fifo ? (display_refresh_mhz() + 500) / 1000 : 0);
 }
 

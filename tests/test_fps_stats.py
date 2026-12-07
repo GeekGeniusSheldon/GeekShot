@@ -75,8 +75,9 @@ def main():
     target = body(menu, "double fps_target_ms()")
     cap = body(menu, "int fps_cap_now()")   # (the cap in effect: the target's, and the performance summary's label)
     need("fps_stats::cap_rate(settings_now().frame_rate_cap" in cap and "HOS_FPS_MAX" in cap and "fps_cap_now()" in target
-         and "vsync_row() == 1" in target,
-         "the target is not the Game frame rate cap row's (HOS_FPS_MAX over it), or the display's with V-Sync On")
+         and "row == 1 || (row == 0 && dev.policy.vsync_auto_fifo)" in target,
+         "the target is not the Game frame rate cap row's (HOS_FPS_MAX over it), or the display's with V-Sync On (or Auto "
+         "where the device's policy makes it FIFO)")
     need("draw_fps" not in menu, "the renderer still draws a counter of its own")
 
     replay = (vk / "vk_replay.cpp").read_text(encoding="utf-8")
