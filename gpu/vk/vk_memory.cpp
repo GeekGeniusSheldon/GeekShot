@@ -4760,7 +4760,7 @@ uint64_t mirror_budget() {
     // (RX_VK_MIRROR_MB=<MB>, stored n + 1) for a test. Plus mirrors_by_heat's room for its hottest pool)
     static const uint64_t b = [] {
         if (const int32_t v = settings_start().mirror_budget_mb; v > 0) return (uint64_t)(v - 1) << 20;
-        if (dev.policy.mirror_small) return 256ull << 20;   // (device_policy.h mirror_small: AMD's Windows driver on GCN)
+        if (dev.policy.mirror_small) return uint64_t{256} << 20;   // (device_policy.h mirror_small: AMD's Windows driver on GCN)
         return mirror_rule::auto_bytes(device_vram_bytes());
     }();
     return b + mirror_heat_extra;
