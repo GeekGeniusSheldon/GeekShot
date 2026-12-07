@@ -15,6 +15,12 @@ confirms a choice, Longshot #1306); the left button stays that menu's click.
 held-input: an input held down is the player's input (the game menus' cursor hides by it) when it goes down, not at every
 read while it stays down, so the mouse's hover works while ZL is held for the ocarina's song sheet (Longshot #1253).
 
+background-stick: with Mouse camera on Native and Controller in background on, the pads' right stick turns the camera
+with the game's window behind another one: the native camera is told the stick turns it, as in front, instead of putting
+its own angles back every frame (Longshot #3334). Behind with the pads kept out, the player's pads don't turn it (a
+script or the bridge still can). background-stick-exclusive: the two other ways out of the read, the control bridge's
+exclusive input and HOS_INPUT_EXCLUSIVE's scripted run, tell it the same.
+
 Every Npad state is checked to carry the buttons alone, with no stick direction bits (16-23) whatever the sticks: with
 them, the left stick pushed forward (bit 17) reached the game's controllers as a held D-pad bit, and A pressed while
 running forward did not roll (sprint's cases: A with the stick fully forward). stick-directions: each stick pushed all the
@@ -47,7 +53,7 @@ CASES = ("foreground", "script-background", "script-background-switch", "headles
          "no-script-background", "exclusive-foreground", "exclusive-background", "pads-env", "pads-menu", "pads-off",
          "frame-hold", "live-frame", "reuse-frame", "wall", "zero", "empty", "hold-toggle", "hold-mouse", "hold-background", "walk-toggle",
          "hold-taps", "menu-side-buttons", "deck-mouse", "deck-motion", "item-choice-motion", "held-input", "sprint-toggle",
-         "stick-directions")
+         "stick-directions", "background-stick", "background-stick-exclusive")
 
 
 def main():
@@ -211,8 +217,11 @@ static void game_menu_input(uint64_t buttons) { (void)buttons; }   /* (the panel
             + ([] if os.name == "nt" else ["-lm"]))   # (sqrt, the stick's length: libm is its own library on Linux)
         for case in ((a.case,) if a.case else CASES):
             case_env = dict(env)
-            if case not in ("live-background", "no-script-background", "live-frame", "reuse-frame", "hold-toggle", "hold-mouse", "hold-background", "walk-toggle", "hold-taps", "menu-side-buttons", "deck-mouse", "deck-motion", "item-choice-motion", "held-input", "sprint-toggle", "stick-directions"):
+            if case not in ("live-background", "no-script-background", "live-frame", "reuse-frame", "hold-toggle", "hold-mouse", "hold-background", "walk-toggle", "hold-taps", "menu-side-buttons", "deck-mouse", "deck-motion", "item-choice-motion", "held-input", "sprint-toggle", "stick-directions", "background-stick", "background-stick-exclusive"):
                 case_env["HOS_INPUT_SCRIPT"] = "0:A+LUP/200"
+            if case == "background-stick-exclusive":   # (the script's own press, the run kept to it, #3334)
+                case_env["HOS_INPUT_SCRIPT"] = "0:RRIGHT/200"
+                case_env["HOS_INPUT_EXCLUSIVE"] = "1"
             if case in ("frame-hold", "live-frame", "reuse-frame"):
                 case_env["HOS_INPUT_FRAME_CLOCK"] = "1"
             elif case in ("zero", "empty"):
