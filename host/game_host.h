@@ -52,6 +52,9 @@ HANDLE hos_fs_open_read(const char *path);
 int hos_mem_mapped(uint64_t addr, uint64_t n);
 uint64_t hos_guest_load(Ctx *c, uint64_t a, unsigned size);            /* 1, 2, 4 or 8 bytes, as recomp_load* */
 void hos_guest_store(Ctx *c, uint64_t a, unsigned size, uint64_t v);   /* as recomp_store*: its pages marked */
+/* the frame pacing's (host/nn_vi.c), defined in host/rx_backend.c: */
+int rx_menu_open(void);   /* the Insert menu is open: 1, else 0 */
+int rx_display_refresh_mhz(void);   /* the window's display's refresh in mHz (version 98), 0 not known */
 
 /* ---- the mods' controller's state (host/pad_mods.c, host/pad_sdl.c). Buttons are the HID's bits (A 0, B 1, X 2, Y 3,
    LS 4, RS 5, L 6, R 7, ZL 8, ZR 9, Plus 10, Minus 11, Left 12, Up 13, Right 14, Down 15); sticks -32767 to 32767 an
@@ -170,7 +173,7 @@ void hos_mouse_cam_aim_ran(void);
 void hos_mouse_cam_turn_ran(void);
 /* host/mouse_native.c: the menu's Mouse aim sensitivity as a factor of the camera's (1 the same). */
 double hos_mouse_cam_aim_scale(void);
-/* host/mouse_native.c: 1 with HOS_MOUSE_DEBUG on. */
+/* host/mouse_native.c: 1 with `HOS_MOUSE_DEBUG` on. */
 int hos_mouse_cam_debug(void);
 /* host/nn_hid.c: the menu's Mouse sensitivity (1 the default). */
 double hos_mouse_sensitivity(void);
@@ -336,8 +339,6 @@ int rx_frame_stats(LsFrameStats *out, int detail);
 /* The frames presented after `since_ns` (the host's clock), oldest first, the last 4 s at most (version 87): their count, `out`
    filled up to `cap` of them (the newest). */
 int rx_frame_samples(LsStatsColumn *out, int cap, int64_t since_ns);
-int rx_menu_open(void);   /* the Insert menu is open */
-int rx_display_refresh_mhz(void);   /* the window's display's refresh in mHz, 0 not known */
 /* A mod's screen effects (version 74): their count, `out` filled up to `cap` of them. */
 int rx_renderer_effects(const char *mod_id, LsEffectStatus *out, int cap);
 
