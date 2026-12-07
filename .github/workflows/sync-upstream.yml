@@ -59,16 +59,33 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          I18N_FILE="game/mods/menu/strings/zh-Hans.json"
+
           git fetch origin \
             "+refs/heads/main:refs/remotes/origin/main" \
             "+refs/heads/fix/nightly-cjk-cheats:refs/remotes/origin/fix/nightly-cjk-cheats"
           git switch -C fix/nightly-cjk-cheats refs/remotes/origin/fix/nightly-cjk-cheats
 
-          if git merge-base HEAD refs/remotes/origin/main >/dev/null 2>&1; then
-            git merge --no-edit --no-ff refs/remotes/origin/main
-          else
+          if ! git merge-base HEAD refs/remotes/origin/main >/dev/null 2>&1; then
             echo "::error::The translation branch and main do not share a common ancestor. Stopped without overwriting translations."
             exit 1
+          fi
+
+          if git merge --no-edit --no-ff refs/remotes/origin/main; then
+            echo "Merged main without conflicts."
+          else
+            CONFLICTS="$(git diff --name-only --diff-filter=U)"
+            if [[ "$CONFLICTS" == "$I18N_FILE" ]]; then
+              echo "::warning::Only the pre-merged Chinese translation JSON conflicted. Keeping the translation-branch copy."
+              git checkout --ours -- "$I18N_FILE"
+              git add -- "$I18N_FILE"
+              git commit --no-edit
+            else
+              echo "::error::Unexpected merge conflict(s):"
+              printf '%s\\n' "$CONFLICTS"
+              git merge --abort
+              exit 1
+            fi
           fi
 
           git push origin fix/nightly-cjk-cheats
