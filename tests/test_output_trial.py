@@ -372,7 +372,7 @@ def main():
     seconds = replay[replay.index('int output_preview_seconds() {'):adopt]
     actual = replay[start:end] + seconds + replay[adopt:adopt_end]
     assert 'while (output_trial_watchdog(generation));' in actual
-    assert 'if (res == VK_SUCCESS) acknowledge_output_trial_frame(trial);' in replay
+    assert 'if (w == VK_SUCCESS && res == VK_SUCCESS && target == id) acknowledge_output_trial_frame(trial);' in replay   # (its own present's wait alone: present_depth.h)
     assert 'dev.swapchain && !dev.hdr' in replay and 'dev.swapchain_generation && !dev.hdr' not in replay
     with tempfile.TemporaryDirectory(prefix='output-trial-') as directory:
         check_native_queue(args.repo, args.cxx, directory)

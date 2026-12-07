@@ -224,8 +224,21 @@ Elsewhere the call returns at once and the thread costs a hand-off.
   in 120 s with Auto, none in 70 s with On). Why mailbox stalls there is not known; the present gate was on in both runs.
   The log: `vk: V-Sync Auto: FIFO, as On ...` at the first swapchain, and `vsync_auto_fifo` in the policy block.
 - One present out at most: the next frame's acquire waits until it is made, so the swapchain is one thread's at a time;
-  under V-Sync On (FIFO) with `VK_KHR_present_wait`, until it is shown. `VK_KHR_present_id` and `VK_KHR_present_wait`
-  are enabled wherever the driver has them.
+  under V-Sync On (FIFO) with `VK_KHR_present_wait`, until a present is shown (`vkWaitForPresentKHR` and the acquire may not
+  run on one swapchain at once). `VK_KHR_present_id` and `VK_KHR_present_wait` are enabled wherever the driver has them.
+- **Which present** (`gpu/vk/present_depth.h`): where Skip Upscaler Wait runs (`skip_tail_on`), **the present before** its
+  own, a frame queued behind the one shown (triple buffering's depth); its own elsewhere, and with
+  `RX_VK_PRESENT_SHOWN_WAIT=1`. Waiting for its own, the render thread, which records and submits the GPU work, waits at
+  the next hand-over until the frame before is on the screen: with the skip the game comes to that hand-over early, and
+  the GPU runs out of work (the route at 4K DLSS Quality on 120 Hz: the render thread 4.4 ms a frame in that wait; on a
+  180 Hz screen 91 fps waiting for its own present, 97 fps waiting for the one before). Below the refresh the present
+  before is shown by the next hand-over, so the game is never held; at the refresh (or a cap the refresh holds) it is
+  held to the display's rate as before, with a refresh more from present to screen. A swapchain's first present (its
+  ids start again with each swapchain made, by its generation) waits for none; an output resolution's trial frame for
+  its own. The frame trace's `shown_ms` and the perf summary's shown times come from the waits: a present's own, or the
+  one before's where that wait blocked until it was shown; one that came back with it shown already gives no sample
+  (below the refresh, most). The log: `vk: under FIFO each present waits until ... is shown (...)` at the first present
+  and at a change.
 - With NVIDIA Reflex its present id goes with the present, and the presenter marks the present's end.
 - Frame interpolation's presents are made by its display thread, as before.
 - **Acquire ahead** (on by default, `LONGSHOT_SET=system/renderer-settings:acquire_ahead=Off` or `RX_VK_ACQUIRE_AHEAD=0` turns it off): after a game frame's present that came back `VK_SUCCESS`, the presenter asks for the next present's image at once (a timeout of 0), while the swapchain is still its own. With AMD's Windows driver `vkAcquireNextImageKHR` returns at once and the wait is in the acquire's fence, which the system signals at its next composition: in a window the render thread waited 2.3 to 2.7 ms a frame for it at its present (RX 9070 XT, a 1280x720 window on a 144 Hz desktop). Asked for a present ahead, the image is nearly always free when the next present comes. Drivers that wait in the acquire itself (NVIDIA's, Mesa's) answer the zero-timeout acquire at once, with an image or with none, so the presenter never waits there. The present still waits up to 250 ms for an image that is not, then holds it (#1376); a swapchain made again lets it go. An image held for 1 s is taken as never coming back and the present makes the swapchain again itself (then after 2 s, then every 4 s, while none comes back; `vk: the window's image was not given back in ... s: the swapchain made again`): the system lets an image go when another is shown, and while one is held nothing else is presented, so with frame generation on AMD's Windows driver one held after Alt+Tab, or after a hitch in full screen, froze the picture until F11 (#1482). Not under frame generation or FIFO, and not for the start-up screen. The log's first present says which way it went (`vk: acquire ahead: ...`).

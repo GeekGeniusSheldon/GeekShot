@@ -90,8 +90,8 @@ def main():
          "the presenter takes the queue's lock before the copy is done (the replay's submits would wait for the GPU)")
     need(loop.index("std::unique_lock q(own") < loop.index("std::lock_guard pq(dev.presenter_queue_mu);"),
          "the presenter takes the swapchain's lock before the queue's (device_wait_idle_locked's order is the queue's first)")
-    need("wait_for_present(dev.device, sc, id, 20000000ull)" in loop and "dev.swap_mode == VK_PRESENT_MODE_FIFO_KHR" in loop,
-         "under FIFO the presenter does not wait (with a limit) for its present to be shown")
+    need("wait_for_present(dev.device, sc, target, 20000000ull)" in loop and "dev.swap_mode == VK_PRESENT_MODE_FIFO_KHR" in loop,
+         "under FIFO the presenter does not wait (with a limit) for its present, or the one before it (present_depth.h), to be shown")
     need("UINT64_MAX" not in loop, "a wait without end on the presenter")
     wait_idle = block(main_cpp, "") if False else replay[replay.index("void device_wait_idle_locked() {"):]
     wait_idle = wait_idle[:wait_idle.index("\n}") + 2]
