@@ -101,6 +101,7 @@ impl Services {
         // (the frame's end)
         game_sites::cost_step!("services.rules", self.rules_step(main));
         game_sites::cost_step!("services.title_skip", crate::title_skip::step(&mut game_core::call::OwnThread));
+        game_sites::cost_step!("services.save_now", game_core::save_now::step(&mut game_core::call::OwnThread));
         game_sites::cost_step!("services.world", self.world_step(main));
         game_sites::cost_step!("services.nav", self.nav_step(main));
         game_sites::cost_step!("services.audio_place", self.audio_place(main));

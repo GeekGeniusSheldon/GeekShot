@@ -1044,5 +1044,14 @@
  "Ray tracing settings": "Настройки трассировки лучей",
  "[EXPERIMENTAL] Opens the Ray tracing settings page: ambient occlusion, sun and lamp shadows, global illumination, lantern lights and reflections, each set on its own.": "[ЭКСПЕРИМЕНТАЛЬНО] Открывает страницу «Настройки трассировки лучей»: фоновое затенение, тени солнца и ламп, глобальное освещение, свет фонарей и отражения, каждое по отдельности.",
  "Plays the chosen game sounds on a DualSense's speaker. Turn off to play all of them on the TV without losing your per-sound choices.": "Воспроизводит выбранные звуки игры через динамик DualSense. Отключите, чтобы воспроизводить их все на телевизоре без потери настроек по отдельным звукам.",
- "Frame generation keeps Reflex on: Off is On here.": "Генерация кадров держит Reflex включённым: здесь «Выкл.» означает «Вкл.»."
+ "Frame generation keeps Reflex on: Off is On here.": "Генерация кадров держит Reflex включённым: здесь «Выкл.» означает «Вкл.».",
+ "Save and Quit": "Сохранить и выйти",
+ "Save and Restart": "Сохранить и перезапустить",
+ "Quit without saving": "Выйти без сохранения",
+ "Restart without saving": "Перезапустить без сохранения",
+ "Saving…": "Сохранение…",
+ "Game saved.": "Игра сохранена.",
+ "The game couldn't be saved now.": "Сейчас не удаётся сохранить игру.",
+ "OK": "ОК",
+ "Saves your progress now, as an autosave.": "Сохраняет ваш прогресс сейчас в автосохранение."
 }

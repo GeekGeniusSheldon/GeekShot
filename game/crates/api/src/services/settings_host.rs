@@ -1569,6 +1569,9 @@ impl Services {
         // (a mod's permission prompt waits: the menu shows the Mods tab, which draws it, whatever tab was chosen; the
         //  menu opens for it once, menu_input.rs PromptOpens)
         j["prompt"] = json!(self.perms.borrow().menu().waiting() != 0);
+        // (the power menu's Save: which request, and how it went)
+        let (run, state) = game_core::save_now::status();
+        j["save"] = json!({ "run": run, "state": state });
         j
     }
 

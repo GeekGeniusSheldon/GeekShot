@@ -1030,5 +1030,14 @@
  "Ray tracing settings": "Configurações de ray tracing",
  "[EXPERIMENTAL] Opens the Ray tracing settings page: ambient occlusion, sun and lamp shadows, global illumination, lantern lights and reflections, each set on its own.": "[EXPERIMENTAL] Abre a página Configurações de ray tracing: oclusão ambiente, sombras do sol e das lâmpadas, iluminação global, luz de lanternas e reflexos, cada um ajustado à parte.",
  "Plays the chosen game sounds on a DualSense's speaker. Turn off to play all of them on the TV without losing your per-sound choices.": "Reproduz os sons escolhidos do jogo no alto-falante de um DualSense. Desative para reproduzir todos na TV sem perder suas escolhas por som.",
- "Frame generation keeps Reflex on: Off is On here.": "A geração de quadros mantém o Reflex ligado: aqui Desligado é Ligado."
+ "Frame generation keeps Reflex on: Off is On here.": "A geração de quadros mantém o Reflex ligado: aqui Desligado é Ligado.",
+ "Save and Quit": "Salvar e sair",
+ "Save and Restart": "Salvar e reiniciar",
+ "Quit without saving": "Sair sem salvar",
+ "Restart without saving": "Reiniciar sem salvar",
+ "Saving…": "Salvando…",
+ "Game saved.": "Jogo salvo.",
+ "The game couldn't be saved now.": "Não foi possível salvar o jogo agora.",
+ "OK": "OK",
+ "Saves your progress now, as an autosave.": "Salva seu progresso agora, como salvamento automático."
 }

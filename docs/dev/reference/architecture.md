@@ -1052,7 +1052,7 @@ time, and the game's and the control bridge's threads read it or ask it to hold 
   renderer's bookkeeping too (`memory_budget`, `auto_for`, `auto_tuned`, `auto_steps`: the graphics mod's hidden
   settings; the devices' ids and names, written from the capabilities' lists). The renderer writes nothing back.
 - **The devices are the game's** (`api` `services/devices.rs`, over `host/game_host.h`): the audio output, the microphone
-  and its test, the fullscreen monitor, the NFC tags, the vibration test, Restart and Quit. It tells the host a choice as
+  and its test, the fullscreen monitor, the NFC tags, the vibration test, Save, Restart and Quit. It tells the host a choice as
   the settings move, lists the devices as the menu opens, and takes their buttons; their lists and facts go into the
   capabilities and status on the way to the game (`host_sys::settings_link::GamePart`), so the renderer never sees them.
 - **The output sizes and shapes are the game's too** (`api` `services/output.rs`): the Output resolution's sizes from

@@ -2,7 +2,7 @@
 
 A system mod, always on and required: the declarations of the engine's gameplay settings (#2434).
 
-The game's speed, NFC tags, the bug report, Restart and Quit.
+The game's speed, NFC tags, the bug report, Save, Restart and Quit.
 
 ## Settings and keys
 

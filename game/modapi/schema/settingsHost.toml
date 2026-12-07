@@ -86,6 +86,9 @@ export interface SettingsHostStatus {
   readonly question: "" | "restart" | "keep";
   /** The Output resolution preview's seconds left before it goes back by itself (0: none). */
   readonly previewSeconds: number;
+  /** The latest save asked for with the button `save`: which one, counted from 1, and how it went (`""` none yet).
+   *  `"saved"` once the game's save is written. */
+  readonly save: { readonly run: number; readonly state: "" | "saving" | "saved" | "failed" };
   /** While the question is `"restart"`: the labels of the settings a restart applies, in the menu's order ("the mods"
    *  for the mods' order or switches); else empty. */
   readonly restart: readonly string[];
@@ -233,7 +236,7 @@ contexts = ["mod"]
 doc = """What the renderer does now: the question it waits on (Restart Needed, or the Output resolution preview's Keep \
 changes and its seconds left), the microphone test's state and levels, the upscaler that runs, whether the menu is \
 open, whether a mod's permission prompt waits. `changed` fires when any of it moves on."""
-returns = { type = "value", doc = "`{ question, previewSeconds, restart, mic: { state, levels }, upscaler, menuOpen, prompt }`: `restart` the labels of the settings a restart applies, while the question is Restart Needed; `prompt` true while a mod's permission prompt waits (the Mods tab draws it)." }
+returns = { type = "value", doc = "`{ question, previewSeconds, restart, mic: { state, levels }, upscaler, menuOpen, prompt, save: { run, state } }`: `restart` the labels of the settings a restart applies, while the question is Restart Needed; `prompt` true while a mod's permission prompt waits (the Mods tab draws it); `save` the latest Save's request and how it went." }
 ts = "status(): SettingsHostStatus"
 
 [[function]]

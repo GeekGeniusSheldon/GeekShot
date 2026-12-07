@@ -1023,5 +1023,14 @@
  "Ray tracing settings": "Raytracing-instellingen",
  "[EXPERIMENTAL] Opens the Ray tracing settings page: ambient occlusion, sun and lamp shadows, global illumination, lantern lights and reflections, each set on its own.": "[EXPERIMENTEEL] Opent de pagina Raytracing-instellingen: ambient occlusion, zon- en lampschaduwen, globale belichting, lantaarnlicht en reflecties, elk apart ingesteld.",
  "Plays the chosen game sounds on a DualSense's speaker. Turn off to play all of them on the TV without losing your per-sound choices.": "Speelt de gekozen spelgeluiden af via de luidspreker van een DualSense. Schakel uit om ze allemaal op de tv af te spelen zonder je keuzes per geluid te verliezen.",
- "Frame generation keeps Reflex on: Off is On here.": "Framegeneratie houdt Reflex aan: Uit is hier Aan."
+ "Frame generation keeps Reflex on: Off is On here.": "Framegeneratie houdt Reflex aan: Uit is hier Aan.",
+ "Save and Quit": "Opslaan en afsluiten",
+ "Save and Restart": "Opslaan en herstarten",
+ "Quit without saving": "Afsluiten zonder opslaan",
+ "Restart without saving": "Herstarten zonder opslaan",
+ "Saving…": "Opslaan…",
+ "Game saved.": "Spel opgeslagen.",
+ "The game couldn't be saved now.": "Het spel kan nu niet worden opgeslagen.",
+ "OK": "OK",
+ "Saves your progress now, as an autosave.": "Slaat je voortgang nu op, als automatische opslag."
 }

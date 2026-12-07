@@ -3968,3 +3968,12 @@ builds.e0f3ccfa = { fn = "f_80a88f60" }
 [[location]]
 name = "saves.pauseGuide"         # (one pause overlay guide's key icon and label: (screen, guide, key, label))
 builds.e0f3ccfa = { fn = "f_80a8acb0" }
+[[location]]
+name = "saves.managerHolder"      # (the pointer to what holds the save manager, by saves.managerOf)
+builds.e0f3ccfa = { data = 0x84c9e178 }
+[[location]]
+name = "saves.managerOf"          # (the save manager: (holder, 12))
+builds.e0f3ccfa = { fn = "f_80bc7880" }
+[[location]]
+name = "saves.request"            # (an autosave asked of the save manager: (manager, reason, 0))
+builds.e0f3ccfa = { fn = "f_80bc7730" }

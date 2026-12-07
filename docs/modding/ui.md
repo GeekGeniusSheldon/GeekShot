@@ -502,8 +502,8 @@ What each part gives, and where it lives:
   pad's mode, never after a click (a TextInput's always, while it is typed into). The last input decides the mode: a
   key or the pad, the keys' mode; the pointer moved, a click or the wheel, the pointer's.
 - **A banner menu** (engine): a `ChoiceBase` with `banner` and an icon (`name`) is drawn in the host's banner, at its
-  right end (the Insert menu's power menu: `<ChoiceBase banner name="power" options={["Restart", "Quit"]} value={-1}
-  onChange={...} />`). It is the tab bar's last stop: E past the last tab or Right on it reaches it, Q or Left goes
+  right end (the Insert menu's power menu: `<ChoiceBase banner name="power" options={["Save", "Restart", "Quit"]} value={-1}
+  onChange={...} />`). The `power` icon is drawn in the theme's danger colour. It is the tab bar's last stop: E past the last tab or Right on it reaches it, Q or Left goes
   back; Confirm or a click opens its options as a dropdown under it, right-aligned; value -1 chooses none.
 - **Headings and searches** (engine): a page's focus starts at its first row, not on what is over its rows: a
   `Section`'s title, a sub-page's Back, or a control whose `focusKey` starts `@search`. Up from the first row reaches
