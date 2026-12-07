@@ -1177,5 +1177,10 @@
   "Game queue priority": "游戏队列优先级",
   "Intel shader compiles": "Intel 着色器编译",
   "Present queue": "呈现队列",
-  "Threaded rendering": "多线程渲染"
+  "Threaded rendering": "多线程渲染",
+  "Top right": "右上角",
+  "Top left": "左上角",
+  "Bottom right": "右下角",
+  "Bottom left": "左下角",
+  "The corner the FPS counter shows in.": "FPS 计数器显示在屏幕的哪个角落。"
 }
