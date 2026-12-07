@@ -94,6 +94,20 @@ impl Axis {
         let n = n.clamp(-32767, 32767);
         (if invert { -n } else { n }) as i16
     }
+
+    /// Whether it describes a stick: its rest near the middle of the 12-bit scale, a real reach either way, neither past
+    /// half the scale nor past its ends (an end the report cannot reach would leave the stick short of full). An erased
+    /// block reads as a rest of 4095 (the stick held to one side), a blank one as no reach (JoyShockLibrary4Unreal's
+    /// `Sw2StickCalIsPlausible`, with the top end added).
+    #[must_use]
+    pub fn plausible(&self) -> bool {
+        let reach = |r: f32| r > 200.0 && r <= 2048.0;
+        (1000.0..=3000.0).contains(&self.neutral)
+            && reach(self.max)
+            && reach(self.min)
+            && self.min <= self.neutral
+            && self.neutral + self.max <= 4095.0
+    }
 }
 
 /// The controller's calibration: the sticks' and the gyroscope's rest.
@@ -117,6 +131,16 @@ pub fn stick_calibration(d: &[u8]) -> (Axis, Axis) {
     let lo = |a: usize| f32::from(u16::from(d[a]) | (u16::from(d[a + 1] & 0x0f) << 8));
     let hi = |a: usize| f32::from(u16::from(d[a] >> 4) | (u16::from(d[a + 1]) << 4));
     (Axis { neutral: lo(0), max: lo(3), min: lo(6) }, Axis { neutral: hi(1), max: hi(4), min: hi(7) })
+}
+
+/// A stick's two axes from nine bytes of calibration, `None` when either describes no stick ([`Axis::plausible`]).
+fn plausible_stick(d: &[u8], which: &str, from: &str) -> Option<(Axis, Axis)> {
+    let (x, y) = stick_calibration(d);
+    if x.plausible() && y.plausible() {
+        return Some((x, y));
+    }
+    tracing::info!("switch2: the {which} stick's {from} calibration describes no stick ({x:?}, {y:?}): passed over");
+    None
 }
 
 /// Why a command got no answer.
@@ -185,7 +209,8 @@ pub fn read_flash(p: &impl Pipe, address: u32) -> Option<[u8; 0x40]> {
 }
 
 /// The factory calibration (the sticks', the gyroscope's rest), the player's own stick calibration over it when there
-/// is one.
+/// is one. A stick's block that describes no stick is passed over: the player's for the factory's, the factory's for
+/// the default.
 pub fn calibrate(p: &impl Pipe) -> Calibration {
     let mut c = Calibration::default();
     if let Some(b) = read_flash(p, 0x13040) {
@@ -193,17 +218,23 @@ pub fn calibrate(p: &impl Pipe) -> Calibration {
             *v = f32::from_le_bytes(b[4 + 4 * k..8 + 4 * k].try_into().unwrap_or_default());
         }
     }
-    if let Some(b) = read_flash(p, 0x13080) {
-        (c.lx, c.ly) = stick_calibration(&b[0x28..]);
+    let factory = |address, which| read_flash(p, address).and_then(|b| plausible_stick(&b[0x28..], which, "factory"));
+    let player = |address, which| {
+        read_flash(p, address)
+            .filter(|b| b[0] == 0xb2 && b[1] == 0xa1)
+            .and_then(|b| plausible_stick(&b[2..], which, "player's"))
+    };
+    if let Some(s) = factory(0x13080, "left") {
+        (c.lx, c.ly) = s;
     }
-    if let Some(b) = read_flash(p, 0x130c0) {
-        (c.rx, c.ry) = stick_calibration(&b[0x28..]);
+    if let Some(s) = factory(0x130c0, "right") {
+        (c.rx, c.ry) = s;
     }
-    if let Some(b) = read_flash(p, 0x1fc040).filter(|b| b[0] == 0xb2 && b[1] == 0xa1) {
-        (c.lx, c.ly) = stick_calibration(&b[2..]);
+    if let Some(s) = player(0x1fc040, "left") {
+        (c.lx, c.ly) = s;
     }
-    if let Some(b) = read_flash(p, 0x1fc080).filter(|b| b[0] == 0xb2 && b[1] == 0xa1) {
-        (c.rx, c.ry) = stick_calibration(&b[2..]);
+    if let Some(s) = player(0x1fc080, "right") {
+        (c.rx, c.ry) = s;
     }
     c
 }
@@ -1572,6 +1603,93 @@ mod tests {
         let f = Fake::default();
         f.answers.borrow_mut().push_back(Ok(flash(0x99, &gyro)));
         assert_eq!(read_flash(&f, 0x13040), None);
+    }
+
+    #[test]
+    fn a_calibration_that_describes_no_stick_is_passed_over() {
+        let f = Fake::default();
+        // (the left's factory block erased: all ones, a neutral of 4095 that would hold the stick to one side)
+        let erased = [0xffu8; 0x40];
+        let mut right = [0u8; 0x40];
+        // (neutral 0x800 0x810, max 0x5dc 0x5dc, min 0x5dc 0x5dc)
+        right[0x28..0x31].copy_from_slice(&[0x00, 0x08, 0x81, 0xdc, 0xc5, 0x5d, 0xdc, 0xc5, 0x5d]);
+        // (the player's left blank: neutral 0x800, no reach either way)
+        let mut blank = [0u8; 0x40];
+        blank[0] = 0xb2;
+        blank[1] = 0xa1;
+        blank[2..11].copy_from_slice(&[0x00, 0x08, 0x80, 0, 0, 0, 0, 0, 0]);
+        // (the player's right with its x's neutral at 3500, off the middle of the scale)
+        let mut off = [0u8; 0x40];
+        off[0] = 0xb2;
+        off[1] = 0xa1;
+        off[2..11].copy_from_slice(&[0xac, 0x0d, 0x80, 0xdc, 0xc5, 0x5d, 0xdc, 0xc5, 0x5d]);
+        f.answers.borrow_mut().extend([
+            Err(Fail::Timeout),
+            Ok(flash(0x13080, &erased)),
+            Ok(flash(0x130c0, &right)),
+            Err(Fail::Timeout),
+            Ok(flash(0x1fc080, &off)),
+        ]);
+        let c = calibrate(&f);
+        assert_eq!((c.lx, c.ly), (Axis::default(), Axis::default()), "an erased factory block");
+        assert_eq!((c.rx.neutral, c.ry.neutral), (2048.0, 2064.0), "the factory's under a player's off the scale");
+        assert_eq!((c.rx.max, c.ry.min), (1500.0, 1500.0));
+        // (the erased left stick reads at rest where the default puts it, not pinned to one side)
+        let rest = report(&c, &canned([0; 4], 2048, 2048, [0; 3], [0; 3])).unwrap();
+        assert_eq!(rest.axes[..2], [0, 0]);
+        // (a player's block over a good factory's that describes no stick: the factory's. Blank; x's end up at 5048,
+        // past the report's 4095; x right and y with no reach up)
+        let player = |x: (u16, u16, u16), y: (u16, u16, u16)| {
+            let mut b = [0u8; 0x40];
+            b[0] = 0xb2;
+            b[1] = 0xa1;
+            for (k, (a, c)) in [(x.0, y.0), (x.1, y.1), (x.2, y.2)].into_iter().enumerate() {
+                b[2 + 3 * k..5 + 3 * k].copy_from_slice(&[a as u8, (a >> 8) as u8 | (c << 4) as u8, (c >> 4) as u8]);
+            }
+            b
+        };
+        for (block, why) in [
+            (blank, "blank"),
+            (player((3000, 2048, 1500), (2048, 1500, 1500)), "an end past 4095"),
+            (player((2048, 1500, 1500), (2048, 100, 1500)), "y with no reach up"),
+        ] {
+            let f = Fake::default();
+            f.answers.borrow_mut().extend([
+                Err(Fail::Timeout),
+                Ok(flash(0x13080, &right)),
+                Err(Fail::Timeout),
+                Ok(flash(0x1fc040, &block)),
+                Err(Fail::Timeout),
+            ]);
+            let c = calibrate(&f);
+            assert_eq!((c.lx.neutral, c.ly.neutral, c.lx.max, c.ly.min), (2048.0, 2064.0, 1500.0, 1500.0), "{why}");
+        }
+    }
+
+    #[test]
+    fn a_stick_axis_is_plausible_near_the_middle_with_a_real_reach_either_way() {
+        let ok = Axis { neutral: 2048.0, max: 1500.0, min: 1500.0 };
+        for (bad, why) in [
+            (Axis { neutral: 999.0, ..ok }, "neutral under 1000"),
+            (Axis { neutral: 3001.0, ..ok }, "neutral over 3000"),
+            (Axis { max: 200.0, ..ok }, "no reach up"),
+            (Axis { max: 2049.0, ..ok }, "a reach up past half the scale"),
+            (Axis { min: 200.0, ..ok }, "no reach down"),
+            (Axis { min: 2049.0, ..ok }, "a reach down past half the scale"),
+            (Axis { neutral: 1000.0, min: 1001.0, ..ok }, "a reach down under zero"),
+            (Axis { neutral: 3000.0, max: 1096.0, ..ok }, "a reach up past 4095"),
+            (Axis { neutral: 4095.0, max: 4095.0, min: 4095.0 }, "erased"),
+        ] {
+            assert!(!bad.plausible(), "{why}");
+        }
+        for good in [
+            ok,
+            Axis { neutral: 1000.0, max: 201.0, min: 1000.0 },
+            Axis { neutral: 3000.0, max: 1095.0, min: 2048.0 },
+            Axis { neutral: 2047.0, max: 2048.0, min: 2047.0 },
+        ] {
+            assert!(good.plausible(), "{good:?}");
+        }
     }
 
     /// A report as the controller sends it: buttons at 5..8, sticks at 11.., the sensor at 0x31.
