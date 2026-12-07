@@ -113,10 +113,12 @@ pub const ROW_MIC_MISSING: u32 = 1 << 2;
 pub const ROW_OUTPUT_FORCED: u32 = 1 << 3;
 /// The window is the Output resolution's size: no Window scaling filter.
 pub const ROW_FILTER_UNNEEDED: u32 = 1 << 4;
-/// Under 7 GB of video memory: the DLSS model's K draws as CNN (E).
+/// The heap and active DLSS mode make the model row's K draw as CNN (E).
 pub const ROW_DLSS_SMALL_VRAM: u32 = 1 << 5;
 /// Steam Deck / handheld APU: handheld frame-rate divisor hints apply.
 pub const ROW_HANDHELD: u32 = 1 << 6;
+/// Frame generation holds NVIDIA Reflex at On over the row's Off.
+pub const ROW_REFLEX_FG: u32 = 1 << 7;
 
 /// `LsCapabilities` (`game/settings_caps.h`): what this PC can run.
 #[repr(C)]
@@ -1443,6 +1445,7 @@ mod tests {
             ("LS_ROW_FILTER_UNNEEDED", ROW_FILTER_UNNEEDED),
             ("LS_ROW_DLSS_SMALL_VRAM", ROW_DLSS_SMALL_VRAM),
             ("LS_ROW_HANDHELD", ROW_HANDHELD),
+            ("LS_ROW_REFLEX_FG", ROW_REFLEX_FG),
         ] {
             assert!(CAPS_H.contains(&format!("{name} = 1u << {}", bit.trailing_zeros())), "{name}: the header's bit");
         }

@@ -84,6 +84,7 @@
 #endif
 #include "shader_recompiler/backend/spirv/mma_layout.h"   // (graphics_table_loads, mesh_fallback_pages: replay_start)
 #include "settings/settings.h"   // (settings_start: the hidden settings read once below)
+#include "present_depth.h"
 #include "present_pace.h"   // (the present pacer without frame generation: presenter_loop)
 #include "vk_work.h"   // (after the others: counts the commands that do GPU work, for full_barrier)
 
@@ -453,6 +454,31 @@ void recording_wait(Recording& r) {
     vkResetFences(dev.device, 1, &r.fence);
     r.submitted = false;
 }
+/// A recording slot's own command pool resets and command buffer begins at its reuse (begin_recording), after its GPU work is
+/// done (recording_wait). With the recorder thread and parts the recorder makes them (rec::post_slot_begin): after the slot's last
+/// part in the ring, before the new recording's first packet. Once there is ring room, the render thread posts them and goes on
+/// (on AMD the four calls were ~0.2 ms a frame of its driver time in the Market). Nothing before the recording's end names these pools
+/// or buffers without a boundary, which waits for the ring: a lazy upload's begin, an upload chunk's end, a direct recording
+struct SlotBegin {
+    VkDevice device;
+    VkCommandPool pool, upload_pool;   // (upload_pool: VK_NULL_HANDLE when its reset is not wanted)
+    VkCommandBuffer cmd, upload;       // (upload: VK_NULL_HANDLE when its begin is not wanted)
+    static void check(VkResult res, const char* operation) {
+        if (res == VK_SUCCESS) return;
+        char why[128];
+        std::snprintf(why, sizeof why, "recording slot %s failed (%d)", operation, (int)res);
+        if (res == VK_ERROR_DEVICE_LOST) device_lost(why);
+        fatal_end(why);
+    }
+    void operator()() const {
+        check(vkResetCommandPool(device, pool, 0), "graphics vkResetCommandPool");
+        if (upload_pool) check(vkResetCommandPool(device, upload_pool, 0), "upload vkResetCommandPool");
+        VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+        bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        check(vkBeginCommandBuffer(cmd, &bi), "graphics vkBeginCommandBuffer");
+        if (upload) check(vkBeginCommandBuffer(upload, &bi), "upload vkBeginCommandBuffer");
+    }
+};
 
 uint64_t completed() {
     uint64_t v = 0;
@@ -1124,16 +1150,15 @@ Recording& begin_recording(uint64_t value) {
     if (adaptive_mode == 2) part_adaptive_check.active.store(true, std::memory_order_relaxed);
     const auto up_plan = part_adaptive_fast::plan_begin_recording(r.upload_state, lazy_upload);
     rec::slot_begin(rec_end_pos[r.slot]);   // (RX_VK_RECORDER_OWN: the slot's own resets below and in draw_begin_recording)
+    r.upload_idx = 0;
+    if (!r.upload_bufs.empty()) r.upload = r.upload_bufs[0];
     {
-        rec::OwnSlot own;
-        vkResetCommandPool(dev.device, r.pool, 0);
-        if (up_plan.reset_pool) vkResetCommandPool(dev.device, r.upload_pool, 0);
-        r.upload_idx = 0;
-        if (!r.upload_bufs.empty()) r.upload = r.upload_bufs[0];
-        VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
-        bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-        vkBeginCommandBuffer(r.cmd, &bi);
-        if (up_plan.begin_cb) vkBeginCommandBuffer(r.upload, &bi);
+        const SlotBegin sb{dev.device, r.pool, up_plan.reset_pool ? r.upload_pool : VK_NULL_HANDLE, r.cmd,
+                           up_plan.begin_cb ? r.upload : VK_NULL_HANDLE};
+        if (!rec::post_slot_begin(sb)) {   // (the recorder makes them, after the slot's last part: RX_VK_RECORDER_SLOT_BEGIN)
+            rec::OwnSlot own;
+            sb();
+        }
     }
     up_rec = &r;
     gpu_time_begin(r);
@@ -7214,6 +7239,18 @@ static bool acquire_fence_ready() {
     return true;
 }
 
+// VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT (an acquire's, the acquire ahead's or a present's): Windows took exclusive
+// full screen back (Alt+Tab, a window kept above the game). Where it showed and the run's count in a log line of its own
+// (the 1st to 8th, then each power of two), then out of date as before: what the caller does with that is its own (the
+// swapchain made again says so itself: its surface caps, exclusive fullscreen taken).
+static VkResult exclusive_lost_as_out_of_date(VkResult res, const char* where) {
+    if (res != VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT) return res;
+    static std::atomic<uint32_t> lost{0};
+    const uint32_t n = lost.fetch_add(1, std::memory_order_relaxed) + 1;
+    if (n <= 8 || (n & (n - 1)) == 0) logf("vk: exclusive fullscreen lost at the %s (%u in the run)", where, n);
+    return VK_ERROR_OUT_OF_DATE_KHR;
+}
+
 // A retired swapchain may never release its held image. Only consume the old signal after the CPU fence is ready,
 // and destroy the semaphore once the consuming copy's fence says its wait has completed.
 static VkSemaphore take_retired_acquire() {
@@ -7389,7 +7426,7 @@ void present_image_with_trial(VkImage src, uint32_t sw, uint32_t sh, const int c
     // the present's fence)
     if (!was_held) { FpsRtWait rt_acquire(-1); res = vkAcquireNextImageKHR(dev.device, dev.swapchain, acquire_timeout, acquire_semaphore, acquire_fence, &index); }
     if (res == VK_ERROR_DEVICE_LOST) device_lost();
-    if (res == VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT) res = VK_ERROR_OUT_OF_DATE_KHR;   // (Alt+Tab: made again)
+    res = exclusive_lost_as_out_of_date(res, "acquire");   // (Alt+Tab: made again)
     if (acquire_t0) fps_wait(fps_stats::kPace, fps_clock() - acquire_t0);
     if (res == VK_ERROR_SURFACE_LOST_KHR) {
         present_thread_drain();   // (before the queue's lock: the presenter takes it)
@@ -7719,6 +7756,7 @@ static void acquire_ahead(VkSwapchainKHR sc, uint64_t generation) {
         res = vkAcquireNextImageKHR(dev.device, sc, 0, acquire_semaphore, acquire_fence, &index);
         if (res == VK_ERROR_DEVICE_LOST) device_lost();
     }
+    res = exclusive_lost_as_out_of_date(res, "acquire ahead");   // (said where it first shows; no image here, as before)
     if (res != VK_SUCCESS && res != VK_SUBOPTIMAL_KHR) {   // (no image: the fence untouched, the next present acquires)
         image_waits.ahead_not_given++;
         return;
@@ -7824,7 +7862,7 @@ static bool present_out(uint32_t index, std::unique_lock<decltype(dev.present_mu
     } else {
         res = probed ? probe_present(dev.queue, pi, index, reflex_present_frame) : vkQueuePresentKHR(dev.queue, &pi);
     }
-    if (res == VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT) res = VK_ERROR_OUT_OF_DATE_KHR;
+    res = exclusive_lost_as_out_of_date(res, "present");
     if (present_t0) {
         const bool waited_gpu = copy && !copy_was_done && copy_done();
         fps_wait(waited_gpu ? fps_stats::kGpuWait : fps_stats::kPace, fps_clock() - present_t0);
@@ -7899,6 +7937,7 @@ struct Presenter {
     int64_t game_at = 0;             // (when the game's thread presented the frame, bh_now's clock, 0 not known: the pacer's)
     int64_t game_wait = 0;           // (and how long that thread then waited in its present: the pacer's)
     int64_t pace_period = 0;         // (the pacer's period for this frame, pace_cap_period at the hand-over: 0 none)
+    int wait_back = 0;               // (under FIFO, the present waited for until shown: present_depth.h, at the hand-over)
     bool ahead = false;              // (acquire ahead after it: present_image's present_acquire_ahead; a drain that gave up clears it)
     OutputTrialFrame trial;
     int64_t copy_done_at = 0;        // (fps_clock() when the presenter's wait for it ended: the FPS counter's Breakdown)
@@ -7973,6 +8012,25 @@ void pace_present(int64_t game_at, int64_t game_wait, int64_t period) {
         pace.gaps++, pace.even += std::llabs(out - pace.last_out - period) <= 750000;
     pace.last_out = out;
 }
+/// (longshot) Under FIFO, how many presents back the presenter waits for until shown (present_depth.h): the one before its
+/// own where Skip Upscaler Wait runs (skip_tail_on: the setting on, and the device can), its own elsewhere and with
+/// RX_VK_PRESENT_SHOWN_WAIT=1. Read at the hand-over, on the thread that presents; said once, and again when it changes
+/// (presenter_loop) A wait for the present before its own that took longer than this ended at that present's showing; a
+/// shorter one came back with it shown already, when, not known
+constexpr double kShownBlockedMs = 0.2;
+int present_wait_back(bool trial) {
+    static const present_depth::Switch sw = present_depth::switch_of(getenv("RX_VK_PRESENT_SHOWN_WAIT"));
+    const int back = present_depth::wait_back(sw, skip_tail_on(), trial);
+    static int said = -1;
+    if (!trial && back != said && dev.present_wait && dev.swap_mode == VK_PRESENT_MODE_FIFO_KHR) {
+        said = back;
+        logf("vk: under FIFO each present waits until %s is shown (%s)", back ? "the present before it" : "it",
+             sw == present_depth::Switch::own ? "RX_VK_PRESENT_SHOWN_WAIT=1: its own always"
+             : back ? "Skip Upscaler Wait runs: a frame queued behind the one shown, the render thread not held below the refresh"
+                    : "Skip Upscaler Wait does not run here: its own, as before");
+    }
+    return back;
+}
 void presenter_loop() {
     SetThreadDescription(GetCurrentThread(), L"mkw_vk presenter");
     // (RX_VK_RECORDER_PARTS: its fence is the copy's, submitted before the hand-off, and its present needs no part: it never waits
@@ -7985,7 +8043,11 @@ void presenter_loop() {
         ? (PFN_vkWaitForPresentKHR)vkGetDeviceProcAddr(dev.device, "vkWaitForPresentKHR") : nullptr;
     static const bool frame_trace_on = getenv("RX_VK_FRAME_TRACE") && atoi(getenv("RX_VK_FRAME_TRACE"));
     VkSwapchainKHR ids_of = VK_NULL_HANDLE;   // (the swapchain the present ids count on: they start again on a new one)
+    uint64_t ids_generation = 0;              // (and its dev.swapchain_generation: a swapchain made again may get the same handle)
     uint64_t next_id = 0;
+    // (the present made before on this swapchain, and when: a wait for it is that present's shown time. 0 none)
+    uint64_t prev_id = 0;
+    std::chrono::steady_clock::time_point prev_at{};
     std::unique_lock lk(presenter.mu);
     for (;;) {
         presenter.cv.wait(lk, [] { return presenter.busy; });
@@ -7996,6 +8058,7 @@ void presenter_loop() {
         const uint64_t antilag_id = presenter.antilag_id;
         const uint64_t generation = presenter.generation;
         const int64_t game_at = presenter.game_at, game_wait = presenter.game_wait, pace_period = presenter.pace_period;
+        const int wait_back = presenter.wait_back;
         const OutputTrialFrame trial = presenter.trial;
         const uint64_t gate_value = presenter.gate_value;
         bool gate_signalled = !gate_value;
@@ -8018,11 +8081,12 @@ void presenter_loop() {
         if (copied) pace_present(game_at, game_wait, pace_period);   // (the FPS counter's Breakdown: the pacing's, after the copy's end)
         const auto t1p = std::chrono::steady_clock::now();
         VkResult res = VK_NOT_READY;
-        double shown_ms = -1;
+        double shown_ms = -1, waited_ms = 0;   // (a present's time to the screen; this present's wait for it)
         if (copied) {
-            if (sc != ids_of) ids_of = sc, next_id = 0;
-            // (under FIFO the present is waited for until shown: the next frame is not handed over before, as the game's own
-            // present held it at the swapchain before. Mailbox and immediate: as before, the present's return)
+            if (sc != ids_of || generation != ids_generation) ids_of = sc, ids_generation = generation, next_id = 0, prev_id = 0;
+            // (under FIFO a present is waited for until shown, its own or the one before (present_depth.h, wait_back): the
+            // next frame is not handed over before, as the game's own present held it at the swapchain before. Mailbox and
+            // immediate: as before, the present's return)
             const bool wait_shown = wait_for_present && dev.swap_mode == VK_PRESENT_MODE_FIFO_KHR;
             // (NVIDIA Reflex's id when it gave one that goes up from the last: its markers name it; else the next of our own)
             const bool reflex = reflex_id > next_id;
@@ -8052,17 +8116,27 @@ void presenter_loop() {
                 res = vkQueuePresentKHR(own ? dev.present_queue : dev.queue, &pi);
             }
             if (!gate_signalled) gate_signal();
-            if (res == VK_ERROR_FULL_SCREEN_EXCLUSIVE_MODE_LOST_EXT) res = VK_ERROR_OUT_OF_DATE_KHR;
+            res = exclusive_lost_as_out_of_date(res, "present");
             if (reflex) reflex_present_end(id);
             if (res == VK_ERROR_DEVICE_LOST) device_lost();
-            if (wait_shown && (res == VK_SUCCESS || res == VK_SUBOPTIMAL_KHR)) {
-                const auto ts = std::chrono::steady_clock::now();
+            const auto ts = std::chrono::steady_clock::now();
+            const bool made = res == VK_SUCCESS || res == VK_SUBOPTIMAL_KHR;
+            // (the present waited for: this one, or the one before it on this swapchain; none before it: no wait)
+            const uint64_t target = present_depth::wait_target(id, wait_back, prev_id);
+            const auto target_at = target == id ? ts : prev_at;
+            if (made) prev_id = id, prev_at = ts;
+            if (wait_shown && made && target) {
                 VkResult w = VK_TIMEOUT;
-                for (int step = 0; step < 5 && w == VK_TIMEOUT; step++) w = wait_for_present(dev.device, sc, id, 20000000ull);
+                for (int step = 0; step < 5 && w == VK_TIMEOUT; step++) w = wait_for_present(dev.device, sc, target, 20000000ull);
                 if (w == VK_ERROR_DEVICE_LOST) device_lost();
-                if (w == VK_SUCCESS) {
-                    if (res == VK_SUCCESS) acknowledge_output_trial_frame(trial);
-                    shown_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - ts).count();
+                const auto tw = std::chrono::steady_clock::now();
+                waited_ms = std::chrono::duration<double, std::milli>(tw - ts).count();
+                if (w == VK_SUCCESS && res == VK_SUCCESS && target == id) acknowledge_output_trial_frame(trial);
+                // (the present waited for: its time from its present to the screen. Its own: the wait ends when it is shown.
+                // The one before: only a wait that blocked ended at its showing; one that came back at once (shown already,
+                // below the refresh nearly always, or long ago after a hitch) knows no time, and gives no sample)
+                if (w == VK_SUCCESS && (target == id || waited_ms > kShownBlockedMs)) {
+                    shown_ms = std::chrono::duration<double, std::milli>(tw - target_at).count();
                     const int64_t wait_us = (int64_t)(shown_ms * 1000);
                     // (no bookkeeping at all when neither consumer is on: the perf tick or the frame trace)
                     if (perf_measure.load(std::memory_order_relaxed) || frame_trace_on) {
@@ -8078,7 +8152,7 @@ void presenter_loop() {
             static int n, shown_n;
             const auto t2 = std::chrono::steady_clock::now();
             fence_ms += std::chrono::duration<double, std::milli>(t1 - t0).count();
-            present_ms += std::chrono::duration<double, std::milli>(t2 - t1p).count() - std::max(shown_ms, 0.0);
+            present_ms += std::chrono::duration<double, std::milli>(t2 - t1p).count() - waited_ms;
             if (shown_ms >= 0) shown_sum += shown_ms, shown_n++;
             if (++n % 600 == 0) {
                 present_pace::Line& l = pace.line;
@@ -8170,6 +8244,7 @@ void present_hand_off(uint32_t index, VkFence done, uint64_t reflex_id, uint64_t
     presenter.game_at = present_shown_at;   // (do_present's, on this thread: the game's present of this frame)
     presenter.game_wait = present_shown_wait;
     presenter.pace_period = pace_cap_period();
+    presenter.wait_back = present_wait_back(trial.generation != 0);
     presenter.cv.notify_all();
 }
 }  // namespace

@@ -20,7 +20,7 @@ spec = importlib.util.spec_from_file_location("run_all", ROOT / "tests" / "run_a
 run_all = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(run_all)
 
-TOOLS = {"cc": None, "cxx": None, "clang": None, "vulkan_headers": None, "spirv_headers": None, "spirv_val": None, "glslang": None,
+TOOLS = {"cc": None, "cxx": None, "cxx_command": None, "clang": None, "vulkan_headers": None, "spirv_headers": None, "spirv_val": None, "glslang": None,
          "dav1d": None, "cargo": None, "windres": None, "llvm_mc": None, "llvm_nm": None, "cmake": None}
 
 
@@ -146,6 +146,17 @@ class Reader(unittest.TestCase):
 
 
 class Runner(unittest.TestCase):
+    def test_cxx_command_keeps_the_configured_wrapper_for_popout_input(self):
+        configured = "ccache g++"
+        decl = {"args": ["--cxx", "{cxx_command}"], "modules": []}
+        with mock.patch.dict(os.environ, CXX=configured), \
+                mock.patch.object(run_all.shutil, "which", side_effect=lambda name: name if name in ("ccache", "clang++") else None), \
+                mock.patch.object(run_all, "run_check") as run:
+            check, missing = run_all.python_check("tests/test_popout_input.py", decl, run_all.find_tools(), 10)
+            self.assertEqual(missing, [])
+            check()
+            self.assertEqual(run.call_args.args[0][-2:], ["--cxx", configured])
+
     def test_game_layout_windows_windres_preflight(self):
         # (the old tests/test_game_layout.py's declaration, gone with the C game folder's layout (its test is cargo's now):
         # kept here as a fixture of the per-OS preflight)

@@ -534,7 +534,10 @@ impl OpenFailures {
             .position(|e| e.is_some_and(|(i, _, _)| i == id))
             .or_else(|| self.entries.iter().position(Option::is_none))
             .or_else(|| {
-                self.entries.iter().enumerate().min_by_key(|(_, e)| e.unwrap().1)
+                self.entries
+                    .iter()
+                    .enumerate()
+                    .min_by_key(|(_, e)| e.unwrap().1)
                     .and_then(|(i, e)| (now >= e.unwrap().1).then_some(i))
             });
         let (suppressed, overflow) = if let Some(slot) = slot {

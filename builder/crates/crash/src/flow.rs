@@ -207,12 +207,21 @@ fn save_diagnostics(s: &Shown, ui: &mut dyn Pages, desk: &mut Desk) {
 /// that can't be sent then shows the window as always.
 pub fn show(s: &Shown, ui: &mut dyn Pages, desk: &mut Desk) -> Choice {
     if send_quietly(s, desk) {
+        // (sent with no window: what was turned off is still told)
+        let notice = s.turned_off_text("\n\n");
+        if !notice.is_empty() {
+            let title = crate::facts::title(s.verdict);
+            ui.page(&Page { title, text: notice.trim_end(), block: None, buttons: &["Close"] });
+        }
         return Choice::Sent;
     }
     let mut choice = Choice::Close;
     loop {
         let offered = s.send_offered();
-        let message = crate::facts::message(s.verdict, s.stage, s.cause, offered);
+        let mut message = crate::facts::message(s.verdict, s.stage, s.cause, offered);
+        // (what was turned off, in its own paragraph after what went wrong)
+        let cause = format!("{}\n\n", s.cause.text());
+        message = message.replacen(&cause, &format!("{cause}{}", s.turned_off_text("\n\n")), 1);
         let all = ["Report automatically", "Report manually", "Open the log folder", "Save diagnostics", "Close"];
         let buttons = if offered { &all[..] } else { &all[1..] };
         let hit = ui.page(&Page { title: crate::facts::title(s.verdict), text: &message, block: None, buttons });

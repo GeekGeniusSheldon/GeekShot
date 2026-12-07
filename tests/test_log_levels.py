@@ -51,6 +51,7 @@ CODE = r"""
 #include "hos_report_prefixes.h"
 #include "hos_crash_record.h"
 %(hos_enum)s
+%(line_cap)s
 struct HosThread { const char* name; };
 HosThread* cur;
 volatile int hos_control_on;
@@ -137,6 +138,7 @@ def main():
     shader = (ROOT / "gpu/vk/vk_shader.cpp").read_text(encoding="utf-8")
     hos_h = (ROOT / "host/hos.h").read_text(encoding="utf-8")
     code = CODE % {"hos_enum": statement(hos_h, "enum { HOS_LOG_ERROR"),
+                   "line_cap": statement(thread, "enum { LOG_LINE_CAP"),
                    "tag": block(thread, "static const char *log_level_tag(int level) {"),
                    "hos_vlog": block(thread, "static void hos_vlog(int level, const char *fmt, va_list ap) {"),
                    "enum": statement(internal, "enum LogLevel"),

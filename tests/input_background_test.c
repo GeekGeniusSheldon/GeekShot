@@ -162,6 +162,9 @@ int hos_mouse_in_game_menu(void) { return game_menu_mouse; }
 /* (host/nn_hid.c, told by game-core's menus.rs: the item carousel, L or R held, shown in the last moment) */
 static int item_choice_now;
 int hos_mouse_item_choice(void) { return item_choice_now; }
+static int hos_pointer_held(void) { return 0; }   /* (host/pad_mods.c: no mod holds the mouse here) */
+static int capture_gone;   /* (host/display.c: let go since mouse_stick's last tick, which still says captured) */
+int hos_mouse_captured_now(void) { return !capture_gone; }
 void hos_mouse_native_free(int free) { native_free = free; }
 static int native_stick = -1;   /* (what the native mouse camera was last told: the player's right stick turns the camera) */
 void hos_mouse_native_stick(int held) { native_stick = held; }
@@ -529,6 +532,33 @@ static void item_choice_motion_case(void) {
     before = mouse_queries;
     packet(l, 0, 0, 0);
     CHECK(mouse_queries > before);
+    /* a step of motion (mouse_stick's, stood in for here): Right in the report the game gets, for ITEM_PRESS_NS */
+    const uint64_t right = 1ULL << B_RIGHT;
+    item_choice_motion(200, now_ns);
+    packet(l | right, 0, 0, 0);
+    now_ns += ITEM_PRESS_NS; packet(l, 0, 0, 0);
+    /* the row closed as L is let go: the press ends with it, and nothing waits */
+    now_ns += ITEM_STEP_NS; item_choice_motion(200, now_ns); packet(l | right, 0, 0, 0);
+    physical_buttons = 0; packet(0, 0, 0, 0);
+    physical_buttons = l; packet(l, 0, 0, 0);
+    /* the window behind another one: no press, and what moved before is gone on return */
+    now_ns += ITEM_STEP_NS; item_choice_motion(200, now_ns);
+    front = 0; packet(0, 0, 0, 0);
+    front = 1; packet(l, 0, 0, 0);
+    /* Esc lets the mouse go between two of mouse_stick's ticks: the motion's press ends with that read */
+    now_ns += ITEM_STEP_NS; item_choice_motion(200, now_ns); packet(l | right, 0, 0, 0);
+    capture_gone = 1; packet(l, 0, 0, 0);
+    capture_gone = 0; packet(l, 0, 0, 0);
+    /* L on a Toggle: the second press closes the row, and its report has no press of the row's */
+    physical_buttons = 0; packet(0, 0, 0, 0);
+    toggle_flags = (int)l;
+    now_ns += ITEM_STEP_NS;
+    physical_buttons = l; packet(l, 0, 0, 0);
+    physical_buttons = 0; packet(l, 0, 0, 0);          /* latched: the row stays open */
+    item_choice_motion(200, now_ns); packet(l | right, 0, 0, 0);
+    now_ns += ITEM_STEP_NS; item_choice_motion(200, now_ns);
+    physical_buttons = l; packet(0, 0, 0, 0);          /* pressed again: the row closes, a step ready */
+    physical_buttons = 0; toggle_flags = 0; packet(0, 0, 0, 0);
     item_choice_now = 0; physical_buttons = 0; mouse_mode = 0;
     packet(0, 0, 0, 20000);   /* (the carousel gone: the motion is the camera's again) */
     mouse_motion[0] = 0;

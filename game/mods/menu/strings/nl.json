@@ -327,6 +327,7 @@
  "Invert motion X": "Gyro X omkeren",
  "Invert motion Y": "Gyro Y omkeren",
  "Invert mouse horizontal": "Muis horizontaal omkeren",
+ "Mouse turns items": "Muis wisselt items",
  "Invert mouse vertical": "Muis verticaal omkeren",
  "Inverts horizontal look (left/right) on the right analog stick.": "Keert horizontaal kijken (links/rechts) om op de rechter analoge stick.",
  "Inverts vertical look (up/down) on the right analog stick.": "Keert verticaal kijken (omhoog/omlaag) om op de rechter analoge stick.",
@@ -423,7 +424,7 @@
  "NVIDIA Streamline runs until the game restarts, and no other maker can run beside it: until then no frames are made. This choice applies after a restart.": "NVIDIA Streamline draait tot het spel herstart, en geen andere maker kan ernaast draaien: tot dan worden er geen frames gemaakt. Deze keuze geldt na een herstart.",
  "NVIDIA default": "NVIDIA-standaard",
  "NVIDIA default (RX_VK_DLSS_PRESET)": "NVIDIA-standaard (RX_VK_DLSS_PRESET)",
- "NVIDIA's CNN model, chosen for graphics cards with less than 7 GB of memory: less video memory and GPU time than the transformer.": "Het CNN-model van NVIDIA, gekozen voor videokaarten met minder dan 7 GB geheugen: minder videogeheugen en GPU-tijd dan het transformermodel.",
+ "NVIDIA's CNN model, chosen for graphics cards with less than 9 GB of memory: less video memory and GPU time than the transformer.": "Het CNN-model van NVIDIA, gekozen voor videokaarten met minder dan 9 GB geheugen: minder videogeheugen en GPU-tijd dan het transformermodel.",
  "NVIDIA's NGX makes DLSS FG's frames, as in a game without NVIDIA Streamline.": "NVIDIA's NGX maakt de frames van DLSS FG, zoals in een game zonder NVIDIA Streamline.",
  "NVIDIA's runtime did not start DLSS Frame Generation: it needs an RTX 40 or newer, and nvngx_dlssg.dll in the game's ngx folder (the builder's NVIDIA DLSS tick).": "NVIDIA's runtime heeft DLSS Frame Generation niet gestart: die heeft een RTX 40 of nieuwer nodig, en nvngx_dlssg.dll in de ngx-map van het spel (de optie NVIDIA DLSS van de builder).",
  "NVIDIA's second-generation transformer, its pick for Performance: sharper, at a little more GPU time.": "De tweede-generatie-transformer van NVIDIA, hun keuze voor Prestaties: scherper, voor iets meer GPU-tijd.",
@@ -440,7 +441,7 @@
  "No controller": "Geen controller",
  "No controller is connected.": "Er is geen controller verbonden.",
  "No picture from a temporal Upscaler to make them from: NVIDIA DLSS or DLAA, or AMD FSR, on the Upscaler row. The game's own menus have none.": "Geen beeld van een temporele Upscaler om ze uit te maken: NVIDIA DLSS of DLAA, of AMD FSR, in de rij Upscaler. De eigen menu's van het spel hebben er geen.",
- "No tearing and no wait where the driver allows it (mailbox); otherwise as On, or on Windows as Off.": "Geen scheuren en geen wachten waar de driver het toestaat (mailbox); anders als Aan, of op Windows als Uit.",
+ "No tearing and no wait where the driver allows it (mailbox); otherwise as On, or on Windows as Off. On Linux with NVIDIA's driver, as On.": "Geen scheuren en geen wachten waar de driver het toestaat (mailbox); anders als Aan, of op Windows als Uit. Op Linux met de driver van NVIDIA als Aan.",
  "No upscaler, not even the game's network: the 3D is stretched to the output with a plain linear filter. The fastest choice and the roughest picture, softer below 100%: edges are smoothed only as the Anti-aliasing row says.": "Geen upscaler, ook niet het netwerk van het spel: de 3D wordt met een gewoon lineair filter naar de uitvoer uitgerekt. De snelste keuze en het ruwste beeld, onder 100% waziger: randen worden alleen verzacht zoals de regel Anti-aliasing aangeeft.",
  "No-clip flight": "No-clip-vlucht",
  "None": "Geen",
@@ -566,6 +567,7 @@
  "Sun shadow bias": "Schaduwbias van de zon",
  "Swap Face": "A/B gewisseld",
  "Swaps left and right for the mouse.": "Wisselt links en rechts voor de muis.",
+ "While L or R shows the row of items, moving the captured mouse left or right turns it, one item at a time. Needs Mouse camera on Native or As the stick.": "Zolang L of R de rij items toont, draait de gevangen muis naar links of rechts bewegen die rij, één item per keer. Muiscamera moet op Systeemeigen of Als de stick staan.",
  "Swaps up and down for the mouse.": "Wisselt omhoog en omlaag voor de muis.",
  "Switch Pro controllers and pads in Switch mode, DualSense and DualShock 4. The value says whether the connected pad has a gyroscope.": "Switch Pro-controllers en pads in Switch-modus, DualSense en DualShock 4. De waarde geeft aan of de verbonden pad een gyroscoop heeft.",
  "Switch age": "Leeftijd wisselen",
@@ -1020,5 +1022,6 @@
  "[EXPERIMENTAL] With Ray-traced reflections on: the roughest surface that still reflects the scene itself; rougher ones keep the game's environment map. Higher reflects on more surfaces (duller metal, stone, wet ground) for more GPU time: High and Max also trace rough metal with several rays. Low keeps them to water, glass and polished metal. Applies at once.": "[EXPERIMENTEEL] Met geraytracete reflecties: het ruwste oppervlak dat de scène zelf nog weerspiegelt; ruwere houden de omgevingskaart van het spel. Hoger weerspiegelt op meer oppervlakken (dof metaal, steen, natte grond) voor meer GPU-tijd: Hoog en Max traceren ruw metaal ook met meerdere stralen. Laag houdt ze bij water, glas en gepolijst metaal. Werkt meteen.",
  "Ray tracing settings": "Raytracing-instellingen",
  "[EXPERIMENTAL] Opens the Ray tracing settings page: ambient occlusion, sun and lamp shadows, global illumination, lantern lights and reflections, each set on its own.": "[EXPERIMENTEEL] Opent de pagina Raytracing-instellingen: ambient occlusion, zon- en lampschaduwen, globale belichting, lantaarnlicht en reflecties, elk apart ingesteld.",
- "Plays the chosen game sounds on a DualSense's speaker. Turn off to play all of them on the TV without losing your per-sound choices.": "Speelt de gekozen spelgeluiden af via de luidspreker van een DualSense. Schakel uit om ze allemaal op de tv af te spelen zonder je keuzes per geluid te verliezen."
+ "Plays the chosen game sounds on a DualSense's speaker. Turn off to play all of them on the TV without losing your per-sound choices.": "Speelt de gekozen spelgeluiden af via de luidspreker van een DualSense. Schakel uit om ze allemaal op de tv af te spelen zonder je keuzes per geluid te verliezen.",
+ "Frame generation keeps Reflex on: Off is On here.": "Framegeneratie houdt Reflex aan: Uit is hier Aan."
 }

@@ -173,6 +173,8 @@ pub struct World {
     pub rules_published: u32,
     /// Link's life component.
     link_life: u64,
+    /// Link's player object (his components +0x358).
+    link_player: u64,
     /// Link's skeleton, and whether his last update was skipped.
     link_skeleton: u64,
     link_held: bool,
@@ -372,6 +374,7 @@ impl World {
             bool64_used: 0,
             cell: 0,
             link_life: 0,
+            link_player: 0,
             link_skeleton: 0,
             link_controller: 0,
             link_held: false,
@@ -553,7 +556,14 @@ impl World {
         host_sys::fake::write_u64(lc + la::LIFE_CURRENT.offset(), life);
         host_sys::fake::write_u64(lc + la::LIFE_MAX.offset(), max);
         host_sys::fake::write_u64(lc + game_core::layout::rules::LIFE_ACTOR.offset(), link);
+        // (his internal damage calculator's actor, him: where his air peak is told his; the peak his y, as he stands)
+        host_sys::fake::write_u64(lc + lp::AIR_PEAK_ACTOR.offset(), link);
         self.link_life = lc;
+        // (his player object, its actor him: where the game keeps the point his fall is measured from)
+        let player = self.alloc(lp::FALL_START_Y2.offset() + 8);
+        host_sys::fake::write_u64(player + lp::PLAYER_ACTOR.offset(), link);
+        host_sys::fake::write_u64(components + lp::COMPONENTS_PLAYER.offset(), player);
+        self.link_player = player;
         self.link_skeleton = self.make_skeleton(components);
         let components = read_u64(link + lp::COMPONENTS.offset());
         host_sys::fake::write_u64(components + la::LIFE_COMPONENT.offset(), lc);
@@ -1481,6 +1491,21 @@ impl World {
     pub fn set_position(&mut self, p: [f32; 3]) {
         self.position = p;
         self.write_position();
+        // (he stands there: his air peak is his y, as the game keeps it while he stands)
+        self.set_air_peak(p[1]);
+    }
+
+    /// The highest y Link reached since he last stood on the ground, as his life component keeps it and his player
+    /// object's fall start, from which the game makes it.
+    pub fn set_air_peak(&mut self, y: f32) {
+        if self.link_life != 0 {
+            host_sys::fake::write(self.link_life + lp::AIR_PEAK_Y.offset(), &y.to_le_bytes());
+        }
+        if self.link_player != 0 {
+            for f in [lp::FALL_START_Y, lp::FALL_START_Y2] {
+                host_sys::fake::write(self.link_player + f.offset(), &y.to_le_bytes());
+            }
+        }
     }
 
     fn write_position(&self) {
@@ -1900,6 +1925,12 @@ impl World {
         if matches!(self.mode, Mode::Play | Mode::Movie) {
             // (each actor's update makes the writes published for it: the site actors.write, played here)
             if self.link_here {
+                // (his writes: an air peak reset (always a write of its own) made as the site makes it, his y into his
+                //  life component and his fall start; the fake game takes no other write of his, which ages out, as
+                //  one his update never took)
+                let link = self.link;
+                let reset = game_core::actors::WriteKinds::AIR_PEAK;
+                game_core::actors::fake_writes(link, Some(reset), &mut |_| game_core::player::reset_air_peak_of(link));
                 use game_core::layout::pose as lpose;
                 host_sys::fake::write_u32(self.link + lpose::FRAME_FLAGS.offset(), 0);
                 self.link_held = game_core::pose::fake_hold(self.link);
@@ -1911,7 +1942,7 @@ impl World {
             let actors: Vec<(String, Actor)> = self.actors.iter().filter(|(_, a)| a.here).cloned().collect();
             for (key, a) in actors {
                 let mut made = Vec::new();
-                game_core::actors::fake_writes(a.address, &mut |e| {
+                game_core::actors::fake_writes(a.address, None, &mut |e| {
                     made.push(*e);
                     true
                 });

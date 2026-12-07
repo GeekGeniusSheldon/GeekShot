@@ -332,6 +332,7 @@
  "Invert motion X": "Inverser gyro X",
  "Invert motion Y": "Inverser gyro Y",
  "Invert mouse horizontal": "Inverser souris horiz.",
+ "Mouse turns items": "Souris : changer d'objet",
  "Invert mouse vertical": "Inverser souris vert.",
  "Inverts horizontal look (left/right) on the right analog stick.": "Inverse la vue horizontale (gauche/droite) du stick analogique droit.",
  "Inverts vertical look (up/down) on the right analog stick.": "Inverse la vue verticale (haut/bas) du stick analogique droit.",
@@ -429,7 +430,7 @@
  "NVIDIA Streamline runs until the game restarts, and no other maker can run beside it: until then no frames are made. This choice applies after a restart.": "NVIDIA Streamline tourne jusqu'au redémarrage du jeu, et aucun autre générateur ne peut tourner à côté : d'ici là, aucune image n'est générée. Ce choix s'applique après un redémarrage.",
  "NVIDIA default": "Défaut NVIDIA",
  "NVIDIA default (RX_VK_DLSS_PRESET)": "Défaut NVIDIA (RX_VK_DLSS_PRESET)",
- "NVIDIA's CNN model, chosen for graphics cards with less than 7 GB of memory: less video memory and GPU time than the transformer.": "Le modèle CNN de NVIDIA, choisi pour les cartes graphiques de moins de 7 Go de mémoire : moins de mémoire vidéo et de temps GPU que le transformer.",
+ "NVIDIA's CNN model, chosen for graphics cards with less than 9 GB of memory: less video memory and GPU time than the transformer.": "Le modèle CNN de NVIDIA, choisi pour les cartes graphiques de moins de 9 Go de mémoire : moins de mémoire vidéo et de temps GPU que le transformer.",
  "NVIDIA's NGX makes DLSS FG's frames, as in a game without NVIDIA Streamline.": "C'est NGX de NVIDIA qui génère les images de DLSS FG, comme dans un jeu sans NVIDIA Streamline.",
  "NVIDIA's runtime did not start DLSS Frame Generation: it needs an RTX 40 or newer, and nvngx_dlssg.dll in the game's ngx folder (the builder's NVIDIA DLSS tick).": "Le runtime de NVIDIA n'a pas démarré DLSS Frame Generation : il lui faut une RTX 40 ou plus récente, et nvngx_dlssg.dll dans le dossier ngx du jeu (l'option NVIDIA DLSS du builder).",
  "NVIDIA's second-generation transformer, its pick for Performance: sharper, at a little more GPU time.": "Le transformer de deuxième génération de NVIDIA, son choix pour Performance : plus net, pour un peu plus de temps GPU.",
@@ -446,7 +447,7 @@
  "No controller": "Aucune manette",
  "No controller is connected.": "Aucune manette n'est connectée.",
  "No picture from a temporal Upscaler to make them from: NVIDIA DLSS or DLAA, or AMD FSR, on the Upscaler row. The game's own menus have none.": "Aucune image d'un Upscaler temporel pour les générer : NVIDIA DLSS ou DLAA, ou AMD FSR, sur la ligne Upscaler. Les menus du jeu lui-même n'en ont pas.",
- "No tearing and no wait where the driver allows it (mailbox); otherwise as On, or on Windows as Off.": "Ni déchirement ni attente là où le pilote le permet (mailbox) ; sinon comme Activé, ou sous Windows comme Désactivé.",
+ "No tearing and no wait where the driver allows it (mailbox); otherwise as On, or on Windows as Off. On Linux with NVIDIA's driver, as On.": "Ni déchirement ni attente là où le pilote le permet (mailbox) ; sinon comme Activé, ou sous Windows comme Désactivé. Sous Linux avec le pilote NVIDIA, comme Activé.",
  "No upscaler, not even the game's network: the 3D is stretched to the output with a plain linear filter. The fastest choice and the roughest picture, softer below 100%: edges are smoothed only as the Anti-aliasing row says.": "Aucun upscaler, pas même le réseau du jeu : la 3D est étirée vers la sortie par un simple filtre linéaire. Le choix le plus rapide et l'image la plus grossière, plus floue sous 100% : les bords ne sont lissés que selon la ligne Anticrénelage.",
  "No-clip flight": "Vol no-clip",
  "None": "Aucun",
@@ -573,6 +574,7 @@
  "Sun shadow bias": "Biais d'ombre du soleil",
  "Swap Face": "Inversion A/B",
  "Swaps left and right for the mouse.": "Inverse la gauche et la droite pour la souris.",
+ "While L or R shows the row of items, moving the captured mouse left or right turns it, one item at a time. Needs Mouse camera on Native or As the stick.": "Tant que L ou R affiche la rangée d'objets, bouger la souris capturée à gauche ou à droite la fait défiler, un objet à la fois. La caméra à la souris doit être sur Native ou Comme le stick.",
  "Swaps up and down for the mouse.": "Inverse le haut et le bas pour la souris.",
  "Switch Pro controllers and pads in Switch mode, DualSense and DualShock 4. The value says whether the connected pad has a gyroscope.": "Manettes Switch Pro et manettes en mode Switch, DualSense et DualShock 4. La valeur indique si la manette connectée a un gyroscope.",
  "Switch age": "Changer d'âge",
@@ -1029,5 +1031,6 @@
  "[EXPERIMENTAL] With Ray-traced reflections on: the roughest surface that still reflects the scene itself; rougher ones keep the game's environment map. Higher reflects on more surfaces (duller metal, stone, wet ground) for more GPU time: High and Max also trace rough metal with several rays. Low keeps them to water, glass and polished metal. Applies at once.": "[EXPÉRIMENTAL] Avec les reflets en ray tracing : la surface la plus rugueuse qui reflète encore la scène elle-même ; les plus rugueuses gardent la carte d'environnement du jeu. Plus haut reflète sur plus de surfaces (métal terne, pierre, sol mouillé) pour plus de temps GPU : Élevé et Max tracent aussi le métal rugueux avec plusieurs rayons. Faible les limite à l'eau, au verre et au métal poli. S'applique immédiatement.",
  "Ray tracing settings": "Réglages du ray tracing",
  "[EXPERIMENTAL] Opens the Ray tracing settings page: ambient occlusion, sun and lamp shadows, global illumination, lantern lights and reflections, each set on its own.": "[EXPÉRIMENTAL] Ouvre la page Réglages du ray tracing : occlusion ambiante, ombres du soleil et des lampes, illumination globale, lumière des lanternes et reflets, chacun réglé à part.",
- "Plays the chosen game sounds on a DualSense's speaker. Turn off to play all of them on the TV without losing your per-sound choices.": "Joue les sons du jeu choisis sur le haut-parleur d'une DualSense. Désactivez pour tous les jouer sur le téléviseur sans perdre vos choix par son."
+ "Plays the chosen game sounds on a DualSense's speaker. Turn off to play all of them on the TV without losing your per-sound choices.": "Joue les sons du jeu choisis sur le haut-parleur d'une DualSense. Désactivez pour tous les jouer sur le téléviseur sans perdre vos choix par son.",
+ "Frame generation keeps Reflex on: Off is On here.": "La génération d'images garde Reflex activé : ici, Désactivé vaut Activé."
 }

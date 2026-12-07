@@ -148,10 +148,13 @@ fn convert(v: &Value, ty: u8) -> Result<Node, Why> {
             }
         }
         (kind::FLOAT, Value::Num(n)) => {
-            if n.value.abs() > f64::from(f32::MAX) {
+            // (a number fits when it rounds to a finite float: the reader's double can land a hair past f32::MAX,
+            // as f32::MAX written out in 9 digits or in full does)
+            let f = n.value as f32;
+            if !f.is_finite() {
                 return Err("the number does not fit a float");
             }
-            Node::Float(n.value as f32)
+            Node::Float(f)
         }
         (kind::DOUBLE, Value::Num(n)) => Node::Double(n.value),
         (kind::STRING, Value::Str(s)) => Node::string(s),
@@ -887,6 +890,18 @@ mod tests {
             ]
         );
         assert_eq!(d.root.unwrap().get("I"), Some(&Node::Int(12)));
+        // (the float's ends, as C's %.9g writes them and in full, fit; a number past them does not)
+        for (text, want) in
+            [("3.40282347e+38", Some(f32::MAX)), ("-3.4028234663852886e38", Some(f32::MIN)), ("3.5e38", None)]
+        {
+            let mut d = doc(dict(vec![("F", Node::Float(0.0))]));
+            let ops = format!(r#"{{"target": "t", "ops": [{{"op": "set", "path": "F", "value": {text}}}]}}"#);
+            let a = run(&mut d, &ops);
+            match want {
+                Some(f) => assert_eq!(d.root.unwrap().get("F"), Some(&Node::Float(f)), "{text}"),
+                None => assert_eq!(whys(&a), ["the number does not fit a float"], "{text}"),
+            }
+        }
     }
 
     #[test]

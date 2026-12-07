@@ -52,6 +52,8 @@ static void release_wb(Voice *voice, uint64_t buffer) { (void)voice; (void)buffe
         "static void put_handle(", "static int get_handle(", "static int voice_index(", "static Voice *voice_of("))
     if "static uint64_t split_bq_epoch;" in source:
         actual.append("static uint64_t split_bq_epoch;")
+    if "static void fx_mix_released(int mix)" in source:   # (a released mix's effects: tests/test_audio_effects.py)
+        actual.append("static void fx_mix_released(int mix) { (void)mix; }")
     if "} AuxRing;" in source:
         actual.append(next(line for line in source.splitlines() if line.startswith("#define MAX_EFFECTS")))
         aux_start = source.rfind("typedef struct {", 0, source.index("} AuxRing;"))

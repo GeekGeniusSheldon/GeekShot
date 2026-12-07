@@ -1401,12 +1401,22 @@ bool create_swapchain(uint32_t width, uint32_t height) {
     // DLSS-G is asked for but the renderer's own makes the frames (NGX's no, or given up; a multiplier over what its runtime
     // makes runs at its most + 1 once NGX has answered, framegen_now)
     const bool fg_fifo = vsync == 0 && swapchain_dlssg();
+    // (longshot) V-Sync Auto with NVIDIA's driver on Linux: FIFO, as On, with or without frame generation. Mailbox there made
+    // the render thread stall now and then, 40-70 ms frames every 1-3 s while moving, gone with On (device_policy.h
+    // vsync_auto_fifo, issue 3372; RX_VK_VSYNC_AUTO_FIFO=0: Auto's mailbox)
+    const bool policy_fifo = vsync == 0 && !fg_fifo && dev.policy.vsync_auto_fifo;
+    const bool auto_fifo = fg_fifo || policy_fifo;
     if (fg_fifo) logf("vk: V-Sync Auto with DLSS Frame Generation at %dx: FIFO", framegen_now());   // (not the images' 4 at most)
-    else if (vsync == 0 && swapchain_framegen() >= 2 && dlss_fg_wanted() && dlss_why() == DLSS_OK)
+    else if (policy_fifo) {
+        static bool told;
+        if (!told)
+            told = true, logf("vk: V-Sync Auto: FIFO, as On (vsync_auto_fifo: %s; RX_VK_VSYNC_AUTO_FIFO=0: Auto's own choice)",
+                              dev.policy.set(Sw::vsync_auto_fifo) ? "RX_VK_VSYNC_AUTO_FIFO" : "NVIDIA's driver on Linux");
+    } else if (vsync == 0 && swapchain_framegen() >= 2 && dlss_fg_wanted() && dlss_why() == DLSS_OK)
         logf("vk: V-Sync Auto with frame generation at %dx, its frames the renderer's own (DLSS-G does not make them): Auto's "
              "mode, as without DLSS-G", framegen_now());
     if (vsync != 1) {
-        if (!fg_fifo)
+        if (!auto_fifo)
             for (auto m : modes)
                 if (m == VK_PRESENT_MODE_MAILBOX_KHR) mode = m;
         // (Windows, no mailbox: AMD's driver has none, and FIFO held anything under 60 fps at 30.
@@ -1414,7 +1424,7 @@ bool create_swapchain(uint32_t width, uint32_t height) {
         //  monitor and other programs tear: Auto leaves it to V-Sync Off, which asks for it.)
         const bool want_immediate = vsync == 2;
 #ifdef _WIN32
-        if (want_immediate || (mode == VK_PRESENT_MODE_FIFO_KHR && !fg_fifo))
+        if (want_immediate || (mode == VK_PRESENT_MODE_FIFO_KHR && !auto_fifo))
 #else
         if (want_immediate)
 #endif

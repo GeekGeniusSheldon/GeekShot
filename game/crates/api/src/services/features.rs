@@ -115,8 +115,14 @@ fn sites_of(name: &str) -> &'static [&'static str] {
         _ if member("rules.rewards") => &["rewards.drop", "rewards.dropOther", "rewards.gift"],
         _ if member("rules.prices") => &["rules.price", "rules.priceOther"],
         _ if member("rules.bottles") => &["rules.bottle"],
-        "actors.setLife" | "actors.damage" | "actors.setPosition" | "actors.setRotation" | "actors.setVelocity"
-        | "actors.setVisible" | "player.kill" => &["actors.write"],
+        "actors.setLife"
+        | "actors.damage"
+        | "actors.setPosition"
+        | "actors.setRotation"
+        | "actors.setVelocity"
+        | "actors.setVisible"
+        | "player.kill"
+        | "player.resetAirPeak" => &["actors.write"],
         "actors.attach" | "actors.detach" | "actors.attached" => &["actors.bind"],
         "actors.answer" => &["actors.answers.isDead", "actors.answers.isThrown", "actors.answers.isPutAway"],
         "actors.light" => &["actors.lights"],
@@ -179,6 +185,7 @@ fn named_with(name: &str, kind: FeatureKind, audio_groups: bool, drawn: Drawn, p
         | "game.flags.evaluate"
         | "game.flags.enumValue"
         | "game.flags.enumValues"
+        | "game.flags.text"
         | "game.flagChanged"
         | "game.paused"
         | "game.songPlayed" => true,
@@ -198,6 +205,8 @@ fn named_with(name: &str, kind: FeatureKind, audio_groups: bool, drawn: Drawn, p
         "player.state.maxRupees" => player_has(game_core::player::field::WALLET),
         "player.state.skulltulas" => player_has(game_core::player::field::TOKENS),
         "player.state.heartPieces" => player_has(game_core::player::field::PIECES),
+        "player.state.airPeakY" => player_has(game_core::player::field::AIR_PEAK),
+        "player.resetAirPeak" => player_has(game_core::player::field::PRESENT | game_core::player::field::AIR_PEAK),
         "player.set" => {
             use game_core::player::field as p;
             player_has(p::LIFE | p::MAX_LIFE | p::RUPEES)
@@ -404,12 +413,21 @@ mod tests {
         assert_eq!(sites_of("actors.setLife"), ["actors.write"]);
         // (Link's defeat is made at the actors' write site, as actors.damage is)
         assert_eq!(sites_of("player.kill"), ["actors.write"]);
+        // (Link's air peak: the reset is made at the actors' write site; the read needs none of these)
+        assert_eq!(sites_of("player.resetAirPeak"), ["actors.write"]);
+        assert!(sites_of("player.state.airPeakY").is_empty());
         assert!(sites_of("actors.spawn").is_empty() && sites_of("log.info").is_empty());
         // (a blocked hit is told from the game's guard function alone, not the actors' update)
         assert_eq!(sites_of("actors.guarded"), ["actors.guard"]);
-        for name in
-            ["rules.heals", "rules.damageTaken.add", "actors.setLife", "actors.list", "items.grant", "player.kill"]
-        {
+        for name in [
+            "rules.heals",
+            "rules.damageTaken.add",
+            "actors.setLife",
+            "actors.list",
+            "items.grant",
+            "player.kill",
+            "player.resetAirPeak",
+        ] {
             assert!(!named(name, FeatureKind::Function, false, Drawn::default()), "{name}");
         }
         assert!(!named("actors.guarded", FeatureKind::Event, false, Drawn::default()), "no guard site placed");

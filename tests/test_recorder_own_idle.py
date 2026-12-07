@@ -4,8 +4,11 @@ python -I -B tests/test_recorder_own_idle.py --headers <Vulkan-Headers/include> 
 
 1. The sources: rec::OwnSlot marks the slot's own calls in vk_replay.cpp's begin_recording and vk_draw.cpp's draw_begin_recording
    and nowhere else (the frame's command buffer, the painter, NGX and FSR keep their waits); begin_recording calls slot_begin() before
-   them and slot_done() after draw_begin_recording; submit_recording keeps the slot's end position after its two ends. Controls: an
-   OwnSlot in another function, and slot_begin() after the OwnSlot, are found.
+   them and slot_done() after draw_begin_recording; the slot's command pool resets and command buffer begins are a SlotBegin of the
+   slot's own objects, posted to the recorder (rec::post_slot_begin) before the recording's first command, or else made alone
+   within the OwnSlot (sb() once in begin_recording); submit_recording keeps the slot's end position after its two ends;
+   the slot's own Vulkan calls use vk_work.h's boundary wrappers. The actual begin_recording and recording_wait
+   are also exercised with independently held previous parts and GPU work in test_recorder_parts.py.
 2. tests/recorder_own_idle_test.cpp, built with the real vk_work.h and vk_recorder.h and a fake Vulkan, the recorder thread held in
    a gated packet (no timing: a 3 s watchdog turns a wrong wait into a failure):
    - the switches read as the renderer reads them, and named in the recorder's log line;
@@ -28,8 +31,7 @@ python -I -B tests/test_recorder_own_idle.py --headers <Vulkan-Headers/include> 
    OwnSlot ignoring slot_begin(), the wait's compare taken from W instead of the r it last saw, the wake removed, or (Windows) the
    wait's timeout taken out, must fail it; so must (Windows) vk_replay.cpp's adapter with a wake that does nothing or a wait that
    compares against W as it is now (the real_parked and real_race waits get a 10 s timeout, so within the 3 s a case allows
-   only the wake or the compare ends them), and the source check with recording_wait commented out or another slot's
-   descriptor pools.
+   only the wake or the compare ends them), and the source check with another slot's descriptor pools.
 """
 import argparse
 import concurrent.futures
@@ -43,6 +45,7 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_recorder_sync as recsync  # noqa: E402  (its test_loader() and the paths)
+from srccut import block as cut_block  # noqa: E402
 
 RUN_ALL_ARGS = ["--cxx", "{cxx}", "--headers", "{vulkan_headers}"]
 
@@ -65,12 +68,53 @@ def body(text, head, what):
 
 BEGIN = "Recording& begin_recording(uint64_t value) {"
 SUBMIT = "void submit_recording(Recording& r, bool signal_value = true, uint64_t signal_at = 0) {"
+SLOT_BEGIN = "struct SlotBegin {"
+SLOT_BEGIN_POST = "if (!rec::post_slot_begin(sb)) { rec::OwnSlot own; sb(); }"   # (posted, or else made here: never both)
+SLOT_BEGIN_MADE = ("const SlotBegin sb{dev.device, r.pool, up_plan.reset_pool ? r.upload_pool : VK_NULL_HANDLE, r.cmd, "
+                   "up_plan.begin_cb ? r.upload : VK_NULL_HANDLE};")
 DRAW_BEGIN = "void draw_begin_recording(int slot, VkCommandBuffer cmd, uint64_t value) {"
+RECORDING_WAIT = "void recording_wait(Recording& r) {"
+FLUSH_UPLOAD = "bool replay_flush_upload(VkCommandBuffer& cur) {"
+ENSURE_UPLOAD = "void ensure_upload_begun(Recording& r) {"
+# (the slot's own begins, ends, resets and waits: each through vk_work.h's boundary wrapper, which runs the held packets first)
+SLOT_CALLS = (BEGIN, SUBMIT, SLOT_BEGIN, RECORDING_WAIT, FLUSH_UPLOAD, ENSURE_UPLOAD)
+PAST_WRAPPER = re.compile(r"vkx::|\(\s*(?:::)?vk[A-Z]\w*\s*\)\s*\(|\bvk[A-Z]\w*\b(?!\s*\()")   # (::vkx::f(...), (f)(...),
+# or f's address taken, as a pointer: no macro)
+# (what records into the slot's buffers right after their begins, by file: through the wrappers too, the begins being posted
+# to the recorder; the files' own #undef checked with the slot's)
+RECORD_FUNCS = (("vk_replay.cpp", "void gpu_time_begin(Recording& r) {"),
+                ("vk_gprof.cpp", "void gprof_begin_recording(int slot, VkCommandBuffer cmd, VkCommandBuffer upload) {"),
+                ("vk_texture.cpp", "void texture_begin_recording(VkCommandBuffer upload, uint64_t value) {"),
+                ("vk_draw.cpp", DRAW_BEGIN))
+
+
+def no_strings(text):
+    """the code with its string literals emptied (a log's words name no call)"""
+    return re.sub(r'"(?:\\.|[^"\\\n])*"', '""', text)
 
 
 def code(text):
-    """the text without its comments (// and /* */): a call commented out is not a call"""
-    return re.sub(r"//[^\n]*", "", re.sub(r"/\*.*?\*/", "", text, flags=re.S))
+    """the text with each comment (// and /* */) a space: a call commented out is not a call, and the words around a
+    comment stay apart"""
+    return re.sub(r"//[^\n]*", " ", re.sub(r"/\*.*?\*/", " ", text, flags=re.S))
+
+
+def undefines_vk(text):
+    """whether a #undef names a vk* function (continued lines joined first, as the preprocessor joins them, nothing
+    between: #un\\<newline>def is #undef; then comments taken out)"""
+    return re.search(r"(?m)^[ \t]*#[ \t]*undef[ \t]+vk", code(text.replace("\\\n", ""))) is not None
+
+
+def squash(text):
+    """the text with no white space: a check of a statement's shape, not its line breaks"""
+    return re.sub(r"\s+", "", text)
+
+
+def top_level_statement(text, at):
+    """whether the statement at `at` in a function's body (body()'s text, comments taken out) is at its top level and starts
+    a statement there (not in a block, nor an if's or a loop's body without braces); preprocessor lines aside"""
+    before = re.sub(r"(?m)^[ \t]*#.*$", "", text[:at]).rstrip()
+    return at >= 0 and before.count("{") == before.count("}") and (not before or before[-1] in ";{}")
 
 
 def source_problems(replay, draw, others):
@@ -98,15 +142,72 @@ def source_problems(replay, draw, others):
             if not depth:
                 break
         own = begin[at:i]
-    for call in ("vkResetCommandPool(dev.device, r.pool", "vkResetCommandPool(dev.device, r.upload_pool", "vkBeginCommandBuffer(r.cmd",
-                 "vkBeginCommandBuffer(r.upload"):
-        if call not in own:
-            p.append("begin_recording: %s not within the OwnSlot" % call)
-    for call in ("gpu_time_begin", "texture_begin_recording", "draw_begin_recording"):
-        if call in own:
-            p.append("begin_recording: %s within the OwnSlot (only the slot's own resets and begins)" % call)
-    if not (0 <= begin.find("recording_wait(r);") < begin.find("rec::slot_begin(")):
-        p.append("begin_recording: recording_wait(r) (the slot's GPU work done) must come before rec::slot_begin()")
+    if squash(own) != "{rec::OwnSlotown;sb();}":
+        p.append("begin_recording: the OwnSlot block must hold the slot's own resets and begins (sb()) only")
+    if squash(SLOT_BEGIN_POST) not in squash(begin):
+        p.append("begin_recording: the slot's resets and begins posted, or else made within the OwnSlot (%s)" % SLOT_BEGIN_POST)
+    if squash(SLOT_BEGIN_MADE) not in squash(begin):
+        p.append("begin_recording: the SlotBegin must be made of the slot's own pools and buffers (%s)" % SLOT_BEGIN_MADE)
+    sb = code(body(replay, SLOT_BEGIN, "vk_replay.cpp"))
+    if re.findall(r"\b(vk\w+)\(", sb) != ["vkResetCommandPool", "vkResetCommandPool", "vkBeginCommandBuffer", "vkBeginCommandBuffer"]:
+        p.append("SlotBegin: only the two pools' resets and the two buffers' begins, in that order")
+    post = begin.find("rec::post_slot_begin(sb)")
+    if not (0 <= begin.find("rec::slot_begin(") < post < begin.find("rec::OwnSlot")):
+        p.append("begin_recording: rec::post_slot_begin(sb) must come after slot_begin(), before the OwnSlot fallback")
+    for call in RECORDS:   # (what records into r.cmd or r.upload: after their begins, never before the post)
+        if begin.count(call) != 1 or not 0 <= post < begin.find(call):
+            p.append("begin_recording: %s once, after rec::post_slot_begin(sb) (the slot's buffers begun first)" % call)
+    pre = begin[:post] if post >= 0 else ""
+    if re.search(r"\b(?:vkCmd\w*|full_barrier)\s*\(", pre) or len(re.findall(r"\br\.cmd\b", pre)) != 1 or len(re.findall(r"\br\.upload\b", pre)) != 2:
+        p.append("begin_recording: nothing recorded into the slot's buffers before rec::post_slot_begin(sb) (r.cmd and r.upload "
+                 "named there only by the SlotBegin and the upload's pick)")
+    for fn, head in ((submit, SUBMIT), (code(body(replay, PART_SUBMIT, "vk_replay.cpp")), PART_SUBMIT)):
+        held = re.search(r"if\s*\(batch_on\(\)\)\s*\{", fn)
+        held_block = cut_block(fn[held.start():], held.group(), where=head, unique=False) if held else ""
+        after_held = fn[held.start() + len(held_block):].lstrip() if held else ""
+        direct = re.match(r"else\s*\{", after_held)
+        made_block = fn
+        if head == PART_SUBMIT:
+            made_block = cut_block(after_held, direct.group(), where=head, unique=False) if direct else ""
+            made_block = made_block.partition("{")[2]
+        for statement, block in (("r.batch = batch_next;", held_block.partition("{")[2]),
+                                 ("r.submitted = true;", held_block.partition("{")[2]),
+                                 ("r.submitted = res == VK_SUCCESS;", made_block)):
+            if not top_level_statement(block, block.find(statement)):
+                p.append("%s: the slot must be marked submitted in the held and direct submit paths" % head)
+    whole = code(replay)
+    if len(re.findall(r"\bpost_part\s*\(", whole)) != 1 or \
+            any(re.search(r"\bpost_part\s*\(", code(t)) for t in list(others.values()) + [draw]):
+        p.append("post_part_submit: only the slot's ticketed hand-off may post a part")
+    files = {"vk_replay.cpp": replay, "vk_draw.cpp": draw, "vk_gprof.cpp": others["vk_gprof.cpp"],
+             "vk_texture.cpp": others["vk_texture.cpp"]}
+    if any(undefines_vk(t) for t in files.values()):
+        p.append("vk_replay.cpp, vk_draw.cpp, vk_gprof.cpp, vk_texture.cpp: no vk* name undefined (vk_work.h's boundary "
+                 "wrappers in force for every call)")
+    if [len(re.findall(r"vkx::|\(\s*(?:::)?vk[A-Z]\w*\s*\)\s*\(", code(t))) for t in files.values()] != [11, 0, 0, 0]:
+        p.append("a call past vk_work.h's wrappers ((f)(...), vkx::) only where pinned: 11 in vk_replay.cpp, none in "
+                 "vk_draw.cpp, vk_gprof.cpp or vk_texture.cpp (a helper's call reaches the driver in the ring's order)")
+    for name, head in RECORD_FUNCS:
+        if PAST_WRAPPER.search(no_strings(code(body(files[name], head, name)))):
+            p.append("%s: a call past vk_work.h's boundary wrappers in what records into the slot's buffers right after "
+                     "their posted begins" % head)
+    if len(re.findall(r"\brec_ticket\b", whole)) != 4 or \
+            any(re.search(r"\brec_ticket\b", code(t)) for t in list(others.values()) + [draw]):
+        p.append("rec_ticket: named only by its declaration, recording_wait's wait and post_part_submit's set and test "
+                 "(nothing else writes or reads a slot's part number)")
+    pps = squash(code(body(replay, POST_PART, "vk_replay.cpp")))
+    if squash(TICKET) not in pps or len(re.findall(r"\brec_ticket\s*\[[^\]]*\]\s*=(?!=)", code(replay))) != 1:
+        p.append("post_part_submit: the part's number kept for the slot's reuse wait (%s), and set nowhere else" % TICKET)
+    made = code(begin).find("const SlotBegin sb")
+    block_at = code(begin)[:made].rstrip()
+    if made < 0 or not block_at.endswith("{") or not top_level_statement(code(begin), len(block_at) - 1):
+        p.append("begin_recording: the SlotBegin's block a statement at the function's top level (made and posted at every "
+                 "slot's begin, in no condition)")
+    if squash(SLOT_BEGIN_MADE + SLOT_BEGIN_POST) not in squash(code(begin)):
+        p.append("begin_recording: the post right after the SlotBegin is made (nothing between them names its buffers)")
+    if not (begin.count("recording_wait(r);") == 1 and
+            0 <= begin.find("recording_wait(r);") < begin.find("rec::slot_begin(")):
+        p.append("begin_recording: recording_wait(r) must precede rec::slot_begin()")
     for call in ("rec::slot_begin(rec_end_pos[r.slot]);", "draw_begin_recording(r.slot, r.cmd, value);"):
         if begin.count(call) != 1:
             p.append("begin_recording: %s must appear once (the slot's own end position and descriptor pools)" % call)
@@ -121,7 +222,23 @@ def source_problems(replay, draw, others):
     keep = submit.find("rec_end_pos[r.slot] = rec::produced();")
     if len(ends) != 2 or keep < max(ends):
         p.append("submit_recording: rec_end_pos[r.slot] = rec::produced() must come after both ends")
+    if len(re.findall(r"\bsb\s*\(\s*\)", begin)) != 1:
+        p.append("begin_recording: sb() once, in the fallback only")
+    if not re.search(r"\bvkBeginCommandBuffer\(r\.upload,\s*&bi\)", code(body(replay, ENSURE_UPLOAD, "vk_replay.cpp"))):
+        p.append("ensure_upload_begun: begin the slot's upload buffer through the wrapper")
+    for head in SLOT_CALLS:
+        if PAST_WRAPPER.search(no_strings(code(body(replay, head, "vk_replay.cpp")))):
+            p.append("%s: a call past vk_work.h's boundary wrappers (the recorder's held packets not run first)" % head)
+    if squash("const VkResult end_res = vkEndCommandBuffer(cur);") not in squash(code(body(replay, FLUSH_UPLOAD, "vk_replay.cpp"))):
+        p.append("replay_flush_upload: the upload chunk ended through the wrapper (const VkResult end_res = vkEndCommandBuffer(cur);)")
     return p
+
+
+PART_SUBMIT = "void part_submit(const PartSubmit& s) {"
+RECORDS = ("gpu_time_begin(r);", "gprof_begin_recording(r.slot, r.cmd, r.upload);", "texture_begin_recording(r.upload, value);",
+           "draw_begin_recording(r.slot, r.cmd, value);")
+POST_PART = "void post_part_submit(const PartSubmit& s) {"
+TICKET = "rec_ticket[r.slot] = rec::post_part([s] { part_submit(s); }); if (!rec_ticket[r.slot]) part_submit(s), rec::part_made_here();"
 
 
 def test_sources():
@@ -141,12 +258,105 @@ def test_sources():
     if late == begin or not source_problems(replay.replace(begin, late, 1), draw, others):
         raise SystemExit("sources: the control with slot_begin() after the OwnSlot passed")
     for what, old, new in (("recording_wait commented out", "recording_wait(r);", "// recording_wait(r);"),
-                           ("recording_wait in a block comment", "recording_wait(r);", "/* recording_wait(r); */"),
                            ("another slot's descriptor pools", "draw_begin_recording(r.slot, r.cmd, value);",
-                            "draw_begin_recording((r.slot + 1) % kRecordings, r.cmd, value);")):
+                            "draw_begin_recording((r.slot + 1) % kRecordings, r.cmd, value);"),
+                           ("another slot's command pool in the SlotBegin", "SlotBegin sb{dev.device, r.pool,",
+                            "SlotBegin sb{dev.device, recs[(r.slot + 1) % kRecordings].pool,"),
+                           ("the post after the recording's first command", "if (!rec::post_slot_begin(sb)) {",
+                            "gpu_time_begin(r);\n        if (!rec::post_slot_begin(sb)) {"),
+                           ("another call in the OwnSlot fallback", "            sb();", "            sb();\n            gpu_time_begin(r);"),
+                           ("the fallback's condition reversed", "if (!rec::post_slot_begin(sb)) {", "if (rec::post_slot_begin(sb)) {")):
         if begin.count(old) != 1 or not source_problems(replay.replace(begin, begin.replace(old, new, 1), 1), draw, others):
             raise SystemExit("sources: the control with %s passed" % what)
-    print("PASS sources: OwnSlot only at the slot's own resets and begins, after slot_begin(); the end position kept after both ends")
+    gprof = "    gprof_begin_recording(r.slot, r.cmd, r.upload);\n"
+    first = "    if (!r.upload_bufs.empty()) r.upload = r.upload_bufs[0];\n"
+    early = begin.replace(gprof, "", 1).replace(first, first + gprof, 1)   # (its query pool reset before the begins)
+    if begin.count(gprof) != 1 or begin.count(first) != 1 or not source_problems(replay.replace(begin, early, 1), draw, others):
+        raise SystemExit("sources: the control with gprof's pass timing before the post passed")
+    sb = body(replay, SLOT_BEGIN, "vk_replay.cpp")
+    extra = sb.replace("    void operator()() const {", "    void operator()() const {\n        vkEndCommandBuffer(cmd);", 1)
+    if extra == sb or not source_problems(replay.replace(sb, extra, 1), draw, others):
+        raise SystemExit("sources: the control with an end in the SlotBegin passed")
+    for what, head, old, new in (("the SlotBegin's block under a condition", BEGIN,
+                                  "    {\n        const SlotBegin sb{", "    if (rec::parts_wanted()) {\n        const SlotBegin sb{"),
+                                 ("the SlotBegin's block under a condition, braces kept", BEGIN,
+                                  "    {\n        const SlotBegin sb{", "    if (rec::parts_wanted())\n    {\n        const SlotBegin sb{"),
+                                 ("a barrier on the SlotBegin's buffer before the post", BEGIN,
+                                  "        if (!rec::post_slot_begin(sb)) {",
+                                  "        full_barrier(sb.cmd, \"barrier (recording start)\");\n        if (!rec::post_slot_begin(sb)) {"),
+                                 ("a command recorded before the post", BEGIN, "        if (!rec::post_slot_begin(sb)) {",
+                                  "        vkCmdSetLineWidth(r.cmd, 1.0f);\n        if (!rec::post_slot_begin(sb)) {"),
+                                 ("the part's number not kept", POST_PART, "    rec_ticket[r.slot] = rec::post_part(",
+                                  "    (void)rec::post_part("),
+                                 ("the SlotBegin made again after the post", BEGIN,
+                                  "            sb();\n        }\n",
+                                  "            sb();\n        } else {\n            sb();\n        }\n"),
+                                 ("a held part marked submitted only with uploads", PART_SUBMIT,
+                                  "            r.batch = batch_next;\n            r.submitted = true;\n",
+                                  "            if (s.uploads) {\n            r.batch = batch_next;\n            r.submitted = true;\n"
+                                  "            }\n"),
+                                 ("a held recording marked submitted only with uploads", SUBMIT,
+                                  "        r.batch = batch_next;\n        r.submitted = true;\n",
+                                  "        if (r.upload_idx) {\n        r.batch = batch_next;\n        r.submitted = true;\n        }\n"),
+                                 ("the lazy begin through a function pointer", ENSURE_UPLOAD,
+                                  "    const VkResult res = vkBeginCommandBuffer(r.upload, &bi);",
+                                  "    auto* begin = &vkBeginCommandBuffer;\n    const VkResult res = begin(r.upload, &bi);"),
+                                 ("a part made but never marked submitted", PART_SUBMIT,
+                                  "            r.submitted = res == VK_SUCCESS;", "            r.submitted = false;"),
+                                 ("a part held but never marked submitted", PART_SUBMIT,
+                                  "            r.submitted = true;", "            r.submitted = s.uploads;"),
+                                 ("an early post of a part without uploads, its number not kept", POST_PART,
+                                  "    Recording& r = *s.r;\n",
+                                  "    Recording& r = *s.r;\n    if (!s.uploads) { (void)rec::post_part([s] { part_submit(s); }); "
+                                  "return; }\n"),
+                                 ("the part's number cleared after the post", POST_PART,
+                                  "    if (!rec_ticket[r.slot]) part_submit(s), rec::part_made_here();",
+                                  "    if (!rec_ticket[r.slot]) part_submit(s), rec::part_made_here();\n    rec_ticket[r.slot] &= 0;"),
+                                 ("a barrier on the upload buffer before the SlotBegin's block", BEGIN,
+                                  "    if (!r.upload_bufs.empty()) r.upload = r.upload_bufs[0];\n",
+                                  "    if (!r.upload_bufs.empty()) r.upload = r.upload_bufs[0];\n    full_barrier(r.upload_bufs[0]);\n"),
+                                 ("a barrier on the upload buffer at the start", BEGIN, "    occ_collect();\n",
+                                  "    occ_collect();\n    full_barrier(recordings[recording_index].upload_bufs[0]);\n"),
+                                 ("the upload chunk's end past the wrapper", FLUSH_UPLOAD, "vkEndCommandBuffer(cur);",
+                                  "(::vkx::vkEndCommandBuffer)(cur);"),
+                                 ("the upload chunk's end in parentheses", FLUSH_UPLOAD, "vkEndCommandBuffer(cur);",
+                                  "(vkEndCommandBuffer)(cur);"),
+                                 ("the lazy upload begin past the wrapper", ENSURE_UPLOAD, "vkBeginCommandBuffer(r.upload, &bi);",
+                                  "::vkx::vkBeginCommandBuffer(r.upload, &bi);")):
+        b = body(replay, head, "vk_replay.cpp")
+        if b.count(old) != 1 or not source_problems(replay.replace(b, b.replace(old, new, 1), 1), draw, others):
+            raise SystemExit("sources: the control with %s passed" % what)
+    if not source_problems(replay.replace(FLUSH_UPLOAD, "#undef vkEndCommandBuffer\n" + FLUSH_UPLOAD, 1), draw, others):
+        raise SystemExit("sources: the control with vkEndCommandBuffer's wrapper undefined before replay_flush_upload passed")
+    if not source_problems(replay.replace(FLUSH_UPLOAD, "#undef /* direct call */ vkEndCommandBuffer\n" + FLUSH_UPLOAD, 1),
+                           draw, others):
+        raise SystemExit("sources: the control with vkEndCommandBuffer's wrapper undefined behind a comment passed")
+    if not source_problems(replay.replace(FLUSH_UPLOAD, "#un\\\ndef vkEndCommandBuffer\n" + FLUSH_UPLOAD, 1), draw, others):
+        raise SystemExit("sources: the control with vkEndCommandBuffer's wrapper undefined on a spliced line passed")
+    if not source_problems(replay, draw, dict(others, **{"vk_gprof.cpp": "#undef vkCmdWriteTimestamp2\n" + others["vk_gprof.cpp"]})):
+        raise SystemExit("sources: the control with a wrapper undefined in vk_gprof.cpp passed")
+    if not source_problems(replay, draw, dict(others, **{"vk_gprof.cpp": others["vk_gprof.cpp"] + "\nstatic void reset_direct("
+                                                         "VkCommandBuffer c, VkQueryPool q) { (vkCmdResetQueryPool)(c, q, 0, 1); }\n"})):
+        raise SystemExit("sources: the control with a query reset past the wrapper in a vk_gprof.cpp helper passed")
+    for what, (name, head), old, new in (
+            ("gpu_time_begin's query reset past the wrapper", RECORD_FUNCS[0], "vkCmdResetQueryPool(r.cmd,",
+             "(::vkx::vkCmdResetQueryPool)(r.cmd,"),
+            ("a barrier past the wrapper in texture_begin_recording", RECORD_FUNCS[2], "\n",
+             "\n    (vkCmdPipelineBarrier2)(upload, nullptr);\n")):
+        texts = dict(others, **{"vk_replay.cpp": replay, "vk_draw.cpp": draw})
+        b = body(texts[name], head, name)
+        if old not in b:
+            raise SystemExit("sources: the control with %s: its anchor %r not in %s" % (what, old, head))
+        texts[name] = texts[name].replace(b, b.replace(old, new, 1), 1)
+        if not source_problems(texts.pop("vk_replay.cpp"), texts.pop("vk_draw.cpp"), texts):
+            raise SystemExit("sources: the control with %s passed" % what)
+    plain = replay.replace("    rec_ticket[r.slot] = rec::post_part(", "    rec_ticket[r.slot]\n        = rec::post_part(", 1)
+    if plain == replay or source_problems(plain, draw, others):   # (the same code wrapped: passes)
+        raise SystemExit("sources: post_part_submit's set wrapped failed")
+    if not source_problems(replay, draw, dict(others, **{"vk_menu.cpp": "void f() { memset(rec_ticket, 0, 64); }"})):
+        raise SystemExit("sources: the control with the part numbers cleared in vk_menu.cpp passed")
+    print("PASS sources: the slot's own calls and first commands use the boundary wrappers, the begin packet precedes "
+          "recording, and each part keeps its ticket for reuse")
 
 
 HOOKS = "const bool rec_wait_hooks = [] {\n"

@@ -390,6 +390,10 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
                     f32_of(p.get("z"), was[2]),
                 ]);
             }
+            // (the top of a jump he is in: after his position, which puts it at his y as he stands)
+            if let Some(y) = a.get("airPeakY").and_then(J::as_f64) {
+                g.world.set_air_peak(y as f32);
+            }
             for (key, flag) in [
                 ("life", World::LIFE),
                 ("maxLife", World::MAX_LIFE),
@@ -400,6 +404,9 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
                     g.world.set_number(flag, n as i64);
                 }
             }
+            // (his update seen again after his fields: what it samples (his air peak) is theirs at the first read,
+            //  before a frame passes; the call above put him there first, so a position given in part keeps the rest)
+            g.world.set_link(true);
             // (his tokens and pieces of heart, as the game counts them every 2 s: counted at once here; a count not
             //  given is kept, and null is not counted)
             if a.get("skulltulas").is_some() || a.get("heartPieces").is_some() {

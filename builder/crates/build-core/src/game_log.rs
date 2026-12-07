@@ -163,7 +163,7 @@ pub fn nowhere() -> bool {
 }
 
 /// `path` opened to append to, not through a link, and only a plain file.
-fn append_plain(path: &Path) -> std::io::Result<File> {
+pub fn append_plain(path: &Path) -> std::io::Result<File> {
     let mut o = std::fs::OpenOptions::new();
     o.append(true);
     #[cfg(unix)]
@@ -486,6 +486,20 @@ pub fn open_plain(path: &Path) -> std::io::Result<File> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_line_is_never_appended_through_a_link() {
+        let d = std::env::temp_dir().join(format!("build-core-append-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("elsewhere"), "kept").unwrap();
+        std::os::unix::fs::symlink(d.join("elsewhere"), d.join("log")).unwrap();
+        assert!(append_plain(&d.join("log")).is_err());
+        assert_eq!(std::fs::read_to_string(d.join("elsewhere")).unwrap(), "kept");
+        assert!(append_plain(&d.join("elsewhere")).is_ok());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
 
     #[test]
     fn the_runs_before_turn_over_and_the_last_is_redacted() {

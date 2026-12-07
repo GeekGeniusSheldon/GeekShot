@@ -2081,11 +2081,9 @@ mod tests {
     }
 
     /// A buffer a test's reporter writes to.
-    #[cfg(unix)]
     #[derive(Clone, Default)]
     struct Said(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
 
-    #[cfg(unix)]
     impl std::io::Write for Said {
         fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
             self.0.lock().unwrap().extend_from_slice(b);

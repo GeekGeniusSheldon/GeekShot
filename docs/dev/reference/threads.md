@@ -100,10 +100,11 @@ The barrier bookkeeping is the recording thread's own (`vk_work.h`: `work_epoch`
 `vk_recorder.h` (`post_part`, `boundary_parts`, `queue_lock_event`, `Recorder::wait_until`) and `vk_replay.cpp`
 (`submit_recording`, `post_part_submit`, `part_submit`, `recording_wait`, `wait_rec_seq`).
 
-- **Who publishes.** The render thread (the holder of `replay_mu`) packs every `vkCmd*` call of a part into the ring but
-  publishes them only at the part's end, or in 256 KB chunks of a long one (`g_chunk_bytes`): one wake-up of the
-  recorder a part, not one a call. The recorder sleeps on the ring's counter between batches (WaitOnAddress, a futex
-  on Linux; a condition variable without them) after a 10 µs spin.
+- **Who publishes.** The render thread (the holder of `replay_mu`) packs every `vkCmd*` call of a part into the ring and
+  normally publishes them at the part's end or in 256 KB chunks of a long one (`g_chunk_bytes`).
+  `post_slot_begin` publishes the slot packet immediately, after reserving space for it. A reservation that needs
+  more ring room publishes pending work and waits for the recorder to make room. The recorder sleeps on the ring's
+  counter between batches (WaitOnAddress, a futex on Linux, or a condition variable) after a 10 µs spin.
 - **Who submits.** At a part's end `submit_recording` decides everything about the submit on the render thread (the
   timeline value it signals, its number on the recordings' timeline, the Reflex frame) and puts the recording where
   the waiters find it (`value_rec`, `part_rec`); the part's two `vkEndCommandBuffer` and its `vkQueueSubmit2` (or its
@@ -113,8 +114,13 @@ The barrier bookkeeping is the recording thread's own (`vk_work.h`: `work_epoch`
   submit or end goes to `device_lost` there, as on the render thread: the report, then the process ends.
 - **Who waits for what.** Nothing waits at a part's end. What needs a part *submitted* waits for that, not for the
   ring to empty:
-  - a slot's reuse waits for its own last part (`recording_wait`: `rec::wait_part`), then for its fence; its pools'
-    resets and begins are then made at once (`OwnSlot`: nothing in the ring names them);
+  - a slot's reuse waits for its own last part (`recording_wait`: `rec::wait_part`), then for GPU completion. It waits
+    for the slot's fence on an individual submit. For a batched submit it flushes the held batch if needed and waits
+    for its value on `batch_tl`. The command pools' resets and command buffers' begins then go into the ring as one
+    packet (`post_slot_begin`). The render thread can continue once it has room to post the packet, which the recorder
+    runs before the new recording's first packet
+    (`RX_VK_RECORDER_SLOT_BEGIN=0`, no hand-off by part, or no ring: made on the render thread in `OwnSlot`).
+    The render thread also resets the descriptor pool in `OwnSlot`, as it allocates sets from that pool next;
   - a render target that takes a pooled image's memory by size (`pool_take_memory`) destroys that image and its views
     at once when the recorder has run past the ring's position at the image's `pool_put` (`Retired`, `ring_mark`):
     every packet naming a target was written while it was alive, before it was pooled; not past it, or
@@ -216,9 +222,29 @@ Elsewhere the call returns at once and the thread costs a hand-off.
   ([architecture.md, Frame generation's presents](architecture.md#frame-generations-presents)); held still, the replay
   leaves the GPU to the present. Frame generation's presents stay on the replay's queue (or the Present queue row's
   compute queue). The log: `vk: the present gate: on, ...` at the first present, and `present_gate` in the policy block.
+- **V-Sync Auto as FIFO** (on with NVIDIA's driver on Linux, `RX_VK_VSYNC_AUTO_FIFO=0` turns it off, `=1` on elsewhere;
+  `device_policy.h` `vsync_auto_fifo`, read by `vk_main.cpp` `create_swapchain`): V-Sync Auto makes the swapchain FIFO,
+  as On, where it is otherwise mailbox. With mailbox there, now and then a game frame's replay took 3 to 4 times its time
+  for the same draws and the game waited for it: 40-70 ms frames every 1-3 s while moving, gone with On (issue 3372: an
+  RTX 3060, 620.73, KDE Wayland, a 60 Hz TV; the player's A/B along one walk in Hyrule Field, 112 frames of 40 ms or more
+  in 120 s with Auto, none in 70 s with On). Why mailbox stalls there is not known; the present gate was on in both runs.
+  The log: `vk: V-Sync Auto: FIFO, as On ...` at the first swapchain, and `vsync_auto_fifo` in the policy block.
 - One present out at most: the next frame's acquire waits until it is made, so the swapchain is one thread's at a time;
-  under V-Sync On (FIFO) with `VK_KHR_present_wait`, until it is shown. `VK_KHR_present_id` and `VK_KHR_present_wait`
-  are enabled wherever the driver has them.
+  under V-Sync On (FIFO) with `VK_KHR_present_wait`, until a present is shown (`vkWaitForPresentKHR` and the acquire may not
+  run on one swapchain at once). `VK_KHR_present_id` and `VK_KHR_present_wait` are enabled wherever the driver has them.
+- **Which present** (`gpu/vk/present_depth.h`): where Skip Upscaler Wait runs (`skip_tail_on`), **the present before** its
+  own, a frame queued behind the one shown (triple buffering's depth); its own elsewhere, and with
+  `RX_VK_PRESENT_SHOWN_WAIT=1`. Waiting for its own, the render thread, which records and submits the GPU work, waits at
+  the next hand-over until the frame before is on the screen: with the skip the game comes to that hand-over early, and
+  the GPU runs out of work (the route at 4K DLSS Quality on 120 Hz: the render thread 4.4 ms a frame in that wait; on a
+  180 Hz screen 91 fps waiting for its own present, 97 fps waiting for the one before). Below the refresh the present
+  before is shown by the next hand-over, so the game is never held; at the refresh (or a cap the refresh holds) it is
+  held to the display's rate as before, with a refresh more from present to screen. A swapchain's first present (its
+  ids start again with each swapchain made, by its generation) waits for none; an output resolution's trial frame for
+  its own. The frame trace's `shown_ms` and the perf summary's shown times come from the waits: a present's own, or the
+  one before's where that wait blocked until it was shown; one that came back with it shown already gives no sample
+  (below the refresh, most). The log: `vk: under FIFO each present waits until ... is shown (...)` at the first present
+  and at a change.
 - With NVIDIA Reflex its present id goes with the present, and the presenter marks the present's end.
 - Frame interpolation's presents are made by its display thread, as before.
 - **Acquire ahead** (on by default, `LONGSHOT_SET=system/renderer-settings:acquire_ahead=Off` or `RX_VK_ACQUIRE_AHEAD=0` turns it off): after a game frame's present that came back `VK_SUCCESS`, the presenter asks for the next present's image at once (a timeout of 0), while the swapchain is still its own. With AMD's Windows driver `vkAcquireNextImageKHR` returns at once and the wait is in the acquire's fence, which the system signals at its next composition: in a window the render thread waited 2.3 to 2.7 ms a frame for it at its present (RX 9070 XT, a 1280x720 window on a 144 Hz desktop). Asked for a present ahead, the image is nearly always free when the next present comes. Drivers that wait in the acquire itself (NVIDIA's, Mesa's) answer the zero-timeout acquire at once, with an image or with none, so the presenter never waits there. The present still waits up to 250 ms for an image that is not, then holds it (#1376); a swapchain made again lets it go. An image held for 1 s is taken as never coming back and the present makes the swapchain again itself (then after 2 s, then every 4 s, while none comes back; `vk: the window's image was not given back in ... s: the swapchain made again`): the system lets an image go when another is shown, and while one is held nothing else is presented, so with frame generation on AMD's Windows driver one held after Alt+Tab, or after a hitch in full screen, froze the picture until F11 (#1482). Not under frame generation or FIFO, and not for the start-up screen. The log's first present says which way it went (`vk: acquire ahead: ...`).

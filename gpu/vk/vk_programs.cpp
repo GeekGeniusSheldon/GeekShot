@@ -11,8 +11,10 @@
 #include <cstdio>
 #include <cstring>
 #include <deque>
+#include <exception>
 #include <memory>
 #include <mutex>
+#include <new>
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
@@ -24,6 +26,7 @@
 
 #include "vk_internal.h"
 #include "vk_draw.h"
+#include "vk_new.h"   // (NewNothrow)
 #include "vk_shader.h"
 #include "vk_progcache.h"
 #include "vk_pipelines.h"
@@ -399,20 +402,71 @@ void programs_load_decide(bool native_mesh) {
 }
 bool programs_load_at_create() { return load_mode.load(std::memory_order_acquire) == 1; }
 namespace {
+// Keep the sample and its timestamp in one atomic so a first use can read them together under shader_mu.
+// Only values below the reserve affect the decision. Zero encodes either room or an unavailable reading.
+constexpr uint64_t kLoadRamMbMask = 0xffff;
+constexpr uint64_t kLoadRamSampleMaxAgeMs = 500;
+static_assert(load_default::kShortRamMb <= kLoadRamMbMask);
+std::atomic<uint64_t> load_ram_sample{0};
+void store_load_ram_sample(uint64_t mb, uint64_t sampled_ms) {
+    load_ram_sample.store(load_default::ram_short(mb) ? (sampled_ms << 16) | (mb + 1) : 0, std::memory_order_relaxed);
+}
+uint64_t sampled_load_ram_mb() {
+    const uint64_t sample = load_ram_sample.load(std::memory_order_relaxed);
+    if (sample && (uint64_t)(now_ns() / 1000000) - (sample >> 16) <= kLoadRamSampleMaxAgeMs)
+        return (sample & kLoadRamMbMask) - 1;
+    return UINT64_MAX;
+}
+
+// The sampler lives with the process and uses only OS memory queries. Date each sample from the start of the probe so a
+// slow read cannot publish old pressure as fresh.
+void load_ram_sampler() {
+#ifdef _WIN32
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+#else
+    // The POSIX shim's SetThreadPriority allocates a thread record for std::thread.
+    (void)setpriority(PRIO_PROCESS, 0, 5);
+#endif
+    for (;;) {
+        const uint64_t sampled_ms = now_ns() / 1000000;
+        uint64_t mb = UINT64_MAX;
+        try {
+            const NewNothrow nothrow;
+            mb = probe_load_ram_mb();
+        } catch (const std::bad_alloc&) {
+            // Treat an allocation failure while reading the Linux cgroup as an unavailable sample.
+        }
+        store_load_ram_sample(mb, sampled_ms);
+        std::this_thread::sleep_for(std::chrono::milliseconds(250));
+    }
+}
+
 /// (a first use ran or waited for a load, ns) The safety net (load_default.h waits_verdict): the waits longer than kLongMs, in
 /// this session. Over kNowMs of them, or over kStrikeMs in this session and in the one before it, and the next start of this
 /// install loads before the title again (longshot_load_start.txt; a preparation removes it). Over kStrikeMs for the first
 /// time only leaves a strike for the next session to find. Loads at create are for PCs where a first use hardly ever meets one
-std::atomic<int64_t> wait_worst_ns{0}, wait_long_ns{0};
+// (wait_short_ns: the long waits left out because the RAM was short as they ended, load_default.h ram_short)
+std::atomic<int64_t> wait_worst_ns{0}, wait_long_ns{0}, wait_short_ns{0}, wait_unfiltered_ns{0};
 std::atomic<bool> wait_struck{false};
 // (the two writers share a file: a waits verdict must win even if they arrive together)
 std::mutex marker_mu;
 bool wait_marked = false, lacked_marked = false;
 void load_wait_note(int64_t ns) {
+    const bool counts = load_default::counts(ns / 1e6);
+    if (counts) wait_unfiltered_ns.fetch_add(ns, std::memory_order_relaxed);
     if (!precompile_wanted()) return;
+    if (counts) {
+        if (const uint64_t avail_mb = sampled_load_ram_mb(); load_default::ram_short(avail_mb)) {
+            if (!wait_short_ns.fetch_add(ns))
+                logf("vk: a first use waited %.0f ms for its load with %llu MB of RAM available, under %llu MB: waits while the "
+                     "RAM is short are not counted toward longshot_load_start.txt in this session", ns / 1e6,
+                     (unsigned long long)avail_mb, (unsigned long long)load_default::kShortRamMb);
+            return;
+        }
+    }
     int64_t worst = wait_worst_ns.load(std::memory_order_relaxed);
     while (ns > worst && !wait_worst_ns.compare_exchange_weak(worst, ns)) {}
-    if (!load_default::counts(ns / 1e6)) return;
+    if (!counts) return;
     const double worst_ms = std::max(worst, ns) / 1e6, long_ms = (wait_long_ns += ns) / 1e6;
     const load_default::Waits v = load_default::waits_verdict(long_ms, struck_last_session.load());
     if (v == load_default::Waits::kFine) return;
@@ -625,7 +679,14 @@ void programs_presented() {
 
 void programs_play_begin() {
     programs_life_on();
-    programs_in_play = true;
+    if (!programs_in_play.exchange(true) && programs_load_at_create() && precompile_wanted()) {
+        try {
+            const NewNothrow nothrow;
+            std::thread(load_ram_sampler).detach();
+        } catch (const std::exception& e) {
+            logf("vk: load marker RAM sampling unavailable: %s", e.what());
+        }
+    }
 }
 
 void programs_created(const nvn_prog* p) {
@@ -786,12 +847,16 @@ void programs_census_log(const char* when) {
     }
     logf("vk: program loads at create (%s): %lld queued, %lld loaded (median %.2f ms, 99th percentile %.2f ms, worst %.2f ms, %.0f "
          "ms and %.1f MB read in all); %lld programs (%lld of them compute variants without their code, %lld graphics programs no note names), %lld graphics pipelines (%lld not in a cache), %lld compute pipelines (%lld "
-         "not in a cache); a first use ran %lld itself and waited for %lld (%.1f ms); %lld pipelines made at create taken by "
+         "not in a cache); a first use ran %lld itself and waited for %lld (%.1f ms; %.6f ms in waits over %.0f ms before RAM "
+         "filtering; %.6f ms of long waits not counted toward longshot_load_start.txt, the RAM short; prior strike %s); "
+         "%lld pipelines made at create taken by "
          "draws; %lld create calls with nothing kept for their stages, %lld before the index; units %zu (%zu ready, %zu "
          "loading), %zu programs alive; %lld noted graphics pipeline probes deferred to first use",
          when, n(c.units_queued), n(c.units_loaded), median, p99, worst, c.load_ns.load() / 1e6, c.load_bytes.load() / 1048576.0,
          n(c.load_programs), n(c.load_light), n(c.load_unlisted), n(c.load_pipes), n(c.load_pipes_cold), n(c.load_computes), n(c.load_computes_cold),
-         n(c.units_run_by_draw), n(c.units_waited), c.unit_wait_ns.load() / 1e6, n(c.pipes_taken), n(c.units_nothing),
+         n(c.units_run_by_draw), n(c.units_waited), c.unit_wait_ns.load() / 1e6, wait_unfiltered_ns.load() / 1e6,
+         load_default::kLongMs, wait_short_ns.load() / 1e6, struck_last_session.load() ? "yes" : "no",
+         n(c.pipes_taken), n(c.units_nothing),
          n(c.units_early), units, ready, loading, alive, n(c.load_pipes_deferred));
     if (drop_loaded_modules_on())
         logf("vk: program loads at create (%s): %lld shader modules let go once their programs' noted pipelines were built, %lld "

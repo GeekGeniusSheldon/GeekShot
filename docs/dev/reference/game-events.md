@@ -49,6 +49,37 @@ Three fields read from the game's code since 2026-11-20, each absent (null) when
   controller, reached through his actor's components. Read only when the controller's `ChangePosition` method is the
   game's (`actors_cctChangePosition`), and only while he is present; finite and within 10 km/s, else not read.
 
+## Link's air peak
+
+**`player.state().airPeakY`** (since 2026-12-07), metres: the highest y Link reached since he last stood on the
+ground, a float of his life component (`game_core::player::air_peak`, build e0f3ccfa). The life component (his
+components +0x2b8) keeps its internal damage calculator at +0x1338; the calculator's +0x560 (the component's +0x1898)
+is the peak, and +0x564 how far below it he is now. His life component's update (f_804a49e0, called with it by
+f_82c43dd0) and the calculator's (f_804a3ed0) set the peak to his y (his actor's +0x320) while he stands, and to the
+greater of it and his y in the air state; the fall damage (f_804a2740, the site `rules.fall`'s function) compares the
+distance with the parameters' FallHeightThreshold, then deals FallDamageMin plus FallDamagePerMeter for each metre
+past it. Sampled on his own thread at his update's site (`player.update`, `game_core::player::seen`), when the
+component is of the life components' class (`rules_lifeVtable`) and the calculator's actor (+8, the component's
++0x1340) is him; finite and within 1,000 km, else null. The sample and the actor it is his for are published as one
+pair (a sequence count around them), and `player.state()` reads that pair, never the guest's float from another
+thread: a byte copy there could mix two of the game's stores, and the main thread never follows his life component's
+pointer (a map's teardown can release that memory). Null while he is not present, or when the pair is another actor's.
+
+The game keeps the same point in his player object (his components +0x358, its +24 him): the point his fall is
+measured from at +0x18d0 (three floats, its y at +0x18d4), its y again at +0x18ec, and how far below it he is at
++0x190c. f_8061cea0 sets the point from his position (actor +0x31c) while he stands. The life component's peak is
+made from it each frame: a write of the life component's peak alone held for one frame in a game run (2026-12-07), then
+read the player object's again.
+
+**`player.resetAirPeak()`** queues an actor write for Link (`WriteKinds::AIR_PEAK`, by his address), which the site
+`actors.write` makes at the entry of his next update, on his own thread: his y (actor +0x320) into the player object's
++0x18d4 and +0x18ec and the life component's peak, before his update reads them; nothing when either object's actor
+is not him or any of the three cannot be written (all checked before the first store). On the ground the game sets them again anyway; in the air the peak grows from there and a fall is
+measured from there. Two writes did not hold, both seen in game runs (2026-12-07): from the main thread at the frame's
+writes, his update in progress had read the peak already and stored the greater of it and his y after the store; and
+the life component's alone was made again from the player object's the next frame. With all three, a reset 0.5 m into
+a 3 m drop held the new peak to the landing, which then put it at his y.
+
 ## textShown
 
 `game.textShown` lets a mod's filter change a message box's text. It is **Preview**: built and tested without the game,

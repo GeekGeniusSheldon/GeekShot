@@ -69,6 +69,27 @@ throws = ["UnknownNameError"]
 unknown_name = { list = "flags", param = "name" }
 
 [[function]]
+name = "text"
+since = "0.1"
+permission = "state.read"
+contexts = ["mod"]
+doc = """A text flag's value (a String64 in the game's list): what Link has equipped, by the game's own actor name \
+(`PlayerStatus.EquipHeadArmor` names the mask on the D-pad's up, worn or not: the switch \
+`PlayerStatus.IsActiveHeadArmor` says whether it is on; `PlayerStatus.EquipBoot` the boots on its down, \
+`PlayerStatus.EquipOcarina` the ocarina on its left; `PlayerStatus.EquipWeapon`, `PlayerStatus.EquipShield` and \
+`PlayerStatus.EquipArmor`, by their names the sword, shield and tunic: a new game reads `""` for these three, its \
+Kokiri tunic included). An empty string means the flag holds no text (for `PlayerStatus.EquipHeadArmor`: no mask on \
+the D-pad's up). `get` reads numbers and switches \
+only, so it does not find these. Read at the call: the flag's bytes up to its first NUL, at most 63 of them, as text; \
+a byte that is not UTF-8 (or a character cut at the 63rd byte) becomes U+FFFD, so the string can be a little longer \
+than 63 bytes. Null when the game's flags are not made yet (before the title screen) or the text cannot be read now. \
+Read-only."""
+params = [{ name = "name", type = "string", doc = "The text flag's name (`\"PlayerStatus.EquipHeadArmor\"`)." }]
+returns = { type = "string?", doc = "Its text now; null when not known." }
+throws = ["UnknownNameError"]
+unknown_name = { list = "flags", param = "name" }
+
+[[function]]
 name = "set"
 since = "0.1"
 permission = "state.write"

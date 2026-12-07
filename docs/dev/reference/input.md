@@ -385,6 +385,8 @@ the game or copied for a recording.
 | `HOS_RUMBLE_BACKEND` | `renhdrum`: also a DualSense whose connection SDL can't tell, through RenHDrum; `motors`: every pad's motors; `hd`: no RenHDrum (a Switch pad its own HD rumble) |
 | `HOS_MOUSE_SENS` | The mouse sensitivity over the menu's (the Mouse camera and the inversions are settings: `LONGSHOT_SET=system/controls:mouse_camera=<0 As the stick, 1 Native, 2 Off>`, `invert_mouse_vertical`, `invert_mouse_horizontal`) |
 
+While the item carousel is shown (`hos_mouse_item_choice`), the mouse's motion is no stick: with `system/controls:mouse_item_choice` (on by default) each 120 counts across at Mouse sensitivity 1.00 press D-pad Left or Right once, in turn with the wheel's notches (Windows): one scheduler (`item_choice_buttons`, `host/nn_hid.c`) holds a press 60 ms, starts the next 120 ms after it at the earliest, and drops what waits once the row closes or the input is no longer the game's. Motion during a step is dropped.
+
 Scripted input for test runs (`HOS_INPUT_SCRIPT`, `HOS_INPUT_LIVE`) is in [developing](../developing.md#scripted-input). The full list is in
 [`switches.def`](../../../gpu/vk/switches.def).
 

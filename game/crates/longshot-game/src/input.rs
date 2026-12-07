@@ -75,12 +75,19 @@ pub extern "C" fn game_movie_seen_ns() -> i64 {
 }
 
 /// Whether a menu of the game's is up, 1 or 0: the title screen or the file select ([`game_core::menus::title_up`]),
-/// the pause menu or the game over screen ([`game_core::pause::MENU_TYPES`]). The host runs and presents them at the
-/// display's refresh (`host/nn_vi.c`'s `fps_refresh`). Any thread.
+/// the pause menu or the game over screen ([`game_core::pause::MENU_TYPES`]). The host runs and presents the pause menu
+/// and game over at the cap, 60 at least, the display's refresh at most (`host/nn_vi.c`'s `fps_refresh`). Any thread.
 #[unsafe(no_mangle)]
 pub extern "C" fn game_menu_up() -> i32 {
     let paused = game_core::pause::types().is_some_and(|held| held & game_core::pause::MENU_TYPES != 0);
     i32::from(paused || game_core::menus::title_up())
+}
+
+/// Whether the title screen or the file select is up, 1 or 0 ([`game_core::menus::title_up`]): a movie plays behind it,
+/// so the host presents it at 60 a second under any cap (`host/nn_vi.c`'s `fps_refresh`). Any thread.
+#[unsafe(no_mangle)]
+pub extern "C" fn game_title_up() -> i32 {
+    i32::from(game_core::menus::title_up())
 }
 
 /// Whether a loading screen is up, 1 or 0: a map loads ([`game_core::session::loading`]) and the title screen is not up,

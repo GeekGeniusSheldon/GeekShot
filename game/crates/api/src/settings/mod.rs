@@ -8,6 +8,7 @@ pub mod facts;
 #[cfg(feature = "runtime")]
 pub mod options;
 pub mod ray_tracing;
+pub mod run_entries;
 #[cfg(feature = "runtime")]
 pub mod service;
 pub mod sim_turf;

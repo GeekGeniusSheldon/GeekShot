@@ -101,8 +101,16 @@ run in the adult village two of four characters then did not answer the talk but
 one that save's state can play (Npc_Hylia_007_Adult's default is a talk of its group, `..._C6_GT`, while its first
 story schedule has a talk of its own, `..._C0_T`), so the stage changes the actions of every schedule and nothing else
 of them. In the next run Npc_Hylia_007_Adult answered; two others still did not
-([what a game run has to confirm](#what-a-game-run-has-to-confirm)). `Setting` has `IsTurnToTargetFromVeryClose: false` and `WaitMovePostTalkTime: 0`, as most of
-the game's wanderers do, and `MovingAS: "Run"` for a run (no `MovingAS` is the actor's own walk). A run needs the
+([what a game run has to confirm](#what-a-game-run-has-to-confirm)). Each action's `Setting` starts from the game's
+own in the same schedule (`GameSchedule::game_actions`, `plan::outputs::game_setting`): its first action of the same
+kind (a walk from a `Wander<n>`, a place from an `Action<n>`), else its first. Most keys are the character's
+(`EquipmentStateWhenWalk`/`Wait`: the 24 Hylian soldiers' 36 actions all have `Hold`, and without it a patrolling
+soldier put his spear away; talk turns, emotion, balloons). Left out are those of the game's action itself
+(`ACTION_KEYS`: its `MovingAS`/`MovingUpperAS`, arrival, chase, fly, sleep, and the `Gathering*`/`Rainy*` keys; its
+posture too when the base is of another kind: 8 of the game's schedules start asleep). Each key is added with its
+file's type (`"type"`: most are uints, hashes of names). When the game's has none, `IsTurnToTargetFromVeryClose:
+false` and, for a walk, `WaitMovePostTalkTime: 0`, as most of the game's wanderers have; then `MovingAS: "Run"` for a
+run (no `MovingAS` is the actor's own walk). A run needs the
 actor's clip of it: the 15 game actors whose schedules ask for `Run` each have `Def_Move_Run` (people) or `Move_Run`
 (animals) in an animation file their Animation component names (`AnimationResources[].ModelProjectName`,
 `Model/<name>.anim.bfres.zs`), and of the Hylian bodies looked at (`ML`, `MN`, `MO`, `WN`, `WX`) only `MN` has it; one

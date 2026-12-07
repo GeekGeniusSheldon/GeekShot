@@ -409,14 +409,34 @@ impl Services {
         Ok(taken)
     }
 
-    /// A write queued for the frame, merged into one queued before for the same actor by the same mod (never a hit).
+    /// `player.resetAirPeak`: Link's air peak set to his y at his next update, on his own thread (the site
+    /// `actors.write`), before his update reads it; in play, with his air peak read.
+    pub(crate) fn player_reset_air_peak(&self, cx: &CallCx<'_>) -> ApiResult<bool> {
+        let main = cx.main()?;
+        let Some(link) = game_core::player::actor() else { return Ok(false) };
+        if self.game_mode() != GameMode::Play || game_core::player::air_peak(link).is_none() {
+            return Ok(false);
+        }
+        let mut w = ActorWrite::new(WriteTarget::Address(link));
+        w.air_peak = true;
+        self.queue_write(main, cx.mod_id, "state.write", w)
+    }
+
+    /// A write queued for the frame, merged into one queued before for the same actor by the same mod (never a hit or
+    /// an air peak reset: each a write of its own; a second reset of the frame is the first).
     fn queue_write(&self, main: &MainThread, id: &ModId, perm: &'static str, w: ActorWrite) -> ApiResult<bool> {
         let mut s = self.actors.borrow_mut();
         let frame_max = game_core::actors::WRITES_MAX / 2;
         let mine = s.queued.iter().filter(|q| &q.owner == id).count();
-        if let Some(q) = s.queued.iter_mut().find(|q| {
-            &q.owner == id && q.perm == perm && q.w.target == w.target && q.w.damage.is_none() && w.damage.is_none()
-        }) {
+        let alone = |w: &ActorWrite| w.damage.is_some() || w.air_peak;
+        if w.air_peak && s.queued.iter().any(|q| &q.owner == id && q.w.target == w.target && q.w.air_peak) {
+            return Ok(true);
+        }
+        if let Some(q) = s
+            .queued
+            .iter_mut()
+            .find(|q| &q.owner == id && q.perm == perm && q.w.target == w.target && !alone(&q.w) && !alone(&w))
+        {
             q.w.life = w.life.or(q.w.life);
             q.w.pos = w.pos.or(q.w.pos);
             q.w.rot = w.rot.or(q.w.rot);

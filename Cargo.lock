@@ -1113,9 +1113,11 @@ dependencies = [
 name = "crash"
 version = "0.1.0"
 dependencies = [
+ "api",
  "build-core",
  "crc32fast",
  "flate2",
+ "toml_edit",
  "windows-sys 0.59.0",
 ]
 
@@ -3279,6 +3281,7 @@ name = "longshot-builder"
 version = "0.1.0"
 dependencies = [
  "a64",
+ "api",
  "build-assets",
  "build-compile",
  "build-core",

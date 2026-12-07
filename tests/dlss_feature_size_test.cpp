@@ -48,6 +48,7 @@ struct State {
     NVSDK_NGX_Handle* feature = nullptr;
     unsigned feature_ow = 0, feature_oh = 0, feature_rw = 0, feature_rh = 0, min_rw = 0, min_rh = 0;
     unsigned feature_preset = 0;
+    unsigned feature_model = 0;
     bool feature_hdr = false, feature_aa = false;
     uint64_t features_made = 0;
     dlss_checks::retry::Refusal refusal;
@@ -56,6 +57,7 @@ struct State {
 };
 State state;
 State& st() { return state; }
+std::atomic<bool> feature_quality{false};
 std::atomic<bool> present_native_pq{false};
 bool temporal_hdr_input() { return false; }   // (vk_temporal.cpp: DLAA before the bloom, not in this fixture)
 bool prewarm = true;   // (RX_VK_DLSS_PREWARM, on by default)
@@ -66,14 +68,25 @@ void perf_event(int event) { if (event == perf_report::kDlssRecreated) recreated
 uint64_t frame = 0;
 uint64_t texture_frame_no() { return frame; }
 unsigned preset = 11;
-unsigned wanted_preset() { return preset; }
+struct { int dlss_model = upscaler_rows::MODEL_K; } opts;
+uint64_t vram = 0;
+uint64_t device_vram_bytes() { return vram; }
+const char* dlss_preset_env() {
+    static char letter[2]{};
+    letter[0] = upscaler_rows::preset_letter(preset);
+    return preset ? letter : nullptr;
+}
 int share = 0;   // (resolution_scale(): 0 is Auto)
 int resolution_scale() { return share; }
 void logf(const char*, ...) {}
 void note_other_work() {}   // (vk_work.h: NGX's own commands, counted as other work)
 void temporal_later(std::function<void()> f) { f(); }
 void NVSDK_NGX_VULKAN_ReleaseFeature(NVSDK_NGX_Handle*) {}
-void NVSDK_NGX_Parameter_SetUI(void*, const char*, unsigned) {}
+unsigned quality_hint = 0, dlaa_hint = 0;
+void NVSDK_NGX_Parameter_SetUI(void*, const char* param, unsigned value) {
+    if (!std::strcmp(param, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_Quality)) quality_hint = value;
+    if (!std::strcmp(param, NVSDK_NGX_Parameter_DLSS_Hint_Render_Preset_DLAA)) dlaa_hint = value;
+}
 namespace mkwvk::rec { enum { B_DIRECT }; void boundary(int) {} }
 struct Settings { unsigned w, h, min_w, min_h, max_w, max_h; bool fails = false; };
 Settings settings[6];
@@ -108,6 +121,7 @@ const char* test_getenv(const char* name) {
 void reset() {
     state = {}; frame = 0; queries = creations = recreated = 0; create_result = 0; prewarm = true; share = 0;
     fail_create_env = nullptr;
+    feature_quality = false; vram = 0; opts.dlss_model = upscaler_rows::MODEL_K;
     settings[2] = {2293, 960, 1720, 720, 3440, 1440};
     settings[5] = {3440, 1440, 3440, 1440, 3440, 1440};
     settings[1] = {2007, 840, 1720, 720, 3440, 1440};
@@ -249,5 +263,30 @@ int main() {
     assert(call(2580, 1080, iw, ih) == 1);
     share = 0; frame = 200;
     assert(call(1720, 720, iw, ih) == 1 && creations == 1);
+    // The 8 GiB default follows the feature NGX actually made, including through Auto and a settled mode transition.
+    ranged(); preset = 0; vram = 8ull << 30;
+    assert(call(1720, 720, iw, ih) == 2 && feature_quality && state.feature_preset == 5);
+    assert(quality_hint == 5 && dlaa_hint == 11);
+    opts.dlss_model = upscaler_rows::MODEL_M; frame = 1;
+    assert(call(1720, 720, iw, ih) == 1 && state.feature_preset == 5);
+    opts.dlss_model = upscaler_rows::MODEL_L; frame = 2;
+    assert(call(1720, 720, iw, ih) == 1 && state.feature_preset == 5);
+    frame = 32;
+    assert(call(1720, 720, iw, ih) == 2 && state.feature_preset == 12 && creations == 2);
+    ranged(); preset = 0; vram = 8ull << 30;
+    assert(call(1720, 720, iw, ih) == 2 && feature_quality && state.feature_preset == 5);
+    share = 5000; frame = 1;
+    assert(call(1720, 720, iw, ih) == 1 && feature_quality && state.feature_preset == 5);
+    frame = 31;
+    assert(call(1720, 720, iw, ih) == 2 && !feature_quality && state.feature_preset == 11);
+    assert(call(3440, 1440, iw, ih, true) == 2 && !feature_quality && state.feature_preset == 11);
+    share = 3333;
+    assert(call(1146, 480, iw, ih) == 2 && !feature_quality && state.feature_preset == 11);
+    ranged(); preset = 11; vram = 8ull << 30;
+    assert(call(2294, 960, iw, ih) == 2 && feature_quality && state.feature_preset == 11 && quality_hint == 11);
+    release();
+    assert(!feature_quality);
+    ranged(); preset = 0; vram = 6ull << 30;
+    assert(call(3440, 1440, iw, ih, true) == 2 && !feature_quality && state.feature_preset == 5);
     std::puts("DLSS recommended feature sizes, dynamic ranges, native AA, failure handling and the failure hook pass");
 }

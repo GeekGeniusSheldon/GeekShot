@@ -21,6 +21,10 @@ pub struct Paths {
     pub log: Option<PathBuf>,
     /// The run's settings file (a profile's `settings/settings.toml`), None for the game folder's.
     pub options: Option<PathBuf>,
+    /// The settings file may still be written for the run that ended: leave it as it is.
+    pub keep_settings: bool,
+    /// The builder started this run with frame generation set for it alone (its switches or arguments).
+    pub framegen_for_run: bool,
     /// `longshot_crash.ini` (`send=1`: reports sent with no window), written by the launcher.
     pub crash_ini: PathBuf,
     /// What the diagnostics bundle adds to the logs: the build's record, the profile's profile.json, the update's log
@@ -29,6 +33,11 @@ pub struct Paths {
 }
 
 impl Paths {
+    /// Where the last change to the settings file is kept for a record shown at a later start.
+    pub(crate) fn notice(&self) -> PathBuf {
+        self.reports.join("turned-off.txt")
+    }
+
     /// The game's own places in `game`: `bug-reports/`, `logs/longshot_log.txt`, `longshot_crash.ini`, the options file
     /// the game folder's.
     pub fn of_game(game: &Path) -> Paths {
@@ -37,6 +46,8 @@ impl Paths {
             reports: build_core::game_layout::diagnostics(game).join("bug-reports"),
             log: Some(build_core::game_layout::diagnostics(game).join("logs").join("longshot_log.txt")),
             options: None,
+            keep_settings: false,
+            framegen_for_run: false,
             crash_ini: build_core::game_layout::config(game).join("longshot_crash.ini"),
             extra: Vec::new(),
         }
@@ -318,17 +329,25 @@ pub fn ledger_add(paths: &Paths, name: Option<&str>, all: bool) -> bool {
 /// The newest record nobody showed (no builder watched its run, or no window could open): its name; None when there
 /// is none, or when there is no ledger yet (then every record pending is listed as shown: not news).
 pub fn unshown(paths: &Paths, now: i64) -> Option<String> {
+    let pending = paths.pending();
+    let changed = read_text(&paths.notice(), 300 << 10).and_then(|t| t.lines().next().map(str::to_owned));
     let Some(shown) = read_text(&paths.ledger(), 64 << 10) else {
         ledger_add(paths, None, true);
-        return None;
+        // (nothing pending is news, except an end the settings were changed for: left out of the ledger until it has
+        // been shown, so a window that cannot open tries again)
+        let news = changed.filter(|n| pending.join(n).is_file() && names::show_at_start(n, "", now, true))?;
+        let listed = read_text(&paths.ledger(), 64 << 10)?;
+        let others: String = listed.lines().filter(|l| *l != news).map(|l| format!("{l}\n")).collect();
+        replace_text(&paths.ledger(), &others);
+        return Some(news);
     };
-    let pending = paths.pending();
     names(&pending)
         .into_iter()
         .filter(|n| {
             let oom = names::record_name(n).is_some_and(|(k, _)| k == 2)
                 && read_text(&pending.join(n), 64 << 10).is_some_and(|t| crate::facts::Record::parse(&t).oom);
-            names::show_at_start(n, &shown, now, oom)
+            // (one the settings were changed for is told as an out-of-memory end is)
+            names::show_at_start(n, &shown, now, oom || changed.as_deref() == Some(n.as_str()))
         })
         .max()
 }
@@ -376,7 +395,7 @@ pub fn recent(paths: &Paths, now: i64) -> usize {
 
 /// The last lines of the log the report keeps.
 pub const LOG_LINES: usize = 200;
-/// The report's tail before the crash.
+/// The report's pre-crash context.
 pub const TAIL_LINES: usize = 150;
 /// The crash's lines at most.
 pub const CRASH_LINES: usize = 80;
@@ -391,6 +410,7 @@ pub struct RunLog {
     pub facts: LogFacts,
     /// Its last [`LOG_LINES`] lines, redacted.
     pub lines: Vec<String>,
+    from: u64, // (the selected run's banner in an appended log)
 }
 
 fn log_lines(path: &Path) -> Option<impl Iterator<Item = (u64, String)>> {
@@ -450,7 +470,7 @@ impl RunLog {
     }
 
     fn read(path: &Path, from: u64, who: &Who) -> RunLog {
-        let mut r = RunLog { path: Some(path.to_path_buf()), ..RunLog::default() };
+        let mut r = RunLog { path: Some(path.to_path_buf()), from, ..RunLog::default() };
         let mut ring = std::collections::VecDeque::with_capacity(LOG_LINES);
         for (at, line) in log_lines(path).into_iter().flatten() {
             let clean = who.redact(&line);
@@ -471,23 +491,34 @@ impl RunLog {
         self.path.is_some()
     }
 
-    /// The crash's lines as the report holds them ([`crate::clean::report_line`]: at most [`CRASH_LINES`]) and the
-    /// [`TAIL_LINES`] lines before its first; None when the log has no crash.
+    /// The crash's lines as the report holds them ([`crate::clean::report_line`]: at most [`CRASH_LINES`]) and up to
+    /// [`TAIL_LINES`] lines of lead-up, including queued lines the host drains after the report. None without a crash.
     pub fn crash_lines(&self) -> Option<(Vec<String>, Vec<String>)> {
         let mut tail = std::collections::VecDeque::with_capacity(TAIL_LINES);
         let mut crash = Vec::new();
         let mut found = false;
-        for (_, line) in log_lines(self.path.as_deref()?)? {
+        for (at, line) in log_lines(self.path.as_deref()?)? {
+            if at < self.from {
+                continue;
+            }
             let line = line.trim_end_matches(['\n', '\r']);
             let line = &line[..line.find(['\r', '\n']).unwrap_or(line.len())];
-            if !found && crate::clean::starts(line) {
+            if found && line.starts_with("[hos host] run_id: ") {
+                break;
+            }
+            // (host/hos_thread.c marks each drained line, even when the batch cannot finish)
+            let pre_crash = line.strip_prefix("[longshot pre-crash] ");
+            if pre_crash.is_none() && !found && crate::clean::starts(line) {
                 found = true;
             }
-            if !found {
+            if let Some(context) = pre_crash.or((!found).then_some(line)) {
+                if pre_crash.is_some() && crate::clean::memory_row(context) {
+                    continue;
+                }
                 if tail.len() == TAIL_LINES {
                     tail.pop_front();
                 }
-                tail.push_back(line.to_string());
+                tail.push_back(context.to_string());
             } else if crash.len() < CRASH_LINES
                 && let Some(l) = crate::clean::report_line(line)
             {

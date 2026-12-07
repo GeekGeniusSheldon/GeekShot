@@ -7,6 +7,8 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+# (a run's own settings read as the game reads them, without its runtime)
+api = { workspace = true, default-features = false }
 a64.workspace = true
 build-assets.workspace = true
 build-compile.workspace = true

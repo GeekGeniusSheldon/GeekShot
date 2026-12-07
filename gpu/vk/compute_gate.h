@@ -105,20 +105,46 @@ struct CgroupMemory {
     uint64_t available_mb = kUnknownMB;
 };
 
+enum class CgroupRoom { Raw, ReclaimFileCache };
+
+/// Estimate what can be reclaimed without swap or writeback. Swap-backed shmem is on the anon LRUs.
+inline uint64_t cgroup_file_cache(const std::string& dir, uint64_t current) {
+    FILE* f = fopen((dir + "/memory.stat").c_str(), "r");
+    if (!f) return kUnknownMB;
+    char key[64];
+    unsigned long long bytes = 0;
+    uint64_t active = kUnknownMB, inactive = kUnknownMB, dirty = 0, writeback = 0;
+    while (fscanf(f, "%63s %llu", key, &bytes) == 2) {
+        if (!strcmp(key, "active_file")) active = bytes;
+        else if (!strcmp(key, "inactive_file")) inactive = bytes;
+        else if (!strcmp(key, "file_dirty")) dirty = bytes;
+        else if (!strcmp(key, "file_writeback")) writeback = bytes;
+    }
+    fclose(f);
+    if (active == kUnknownMB || inactive == kUnknownMB) return kUnknownMB;
+    uint64_t cache = std::min(active, current);
+    cache += std::min(inactive, current - cache);
+    cache -= std::min(dirty, cache);
+    return cache - std::min(writeback, cache);
+}
+
 /// A parent slice can impose a tighter limit or have less room than the leaf.
-inline CgroupMemory cgroup_memory(const char* membership = "/proc/self/cgroup", const char* mount = "/sys/fs/cgroup") {
+inline CgroupMemory cgroup_memory(const char* membership = "/proc/self/cgroup", const char* mount = "/sys/fs/cgroup",
+                                  CgroupRoom room = CgroupRoom::Raw) {
     CgroupMemory result;
-    std::string path;
+    char line[4096];
+    bool found = false;
     if (FILE* f = fopen(membership, "r")) {
-        char line[4096];
         while (fgets(line, sizeof line, f))
             if (!strncmp(line, "0::", 3)) {
-                path = line + 3;
-                while (!path.empty() && (path.back() == '\n' || path.back() == '\r')) path.pop_back();
+                found = true;
                 break;
             }
         fclose(f);
     }
+    if (!found) return result;
+    std::string path = line + 3;
+    while (!path.empty() && (path.back() == '\n' || path.back() == '\r')) path.pop_back();
     if (path.empty() || path[0] != '/') return result;
     // A namespace may expose a membership outside its root. Only the mounted root is visible then.
     if (path.find("/../") != std::string::npos || (path.size() >= 3 && path.compare(path.size() - 3, 3, "/..") == 0)) path = "/";
@@ -133,9 +159,17 @@ inline CgroupMemory cgroup_memory(const char* membership = "/proc/self/cgroup", 
         }
         if (read && max[0] >= '0' && max[0] <= '9') {
             result.limit_mb = std::min(result.limit_mb, cgroup_room_mb(max, 0));
+            bool have_current = false;
             if (FILE* f = fopen((dir + "/memory.current").c_str(), "r")) {
-                if (fscanf(f, "%llu", &current) == 1) result.available_mb = std::min(result.available_mb, cgroup_room_mb(max, current));
+                have_current = fscanf(f, "%llu", &current) == 1;
                 fclose(f);
+            }
+            if (have_current) {
+                const uint64_t cache = room == CgroupRoom::ReclaimFileCache ? cgroup_file_cache(dir, current) : 0;
+                if (cache != kUnknownMB) {
+                    current -= cache;
+                    result.available_mb = std::min(result.available_mb, cgroup_room_mb(max, current));
+                }
             }
         }
         if (path == "/") break;

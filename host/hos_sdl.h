@@ -87,6 +87,12 @@ float hos_sdl_window_scale(void *window);
 float hos_sdl_window_density(void *window);
 /* a press at (x, y), window units, moves the window when drag says so (SDL_SetWindowHitTest): 1 set */
 int hos_sdl_window_drag(void *window, int (*drag)(void *window, int x, int y, void *data), void *data);
+/* SDL's video driver ("x11", "wayland", ...; "none" before SDL's video started) */
+const char *hos_sdl_video_driver(void);
+/* (a pop-out window's popOutOnTop) asked to stay above ordinary windows, or back among them (SDL_SetWindowAlwaysOnTop;
+   the window manager decides how it stacks with a full-screen window): 1 asked, 0 SDL refused (hos_sdl_error says why),
+   -1 no such ask here (an SDL older than 2.0.16, or native Wayland: nothing asked) */
+int hos_sdl_window_on_top(void *window, int on);
 /* bgra (w x h, stride bytes, premultiplied) over background (0xRRGGBB) on the window's surface, scaled to it: 1 shown */
 int hos_sdl_window_blit(void *window, const uint8_t *bgra, int w, int h, int stride, uint32_t background);
 int hos_sdl_wait_event(HosSdlEvent *e, int timeout_ms);   /* 1 when there was one */

@@ -330,6 +330,7 @@
  "Invert motion X": "ジャイロX軸反転",
  "Invert motion Y": "ジャイロY軸反転",
  "Invert mouse horizontal": "マウス左右反転",
+ "Mouse turns items": "マウスでアイテム切替",
  "Invert mouse vertical": "マウス上下反転",
  "Inverts horizontal look (left/right) on the right analog stick.": "右スティックでの左右の視点操作を反転します。",
  "Inverts vertical look (up/down) on the right analog stick.": "右スティックでの上下の視点操作を反転します。",
@@ -430,7 +431,7 @@
  "NVIDIA Streamline runs until the game restarts, and no other maker can run beside it: until then no frames are made. This choice applies after a restart.": "ゲームを再起動するまでNVIDIA Streamlineが動き続け、ほかの方式は同時に動かせないため、それまでフレームは生成されません。この選択は再起動後に反映されます。",
  "NVIDIA default": "NVIDIA標準",
  "NVIDIA default (RX_VK_DLSS_PRESET)": "NVIDIA標準 (RX_VK_DLSS_PRESET)",
- "NVIDIA's CNN model, chosen for graphics cards with less than 7 GB of memory: less video memory and GPU time than the transformer.": "NVIDIAのCNNモデルです。メモリーが7 GB未満のグラフィックカードで選ばれます。Transformerよりビデオメモリーの使用量とGPUの処理時間が少なくなります。",
+ "NVIDIA's CNN model, chosen for graphics cards with less than 9 GB of memory: less video memory and GPU time than the transformer.": "NVIDIAのCNNモデルです。メモリーが9 GB未満のグラフィックカードで選ばれます。Transformerよりビデオメモリーの使用量とGPUの処理時間が少なくなります。",
  "NVIDIA's NGX makes DLSS FG's frames, as in a game without NVIDIA Streamline.": "NVIDIA Streamlineのないゲームと同じく、NVIDIAのNGXがDLSS FGのフレームを生成します。",
  "NVIDIA's runtime did not start DLSS Frame Generation: it needs an RTX 40 or newer, and nvngx_dlssg.dll in the game's ngx folder (the builder's NVIDIA DLSS tick).": "NVIDIAのランタイムがDLSS Frame Generationを開始しませんでした。RTX 40以降と、ゲームのngxフォルダーのnvngx_dlssg.dll（ビルダーのNVIDIA DLSSオプション）が必要です。",
  "NVIDIA's second-generation transformer, its pick for Performance: sharper, at a little more GPU time.": "NVIDIAの第2世代Transformerで、NVIDIAがパフォーマンス向けに選んでいるものです。より鮮明ですが、GPUの処理時間が少し増えます。",
@@ -448,7 +449,7 @@
  "No controller": "コントローラーなし",
  "No controller is connected.": "コントローラーが接続されていません。",
  "No picture from a temporal Upscaler to make them from: NVIDIA DLSS or DLAA, or AMD FSR, on the Upscaler row. The game's own menus have none.": "生成に使う時間的Upscalerの映像がありません。UpscalerをNVIDIA DLSSかDLAA、またはAMD FSRにしてください。ゲーム自体のメニューにはありません。",
- "No tearing and no wait where the driver allows it (mailbox); otherwise as On, or on Windows as Off.": "ドライバーが対応していれば、ティアリングも待ちもありません（mailbox）。対応していなければオンと同じで、Windowsではオフと同じです。",
+ "No tearing and no wait where the driver allows it (mailbox); otherwise as On, or on Windows as Off. On Linux with NVIDIA's driver, as On.": "ドライバーが対応していれば、ティアリングも待ちもありません（mailbox）。対応していなければオンと同じで、Windowsではオフと同じです。LinuxでNVIDIAのドライバーを使う場合はオンと同じです。",
  "No upscaler, not even the game's network: the 3D is stretched to the output with a plain linear filter. The fastest choice and the roughest picture, softer below 100%: edges are smoothed only as the Anti-aliasing row says.": "アップスケーラーは使わず、ゲームのネットワークも使いません。3Dは単純な線形フィルターで出力サイズに引き伸ばします。最も速く最も粗い画質で、100%未満ではぼやけます。輪郭の平滑化は「アンチエイリアス」の項目の設定だけです。",
  "No-clip flight": "壁抜け飛行",
  "None": "なし",
@@ -578,6 +579,7 @@
  "Sun shadow bias": "太陽の影のバイアス",
  "Swap Face": "A/B入れ替え",
  "Swaps left and right for the mouse.": "マウスの左右を入れ替えます。",
+ "While L or R shows the row of items, moving the captured mouse left or right turns it, one item at a time. Needs Mouse camera on Native or As the stick.": "LまたはRでアイテムの列を表示中、キャプチャしたマウスを左右に動かすと1つずつ切り替わります。マウスカメラを「ネイティブ」か「スティック扱い」にする必要があります。",
  "Swaps up and down for the mouse.": "マウスの上下を入れ替えます。",
  "Switch Pro controllers and pads in Switch mode, DualSense and DualShock 4. The value says whether the connected pad has a gyroscope.": "Switch Proコントローラー、Switchモードのコントローラー、DualSense、DualShock 4に対応しています。値には、接続中のコントローラーにジャイロがあるかどうかが表示されます。",
  "Switch age": "年齢切り替え",
@@ -1037,5 +1039,6 @@
  "Ultra": "ウルトラ",
  "Ray tracing settings": "レイトレーシング設定",
  "[EXPERIMENTAL] Opens the Ray tracing settings page: ambient occlusion, sun and lamp shadows, global illumination, lantern lights and reflections, each set on its own.": "[実験的] レイトレーシング設定ページを開きます：環境光遮蔽、太陽とランプの影、グローバルイルミネーション、ランタンの光、反射をそれぞれ個別に設定します。",
- "Plays the chosen game sounds on a DualSense's speaker. Turn off to play all of them on the TV without losing your per-sound choices.": "選んだゲーム音をDualSenseのスピーカーで再生します。オフにすると、音ごとの設定を保ったまますべてテレビで再生します。"
+ "Plays the chosen game sounds on a DualSense's speaker. Turn off to play all of them on the TV without losing your per-sound choices.": "選んだゲーム音をDualSenseのスピーカーで再生します。オフにすると、音ごとの設定を保ったまますべてテレビで再生します。",
+ "Frame generation keeps Reflex on: Off is On here.": "フレーム生成中はReflexがオンのままです。ここでは「オフ」も「オン」になります。"
 }

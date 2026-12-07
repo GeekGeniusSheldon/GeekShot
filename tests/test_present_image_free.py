@@ -53,6 +53,7 @@ def platform_side(text, windows):
 
 
 FIXTURE_HEAD = r'''
+#include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>

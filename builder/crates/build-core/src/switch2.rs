@@ -94,6 +94,32 @@ impl Axis {
         let n = n.clamp(-32767, 32767);
         (if invert { -n } else { n }) as i16
     }
+
+    /// Whether it describes a stick: its rest near the middle of the 12-bit scale, a real reach either way, neither past
+    /// half the scale nor past its ends (an end the report cannot reach would leave the stick short of full). An erased
+    /// block reads as a rest of 4095 (the stick held to one side), a blank one as no reach (JoyShockLibrary4Unreal's
+    /// `Sw2StickCalIsPlausible`, with the top end added).
+    #[must_use]
+    pub fn plausible(&self) -> bool {
+        let reach = |r: f32| r > 200.0 && r <= 2048.0;
+        (1000.0..=3000.0).contains(&self.neutral)
+            && reach(self.max)
+            && reach(self.min)
+            && self.min <= self.neutral
+            && self.neutral + self.max <= 4095.0
+    }
+}
+
+/// Where a stick's calibration came from ([`Calibration::sticks`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Source {
+    /// Not read: the defaults.
+    #[default]
+    None,
+    /// The factory's block.
+    Factory,
+    /// The player's own block, which comes before the factory's.
+    Player,
 }
 
 /// The controller's calibration: the sticks' and the gyroscope's rest.
@@ -109,6 +135,8 @@ pub struct Calibration {
     pub ry: Axis,
     /// The gyroscope's rest, subtracted from its readings.
     pub gyro_bias: [f32; 3],
+    /// Where the left and the right stick's came from: what a start-up sent again reads again ([`calibrate_over`]).
+    pub sticks: [Source; 2],
 }
 
 /// Nine bytes of a stick's calibration (neutral, max, min, 12 bits each, x and y): its two axes.
@@ -117,6 +145,16 @@ pub fn stick_calibration(d: &[u8]) -> (Axis, Axis) {
     let lo = |a: usize| f32::from(u16::from(d[a]) | (u16::from(d[a + 1] & 0x0f) << 8));
     let hi = |a: usize| f32::from(u16::from(d[a] >> 4) | (u16::from(d[a + 1]) << 4));
     (Axis { neutral: lo(0), max: lo(3), min: lo(6) }, Axis { neutral: hi(1), max: hi(4), min: hi(7) })
+}
+
+/// A stick's two axes from nine bytes of calibration, `None` when either describes no stick ([`Axis::plausible`]).
+fn plausible_stick(d: &[u8], which: &str, from: &str) -> Option<(Axis, Axis)> {
+    let (x, y) = stick_calibration(d);
+    if x.plausible() && y.plausible() {
+        return Some((x, y));
+    }
+    tracing::info!("switch2: the {which} stick's {from} calibration describes no stick ({x:?}, {y:?}): passed over");
+    None
 }
 
 /// Why a command got no answer.
@@ -185,31 +223,52 @@ pub fn read_flash(p: &impl Pipe, address: u32) -> Option<[u8; 0x40]> {
 }
 
 /// The factory calibration (the sticks', the gyroscope's rest), the player's own stick calibration over it when there
-/// is one.
+/// is one. A stick's block that describes no stick is passed over: the player's for the factory's, the factory's for
+/// the default.
 pub fn calibrate(p: &impl Pipe) -> Calibration {
-    let mut c = Calibration::default();
+    calibrate_over(p, Calibration::default())
+}
+
+/// The calibration read again over `c`, one already read from this controller ([`calibrate`]): a block not read keeps
+/// what `c` has, and a stick's factory block is read only for a stick `c` read none for ([`Calibration::sticks`]: one
+/// it read may be the player's own, which comes before the factory's).
+pub fn calibrate_over(p: &impl Pipe, mut c: Calibration) -> Calibration {
     if let Some(b) = read_flash(p, 0x13040) {
         for (k, v) in c.gyro_bias.iter_mut().enumerate() {
             *v = f32::from_le_bytes(b[4 + 4 * k..8 + 4 * k].try_into().unwrap_or_default());
         }
     }
-    if let Some(b) = read_flash(p, 0x13080) {
-        (c.lx, c.ly) = stick_calibration(&b[0x28..]);
+    let factory = |address, which| read_flash(p, address).and_then(|b| plausible_stick(&b[0x28..], which, "factory"));
+    let player = |address, which| {
+        read_flash(p, address)
+            .filter(|b| b[0] == 0xb2 && b[1] == 0xa1)
+            .and_then(|b| plausible_stick(&b[2..], which, "player's"))
+    };
+    if c.sticks[0] == Source::None
+        && let Some(s) = factory(0x13080, "left")
+    {
+        ((c.lx, c.ly), c.sticks[0]) = (s, Source::Factory);
     }
-    if let Some(b) = read_flash(p, 0x130c0) {
-        (c.rx, c.ry) = stick_calibration(&b[0x28..]);
+    if c.sticks[1] == Source::None
+        && let Some(s) = factory(0x130c0, "right")
+    {
+        ((c.rx, c.ry), c.sticks[1]) = (s, Source::Factory);
     }
-    if let Some(b) = read_flash(p, 0x1fc040).filter(|b| b[0] == 0xb2 && b[1] == 0xa1) {
-        (c.lx, c.ly) = stick_calibration(&b[2..]);
+    if let Some(s) = player(0x1fc040, "left") {
+        ((c.lx, c.ly), c.sticks[0]) = (s, Source::Player);
     }
-    if let Some(b) = read_flash(p, 0x1fc080).filter(|b| b[0] == 0xb2 && b[1] == 0xa1) {
-        (c.rx, c.ry) = stick_calibration(&b[2..]);
+    if let Some(s) = player(0x1fc080, "right") {
+        ((c.rx, c.ry), c.sticks[1]) = (s, Source::Player);
     }
     c
 }
 
-/// Started: the features its reports carry (buttons, sticks, the motion sensor), rumble, the report's format, then
-/// output; the first player's light.
+/// The report the cable's start-up asks for ([`START`]'s format command): the controller's reports have this ID once
+/// it is started over the cable ([`CableReports`]).
+pub const USB_REPORT_ID: u8 = 0x05;
+
+/// Started: the features its reports carry (buttons, sticks, the motion sensor), rumble, the report's format
+/// ([`USB_REPORT_ID`]), then output; the first player's light.
 pub const START: [&[u8]; 10] = [
     &[0x07, 0x91, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00],
     &[0x0c, 0x91, 0x00, 0x02, 0x00, 0x04, 0x00, 0x00, 0x27, 0x00, 0x00, 0x00],
@@ -221,7 +280,7 @@ pub const START: [&[u8]; 10] = [
     &[0x0c, 0x91, 0x00, 0x04, 0x00, 0x04, 0x00, 0x00, 0x27, 0x00, 0x00, 0x00],
     &[0x01, 0x91, 0x00, 0x0c, 0x00, 0x00, 0x00, 0x00],
     &[0x01, 0x91, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00],
-    &[0x03, 0x91, 0x00, 0x0a, 0x00, 0x04, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00],
+    &[0x03, 0x91, 0x00, 0x0a, 0x00, 0x04, 0x00, 0x00, USB_REPORT_ID, 0x00, 0x00, 0x00],
     &[0x03, 0x91, 0x00, 0x0d, 0x00, 0x08, 0x00, 0x00, 0x01, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff],
     &[0x09, 0x91, 0x00, 0x07, 0x00, 0x08, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00],
 ];
@@ -271,6 +330,81 @@ pub fn start_settled(p: &impl Pipe, tries: u32, mut wait: impl FnMut()) -> Optio
     Some(left)
 }
 
+/// The controller on the cable started again ([`start_settled`], 4 tries `wait` apart) and its calibration read again
+/// over `cal` ([`calibrate_over`]): the calibration, and how many of the start-up's commands the last try left
+/// unanswered; `None` when a command could not be sent.
+pub fn start_again(p: &impl Pipe, cal: Calibration, wait: impl FnMut()) -> Option<(Calibration, usize)> {
+    let unanswered = start_settled(p, 4, wait)?;
+    Some((calibrate_over(p, cal), unanswered))
+}
+
+/// The controller's vendor interface against a start-up the cable's read loop sends again ([`start_again`]): the
+/// reader's commands and the rumble's samples are not sent meanwhile, nor after it when they waited for the interface
+/// through it (the game's command has given up by then). A count, odd while a start-up is sent again.
+#[derive(Debug, Default)]
+pub struct Restarts(std::sync::atomic::AtomicU32);
+
+impl Restarts {
+    /// None sent again yet.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self(std::sync::atomic::AtomicU32::new(0))
+    }
+
+    /// A start-up is sent again from now ([`Restarts::end`] after it).
+    pub fn begin(&self) {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// The start-up sent again is done.
+    pub fn end(&self) {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Before the interface is taken for a command: `None` while a start-up is sent again (the command fails at
+    /// once), else the ticket [`Restarts::still`] checks once it is held.
+    #[must_use]
+    pub fn ticket(&self) -> Option<u32> {
+        let n = self.0.load(std::sync::atomic::Ordering::SeqCst);
+        (n & 1 == 0).then_some(n)
+    }
+
+    /// With the interface held: whether no start-up was sent again since `ticket` was taken (if one was, the command
+    /// waited through it, and is not sent).
+    #[must_use]
+    pub fn still(&self, ticket: u32) -> bool {
+        self.0.load(std::sync::atomic::Ordering::SeqCst) == ticket
+    }
+
+    /// The interface's lock `m` taken for a command with `ticket` ([`Restarts::ticket`]): waited for while another
+    /// command holds it, `None` as soon as a start-up is sent again, so a command never waits through one.
+    pub fn hold<'a, T>(&self, ticket: u32, m: &'a std::sync::Mutex<T>) -> Option<std::sync::MutexGuard<'a, T>> {
+        self.hold_with_wait(ticket, m, || std::thread::sleep(std::time::Duration::from_millis(1)))
+    }
+
+    fn hold_with_wait<'a, T>(
+        &self,
+        ticket: u32,
+        m: &'a std::sync::Mutex<T>,
+        mut wait: impl FnMut(),
+    ) -> Option<std::sync::MutexGuard<'a, T>> {
+        loop {
+            let held = match m.try_lock() {
+                Ok(g) => Some(g),
+                Err(std::sync::TryLockError::Poisoned(e)) => Some(e.into_inner()),
+                Err(std::sync::TryLockError::WouldBlock) => None,
+            };
+            if !self.still(ticket) {
+                return None;
+            }
+            if held.is_some() {
+                return held;
+            }
+            wait();
+        }
+    }
+}
+
 /// The controller's own Bluetooth address, asked over the cable: command 0x15, subcommand 1 with no host given only
 /// answers it, at 3 in the answer's data (8 + 3), low byte first as Windows gives an address. `None` when it is not
 /// answered, or the address is none.
@@ -298,7 +432,56 @@ pub fn on_cable(cable: u64, address: u64) -> bool {
     cable == CABLE_UNKNOWN || (cable != NO_CABLE && cable == address)
 }
 
-/// The pad's state from one input report.
+/// What the cable does with one of its controller's reports ([`CableReports::seen`]).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Seen {
+    /// Given to its pad.
+    Play(State),
+    /// Left out: the pad keeps what it had.
+    Hold,
+    /// Left out, the first after the pad was given reports: the pad let go ([`State::at_rest`]), so nothing held stays
+    /// held.
+    LetGo,
+    /// Left out, and the controller started again ([`start_again`]).
+    StartAgain,
+}
+
+/// Reports in a row that are not [`USB_REPORT_ID`] before the controller on the cable is started again: a few
+/// hundredths of a second of them.
+pub const OFF_REPORTS: u32 = 16;
+
+/// The reports of the controller on the cable, as its start-up left them. A controller plugged in while on Bluetooth can
+/// answer the whole start-up and not take it ([`start_settled`] sees nothing unanswered): it streams another report
+/// (ID 09), with no motion and its bits flickering, Home and the left trigger among them. None of those reaches the
+/// pad (let go if it was given reports before), and every [`OFF_REPORTS`] of them in a row the controller is started
+/// again.
+#[derive(Debug, Default)]
+pub struct CableReports {
+    /// Reports in a row not the start-up's, since the last start-up sent again.
+    off: u32,
+    /// Whether the last report reached the pad.
+    playing: bool,
+}
+
+impl CableReports {
+    /// One report (`d[0]` its ID): what is done with it.
+    pub fn seen(&mut self, c: &Calibration, d: &[u8]) -> Seen {
+        if d.first() != Some(&USB_REPORT_ID) {
+            self.off += 1;
+            if self.off >= OFF_REPORTS {
+                (self.off, self.playing) = (0, false);
+                return Seen::StartAgain;
+            }
+            return if std::mem::take(&mut self.playing) { Seen::LetGo } else { Seen::Hold };
+        }
+        self.off = 0;
+        let s = report(c, d);
+        self.playing = s.is_some();
+        s.map_or(Seen::Hold, Seen::Play)
+    }
+}
+
+/// The pad's state from one input report ([`State::at_rest`]: nothing held).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct State {
     /// SDL's buttons ([`button`]).
@@ -307,6 +490,16 @@ pub struct State {
     pub axes: [i16; AXES],
     /// The accelerometer (m/s², SDL's gamepad axes) and the gyroscope (rad/s), when the report has them.
     pub motion: Option<([f32; 3], [f32; 3])>,
+}
+
+impl State {
+    /// Nothing held: no button, the sticks centred, the triggers let go.
+    #[must_use]
+    pub fn at_rest() -> Self {
+        let mut s = Self::default();
+        s.axes[4..].fill(-32768);
+        s
+    }
 }
 
 /// One input report (`d[0]` its ID) made the pad's state: the buttons at 5 to 8, the sticks at 11 (12 bits an axis),
@@ -353,7 +546,12 @@ pub fn report(c: &Calibration, d: &[u8]) -> Option<State> {
         trigger(d[5] & 0x80 != 0),
     ];
     if d.len() >= 0x3d {
-        // (the sensor's axes to SDL's gamepad axes, and its units: m/s² at 8 g full scale, rad/s at 2000 deg/s)
+        // (the sensor's axes to SDL's gamepad axes, and its units: m/s² at 8 g full scale, rad/s at 2000 deg/s.
+        // Measured over USB with this start-up: a turn of 360° on a table counts 357.4° about gravity's axis. 40 rad/s,
+        // the full scale JoyShockLibrary4Unreal takes (936/13371 deg/s a count), would count about 411° (an estimate:
+        // the same turn scaled by 40/34.8). The clock at 0x2b is in microseconds, a report every 2 ms; SDL's native
+        // driver (SDL_hidapi_switch2.c, main of 2026-12-07) judges it by counting 4 ms a report, so for these reports
+        // it would predict a clock not in microseconds and pick 40)
         let s16 = |o: usize| f32::from(i16::from_le_bytes([d[o], d[o + 1]]));
         let a = 9.806_65 * 8.0 / 32767.0;
         let g = 34.8 / 32767.0;
@@ -572,6 +770,12 @@ impl Rumble {
         Play::Report(r)
     }
 
+    /// The samples [`Rumble::tick`] gave last were not sent (the controller was being started again): the next tick
+    /// plays the motors as they are then, its waits for the buzz and the click let go.
+    pub fn unsent(&mut self) {
+        (self.buzz_until, self.click_at, self.playing) = (0, 0, true);
+    }
+
     /// Whether the last report was taken: the third refused in a row makes the rumble the controller's samples (said
     /// once, `true`).
     pub fn written(&mut self, taken: bool) -> bool {
@@ -757,7 +961,8 @@ mod os {
     use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
     use std::sync::{Arc, Mutex, PoisonError};
     use windows_sys::Win32::Devices::HumanInterfaceDevice::{
-        HIDP_CAPS, HIDP_STATUS_SUCCESS, HidD_FreePreparsedData, HidD_GetHidGuid, HidD_GetPreparsedData, HidP_GetCaps,
+        HIDP_CAPS, HIDP_STATUS_SUCCESS, HidD_FlushQueue, HidD_FreePreparsedData, HidD_GetHidGuid,
+        HidD_GetPreparsedData, HidP_GetCaps,
     };
     use windows_sys::Win32::Devices::Usb::{
         PIPE_TRANSFER_TIMEOUT, USB_INTERFACE_DESCRIPTOR, UsbdPipeTypeBulk, WINUSB_INTERFACE_HANDLE,
@@ -821,13 +1026,18 @@ mod os {
 
     /// The controller held now: its vendor interface, for the reader's commands.
     static NOW: Mutex<Option<Arc<Usb>>> = Mutex::new(None);
+    /// The start-ups the cable's read loop sends again ([`super::start_again`]): no other command meanwhile.
+    static RESTARTS: super::Restarts = super::Restarts::new();
 
     /// A reader command from the game ([`super::ask`]) to the controller held now.
     pub fn ask(cmd: &[u8]) -> (i32, Vec<u8>) {
-        let usb = NOW.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        // (none while the cable's read loop sends the start-up again: one asked meanwhile, or waiting for the
+        // interface when it begins, fails at once)
+        let ticket = RESTARTS.ticket();
+        let usb = ticket.and_then(|_| NOW.lock().unwrap_or_else(PoisonError::into_inner).clone());
         // (one command and its answer at a time: the interface's lock held across both)
-        let _held = usb.as_ref().map(|u| u.lock.lock().unwrap_or_else(PoisonError::into_inner));
-        super::ask(usb.as_deref(), cmd)
+        let held = usb.as_ref().zip(ticket).and_then(|(u, t)| RESTARTS.hold(t, &u.lock).map(|g| (&**u, g)));
+        super::ask(held.as_ref().map(|(u, _)| *u), cmd)
     }
 
     /// The controller found, its vendor interface opened and started, its calibration read, its HID interface opened.
@@ -1182,6 +1392,8 @@ mod os {
             let mut buf = vec![0u8; hid.in_len.clamp(64, 256)];
             let (mut silent, mut told) = (0, false);
             let mut rumble_test = test.then(RumbleTest::default);
+            let (mut reports, mut restarts, mut cal) = (super::CableReports::default(), 0u32, cal);
+            let mut off_since: Option<std::time::Instant> = None;
             let why = loop {
                 let len = buf.len().min(hid.in_len.max(1));
                 // SAFETY: the handle is open; buf and the OVERLAPPED live until the transfer is done or cancelled.
@@ -1213,17 +1425,81 @@ mod os {
                         d.first().copied().unwrap_or(0)
                     );
                 }
-                if let (Some(t), Some(x)) = (rumble_test.as_mut(), super::accel_x(d)) {
-                    let (set, line) = t.report(now_ns(), x);
-                    if let Some((lo, hi)) = set {
-                        v_rumble::<USB>(std::ptr::null_mut(), lo, hi);
+                match reports.seen(&cal, d) {
+                    super::Seen::Play(s) => {
+                        if let Some(at) = off_since.take()
+                            && restarts > 0
+                        {
+                            tracing::info!(
+                                "switch2: the controller took its start-up after {restarts} more (reports of ID {:02x}), \
+                                 {:.1} s after its first report that was not",
+                                super::USB_REPORT_ID,
+                                at.elapsed().as_secs_f32()
+                            );
+                            restarts = 0;
+                        }
+                        // (the rumble test reads the started reports alone)
+                        if let (Some(t), Some(x)) = (rumble_test.as_mut(), super::accel_x(d)) {
+                            let (set, line) = t.report(now_ns(), x);
+                            if let Some((lo, hi)) = set {
+                                v_rumble::<USB>(std::ptr::null_mut(), lo, hi);
+                            }
+                            if let Some(l) = line {
+                                tracing::info!("{l}");
+                            }
+                        }
+                        pad.set(&s, SHARED[USB].sensors.load(Ordering::Relaxed));
                     }
-                    if let Some(l) = line {
-                        tracing::info!("{l}");
+                    super::Seen::Hold => {
+                        off_since.get_or_insert_with(std::time::Instant::now);
                     }
-                }
-                if let Some(s) = super::report(&cal, d) {
-                    pad.set(&s, SHARED[USB].sensors.load(Ordering::Relaxed));
+                    super::Seen::LetGo => {
+                        off_since.get_or_insert_with(std::time::Instant::now);
+                        pad.set(&super::State::at_rest(), SHARED[USB].sensors.load(Ordering::Relaxed));
+                    }
+                    super::Seen::StartAgain => {
+                        // (answered but not taken, as one just off Bluetooth can: its reports are not the start-up's,
+                        // and given to no pad; started again, its calibration read again, the reports queued meanwhile
+                        // dropped)
+                        if restarts == 0 {
+                            tracing::info!(
+                                "switch2: the controller's reports are not the ones its start-up asks for (ID {:02x}, not \
+                                 {:02x}): it did not take its start-up, started again",
+                                d.first().copied().unwrap_or(0),
+                                super::USB_REPORT_ID
+                            );
+                        }
+                        restarts = restarts.saturating_add(1);
+                        // (the reader's commands and the rumble's samples fail meanwhile instead of waiting for the
+                        // interface: one waited through it is not sent late)
+                        RESTARTS.begin();
+                        let again = {
+                            let _l = usb.lock.lock().unwrap_or_else(PoisonError::into_inner);
+                            super::start_again(&*usb, cal, || std::thread::sleep(std::time::Duration::from_millis(500)))
+                        };
+                        RESTARTS.end();
+                        let Some((again, unanswered)) = again else {
+                            break "it did not take its start-up commands again".to_owned();
+                        };
+                        if unanswered > 0 {
+                            tracing::info!(
+                                "switch2: the controller left {unanswered} of its start-up commands unanswered, sent \
+                                 again 4 times"
+                            );
+                        }
+                        cal = again;
+                        // (a rumble test begins again from the started reports, its motors stopped)
+                        if rumble_test.is_some() {
+                            rumble_test = Some(RumbleTest::default());
+                            v_rumble::<USB>(std::ptr::null_mut(), 0, 0);
+                        }
+                        // SAFETY: the handle is open, no read of this thread's pending on it.
+                        if unsafe { HidD_FlushQueue(hid.h) } == 0 {
+                            // (the reports queued meanwhile read as they come: Windows queues 32, at most two more
+                            // start-ups for them)
+                            tracing::debug!("switch2: the reports queued while it started again stay queued");
+                        }
+                    }
                 }
             };
             tracing::info!("switch2: the controller: {why}");
@@ -1275,8 +1551,9 @@ mod os {
             match r.tick(now_ns(), lo, hi, changed, out.len()) {
                 Play::Nothing => {}
                 Play::Samples(ids) => {
-                    for &id in ids {
-                        let _ = ask_raw(&super::sample_command(id));
+                    // (one not sent while the controller is started again: played as the motors are then, after it)
+                    if ids.iter().any(|&id| ask_raw(&super::sample_command(id)).is_err()) {
+                        r.unsent();
                     }
                 }
                 Play::Report(rep) => {
@@ -1472,11 +1749,14 @@ mod os {
     }
 
     /// A command of the builder's own (a rumble sample) to the controller held now.
-    fn ask_raw(cmd: &[u8]) -> Option<usize> {
-        let usb = NOW.lock().unwrap_or_else(PoisonError::into_inner).clone()?;
-        let _l = usb.lock.lock().unwrap_or_else(PoisonError::into_inner);
+    /// A command of the rumble's (a sample) sent to the controller held now: `Err(())` when it was not, as the
+    /// controller is being started again ([`RESTARTS`]); else its answer's length, if any.
+    fn ask_raw(cmd: &[u8]) -> Result<Option<usize>, ()> {
+        let ticket = RESTARTS.ticket().ok_or(())?;
+        let Some(usb) = NOW.lock().unwrap_or_else(PoisonError::into_inner).clone() else { return Ok(None) };
+        let _l = RESTARTS.hold(ticket, &usb.lock).ok_or(())?;
         let mut back = [0u8; 64];
-        super::command(&*usb, cmd, &mut back).ok()
+        Ok(super::command(&*usb, cmd, &mut back).ok())
     }
 }
 
@@ -1569,6 +1849,93 @@ mod tests {
         assert_eq!(read_flash(&f, 0x13040), None);
     }
 
+    #[test]
+    fn a_calibration_that_describes_no_stick_is_passed_over() {
+        let f = Fake::default();
+        // (the left's factory block erased: all ones, a neutral of 4095 that would hold the stick to one side)
+        let erased = [0xffu8; 0x40];
+        let mut right = [0u8; 0x40];
+        // (neutral 0x800 0x810, max 0x5dc 0x5dc, min 0x5dc 0x5dc)
+        right[0x28..0x31].copy_from_slice(&[0x00, 0x08, 0x81, 0xdc, 0xc5, 0x5d, 0xdc, 0xc5, 0x5d]);
+        // (the player's left blank: neutral 0x800, no reach either way)
+        let mut blank = [0u8; 0x40];
+        blank[0] = 0xb2;
+        blank[1] = 0xa1;
+        blank[2..11].copy_from_slice(&[0x00, 0x08, 0x80, 0, 0, 0, 0, 0, 0]);
+        // (the player's right with its x's neutral at 3500, off the middle of the scale)
+        let mut off = [0u8; 0x40];
+        off[0] = 0xb2;
+        off[1] = 0xa1;
+        off[2..11].copy_from_slice(&[0xac, 0x0d, 0x80, 0xdc, 0xc5, 0x5d, 0xdc, 0xc5, 0x5d]);
+        f.answers.borrow_mut().extend([
+            Err(Fail::Timeout),
+            Ok(flash(0x13080, &erased)),
+            Ok(flash(0x130c0, &right)),
+            Err(Fail::Timeout),
+            Ok(flash(0x1fc080, &off)),
+        ]);
+        let c = calibrate(&f);
+        assert_eq!((c.lx, c.ly), (Axis::default(), Axis::default()), "an erased factory block");
+        assert_eq!((c.rx.neutral, c.ry.neutral), (2048.0, 2064.0), "the factory's under a player's off the scale");
+        assert_eq!((c.rx.max, c.ry.min), (1500.0, 1500.0));
+        // (the erased left stick reads at rest where the default puts it, not pinned to one side)
+        let rest = report(&c, &canned([0; 4], 2048, 2048, [0; 3], [0; 3])).unwrap();
+        assert_eq!(rest.axes[..2], [0, 0]);
+        // (a player's block over a good factory's that describes no stick: the factory's. Blank; x's end up at 5048,
+        // past the report's 4095; x right and y with no reach up)
+        let player = |x: (u16, u16, u16), y: (u16, u16, u16)| {
+            let mut b = [0u8; 0x40];
+            b[0] = 0xb2;
+            b[1] = 0xa1;
+            for (k, (a, c)) in [(x.0, y.0), (x.1, y.1), (x.2, y.2)].into_iter().enumerate() {
+                b[2 + 3 * k..5 + 3 * k].copy_from_slice(&[a as u8, (a >> 8) as u8 | (c << 4) as u8, (c >> 4) as u8]);
+            }
+            b
+        };
+        for (block, why) in [
+            (blank, "blank"),
+            (player((3000, 2048, 1500), (2048, 1500, 1500)), "an end past 4095"),
+            (player((2048, 1500, 1500), (2048, 100, 1500)), "y with no reach up"),
+        ] {
+            let f = Fake::default();
+            f.answers.borrow_mut().extend([
+                Err(Fail::Timeout),
+                Ok(flash(0x13080, &right)),
+                Err(Fail::Timeout),
+                Ok(flash(0x1fc040, &block)),
+                Err(Fail::Timeout),
+            ]);
+            let c = calibrate(&f);
+            assert_eq!((c.lx.neutral, c.ly.neutral, c.lx.max, c.ly.min), (2048.0, 2064.0, 1500.0, 1500.0), "{why}");
+        }
+    }
+
+    #[test]
+    fn a_stick_axis_is_plausible_near_the_middle_with_a_real_reach_either_way() {
+        let ok = Axis { neutral: 2048.0, max: 1500.0, min: 1500.0 };
+        for (bad, why) in [
+            (Axis { neutral: 999.0, ..ok }, "neutral under 1000"),
+            (Axis { neutral: 3001.0, ..ok }, "neutral over 3000"),
+            (Axis { max: 200.0, ..ok }, "no reach up"),
+            (Axis { max: 2049.0, ..ok }, "a reach up past half the scale"),
+            (Axis { min: 200.0, ..ok }, "no reach down"),
+            (Axis { min: 2049.0, ..ok }, "a reach down past half the scale"),
+            (Axis { neutral: 1000.0, min: 1001.0, ..ok }, "a reach down under zero"),
+            (Axis { neutral: 3000.0, max: 1096.0, ..ok }, "a reach up past 4095"),
+            (Axis { neutral: 4095.0, max: 4095.0, min: 4095.0 }, "erased"),
+        ] {
+            assert!(!bad.plausible(), "{why}");
+        }
+        for good in [
+            ok,
+            Axis { neutral: 1000.0, max: 201.0, min: 1000.0 },
+            Axis { neutral: 3000.0, max: 1095.0, min: 2048.0 },
+            Axis { neutral: 2047.0, max: 2048.0, min: 2047.0 },
+        ] {
+            assert!(good.plausible(), "{good:?}");
+        }
+    }
+
     /// A report as the controller sends it: buttons at 5..8, sticks at 11.., the sensor at 0x31.
     fn canned(buttons: [u8; 4], lx: u16, ly: u16, accel: [i16; 3], gyro: [i16; 3]) -> Vec<u8> {
         let mut d = vec![0u8; 0x40];
@@ -1645,6 +2012,12 @@ mod tests {
         assert_eq!(r.tick(900_000_002, 0, 0, true, 64), Play::Samples(&[0]), "stopped: silence");
         assert_eq!(r.tick(900_000_003, 0x1000, 0, true, 64), Play::Nothing, "a click not again within 220 ms");
         assert_eq!(r.tick(1_200_000_002, 0x1000, 0, false, 64), Play::Samples(&[3]), "a weak one: the click alone");
+        // (samples not sent, the controller started again: the motors played as they are on the next tick)
+        assert_eq!(r.tick(1_300_000_000, 0xffff, 0, true, 64), Play::Samples(&[1]));
+        r.unsent();
+        assert_eq!(r.tick(1_300_000_001, 0xffff, 0, false, 64), Play::Samples(&[1]), "the buzz again, not 850 ms on");
+        r.unsent();
+        assert_eq!(r.tick(1_300_000_002, 0, 0, true, 64), Play::Samples(&[0]), "a stop said again");
         assert_eq!(sample_command(3)[8], 3);
         // (the test's: rest, then rumble, then off and the line)
         let mut t = RumbleTest::default();
@@ -1809,6 +2182,157 @@ mod tests {
         assert!(!on_cable(cabled, other), "another controller keeps its air link");
         assert!(!on_cable(NO_CABLE, cabled));
         assert!(on_cable(CABLE_UNKNOWN, other));
+    }
+
+    #[test]
+    fn a_cable_report_its_start_up_did_not_ask_for_reaches_no_pad_and_starts_the_controller_again() {
+        // (plugged in on Bluetooth, the cable's start-up answered but not taken: the controller streams ID 09, not the
+        // 05 its start-up asks for, with Home and the left trigger flickering, and the Insert menu opened and closed
+        // on Home; started, it streams 05)
+        let c = Calibration::default();
+        let cable = |buttons: [u8; 4]| {
+            let mut d = canned(buttons, 2048, 2048, [0, 4096, 0], [0; 3]);
+            d[0] = 0x05;
+            d
+        };
+        let off = |k: u32| {
+            let k = k as u8;
+            let mut d = canned([0, 0x10 * (k & 1), 0x80 * (k >> 1 & 1), 0], 2048, 2048, [0; 3], [0; 3]);
+            d[0x31..0x3d].fill(0); // (no motion)
+            d
+        };
+        // (16 in a row start it again: a few hundredths of a second of reports)
+        const AGAIN: u32 = 16;
+        let mut r = CableReports::default();
+        let Seen::Play(s) = r.seen(&c, &cable([0, 0x10, 0, 0])) else { panic!("a started controller's report") };
+        assert!(s.buttons[button::GUIDE], "Home");
+        // (the first that is not the start-up's lets go of the pad, Home held no more; none is played)
+        assert_eq!(r.seen(&c, &off(1)), Seen::LetGo);
+        for k in 2..AGAIN {
+            assert_eq!(r.seen(&c, &off(k)), Seen::Hold, "report {k} of the air link's form held from the pad");
+        }
+        assert_eq!(r.seen(&c, &off(0)), Seen::StartAgain, "the 16th in a row starts it again");
+        // (still not taken: 16 more, and again)
+        for k in 1..AGAIN {
+            assert_eq!(r.seen(&c, &off(k)), Seen::Hold, "report {k} after the start-up sent again");
+        }
+        assert_eq!(r.seen(&c, &off(0)), Seen::StartAgain);
+        // (a started report counts from nothing again)
+        for k in 1..AGAIN {
+            assert_eq!(r.seen(&c, &off(k)), Seen::Hold);
+        }
+        assert!(matches!(r.seen(&c, &cable([0; 4])), Seen::Play(_)), "once started, its reports are played");
+        assert_eq!(r.seen(&c, &off(1)), Seen::LetGo);
+        for k in 2..AGAIN {
+            assert_eq!(r.seen(&c, &off(k)), Seen::Hold, "report {k} after a started one");
+        }
+        assert_eq!(r.seen(&c, &off(0)), Seen::StartAgain);
+    }
+
+    #[test]
+    fn a_pad_let_go_holds_nothing() {
+        let rest = State::at_rest();
+        let c = Calibration::default();
+        let mut d = canned([0; 4], 2048, 2048, [0; 3], [0; 3]);
+        d[0] = USB_REPORT_ID;
+        let released = report(&c, &d).unwrap();
+        assert_eq!((rest.buttons, rest.axes), (released.buttons, released.axes), "as a report with nothing held");
+    }
+
+    #[test]
+    fn a_start_up_sent_again_keeps_what_its_calibration_does_not_read_again() {
+        // (the first start read the player's left stick, centred at the defaults' own values, and the gyroscope's rest;
+        // not the right stick)
+        let known = Calibration {
+            gyro_bias: [0.5, 0.0, 0.0],
+            sticks: [Source::Player, Source::None],
+            ..Calibration::default()
+        };
+        // (started again, every command answered, every flash read unanswered: all kept)
+        let f = Fake { echo: true, ..Fake::default() };
+        assert_eq!(start_again(&f, known, || {}), Some((known, 0)));
+        let w = f.written.borrow();
+        let sent: Vec<&[u8]> = w.iter().take(START.len()).map(Vec::as_slice).collect();
+        assert_eq!(sent, START.to_vec(), "the start-up sent again");
+        let reads: Vec<[u8; 4]> = w[START.len()..].iter().map(|c| c[12..16].try_into().unwrap()).collect();
+        let at = |a: u32| a.to_le_bytes();
+        assert_eq!(
+            reads,
+            [at(0x13040), at(0x130c0), at(0x1fc040), at(0x1fc080)],
+            "the calibration read again, the factory's left stick not (the player's was read, at the defaults' values)"
+        );
+        drop(w);
+        // (the factory's right stick fills the one it read none for; an unread gyroscope keeps its rest; the player's
+        // left stick is kept though the factory's would answer)
+        let mut right = [0u8; 0x40];
+        right[0x28..0x31].copy_from_slice(&[0x00, 0x08, 0x81, 0xdc, 0xc5, 0x5d, 0xdc, 0xc5, 0x5d]);
+        let f = Fake::default();
+        f.answers.borrow_mut().extend([
+            Err(Fail::Timeout),
+            Ok(flash(0x130c0, &right)),
+            Err(Fail::Timeout),
+            Err(Fail::Timeout),
+        ]);
+        let c = calibrate_over(&f, known);
+        assert_eq!(c.gyro_bias, known.gyro_bias);
+        assert_eq!((c.lx, c.ly, c.sticks[0]), (known.lx, known.ly, Source::Player), "the player's left stick kept");
+        assert_eq!((c.rx.neutral, c.ry.neutral, c.sticks[1]), (2048.0, 2064.0, Source::Factory));
+        // (the first start: the factory's, then the player's over it)
+        assert_eq!(calibrate(&Fake { echo: true, ..Fake::default() }).sticks, [Source::None; 2], "none read");
+        // (one that answers none of the start-up's commands, the 4 tries over: the count, for the log)
+        let f = Fake::default();
+        assert_eq!(start_again(&f, known, || {}), Some((known, START.len())));
+        // (a start-up that cannot be sent: none)
+        let f = Fake::default();
+        f.answers.borrow_mut().push_back(Err(Fail::Broken));
+        assert_eq!(start_again(&f, known, || {}), None);
+    }
+
+    #[test]
+    fn a_command_that_waited_through_a_start_up_sent_again_is_not_sent() {
+        let r = Restarts::new();
+        let before = r.ticket().expect("none sent again yet");
+        assert!(r.still(before));
+        r.begin();
+        assert_eq!(r.ticket(), None, "a command asked meanwhile fails at once");
+        assert!(!r.still(before), "one that took its ticket before waits through it, and is not sent");
+        r.end();
+        assert!(!r.still(before));
+        let after = r.ticket().expect("done");
+        assert!(r.still(after), "one asked after it is sent");
+        // (the interface's lock: a command waits for another's, never through a start-up sent again)
+        let lock = std::sync::Mutex::new(());
+        assert!(r.hold(after, &lock).is_some(), "free: taken");
+        let timeout = std::time::Duration::from_secs(5);
+        for restart in [true, false] {
+            let t = r.ticket().unwrap();
+            std::thread::scope(|scope| {
+                let guard = lock.lock().unwrap();
+                let (waiting, first_wait) = std::sync::mpsc::channel();
+                let (done, result) = std::sync::mpsc::channel();
+                let (r, lock) = (&r, &lock);
+                scope.spawn(move || {
+                    let mut waiting = Some(waiting);
+                    let held = r.hold_with_wait(t, lock, || {
+                        if let Some(waiting) = waiting.take() {
+                            let _ = waiting.send(());
+                        }
+                        std::thread::yield_now();
+                    });
+                    let _ = done.send(held.is_some());
+                });
+                first_wait.recv_timeout(timeout).expect("the command tried the held lock");
+                if restart {
+                    r.begin();
+                    assert!(!result.recv_timeout(timeout).expect("the command gave up while the lock was held"));
+                    r.end();
+                    drop(guard);
+                } else {
+                    drop(guard);
+                    assert!(result.recv_timeout(timeout).expect("the command waited for the lock"));
+                }
+            });
+        }
     }
 
     #[test]

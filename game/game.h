@@ -1111,8 +1111,13 @@ uint64_t game_clock_read_lr(void);
 int64_t game_movie_seen_ns(void);
 
 // Whether a menu of the game's is up, 1 or 0: the title screen or the file select, the pause menu or the game over
-// screen. The host runs and presents them at the display's refresh (`host/nn_vi.c`'s `fps_refresh`). Any thread.
+// screen. The host runs and presents the pause menu and game over at the cap, 60 at least, the display's refresh at most
+// (`host/nn_vi.c`'s `fps_refresh`). Any thread.
 int game_menu_up(void);
+
+// Whether the title screen or the file select is up, 1 or 0: a movie plays behind it, so the host presents it at 60 a
+// second under any cap (`host/nn_vi.c`'s `fps_refresh`). Any thread.
+int game_title_up(void);
 
 // Whether a loading screen is up, 1 or 0: a map loads (`Sequence_IsLoadingBanc`) and the title screen, on which the flag
 // stays set, is not up. The host presents it at 60 a second at most (`host/nn_vi.c`'s `present_period`). Any thread.

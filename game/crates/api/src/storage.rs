@@ -116,7 +116,7 @@ pub enum Note {
     Read(i32),
     /// The game's save of a slot is done: the data taken at the request is committed to it.
     Written(i32),
-    /// The game made a slot anew: a new playthrough there.
+    /// The game created a slot folder, for a save in progress or for a new game.
     Created(i32),
     /// The game deleted a slot: its mod data goes too.
     Deleted(i32),
@@ -514,6 +514,8 @@ struct WriterShared {
     work: Condvar,
     done: Condvar,
     disk: Arc<dyn Disk>,
+    #[cfg(test)]
+    synchronous: bool,
     /// The global and profile scopes whose write failed, (mod, scope): made dirty again at the next hand-over, so
     /// a failed write is tried again (a second later), not lost until the mod's next change.
     failed: Mutex<Vec<(String, Scope)>>,
@@ -591,6 +593,11 @@ impl WriterShared {
     /// A job to the writer: a write over a queued write of the same file (with no delete of it or its folder after
     /// it) replaces it.
     fn enqueue(self: &Arc<Self>, j: Job) {
+        #[cfg(test)]
+        if self.synchronous {
+            self.ran(&j);
+            return;
+        }
         let mut q = self.lock();
         if !q.started {
             let me = Arc::clone(self);
@@ -662,6 +669,9 @@ struct Inner {
     cfg: StorageConfig,
     stores: Vec<Store>,
     cur_slot: Option<i32>,
+    /// The game asked for a save that is not written yet: a slot it makes now is that save's (the playthrough's own,
+    /// as the game's autosave makes), not a new game's.
+    saving: bool,
     title_was: bool,
     title_seen: bool,
     loaded_pending: bool,
@@ -934,6 +944,7 @@ impl Inner {
     fn act(&mut self, writer: &Arc<WriterShared>, n: Note, journal: Option<&mut Journal>) {
         match n {
             Note::Request => {
+                self.saving = true;
                 if let Some(j) = journal {
                     j.save_asked();
                 }
@@ -949,6 +960,7 @@ impl Inner {
                     self.work_from_slot(writer, k, slot);
                 }
                 self.cur_slot = Some(slot);
+                self.saving = false;
                 self.loaded(Some(slot));
             }
             Note::Written(slot) => {
@@ -964,6 +976,7 @@ impl Inner {
                     Some(_) => (),
                 }
                 self.cur_slot = Some(slot);
+                self.saving = false;
             }
             Note::Staged(slot) => {
                 for k in 0..self.stores.len() {
@@ -977,8 +990,10 @@ impl Inner {
             }
             Note::Created(slot) => {
                 // (a slot made anew while another one's playthrough is loaded: a new game there, whose data starts
-                // empty. The game remaking the slot it plays, or a new game's first save, keeps the data)
-                if self.cur_slot.is_none_or(|c| c == slot) {
+                // empty. The game remaking the slot it plays, a new game's first save, or a save asked for that makes
+                // its slot (the game's autosave: the playthrough saved there, told as a copy when it is written)
+                // keeps the data)
+                if self.saving || self.cur_slot.is_none_or(|c| c == slot) {
                     return;
                 }
                 if let Some(j) = journal {
@@ -1118,12 +1133,15 @@ impl Storage {
             work: Condvar::new(),
             done: Condvar::new(),
             disk: Arc::clone(&cfg.disk),
+            #[cfg(test)]
+            synchronous: false,
             failed: Mutex::default(),
         });
         let inner = Inner {
             cfg,
             stores: Vec::new(),
             cur_slot: None,
+            saving: false,
             title_was: false,
             title_seen: false,
             loaded_pending: false,
@@ -1189,6 +1207,7 @@ impl Storage {
                     inner.work_empty(k);
                 }
                 inner.cur_slot = None;
+                inner.saving = false;
                 inner.loaded(None);
             }
             inner.title_was = title;
@@ -1578,6 +1597,39 @@ mod tests {
             [SlotChange::New(1), SlotChange::Copied { from: 1, to: 2 }, SlotChange::New(4), SlotChange::Gone(1)]
         );
         assert!(s.take_slot_changes(&main).is_empty());
+    }
+
+    #[test]
+    fn a_save_into_a_slot_it_makes_keeps_the_playthroughs_data() {
+        // (the game's autosave makes a slot of its own for the playthrough it saves: its data goes with it, as a save
+        // into another slot's does, and no new game is told)
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let disk = Arc::new(MemDisk::new());
+        let mut s = storage(&disk);
+        Arc::get_mut(&mut s.writer).unwrap().synchronous = true;
+        let mut j = Journal::new();
+        s.attach(&main, "a/b", Version::new(1, 0, 0));
+        let notes = s.notes();
+        notes.note(Note::Read(0));
+        s.frame(&main, 0, None, &mut j);
+        assert_eq!(s.take_loaded(&main), Some(Some(0)));
+        s.set(&main, "a/b", Scope::Save, "k", "1").unwrap();
+        notes.note(Note::Request);
+        notes.note(Note::Created(1));
+        notes.note(Note::Staged(1));
+        notes.note(Note::Written(1));
+        s.frame(&main, 0, None, &mut j);
+        assert_eq!(s.get(&main, "a/b", Scope::Save, "k").unwrap().as_deref(), Some("1"), "the data kept");
+        assert_eq!(s.take_loaded(&main), None, "no new playthrough told");
+        assert_eq!(s.slot(&main), Some(1));
+        assert_eq!(s.take_slot_changes(&main), [SlotChange::Copied { from: 0, to: 1 }]);
+        assert!(disk.text("/u/modstore/save/0001/slot_01/a~b.json").unwrap().contains("\"k\":1"));
+        // (a slot made with no save asked for is still a new game there)
+        notes.note(Note::Created(2));
+        s.frame(&main, 0, None, &mut j);
+        assert_eq!(s.get(&main, "a/b", Scope::Save, "k").unwrap(), None, "a new game's data starts empty");
+        assert_eq!(s.take_loaded(&main), Some(None));
     }
 
     #[test]

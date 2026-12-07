@@ -4,6 +4,7 @@
 #include "settings/settings_apply.h"
 #include "vk_rt.h"   // (rt::scene_supported: whether the Ray tracing rows are offered)
 #include "rt_offered.h"
+#include "vk_reflex.h"   // (reflex_fg_holds_on: the NVIDIA Reflex row's hint)
 
 namespace mkwvk {
 
@@ -134,8 +135,9 @@ int fill_renderer_status(LsRendererStatus* out) {
         out->hdr_sdr_why = (uint8_t)dev.hdr_sdr_why;
         // (the devices' bits, the NFC scan, the microphone test and the vibration are the game's: api services/devices.rs)
         out->row_bits = (filter_needed() ? 0u : LS_ROW_FILTER_UNNEEDED) |
-                        (ur::cnn_for_vram(ur::MODEL_K, device_vram_bytes()) ? LS_ROW_DLSS_SMALL_VRAM : 0u) |
-                        (auto_hw_handheld.load(std::memory_order_relaxed) ? LS_ROW_HANDHELD : 0u);
+                        (ur::cnn_for_vram(ur::MODEL_K, device_vram_bytes(), dlss_feature_quality()) ? LS_ROW_DLSS_SMALL_VRAM : 0u) |
+                        (auto_hw_handheld.load(std::memory_order_relaxed) ? LS_ROW_HANDHELD : 0u) |
+                        (reflex_fg_holds_on() ? LS_ROW_REFLEX_FG : 0u);
         if (const char* e = dlss_preset_env())
             out->dlss_env_preset = (uint8_t)ur::preset_letter(ur::dlss_preset(opts.dlss_model, e));
         // (NVIDIA Streamline and the Frame generation rows' restarts: settings/framegen.cpp framegen_status_bits)

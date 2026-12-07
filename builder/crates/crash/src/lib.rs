@@ -33,10 +33,12 @@ pub mod store;
 pub use facts::{Cause, Exit, Stage, Verdict};
 pub use flow::{Choice, Desk, Page, Pages};
 pub use report::Shown;
+pub use safe::names_frame_generation;
 pub use store::Paths;
 
 use facts::{Kind, LogFacts, Record};
 use redact::Who;
+use std::io::Write;
 
 /// The game's run as the builder saw it.
 #[derive(Clone, Debug, Default)]
@@ -70,14 +72,27 @@ fn shown(
     let stage = if log.found() { log.facts.stage() } else { Stage::Unknown };
     let cause = facts::cause(verdict, &r, &log.facts, exit);
     let (record_name, record) = record.map_or((None, None), |(n, t)| (Some(n), Some(t)));
-    Shown { verdict, stage, cause, record, record_name, log, paths: paths.clone(), who, address: address(paths) }
+    Shown {
+        verdict,
+        stage,
+        cause,
+        record,
+        record_name,
+        log,
+        paths: paths.clone(),
+        who,
+        address: address(paths),
+        turned_off: Vec::new(),
+        not_turned_off: false,
+        settings_before: None,
+    }
 }
 
 /// The game's run has ended: what to show, None to say nothing. A record nobody needs to see (the run said nothing)
 /// is listed as shown.
 pub fn after_run(paths: &Paths, run: &Run) -> Option<Shown> {
     let who = Who::here();
-    write_record(paths, run, &who);
+    let written = write_record(paths, run, &who);
     let record = store::run_record(paths, run.pid, run.started);
     let head = &run.end.head;
     let run_id = record
@@ -100,18 +115,128 @@ pub fn after_run(paths: &Paths, run: &Run) -> Option<Shown> {
         }
     }
     let r = Record::parse(record.as_ref().map_or("", |(_, t)| t));
-    let verdict = facts::verdict(&r, &log.facts, run.exit, false);
-    // (a crash with ray tracing on: it is off at the next start)
-    if verdict == Verdict::Crash && safe::turn_off_ray_tracing(&paths.options_file()) {
-        eprintln!("longshot: the game crashed with ray tracing on: it is turned off for the next start");
+    let mut verdict = facts::verdict(&r, &log.facts, run.exit, false);
+    // (it crashed or ended with no clean end, and not as the player quit, by what the builder itself saw)
+    let failed = !head.quit && (run.end.seen.is_some() || (!head.ended && (head.mapped || run.exit.code != Some(0))));
+    // (its record could not be written: still said, and still recovered from)
+    if verdict == Verdict::Quiet && failed && written.is_none() && record.is_none() {
+        verdict = if run.end.seen.is_some() { Verdict::Crash } else { Verdict::Unclean };
     }
+    let cause = facts::cause(verdict, &r, &log.facts, run.exit);
+    let recovered = recover(paths, run, verdict, cause, failed, &log);
     if verdict == Verdict::Quiet {
         if let Some((name, _)) = &record {
             store::ledger_add(paths, Some(name), false);
         }
         return None;
     }
-    Some(shown(paths, verdict, record, log, run.exit, who))
+    let mut s = shown(paths, verdict, record, log, run.exit, who);
+    s.turned_off = recovered.turned_off;
+    s.not_turned_off = recovered.not_turned_off;
+    s.settings_before = recovered.settings_before;
+    keep_notice(&s);
+    Some(s)
+}
+
+/// What [`recover`] did to the settings file.
+#[derive(Default)]
+struct Recovered {
+    turned_off: Vec<&'static str>,
+    not_turned_off: bool,
+    settings_before: Option<String>,
+}
+
+const RAY_TRACING: &str = "Ray tracing";
+const FRAME_GENERATION: &str = "Frame generation";
+
+/// `line` on stderr when it takes it: a closed pipe never stops the recovery (`eprintln!` would panic).
+fn note(line: &str) {
+    let _ = writeln!(std::io::stderr().lock(), "longshot: {line}");
+}
+
+/// The settings that could stop every start turned off in the settings file, for the next one.
+fn recover(paths: &Paths, run: &Run, verdict: Verdict, cause: Cause, failed: bool, log: &store::RunLog) -> Recovered {
+    let mut done = Recovered::default();
+    if paths.keep_settings {
+        if failed {
+            note("the settings file may still be written: nothing in it is turned off");
+        }
+        return done;
+    }
+    let options = paths.options_file();
+    let before = store::read_text(&options, 256 << 10);
+    // (a crash with ray tracing on: it is off at the next start)
+    if verdict == Verdict::Crash && safe::turn_off_ray_tracing(&options) {
+        note("the game crashed with ray tracing on: it is turned off for the next start");
+        done.turned_off.push(RAY_TRACING);
+    }
+    // (frame generation at 3x or more: a crash or an end with no handler before any map, since a start that cannot
+    // finish leaves no menu to turn it off in. Not for memory, files, Vulkan or the window, which it does not change,
+    // nor when the run had a value of its own)
+    if failed
+        && matches!(verdict, Verdict::Crash | Verdict::Unclean)
+        && !run.oom
+        && matches!(cause, Cause::Unknown | Cause::GpuDriver | Cause::Ended)
+        && log.found()
+        && !log.facts.map
+        && !log.facts.framegen_for_run
+        && !paths.framegen_for_run
+    {
+        let say = |line: String| {
+            if let Some(p) = &log.path {
+                let _ = build_core::game_log::append_plain(p).and_then(|mut f| writeln!(f, "[builder crash] {line}"));
+            }
+            note(&line);
+        };
+        // (the stage and the multiplier in the log before the file is touched)
+        let found = |n: i64| {
+            say(format!("the game stopped {} with frame generation Fixed at {n}x", log.facts.stage().text()));
+        };
+        match safe::turn_off_fast_frame_generation(&options, found) {
+            safe::Reset::Kept => {}
+            safe::Reset::TurnedOff(_) => {
+                done.turned_off.push(FRAME_GENERATION);
+                say("frame generation is turned off for the next start".to_owned());
+            }
+            safe::Reset::Failed(_) => {
+                done.not_turned_off = true;
+                say("frame generation could not be turned off (the settings file was not rewritten)".to_owned());
+            }
+        }
+    }
+    if !done.turned_off.is_empty() {
+        done.settings_before = before;
+    }
+    done
+}
+
+/// The record's name, what was turned off, whether something could not be, then the settings as the run had them.
+fn keep_notice(s: &Shown) {
+    let Some(name) = &s.record_name else { return };
+    if s.turned_off.is_empty() && !s.not_turned_off {
+        return;
+    }
+    let text = format!(
+        "{name}\n{}\n{}\n{}",
+        s.turned_off.join(";"),
+        u8::from(s.not_turned_off),
+        s.settings_before.as_deref().unwrap_or_default()
+    );
+    let _ = store::replace_text(&s.paths.notice(), &text);
+}
+
+/// [`keep_notice`]'s, put back into the crash shown for the record `name`; whether there was one.
+fn restore_notice(s: &mut Shown, name: &str) -> bool {
+    let Some(text) = store::read_text(&s.paths.notice(), 300 << 10) else { return false };
+    let mut parts = text.splitn(4, '\n');
+    if parts.next() != Some(name) {
+        return false;
+    }
+    let off = parts.next().unwrap_or_default();
+    s.turned_off = [RAY_TRACING, FRAME_GENERATION].into_iter().filter(|w| off.split(';').any(|o| o == *w)).collect();
+    s.not_turned_off = parts.next() == Some("1");
+    s.settings_before = parts.next().filter(|t| !t.is_empty()).map(str::to_owned);
+    true
 }
 
 /// The run's record written into pending: the crash the builder read while the game waited, else an unclean record
@@ -150,11 +275,15 @@ pub fn at_start(paths: &Paths) -> Option<Shown> {
     let r = Record::parse(&text);
     let log = store::RunLog::find(paths.log.as_deref(), (!r.run_id.is_empty()).then_some(r.run_id.as_str()), &who);
     let verdict = facts::verdict(&r, &log.facts, Exit::default(), false);
-    if verdict == Verdict::Quiet || (r.kind != Kind::Crash && !r.oom) {
+    let worth = r.kind == Kind::Crash || r.oom;
+    let mut s = shown(paths, verdict, Some((name.clone(), text)), log, Exit::default(), who);
+    // (an end the settings were changed for is told too, whatever its kind)
+    let changed = restore_notice(&mut s, &name);
+    if verdict == Verdict::Quiet || !(worth || changed) {
         store::ledger_add(paths, Some(&name), false);
         return None;
     }
-    Some(shown(paths, verdict, Some((name, text)), log, Exit::default(), who))
+    Some(s)
 }
 
 /// Listed as shown (bug-reports/shown.txt): not shown again at a start. Once a window showed it, or the player was told
@@ -171,10 +300,32 @@ impl Shown {
         self.record_name.as_ref().map(|n| self.paths.pending().join(n))
     }
 
+    /// A sentence for each thing turned off for the next start, or that could not be, each followed by `end`; "" for
+    /// none.
+    pub fn turned_off_text(&self, end: &str) -> String {
+        let mut t: String = self
+            .turned_off
+            .iter()
+            .map(|what| format!("{what} is turned off for the next start: turn it on again in the menu.{end}"))
+            .collect();
+        if self.not_turned_off {
+            t.push_str(&format!(
+                "Frame generation could not be turned off. Delete the frame_generation and \
+                 frame_generation_multiplier lines by hand in {}{end}",
+                self.paths.options_file().display()
+            ));
+        }
+        t
+    }
+
     /// What happened as text, for a terminal or a log: the window's sentence and why, and where the record and the log
     /// are.
     pub fn text(&self) -> String {
         let mut t = format!("{}. {}", facts::headline(facts::title(self.verdict), self.stage), self.cause.text());
+        if !self.turned_off_text("").is_empty() {
+            t.push('\n');
+            t.push_str(self.turned_off_text("\n").trim_end());
+        }
         if let Some(p) = self.record_path() {
             t.push_str(&format!("\nThe crash record: {}", p.display()));
         }

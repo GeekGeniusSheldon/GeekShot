@@ -330,6 +330,7 @@
  "Invert motion X": "体感X轴反转",
  "Invert motion Y": "体感Y轴反转",
  "Invert mouse horizontal": "鼠标水平反转",
+ "Mouse turns items": "鼠标切换道具",
  "Invert mouse vertical": "鼠标垂直反转",
  "Inverts horizontal look (left/right) on the right analog stick.": "反转右摇杆的水平视角（左/右）。",
  "Inverts vertical look (up/down) on the right analog stick.": "反转右摇杆的垂直视角（上/下）。",
@@ -430,7 +431,7 @@
  "NVIDIA Streamline runs until the game restarts, and no other maker can run beside it: until then no frames are made. This choice applies after a restart.": "在游戏重启之前，NVIDIA Streamline会一直运行，其他生成方式无法同时运行，因此在此之前不会生成帧。此选择重启后生效。",
  "NVIDIA default": "NVIDIA默认",
  "NVIDIA default (RX_VK_DLSS_PRESET)": "NVIDIA默认 (RX_VK_DLSS_PRESET)",
- "NVIDIA's CNN model, chosen for graphics cards with less than 7 GB of memory: less video memory and GPU time than the transformer.": "NVIDIA的CNN模型：为显存不足7 GB的显卡选用，比Transformer占用更少的显存和GPU耗时。",
+ "NVIDIA's CNN model, chosen for graphics cards with less than 9 GB of memory: less video memory and GPU time than the transformer.": "NVIDIA的CNN模型：为显存不足9 GB的显卡选用，比Transformer占用更少的显存和GPU耗时。",
  "NVIDIA's NGX makes DLSS FG's frames, as in a game without NVIDIA Streamline.": "与没有NVIDIA Streamline的游戏相同，由NVIDIA的NGX生成DLSS FG的帧。",
  "NVIDIA's runtime did not start DLSS Frame Generation: it needs an RTX 40 or newer, and nvngx_dlssg.dll in the game's ngx folder (the builder's NVIDIA DLSS tick).": "NVIDIA运行库未启动DLSS Frame Generation：需要RTX 40或更新型号，以及游戏ngx文件夹中的nvngx_dlssg.dll（构建器的NVIDIA DLSS选项）。",
  "NVIDIA's second-generation transformer, its pick for Performance: sharper, at a little more GPU time.": "NVIDIA的第二代Transformer，是NVIDIA为性能模式选用的模型：更清晰，但GPU耗时略多。",
@@ -448,7 +449,7 @@
  "No controller": "没有手柄",
  "No controller is connected.": "没有连接手柄。",
  "No picture from a temporal Upscaler to make them from: NVIDIA DLSS or DLAA, or AMD FSR, on the Upscaler row. The game's own menus have none.": "没有可用于生成的时间性Upscaler画面：请在Upscaler一行选择NVIDIA DLSS、DLAA或AMD FSR。游戏自身的菜单中没有该画面。",
- "No tearing and no wait where the driver allows it (mailbox); otherwise as On, or on Windows as Off.": "驱动程序允许时，既无画面撕裂也无等待（mailbox）；否则与“开启”相同，在Windows上则与“关闭”相同。",
+ "No tearing and no wait where the driver allows it (mailbox); otherwise as On, or on Windows as Off. On Linux with NVIDIA's driver, as On.": "驱动程序允许时，既无画面撕裂也无等待（mailbox）；否则与“开启”相同，在Windows上则与“关闭”相同。在使用NVIDIA驱动程序的Linux上与“开启”相同。",
  "No upscaler, not even the game's network: the 3D is stretched to the output with a plain linear filter. The fastest choice and the roughest picture, softer below 100%: edges are smoothed only as the Anti-aliasing row says.": "不使用任何超分辨率，也不使用游戏的网络：3D 画面用简单的线性滤镜拉伸到输出尺寸。最快、也最粗糙的选择，低于100%时更模糊：边缘只按“抗锯齿”一项平滑。",
  "No-clip flight": "穿墙飞行",
  "None": "无",
@@ -578,6 +579,7 @@
  "Sun shadow bias": "太阳阴影偏移",
  "Swap Face": "A/B互换",
  "Swaps left and right for the mouse.": "交换鼠标的左右方向。",
+ "While L or R shows the row of items, moving the captured mouse left or right turns it, one item at a time. Needs Mouse camera on Native or As the stick.": "按住 L 或 R 显示道具栏时，左右移动已捕获的鼠标即可逐个切换道具。需要将鼠标视角设为原生或模拟摇杆。",
  "Swaps up and down for the mouse.": "交换鼠标的上下方向。",
  "Switch Pro controllers and pads in Switch mode, DualSense and DualShock 4. The value says whether the connected pad has a gyroscope.": "支持Switch Pro手柄、Switch模式下的手柄、DualSense和DualShock 4。该值显示已连接的手柄是否有陀螺仪。",
  "Switch age": "切换年龄",
@@ -1037,5 +1039,6 @@
  "Ultra": "极高",
  "Ray tracing settings": "光线追踪设置",
  "[EXPERIMENTAL] Opens the Ray tracing settings page: ambient occlusion, sun and lamp shadows, global illumination, lantern lights and reflections, each set on its own.": "[实验性] 打开“光线追踪设置”页面：环境光遮蔽、太阳和灯光阴影、全局光照、灯笼光照和反射，各自单独设置。",
- "Plays the chosen game sounds on a DualSense's speaker. Turn off to play all of them on the TV without losing your per-sound choices.": "通过 DualSense 手柄的扬声器播放所选游戏声音。关闭后将全部改由电视播放，且不会丢失各项声音的单独设置。"
+ "Plays the chosen game sounds on a DualSense's speaker. Turn off to play all of them on the TV without losing your per-sound choices.": "通过 DualSense 手柄的扬声器播放所选游戏声音。关闭后将全部改由电视播放，且不会丢失各项声音的单独设置。",
+ "Frame generation keeps Reflex on: Off is On here.": "帧生成会保持 Reflex 开启：此处“关闭”即为“开启”。"
 }

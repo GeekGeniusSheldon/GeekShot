@@ -40,6 +40,13 @@ pub struct Shown {
     pub who: Who,
     /// Where Report automatically sends to (longshot_version.txt's `crash_reports=`), None without one.
     pub address: Option<String>,
+    /// What the builder turned off in the settings file for the next start, in a sentence's first words ("Frame
+    /// generation"): said after the cause.
+    pub turned_off: Vec<&'static str>,
+    /// The frame generation rows should have been taken out, and the file could not be rewritten.
+    pub not_turned_off: bool,
+    /// The settings file as the run had it, when something was taken out of it since: what the reports say.
+    pub settings_before: Option<String>,
 }
 
 /// What the report's card says, beside the log's facts.
@@ -140,13 +147,18 @@ fn channel_of(version: &str) -> &'static str {
     }
 }
 
+/// The run's settings file's text: as it was before something was taken out of it, else as it is.
+fn settings_text(paths: &Paths, before: Option<&str>) -> Option<String> {
+    before.map(str::to_owned).or_else(|| store::read_text(&paths.options_file(), 256 << 10))
+}
+
 /// The settings of the run's options file and the defaults: (key, value, changed), the changed ones first, then by
 /// key; the defaults when the run had no file. And the microphone's name in it, left out of every line.
-fn settings_rows(paths: &Paths) -> (Vec<(String, String, bool)>, Option<usize>, String) {
+fn settings_rows(paths: &Paths, before: Option<&str>) -> (Vec<(String, String, bool)>, Option<usize>, String) {
     let defaults: Vec<(String, String)> = store::read_text(&paths.game.join("longshot_defaults.ini"), 256 << 10)
         .map(|t| t.split('\n').filter_map(clean::setting).take(512).collect())
         .unwrap_or_default();
-    let current = store::read_text(&paths.options_file(), 256 << 10).map(|t| store::settings_lines(&t));
+    let current = settings_text(paths, before).map(|t| store::settings_lines(&t));
     let mut mic = String::new();
     let rows: Vec<(String, String, bool)> = match &current {
         Some(text) => text
@@ -195,7 +207,7 @@ impl Shown {
             .map(|s| s.trim_end_matches('\r').split([' ', '\t']).next().unwrap_or("").to_string())
             .unwrap_or_default();
         c.release = facts::release(&c.bare_version, &source, &stamp_source);
-        let (rows, had_file, _) = settings_rows(&self.paths);
+        let (rows, had_file, _) = settings_rows(&self.paths, self.settings_before.as_deref());
         c.settings = rows.len();
         if had_file.is_some() {
             for (k, v, changed) in &rows {
@@ -222,7 +234,7 @@ impl Shown {
         };
         let card = self.card();
         let f: &LogFacts = &self.log.facts;
-        let (mut rows, _, mic) = settings_rows(&self.paths);
+        let (mut rows, _, mic) = settings_rows(&self.paths, self.settings_before.as_deref());
         let devices: Vec<&str> = if mic.is_empty() { vec![] } else { vec![mic.as_str()] };
         let cl = |s: &str, limit: usize| clean::clean(s, limit, &self.who, &devices);
         let version = clean::report_version(&card.bare_version);
@@ -395,7 +407,7 @@ impl Shown {
 
     /// The settings file's settings (`settings.toml`, [`store::settings_lines`]), a value only when [`clean::value_shown`] allows it; not the controls' bindings.
     fn put_options(&self, b: &mut String) {
-        let Some(text) = store::read_text(&self.paths.options_file(), 256 << 10).map(|t| store::settings_lines(&t))
+        let Some(text) = settings_text(&self.paths, self.settings_before.as_deref()).map(|t| store::settings_lines(&t))
         else {
             b.push_str("Settings file: none (every setting at its default).\n");
             return;

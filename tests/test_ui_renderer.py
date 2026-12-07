@@ -9,9 +9,10 @@ docs/dev/reference/ui-draw-list.md), game-free:
     tick first in renderer_tick; only changed pages and fresh images uploaded, no pipeline of its own; the
     switch's row.
 
-python -I -B tests/test_ui_renderer.py [--cxx g++]
+python -I -B tests/test_ui_renderer.py [--cxx clang++]
 """
 import argparse
+import os
 import shutil
 import subprocess
 import sys
@@ -20,7 +21,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # (tests/srccut.py: python -I leaves this folder off the path)
 from menu_model_fixture import renderer_text   # noqa: E402
-from srccut import block   # noqa: E402
+from srccut import between, block   # noqa: E402
 from vk_host_members import api_version, host_members, host_sets, host_table, in_order  # noqa: E402
 
 RUN_ALL_ARGS = ["--cxx", "{cxx}"]
@@ -42,16 +43,19 @@ class Checks:
 
 
 def check_header_compiles(cxx, tmp, c):
-    """ui_draw.h as C (game.h's way) and as C++, its static_asserts held; and the numbers the Rust twins test"""
+    """ui_draw.h as C (game.h's way) and as C++, its static_asserts and MKW_UI_VERSION held at compile time; and the numbers
+    the Rust twins test"""
     src = tmp / "ui_draw_check.c"
-    src.write_text('#include "ui_draw.h"\nint main(void) { return MKW_UI_VERSION == 13u ? 0 : 1; }\n', encoding="utf-8")
+    src.write_text('#include "ui_draw.h"\n#ifdef __cplusplus\nstatic_assert(MKW_UI_VERSION == 15u, "draw.rs VERSION");\n'
+                   '#else\n_Static_assert(MKW_UI_VERSION == 15u, "draw.rs VERSION");\n#endif\nint main(void) { return 0; }\n',
+                   encoding="utf-8")
     for lang, std in (("c", "c11"), ("c++", "c++17")):
         r = subprocess.run([cxx, "-x", lang, "-std=" + std, "-fsyntax-only", "-Wall", "-Wextra", "-Werror", "-I", str(VK), str(src)],
                            capture_output=True, text=True, timeout=120)
         c.true("ui_draw.h compiles as %s, its sizes held" % lang, r.returncode == 0, r.stdout + r.stderr)
     draw = (ROOT / "game/crates/ui/src/draw.rs").read_text(encoding="utf-8")
     for line in ("size_of::<Quad>(), 112", "size_of::<Vertex>(), 24", "size_of::<Clip>(), 48", "size_of::<Batch>(), 20",
-                 "size_of::<Page>(), 48", "size_of::<Image>(), 24", "pub const VERSION: u32 = 13;"):
+                 "size_of::<Page>(), 48", "size_of::<Image>(), 24", "pub const VERSION: u32 = 15;"):
         c.true("draw.rs: its twins hold %s, as ui_draw.h" % line, line in draw)
     header = (VK / "ui_draw.h").read_text(encoding="utf-8")
     c.true("ui_draw.h: the frame is 144 bytes, as draw.rs's FrameC (24 + 9 pointers + 10 counts + the roots' pointer)",
@@ -150,7 +154,8 @@ def check_cursor(c):
     linux = (ROOT / "host/posix/display_sdl.c").read_text(encoding="utf-8")
     apply = block(linux, "static void cursor_apply(void) {")
     c.true("host/posix/display_sdl.c: the shape set by the window's turn only when it changed, the arrow while hidden or captured",
-           "hide || mouse_captured ? 0 :" in apply and "if (shape != cursor_shape_set)" in apply, apply)
+           "hide || __atomic_load_n(&mouse_captured, __ATOMIC_RELAXED) ?\n                      0 :" in apply
+           and "if (shape != cursor_shape_set)" in apply, apply)
     win = (ROOT / "host/display.c").read_text(encoding="utf-8")
     of = block(win, "static HCURSOR cursor_of(LONG shape) {")
     idc = {"DEFAULT": "IDC_ARROW", "POINTER": "IDC_HAND", "TEXT": "IDC_IBEAM", "NOT_ALLOWED": "IDC_NO",
@@ -166,16 +171,16 @@ def check_cursor(c):
            0 <= setc.index("SetCursor(NULL);") < setc.index("SetCursor(cursor_of(cursor_shape));"), setc)
 
 
-def check_popouts(c):
+def check_popouts(c, cxx, tmp):
     """The pop-out windows (MkwVkHost version 94): the host's three members after version 93's texture packs, set to each
-    system's display file's; the renderer offering the pop-out box only with a host of version 94 that says it can, routing
+    system's display file's; the renderer offering the pop-out box only with a host of version 99 that says it can, routing
     a popped-out window's pointer and keys to UI as that window's, and drawing its root into its own picture (never over
     the game's); each host routing a pop-out window's events to it, never to the game window (closing one never ends the
     game), and none under gamescope"""
     api = (VK / "vk_api.h").read_text(encoding="utf-8")
     c.true("vk_api.h: version 94's popouts_able, popouts and popout_show after version 93's texture packs",
            in_order(host_members(api), ["game_texture_replacements_generation", "popouts_able", "popouts", "popout_show"])
-           and api_version(api) >= 94)
+           and api_version(api) >= 99)
     backend = (ROOT / "host/rx_backend.c").read_text(encoding="utf-8")
     for windows in (True, False):
         t = host_table(backend, windows)
@@ -184,8 +189,8 @@ def check_popouts(c):
                and t.get("popout_show") == "hos_display_popout_show")
     ui = (VK / "vk_ui.cpp").read_text(encoding="utf-8")
     tick = block(ui, "void ui_tick() {")
-    c.true("vk_ui.cpp: the pop-out box offered only by a host of version 94 that can, never headless",
-           "!dev.offscreen && host->version >= 94 && host->popouts" in tick
+    c.true("vk_ui.cpp: the pop-out box offered only by a host with version 99's input contract, never headless",
+           "!dev.offscreen && host->version >= 99 && host->popouts" in tick
            and "if (pop_host && host->popouts_able()) in.flags |= MKW_UI_IN_POPOUTS;" in tick)
     c.true("vk_ui.cpp: a popped-out window's pointer and keys are its own (pointer_in, focus_in)",
            "in.pointer_in = pop_ptr->key;" in tick and "in.focus_in = pop_focus ? pop_focus->key : 0;" in tick)
@@ -235,11 +240,170 @@ def check_popouts(c):
            "(e->key == 'v' && (e->mod & 0xC0)) || (e->scancode == 73 && (e->mod & 3))" in ev
            and "pop_text_utf8(&pops[i], t, 1);" in ev
            and "if (first_line && (c == '\\n' || c == '\\r')) break;" in block(sdl, "static void pop_text_utf8("))
+    check_popout_on_top(c, sdl, win, cxx, tmp)
+
+
+def check_popout_on_top(c, sdl, win, cxx, tmp):
+    """A Window's popOutOnTop (MKW_UI_VERSION 15): the ask's flag, MKW_UI_POPOUT_ON_TOP, as the Rust twin's, at byte 44 of
+    the ask in both; each host asking its system window to stay above ordinary windows from its making, and asking the one
+    open again when it changes: Windows records it once SetWindowPos took it (a refusal tried again, a few times) and keeps
+    a sync asked until its message is posted; SDL's adapter, run on SDL2 and SDL3 stand-ins"""
+    header = (VK / "ui_draw.h").read_text(encoding="utf-8")
+    rust = (ROOT / "game/crates/ui/src/input.rs").read_text(encoding="utf-8")
+    draw = (ROOT / "game/crates/ui/src/draw.rs").read_text(encoding="utf-8")
+    c.true("ui_draw.h: MKW_UI_POPOUT_ON_TOP is 1u, the ask's flags where its padding was, as input.rs's popout::ON_TOP",
+           "#define MKW_UI_POPOUT_ON_TOP 1u" in header and "uint32_t ntitle;\n    uint32_t flags;" in header
+           and "pub const ON_TOP: u32 = 1;" in rust
+           and "flags: if self.on_top { popout::ON_TOP } else { 0 }," in rust)
+    c.true("ui_draw.h and draw.rs: the ask's flags at byte 44, asserted in both",
+           "offsetof(MkwUiPopoutAsk, flags) == 44" in header
+           and "assert_eq!(std::mem::offset_of!(crate::input::PopoutAskC, flags), 44);" in draw)
+    asks = block(win, "int hos_display_popouts(const struct MkwUiPopoutAsk *want, uint32_t nwant, MkwVkPopout *got, uint32_t max) {")
+    c.true("host/display.c: the ask's MKW_UI_POPOUT_ON_TOP read, a change a new ask (top_gen) syncing the windows with "
+           "tries of its own",
+           "const int top = (want[a].flags & MKW_UI_POPOUT_ON_TOP) != 0;" in asks
+           and "if (p->on_top != top) p->on_top = top, p->top_tries = 0, p->top_gen++, sync = 1;" in asks)
+    c.true("host/display.c: a sync stays asked until its message is in the queue, one message at a time (a failed post: "
+           "posted again on the next present)",
+           "if (sync) pop_sync_asked = 1;" in asks and "const int post = pop_sync_asked && !pop_sync_queued && hwnd;" in asks
+           and "if (post && !PostMessageA(hwnd, WM_APP + 17, 0, 0)) {" in asks and "pop_sync_queued = 0;" in asks)
+    sync = block(win, "static void popouts_sync(void) {")
+    ok = sync.find("if (ok) p->topped = top;")
+    c.true("host/display.c: made topmost when asked; the one open set topmost or not when it changes, never activated; "
+           "what SetWindowPos took recorded even when the mod asked otherwise meanwhile, a refusal logged and counted only "
+           "for its ask while that is still the current one (top_gen), and asked again while the window is not as last "
+           "asked, up to POP_TOP_TRIES",
+           0 <= sync.find("pop_sync_asked = pop_sync_queued = 0;") < sync.find("for (int i = 0; i < POP_MAX; i++) {")
+           and "(top ? WS_EX_TOPMOST : 0)" in sync
+           and "retop = p->topped != top && p->top_tries < POP_TOP_TRIES;" in sync
+           and 0 <= sync.find("SetWindowPos(made, top ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);") < ok
+           and "if (p->w == made) {" in sync[max(ok - 200, 0):ok] and "if (p->w == made && p->on_top == top)" not in sync
+           and "const uint32_t top_gen = p->top_gen;" in sync and "if (p->top_gen == top_gen) {" in sync
+           and "if (p->on_top == top) {" not in sync and "else tries = ++p->top_tries;" in sync
+           and "if (p->topped != p->on_top && p->top_tries < POP_TOP_TRIES) pop_sync_asked = 1;" in sync
+           and "GetLastError()" in sync[max(ok - 400, 0):ok]
+           and "p->w = nw, p->topped = top;" in sync, sync[:400])
+    sasks = block(sdl, "int hos_display_popouts(const struct MkwUiPopoutAsk *want, uint32_t nwant, MkwVkPopout *got, uint32_t max) {")
+    turn = block(sdl, "static void popouts_turn(void) {")
+    on, show = turn.find("const int got = hos_sdl_window_on_top(w, top);"), turn.find("if (first) hos_sdl_show_window(w);")
+    c.true("host/posix/display_sdl.c: the ask's MKW_UI_POPOUT_ON_TOP set on its window when it changes, before it is first "
+           "shown; no such ask said once, without SDL's error; a refusal said with it and asked again, up to POP_TOP_TRIES "
+           "for its ask (pop_top_*, run below)",
+           "const int top = (want[a].flags & MKW_UI_POPOUT_ON_TOP) != 0;" in sasks and "pop_top_ask(&p->top, top);" in sasks
+           and "retop = pop_top_take(&p->top, &top, &top_gen, &top_was);" in turn
+           and "if (p->w == w) tries = pop_top_refused(&p->top, top_gen, top_was);" in turn and 0 <= on < show
+           and "if (got < 0 && top && !unasked_said)" in turn and "else if (!got)" in turn
+           and "hos_sdl_error()" not in turn[on:turn.find("else if (!got)")])
+    sdlc = (ROOT / "host/hos_sdl.c").read_text(encoding="utf-8")
+    c.true("host/hos_sdl.c: SDL_SetWindowAlwaysOnTop optional",
+           '*(FARPROC *)&f.SetWindowAlwaysOnTop = GetProcAddress(m, "SDL_SetWindowAlwaysOnTop");' in sdlc)
+    check_sdl_on_top_runs(c, sdlc, sdl, cxx, tmp)
+
+
+# (the adapter run on SDL2 and SDL3 stand-ins: f, version and CALL as hos_sdl.c has them)
+ON_TOP_FIXTURE = r"""
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+static int version;
+static struct { void *SetWindowAlwaysOnTop, *GetCurrentVideoDriver; } f;
+#define CALL(type, fn) ((type)f.fn)
+static const char *driver = "x11";
+static const char *current_driver(void) { return driver; }
+static void *got_window;
+static int got_on, calls, sdl3_says = 1;
+static _Bool sdl3_set(void *w, _Bool on) { got_window = w, got_on = on, calls++; return sdl3_says; }   /* (SDL3: bool back) */
+static void sdl2_set(void *w, int on) { got_window = w, got_on = on, calls++; }                     /* (SDL2: nothing back) */
+@@CUT@@
+@@TOP@@
+static int bad;
+static void check(const char *what, int ok) { if (!ok) printf("FAIL: SDL%d: %s\n", version, what), bad = 1; }
+static void reset(void) { got_window = NULL, got_on = -1, calls = 0; }
+int main(void) {
+    int window;
+    f.GetCurrentVideoDriver = (void *)current_driver;
+    for (version = 2; version <= 3; version++) {
+        void *set = version == 3 ? (void *)sdl3_set : (void *)sdl2_set;
+        f.SetWindowAlwaysOnTop = set, driver = "x11";
+        for (int on = 1; on >= 0; on--) {
+            reset();
+            const int r = hos_sdl_window_on_top(&window, on);
+            check(on ? "on: asked of the open window, 1" : "off: asked of the open window, 1",
+                  r == 1 && calls == 1 && got_window == &window && got_on == on);
+        }
+        reset();
+        check("no window: 0, nothing asked", hos_sdl_window_on_top(NULL, 1) == 0 && calls == 0);
+        driver = "wayland", reset();
+        check("native Wayland: -1 (no such ask), nothing asked", hos_sdl_window_on_top(&window, 1) == -1 && calls == 0);
+        driver = "x11", f.SetWindowAlwaysOnTop = NULL, reset();
+        check("no SDL_SetWindowAlwaysOnTop: -1 (no such ask), a window like any", hos_sdl_window_on_top(&window, 1) == -1 && calls == 0);
+    }
+    version = 3, f.SetWindowAlwaysOnTop = (void *)sdl3_set, sdl3_says = 0, reset();
+    check("refused: 0, SDL's answer passed on", hos_sdl_window_on_top(&window, 1) == 0 && calls == 1);
+
+    /* (display_sdl.c's ask, as popouts_turn uses it: take, ask SDL without the lock, a refusal handed back) */
+    int on, was, r;
+    uint32_t gen;
+    PopTop a = {0};
+    pop_top_ask(&a, 1);
+    for (int i = 1; i <= POP_TOP_TRIES; i++) {   /* (SDL3 refuses every time) */
+        check("an ask: taken while it has tries", pop_top_take(&a, &on, &gen, &was) == 1 && on == 1 && was == 0);
+        r = hos_sdl_window_on_top(&window, on);
+        check("refused: its try counted, the window as it was", r == 0 && pop_top_refused(&a, gen, was) == i && a.set == 0);
+    }
+    check("POP_TOP_TRIES refusals: that ask asked no more", pop_top_take(&a, &on, &gen, &was) == 0);
+    pop_top_ask(&a, 0), pop_top_ask(&a, 1);
+    check("a new ask of the same value: tries of its own", a.tries == 0 && pop_top_take(&a, &on, &gen, &was) == 1);
+
+    PopTop b = {0};   /* (BeanBot's L13: an ON ask in flight, the mod turns it off and on again meanwhile) */
+    pop_top_ask(&b, 1);
+    check("the ON ask taken", pop_top_take(&b, &on, &gen, &was) == 1 && on == 1 && b.set == 1);
+    pop_top_ask(&b, 0), pop_top_ask(&b, 1);   /* (two presents while SDL is asked) */
+    r = hos_sdl_window_on_top(&window, on);
+    check("its refusal counts no try of the newer ask, the window as it was", r == 0 && pop_top_refused(&b, gen, was) == 0
+          && b.tries == 0 && b.set == 0);
+    for (int i = 1; i <= POP_TOP_TRIES; i++) {
+        check("the newer ask: asked again", pop_top_take(&b, &on, &gen, &was) == 1 && on == 1);
+        check("the newer ask: POP_TOP_TRIES tries of its own", pop_top_refused(&b, gen, was) == i);
+    }
+    check("the newer ask: asked no more after its own tries", pop_top_take(&b, &on, &gen, &was) == 0);
+
+    sdl3_says = 1;
+    PopTop c = {0};
+    pop_top_ask(&c, 1);
+    check("taken by SDL: asked once", pop_top_take(&c, &on, &gen, &was) == 1 && hos_sdl_window_on_top(&window, on) == 1
+          && pop_top_take(&c, &on, &gen, &was) == 0);
+    pop_top_ask(&c, 0);
+    check("turned off: asked off", pop_top_take(&c, &on, &gen, &was) == 1 && on == 0 && was == 1);
+    return bad;
+}
+"""
+
+
+def check_sdl_on_top_runs(c, sdlc, sdl, cxx, tmp):
+    cut = "\n".join((block(sdlc, "const char *hos_sdl_video_driver(void) {"), block(sdlc, "int hos_sdl_window_on_top(void *window, int on) {")))
+    enum = next(line for line in sdl.splitlines() if line.startswith("enum { POP_MAX = "))
+    top = "\n".join((enum, between(sdl, "typedef struct PopTop {", "/* (pop_lock) its mod's ask this present"),
+                     block(sdl, "static void pop_top_ask(PopTop *t, int on) {"),
+                     block(sdl, "static int pop_top_take(PopTop *t, int *on, uint32_t *gen, int *was) {"),
+                     block(sdl, "static int pop_top_refused(PopTop *t, uint32_t gen, int was) {")))
+    src, exe = tmp / "sdl_on_top.c", tmp / ("sdl_on_top" + (".exe" if os.name == "nt" else ""))
+    src.write_text(ON_TOP_FIXTURE.replace("@@CUT@@", cut).replace("@@TOP@@", top), encoding="utf-8")
+    r = subprocess.run([cxx, "-x", "c", "-std=gnu11", "-Wall", "-Wextra", "-Werror", str(src), "-o", str(exe)],
+                       capture_output=True, text=True, timeout=120)
+    c.true("host/hos_sdl.c: hos_sdl_window_on_top compiles with its SDL stand-ins", r.returncode == 0, r.stdout + r.stderr)
+    if r.returncode == 0:
+        r = subprocess.run([str(exe)], capture_output=True, text=True, timeout=60)
+        c.true("host/hos_sdl.c: hos_sdl_window_on_top on SDL2 and SDL3 stand-ins: the open window given each value, SDL3's "
+               "refusal passed on, no such ask (old SDL, native Wayland) -1 with nothing asked; host/posix/display_sdl.c's "
+               "pop_top_*: an ask's refusals counted up to POP_TOP_TRIES, a refusal of an older ask none of a newer one's "
+               "(OFF to ON while SDL3 was asked), an ask SDL took asked once", r.returncode == 0, r.stdout + r.stderr)
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--cxx", default="g++")
+    p.add_argument("--cxx", default=os.environ.get("CXX") or ("g++" if shutil.which("g++") else "clang++"),
+                   help="the C++ compiler (it compiles the C fixture too, with -x c): $CXX, else g++, else clang++")
     a = p.parse_args()
     cxx = shutil.which(a.cxx)
     if not cxx:
@@ -247,9 +411,9 @@ def main():
     c = Checks()
     with tempfile.TemporaryDirectory(prefix="ui-renderer-") as tmp:
         check_header_compiles(cxx, Path(tmp), c)
-    check_wiring(c)
-    check_cursor(c)
-    check_popouts(c)
+        check_wiring(c)
+        check_cursor(c)
+        check_popouts(c, cxx, Path(tmp))
     if c.failures:
         print("FAIL: " + "\n".join(c.failures))
         sys.exit(1)

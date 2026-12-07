@@ -9,6 +9,17 @@ real vk_work.h, vk_recorder.h and vk_internal.h's QueueMutex.
   - queue: a thread about to take the queue's lock waits for the parts handed over; one holding it while the recorder waits for
     it at a part's submit does not wait for the recorder, and the part goes on once the lock is let go
   - slot: a slot whose part is submitted resets its pool with another packet in flight (OwnSlot, RX_VK_RECORDER_OWN unset)
+  - slot_begin: vk_replay.cpp's SlotBegin (cut from it) posted with another packet in flight: the post does not wait; the
+    driver sees the slot's command pool resets and command buffer begins on the recorder, after the packet ahead and before the
+    recording's first command; the packet is not counted as a part. slot_begin_off: RX_VK_RECORDER_SLOT_BEGIN=0, not posted,
+    and begin_recording's fallback (OwnSlot) makes them on the producer at once; the post publishes the packet.
+    env_slot_begin_on/_off: RX_VK_RECORDER_SLOT_BEGIN as mode_init reads it from the environment
+  - slot_fail_*: a fake driver refusal at each slot operation takes the renderer's fatal path before any more commands run.
+  - slot_reuse_*: the real begin_recording and recording_wait, with the previous part and GPU separately gated; the fake
+    resets and begins that reach the driver before the slot's GPU work completed are noted, each kind on its own, and
+    fail the case when the gate opens (the recorder idle by then), and a control posts the slot's startup before its GPU
+    wait (fence and batch): it must fail naming both a reset and a begin.
+    Reuse waits for the slot's fence or batch timeline value and flushes a held batch when needed.
   - timeout: a wait for a part with a deadline comes back unmet in time, and owes the next part's submit a flush of what is held
     (vk_replay.cpp part_submit: a waiter's flush that came before its part was held, RX_VK_BATCH), once; a poll owes none
   - target: the flush owed is sent by the part the waiter waited for, not by the first part submitted after it gave up
@@ -48,11 +59,23 @@ from srccut import between, block  # noqa: E402
 RUN_ALL_ARGS = ["--cxx", "{cxx}", "--headers", "{vulkan_headers}"]
 
 ROOT = recsync.ROOT
+POST = "    if (!g_slot_begin.load(std::memory_order_relaxed) || !parts_wanted() || t_recorder) return false;\n"   # (its switch)
+SLOT_BEGIN_DECL = "inline std::atomic<bool> g_slot_begin{false};"   # (a thread reading the mode before mode_init's store: off)
 VK = recsync.VK
-CASES = ("handoff", "settle", "queue", "slot", "timeout", "target", "retired", "retired_off", "retired_drain", "retired_unrun",
-         "retired_unpublished", "retired_no_recorder", "retired_on", "env_retired_on", "env_retired_off")
-CASE_ENV = {"env_retired_on": {"RX_VK_RECORDER": "thread"},   # (the env cases: the switch as mode_init reads it)
-            "env_retired_off": {"RX_VK_RECORDER": "thread", "RX_VK_RECORDER_RETIRED": "0"}}
+CASES = ("handoff", "settle", "queue", "slot", "slot_begin", "slot_begin_off", "timeout", "target", "retired", "retired_off",
+         "retired_drain", "retired_unrun", "retired_unpublished", "retired_no_recorder", "env_retired_on", "env_retired_off",
+         "env_slot_begin_on", "env_slot_begin_off", "slot_reuse_fence", "slot_reuse_batch", "slot_reuse_batch_flushed")
+CASE_ENV = {"env_retired_on": {"RX_VK_RECORDER": "thread"},   # (the env cases: the switches as mode_init reads them)
+            "env_retired_off": {"RX_VK_RECORDER": "thread", "RX_VK_RECORDER_RETIRED": "0"},
+            "env_slot_begin_on": {"RX_VK_RECORDER": "thread"},
+            "env_slot_begin_off": {"RX_VK_RECORDER": "thread", "RX_VK_RECORDER_SLOT_BEGIN": "0"}}
+SLOT_FAILURES = (
+    ("slot_fail_graphics_reset", "FATAL: recording slot graphics vkResetCommandPool failed (-1)"),
+    ("slot_fail_upload_reset", "FATAL: recording slot upload vkResetCommandPool failed (-1)"),
+    ("slot_fail_graphics_begin", "FATAL: recording slot graphics vkBeginCommandBuffer failed (-1)"),
+    ("slot_fail_upload_begin", "FATAL: recording slot upload vkBeginCommandBuffer failed (-1)"),
+    ("slot_fail_device_lost", "DEVICE LOST: recording slot graphics vkBeginCommandBuffer failed (-4)"),
+)
 PUT = "void pool_put(Dead& d) {"
 SCOPE = ("{ rec::Retired retired(best->ring); for (auto& kv : best->views) if (kv.second) vkDestroyImageView(dev.device, "
          "kv.second, nullptr); vkDestroyImage(dev.device, best->image, nullptr); }")
@@ -366,16 +389,24 @@ def queue_mutex(internal):
     return between(internal, "inline void (*queue_lock_hook)(int phase, bool settles) = nullptr;", "\nstruct Device {") + "\n"
 
 
-def build(cxx, headers, out, recorder_text, name):
+def build(cxx, headers, out, recorder_text, name, replay=None):
     d = out / name
     d.mkdir()
     (d / "vk_loader.h").write_text(recsync.test_loader(), encoding="utf-8")
     work = (VK / "vk_work.h").read_text(encoding="utf-8")
     (d / "vk_work.h").write_text(work, encoding="utf-8")
     (d / "vk_recorder.h").write_text(recorder_text, encoding="utf-8")
-    for h in ("gpu_wait_stats.h", "vk_new.h"):
+    for h in ("gpu_wait_stats.h", "vk_new.h", "part_adaptive_fast.h"):
         shutil.copyfile(VK / h, d / h)
     (d / "queue_mutex.inc").write_text(queue_mutex((VK / "vk_internal.h").read_text(encoding="utf-8")), encoding="utf-8")
+    if replay is None:
+        replay = (VK / "vk_replay.cpp").read_text(encoding="utf-8")
+    (d / "slot_begin.inc").write_text(block(replay, "struct SlotBegin {", where="vk_replay.cpp") + ";\n", encoding="utf-8")
+    wait = "void recording_wait(Recording& r) {"
+    (d / "recording_state.inc").write_text(between(replay, "struct Recording {", wait, where="vk_replay.cpp"), encoding="utf-8")
+    (d / "recording_reuse.inc").write_text(
+        "\n".join(block(replay, marker, where="vk_replay.cpp")
+                  for marker in (wait, "Recording& begin_recording(uint64_t value) {")) + "\n", encoding="utf-8")
     exe = d / "recorder_parts_test.exe"
     cmd = [cxx, "-std=c++20", "-include", recsync.ENV_ON_H, "-O2", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function",
            "-Wno-missing-field-initializers", "-DVK_NO_PROTOTYPES", "-D_CRT_SECURE_NO_WARNINGS", "-DRX_REC_TEST_HOOKS",
@@ -401,6 +432,20 @@ def run(exe, case):
         return None, out + "\nTIMEOUT"
 
 
+def strip_comments(text):
+    """the code with each comment a space, its string and character literals kept whole"""
+    return re.sub(r'"(?:\\.|[^"\\\n])*"|(?<!\w)(?:u8|[uUL])?\'(?:\\.|[^\'\\\n])+\'|/\*.*?\*/|//[^\n]*',
+                  lambda m: " " if m.group(0)[0] == "/" else m.group(0), text, flags=re.S)
+
+
+def decl_problem(recorder):
+    """RX_VK_RECORDER_SLOT_BEGIN's switch declared once, in the code (not a comment), off until mode_init reads it"""
+    code = strip_comments(recorder)
+    if code.count(SLOT_BEGIN_DECL) != 1 or len(re.findall(r"\bg_slot_begin\s*[{=(]", code)) != 1:
+        return "vk_recorder.h: RX_VK_RECORDER_SLOT_BEGIN declared once, off until mode_init reads it: " + SLOT_BEGIN_DECL
+    return None
+
+
 def broken(text, old, new, what):
     if text.count(old) != 1:
         raise SystemExit("vk_recorder.h: the control %r's anchor must appear once: %r" % (what, old))
@@ -416,6 +461,12 @@ def main():
     if not cxx:
         raise SystemExit("C++ compiler not found: " + args.cxx)
     recorder = (VK / "vk_recorder.h").read_text(encoding="utf-8")
+    if decl_problem(recorder):
+        raise SystemExit(decl_problem(recorder))
+    on_early = recorder.replace(SLOT_BEGIN_DECL, "// " + SLOT_BEGIN_DECL + "\ninline std::atomic<bool> g_slot_begin{true};", 1)
+    if on_early == recorder or not decl_problem(on_early):
+        raise SystemExit("vk_recorder.h: the control with the switch on before mode_init (the old declaration in a comment) "
+                         "passed")
     # (each control breaks one piece of the hand-off; the case it names must fail)
     controls = (
         ("the producer drains at a part's end (the part's packet run on the producer after a wait)", "handoff",
@@ -477,6 +528,39 @@ def main():
         ("Retired's scope not ended", "retired",
          broken(recorder, "    ~Retired() { t_retired = was; }", "    ~Retired() {}", "scope")),
     )
+    slot_controls = (
+        ("a slot's resets and begins posted with RX_VK_RECORDER_SLOT_BEGIN=0", "slot_begin_off",
+         "posted with RX_VK_RECORDER_SLOT_BEGIN=0",
+         broken(recorder, POST, POST.replace("!g_slot_begin.load(std::memory_order_relaxed) || ", ""), "slot_begin switch")),
+        # (made there, the producer's own resets wait for the recorder held in the packet in flight: the case's watchdog)
+        ("a slot's resets and begins made on the producer, ahead of the ring", "slot_begin",
+         "watchdog: a slot's resets and begins waited for the recorder held in another packet",
+         broken(recorder, POST, POST + "    if (g_slot_begin) return f(), true;\n", "slot_begin producer")),
+        ("a slot's resets and begins not published at their post", "slot_begin",
+         "the slot's packet not published at its post",
+         broken(recorder, "    g->w += need;\n    g->flush();\n    return true;\n",
+                "    g->w += need;\n    return true;\n", "slot_begin flush")),
+        ("RX_VK_RECORDER_SLOT_BEGIN not read from the environment", "env_slot_begin_off",
+         "RX_VK_RECORDER_SLOT_BEGIN not read as the renderer reads it",
+         broken(recorder, 'g_slot_begin.store(env_on_or("RX_VK_RECORDER_SLOT_BEGIN", 1), std::memory_order_relaxed);',
+                "g_slot_begin.store(true, std::memory_order_relaxed);", "slot_begin env")),
+        ("a slot's resets and begins counted as a part", "slot_begin",
+         "the slot's packet counted as a part",
+         broken(recorder, "hdr->op = OP_SLOT_BEGIN", "hdr->op = OP_PART", "slot_begin part")),
+        ("a slot's resets and begins counted as a part sent", "slot_begin",
+         "the slot's packet counted as a part sent (a wait for it never met)",
+         broken(recorder, "hdr->run = &thunk_at<F>, hdr->op = OP_SLOT_BEGIN",
+                "g->parts_sent.fetch_add(1), hdr->run = &thunk_at<F>, hdr->op = OP_SLOT_BEGIN", "slot_begin sent")),
+    )
+    reuse_controls = (
+        ("slot_reuse_fence", "if (!rec::wait_part(rec_ticket[r.slot]))",
+         "if (false && !rec::wait_part(rec_ticket[r.slot]))",
+         "recording started before the slot's GPU work completed"),
+        ("slot_reuse_fence", "vkWaitForFences(dev.device, 1, &r.fence, VK_TRUE, UINT64_MAX);",
+         "vkWaitForFences(dev.device, 1, &r.fence, VK_TRUE, 0);", "the slot's GPU wait was bounded"),
+        ("slot_reuse_batch", "vkWaitSemaphores(dev.device, &wi, UINT64_MAX);",
+         "vkWaitSemaphores(dev.device, &wi, 0);", "the slot's GPU wait was bounded"),
+    )
     test_retired_sources()
     bad = []
     with tempfile.TemporaryDirectory(prefix="recorder-parts-") as tmp:
@@ -487,12 +571,53 @@ def main():
             print("---- %s\n%s" % (case, text.rstrip()))
             if code != 0 or ("PASS " + case) not in text:
                 bad.append("%s failed" % case)
+        for case, expected in SLOT_FAILURES:
+            code, text = run(exe, case)
+            print("---- %s\n%s" % (case, text.rstrip()))
+            if code != 3 or expected not in text.splitlines():
+                bad.append("%s expected exit 3 and %r, got exit %s" % (case, expected, code))
         for i, (what, case, text) in enumerate(controls):
             code, out_text = run(build(cxx, args.headers, out, text, "control%d" % i), case)
-            if code == 0:
-                bad.append("the control with %s passed %s" % (what, case))
+            if code in (0, None):
+                bad.append("the control with %s did not fail %s as expected (exit %s)\n%s"
+                           % (what, case, code, out_text))
             else:
                 print("PASS control: %s fails %s" % (what, case))
+        for i, (what, case, expected, text) in enumerate(slot_controls):
+            code, out_text = run(build(cxx, args.headers, out, text, "slot_control%d" % i), case)
+            if code != 1 or "FAIL: " + expected not in out_text.splitlines():
+                bad.append("the control with %s expected %r in %s with exit 1, got exit %s\n%s"
+                           % (what, expected, case, code, out_text))
+            else:
+                print("PASS control: %s fails %s" % (what, case))
+        replay = (VK / "vk_replay.cpp").read_text(encoding="utf-8")
+        wait = block(replay, "void recording_wait(Recording& r) {", where="vk_replay.cpp")
+        for i, (case, old, new, expected) in enumerate(reuse_controls):
+            if wait.count(old) != 1:
+                raise SystemExit("recording_wait: the control anchor %r must appear once" % old)
+            changed = replay.replace(wait, wait.replace(old, new), 1)
+            code, out_text = run(build(cxx, args.headers, out, recorder, "reuse_control%d" % i, changed), case)
+            if code != 1 or "FAIL: " + expected not in out_text.splitlines():
+                bad.append("the control with %s expected %r in %s with exit 1, got exit %s\n%s"
+                           % (new, expected, case, code, out_text))
+            else:
+                print("PASS control: %s fails with %s" % (case, new))
+        # (a slot's startup posted before its GPU wait: the recorder makes the resets and begins while the wait is still
+        # blocked, the fakes' gate closed, whatever order the log shows)
+        begin = block(replay, "Recording& begin_recording(uint64_t value) {", where="vk_replay.cpp")
+        old = "        recording_wait(r);\n"
+        new = "        rec::post_slot_begin(SlotBegin{dev.device, r.pool, VK_NULL_HANDLE, r.cmd, VK_NULL_HANDLE});\n" + old
+        if begin.count(old) != 1:
+            raise SystemExit("begin_recording: the control anchor %r must appear once" % old)
+        expected = "the slot's resets and begins reached the driver before its GPU work completed (a reset, a begin)"
+        for case in ("slot_reuse_batch", "slot_reuse_fence"):
+            changed = replay.replace(begin, begin.replace(old, new), 1)
+            code, out_text = run(build(cxx, args.headers, out, recorder, "early_control_" + case, changed), case)
+            if code != 1 or "FAIL: " + expected not in out_text.splitlines():
+                bad.append("the control with the slot's startup posted before its GPU wait expected %r in %s with exit 1, "
+                           "got exit %s\n%s" % (expected, case, code, out_text))
+            else:
+                print("PASS control: %s fails with the slot's startup posted before its GPU wait" % case)
     if bad:
         raise SystemExit("FAIL:\n  " + "\n  ".join(bad))
     print("PASS: the recorder takes whole parts and submits them; what needs a part submitted waits for that, and the queue's "
