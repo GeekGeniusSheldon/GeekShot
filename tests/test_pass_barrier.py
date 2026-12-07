@@ -1,4 +1,5 @@
-"""The barrier a draw pass starts with (gpu/vk/vk_texture.cpp pass_start_barrier) and the work counts it is decided by
+"""The barrier a draw pass starts with (gpu/vk/vk_texture.cpp pass_start_barrier), the game's fragment-only barriers
+(game_fragment_barrier) and the work counts they are decided by
 (gpu/vk/vk_work.h). No game, no GPU.
 
 A draw pass starts with a full barrier (every stage to every stage) where anything but draw passes was recorded on its
@@ -27,9 +28,16 @@ Checked:
    pass's barrier left out (nothing recorded since), the next fragment-side; a new recording: full; another thread's
    dispatch on its own command buffer changes nothing on this one; every fragment-side barrier waits for every stage's writes and
    holds back the fragment stages alone; with RX_VK_PASS_BARRIER=full every pass start is full;
+ - the game's barriers (game_fragment_barrier, vk_replay.cpp NOP_BARRIER) on the same rule: one that orders fragments only
+   (0x12, 0x92) after draw passes is fragment-side and the pass right after it adds none; a repeat with nothing between is
+   left out; ORDER_PRIMITIVES (alone or with ORDER_FRAGMENTS), ORDER_INDIRECT_DATA, INVALIDATE_SHADER, or no ordering bit:
+   full; after a dispatch, or with the last full barrier on another command buffer: full; with RX_VK_GAME_BARRIER_FRAG=0
+   every one full;
  - and the checks have teeth: broken copies (other work ignored, another command buffer trusted, a dispatch counted as a draw
    pass's work, the full barrier not clearing the other work, the counts shared between threads, the vertex stages held
-   back, the source narrowed, the switch ignored) must each fail.
+   back, the source narrowed, the switch ignored; the game barrier's disallowed bits ignored, its ordering bit not needed,
+   other work and another command buffer trusted, the pass after it barriered again, the vertex stages held back,
+   RX_VK_GAME_BARRIER_FRAG=0 ignored) must each fail.
 
 python -I -B tests/test_pass_barrier.py --headers <Vulkan-Headers/include> [--cxx clang++]
 """
@@ -309,6 +317,7 @@ int main(int argc, char** argv) {
     using namespace mkwvk;
     main_thread = std::this_thread::get_id();
     const bool always_full = argc > 1 && !std::strcmp(argv[1], "full");
+    const bool no_frag = argc > 1 && !std::strcmp(argv[1], "nofrag");
     const char F = 'F', f = always_full ? 'F' : 'f';
     expect(A, false, F, "the thread's first pass (nothing known)");
     expect(A, false, f, "a pass after a pass");
@@ -341,8 +350,46 @@ int main(int argc, char** argv) {
     });
     worker.join();
     expect(A, false, f, "a worker's dispatch on its own thread changes nothing here");
+    // (the game's barriers, vk_replay.cpp NOP_BARRIER: game_fragment_barrier's true means made fragment-side, false that
+    // the caller records a full one. RX_VK_GAME_BARRIER_FRAG=0 (the "nofrag" run): every one full)
+    const auto game = [&](VkCommandBuffer cmd, int32_t bits, bool want_relaxed, char want_rec, const char* what) {
+        const size_t before = recorded.size();
+        const bool relaxed = game_fragment_barrier(cmd, bits);
+        if (!relaxed) full_barrier(cmd, "barrier (the game's nvnCommandBufferBarrier)");
+        const bool want = want_relaxed && !no_frag;
+        const char rec = want_relaxed && no_frag && want_rec != '-' ? 'F' : want_rec;   // (full in its place; a repeat left out either way)
+        const char got = last(before);
+        if (relaxed != want || got != rec)
+            std::printf("FAIL: the game's barrier %#x, %s: %s and '%c', expected %s and '%c'\n", (unsigned)bits, what,
+                        relaxed ? "relaxed" : "full", got, want ? "relaxed" : "full", rec), fails++;
+    };
+    expect(A, false, f, "a pass before the game's barriers");
+    game(A, 0x12, true, 'f', "ORDER_FRAGMENTS and INVALIDATE_TEXTURE after draw passes");
+    expect(A, false, always_full && !no_frag ? F : '-', "the pass right after it: the same order, nothing more");
+    expect(A, false, f, "the pass after that");
+    game(A, 0x12, true, 'f', "again after a pass");
+    game(A, 0x12, true, '-', "repeated, nothing recorded between: left out");
+    expect(A, false, always_full ? F : '-', "a pass after the repeated one");
+    game(A, 0x92, true, 'f', "ORDER_FRAGMENTS with INVALIDATE_ZCULL");
+    expect(A, false, always_full ? F : '-', "a pass after it (relaxed before)");
+    game(A, 0x11, false, 'F', "ORDER_PRIMITIVES: full");
+    expect(A, false, '-', "a pass after the full one: left out");
+    game(A, 0x13, false, 'F', "ORDER_FRAGMENTS with ORDER_PRIMITIVES: full");
+    expect(A, false, '-', "a pass after the full one");
+    game(A, 0x28, false, 'F', "ORDER_INDIRECT_DATA and INVALIDATE_SHADER: full");
+    expect(A, false, '-', "a pass after the full one");
+    game(A, 0x22, false, 'F', "ORDER_FRAGMENTS with INVALIDATE_SHADER: full");
+    expect(A, false, '-', "a pass after the full one");
+    game(A, 0x10, false, 'F', "INVALIDATE_TEXTURE alone, no ordering: full");
+    expect(A, false, '-', "a pass after the full one");
+    vkCmdDispatch(A, 1, 1, 1);
+    game(A, 0x12, false, 'F', "after a dispatch: full");
+    expect(A, false, '-', "a pass after the full one");
+    expect(B, false, F, "a pass on another command buffer");
+    game(A, 0x12, false, 'F', "back on the first, its last full barrier in the other: full");
     if (shape_errors || fails) return 1;
-    std::printf("PASS: pass start barriers%s\n", always_full ? " (RX_VK_PASS_BARRIER=full: every one full)" : "");
+    std::printf("PASS: pass start and game barriers%s\n", always_full ? " (RX_VK_PASS_BARRIER=full: every pass start full)"
+                                                       : no_frag ? " (RX_VK_GAME_BARRIER_FRAG=0: every game barrier full)" : "");
     return 0;
 }
 '''
@@ -356,7 +403,8 @@ def fixture_source():
     # (the last full barrier's command buffer is declared further up, before upload_astc_gpu, which forgets it)
     barriers = (between(texture, "thread_local VkCommandBuffer last_barrier_cmd = VK_NULL_HANDLE;", "\n") + "\n" +
                 between(texture, "thread_local uint64_t work_epoch = 0;", "void texture_begin_recording("))
-    for want in ("void full_barrier(VkCommandBuffer cmd, const char* why) {", "void pass_start_barrier(VkCommandBuffer cmd) {"):
+    for want in ("void full_barrier(VkCommandBuffer cmd, const char* why) {", "void pass_start_barrier(VkCommandBuffer cmd) {",
+                 "bool game_fragment_barrier(VkCommandBuffer cmd, int32_t bits) {"):
         if want not in barriers:
             raise SystemExit("FAIL: vk_texture.cpp: %s is no longer between the counts and texture_begin_recording" % want)
     return FIXTURE.replace("@@WORK@@", work_ns).replace("@@MACROS@@", macros).replace("@@BARRIERS@@", barriers)
@@ -377,6 +425,19 @@ BROKEN = [
     ("the source narrowed", "    b.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;\n",
      "    b.srcStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;\n"),
     ("RX_VK_PASS_BARRIER=full ignored", 'const bool on = e && !strcmp(e, "full");', 'const bool on = e && !strcmp(e, "never");'),
+    ("the game's barrier: its disallowed bits ignored", "if (!on || !(bits & kFrag) || (bits & ~kAllowed)) return false;",
+     "if (!on || !(bits & kFrag) || (bits & ~kAllowed & 0)) return false;"),
+    ("the game's barrier: no ordering bit needed", "if (!on || !(bits & kFrag) || (bits & ~kAllowed)) return false;",
+     "if (!on || (bits & ~kAllowed)) return false;"),
+    ("the game's barrier: other work and another command buffer trusted",
+     "if (cmd != last_barrier_cmd || other_work_since_barrier || work_epoch == last_barrier_epoch) return false;",
+     "if (work_epoch == last_barrier_epoch) return false;"),
+    ("the game's barrier: the pass after it barriered again",
+     "if (cmd == last_frag_cmd && work_epoch == last_frag_epoch) return;   // (the game's fragment barrier just before: the same order)",
+     ""),
+    ("the game's barrier: the vertex stages held back", "b.dstStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT |",
+     "b.dstStageMask = VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT |"),
+    ("RX_VK_GAME_BARRIER_FRAG=0 ignored", "return !e || atoi(e) != 0;", "return !e || true;"),
 ]
 
 
@@ -393,11 +454,14 @@ def build(cxx, headers, text, path):
     return exe
 
 
-def run(exe, full):
-    env = {k: v for k, v in os.environ.items() if k != "RX_VK_PASS_BARRIER"}
-    if full:
+def run(exe, mode):
+    """mode: "" (the defaults), "full" (RX_VK_PASS_BARRIER=full) or "nofrag" (RX_VK_GAME_BARRIER_FRAG=0)"""
+    env = {k: v for k, v in os.environ.items() if k not in ("RX_VK_PASS_BARRIER", "RX_VK_GAME_BARRIER_FRAG")}
+    if mode == "full":
         env["RX_VK_PASS_BARRIER"] = "full"
-    return subprocess.run([str(exe)] + (["full"] if full else []), capture_output=True, text=True, timeout=30, env=env)
+    if mode == "nofrag":
+        env["RX_VK_GAME_BARRIER_FRAG"] = "0"
+    return subprocess.run([str(exe)] + ([mode] if mode else []), capture_output=True, text=True, timeout=30, env=env)
 
 
 def main():
@@ -413,20 +477,21 @@ def main():
     source = fixture_source()
     with tempfile.TemporaryDirectory(prefix="pass-barrier-") as tmp:
         exe = build(a.cxx, a.headers, source, Path(tmp) / "current")
-        for full in (False, True):
-            r = run(exe, full)
+        for mode in ("", "full", "nofrag"):
+            r = run(exe, mode)
             print(r.stdout, end="")
             if r.returncode:
-                raise SystemExit("FAIL: pass start barriers%s\n%s" % (" with RX_VK_PASS_BARRIER=full" if full else "", r.stderr))
+                raise SystemExit("FAIL: pass start and game barriers%s\n%s%s" % (" (%s)" % mode if mode else "", r.stdout, r.stderr))
         for i, (what, old, new) in enumerate(BROKEN):
             if source.count(old) < 1 or (old != "thread_local bool other_work_since_barrier" and source.count(old) != 1):
                 raise SystemExit("FAIL: broken copy %r: its text is not in the fixture once" % what)
             broken = build(a.cxx, a.headers, source.replace(old, new), Path(tmp) / ("broken%d" % i))
-            full = what.startswith("RX_VK_PASS_BARRIER")
-            if run(broken, full).returncode == 0:
+            mode = "full" if what.startswith("RX_VK_PASS_BARRIER") else "nofrag" if what.startswith("RX_VK_GAME_BARRIER") else ""
+            if run(broken, mode).returncode == 0:
                 raise SystemExit("FAIL: broken copy %r passed" % what)
         print("PASS: %d broken copies caught" % len(BROKEN))
-    print("PASS: a draw pass waits in its fragment stages after only draw passes, else a full barrier")
+    print("PASS: a draw pass, and a game barrier that orders fragments only, wait in the fragment stages after only draw "
+          "passes, else a full barrier")
 
 
 if __name__ == "__main__":

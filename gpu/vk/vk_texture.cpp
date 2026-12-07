@@ -4952,7 +4952,9 @@ void full_barrier(VkCommandBuffer cmd, const char* why) {
 
 namespace {
 std::atomic<int64_t> st_pass_relaxed{0};
+std::atomic<int64_t> st_game_frag{0};
 } // namespace
+int64_t game_barriers_relaxed() { return st_game_frag.load(std::memory_order_relaxed); }
 int64_t pass_barriers_relaxed() { return st_pass_relaxed.load(std::memory_order_relaxed); }
 // (longshot) The barrier a draw pass starts with. Full (ALL_COMMANDS to ALL_COMMANDS) where anything but draw passes was
 // recorded on cmd since this thread's last full barrier (vk_work.h note_other_work: a dispatch, a copy, a fill, a blit, a
@@ -4964,6 +4966,42 @@ int64_t pass_barriers_relaxed() { return st_pass_relaxed.load(std::memory_order_
 // what an earlier pass's fragments wrote in the same stretch has a barrier of the game's between (NOP_BARRIER: full). Left out
 // entirely where nothing was recorded since the last full barrier on cmd (full_barrier's dedupe). RX_VK_PASS_BARRIER=full:
 // always the full barrier (a test)
+thread_local VkCommandBuffer last_frag_cmd = VK_NULL_HANDLE;   // (game_fragment_barrier's last, and the work count then)
+thread_local uint64_t last_frag_epoch = 0;
+void pass_start_barrier(VkCommandBuffer cmd);
+// (longshot, RX_VK_GAME_BARRIER_FRAG=0: off) The game's nvnCommandBufferBarrier with fragment ordering only (ORDER_FRAGMENTS or
+// ORDER_FRAGMENTS_TILED, and texture, descriptor or ZCULL invalidates: no ORDER_PRIMITIVES, ORDER_INDIRECT_DATA or
+// INVALIDATE_SHADER) asks that later fragments wait for earlier ones, not later geometry: on the pass-start barrier's rule
+// (above), every earlier write is made visible to the fragment-side stages and to transfers, and the next pass's vertex, task
+// and mesh stages overlap the pass before. Full where anything but draw passes came since the last full barrier on cmd, as
+// there; a dispatch after it still waits for everything (vk_draw.cpp: work_since_barrier). True when it was relaxed. Market,
+// RTX 3090: ~70 of the ~145 game barriers a frame; +2.1 % fps at 4K, +0.9 % at 720p, 1 % lows +2.3 %.
+bool game_fragment_barrier(VkCommandBuffer cmd, int32_t bits) {
+    static const bool on = [] {   // (on unless RX_VK_GAME_BARRIER_FRAG=0)
+        const char* e = getenv("RX_VK_GAME_BARRIER_FRAG");
+        return !e || atoi(e) != 0;
+    }();
+    constexpr int32_t kFrag = 0x2 | 0x4, kAllowed = kFrag | 0x10 | 0x40 | 0x80;
+    if (!on || !(bits & kFrag) || (bits & ~kAllowed)) return false;
+    // (the pass-start barrier's rule, below: full after other work, on another command buffer, or with nothing since)
+    if (cmd != last_barrier_cmd || other_work_since_barrier || work_epoch == last_barrier_epoch) return false;
+    if (cmd == last_frag_cmd && work_epoch == last_frag_epoch) return true;   // (nothing recorded since the last one)
+    GprofSpan gp(cmd, "barrier (the game's, fragments)");
+    VkMemoryBarrier2 b{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+    b.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;   // (every earlier write, as the pass start's)
+    b.srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT;
+    b.dstStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT |
+                     VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT |
+                     VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+    b.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+    VkDependencyInfo d{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    d.memoryBarrierCount = 1;
+    d.pMemoryBarriers = &b;
+    vkCmdPipelineBarrier2(cmd, &d);
+    last_frag_cmd = cmd, last_frag_epoch = work_epoch;
+    st_game_frag.fetch_add(1, std::memory_order_relaxed);
+    return true;
+}
 void pass_start_barrier(VkCommandBuffer cmd) {
     static const bool always_full = [] {
         const char* e = getenv("RX_VK_PASS_BARRIER");
@@ -4975,6 +5013,7 @@ void pass_start_barrier(VkCommandBuffer cmd) {
         full_barrier(cmd, "barrier (pass start)");
         return;
     }
+    if (cmd == last_frag_cmd && work_epoch == last_frag_epoch) return;   // (the game's fragment barrier just before: the same order)
     st_pass_relaxed.fetch_add(1, std::memory_order_relaxed);
     GprofSpan gp(cmd, "barrier (pass start, fragments)");
     VkMemoryBarrier2 b{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};

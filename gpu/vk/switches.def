@@ -449,6 +449,7 @@ SW(RX_VK_FSR_FG_HUDLESS, kill, bool, "on: FSR 3.1 interpolates the picture from 
 SW(RX_VK_FSR_FG_HUD_LAYER, kill, bool, "on: the HUD laid over FSR 3.1's made frames by how see-through it is, learned from frame to frame", "=0 lays this frame's HUD over them as presented, the real frame's scene showing through its see-through parts (#1565), for an A/B. Native HDR does not use the layer.")
 SW(RX_VK_FSR_JITTER, kill, bool, "on: FSR 3.1 jitters the camera", "=0 gives FSR 3.1 no camera jitter, on the chain and with its own inputs.")
 SW(RX_VK_FX, kill, bool, "on: the screen effects script mods make are drawn", "=0 draws none of them (their mods still run and are told nothing), for an A/B.")
+SW(RX_VK_GAME_BARRIER_FRAG, kill, bool, "on: the game's barriers that order fragments only (NVN ORDER_FRAGMENTS, no ORDER_PRIMITIVES/INDIRECT/INVALIDATE_SHADER) wait in the fragment stages and transfers, on the pass-start barrier's rule (only draw passes since the last full barrier)", "=0 makes every barrier of the game's a full one, as before.")
 SW(RX_VK_GPL, attempt, bool, "off (no stage libraries)", "1 turns on graphics pipeline libraries where the device has them and the dynamic state they need.")
 SW(RX_VK_GPL_NO_CACHE, kill, bool, "stage libraries go through the pipeline cache", "1 keeps graphics pipeline libraries out of the pipeline cache, as before.")
 SW(RX_VK_GPU_DUMP, diag, bool, "off", "In the statistics frame, also dumps the wanted programs' storage buffers as the GPU holds them after.")

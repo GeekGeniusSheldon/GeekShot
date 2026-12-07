@@ -287,6 +287,11 @@ extern thread_local bool upload_defer_ok;
 /// The barrier a draw pass starts with: vk_texture.cpp, the rule above its definition (full where anything but draw passes came
 /// since the last full barrier on cmd; else every earlier write made visible to the pass's fragment-side stages)
 void pass_start_barrier(VkCommandBuffer cmd);
+/// The game's barrier with fragment ordering only, made on the same rule (RX_VK_GAME_BARRIER_FRAG): true when made so,
+/// false when it must be a full one
+bool game_fragment_barrier(VkCommandBuffer cmd, int32_t bits);
+/// The game's barriers made so, since the start
+int64_t game_barriers_relaxed();
 /// Pass starts with the fragment-stage barrier, since the start
 int64_t pass_barriers_relaxed();
 void texture_stats(int64_t* uploads, int64_t* astc_gpu, int64_t* bytes_uploaded);
