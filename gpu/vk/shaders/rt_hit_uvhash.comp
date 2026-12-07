@@ -53,7 +53,9 @@ void main() {
                 h = mix(h, r.w[record_word(pc.header, t * 3u + c, pc.uv)]);
                 h = mix(h, r.w[record_word(pc.header, t * 3u + c, pc.uv + 1u)]);
             }
-            h = mix(h, floatBitsToUint(floor(uintBitsToFloat(r.w[record_word(pc.header, t * 3u, pc.uv + 2u)]))));
+            // (the layer, where the record has one: a leaf cut by its outline has its coordinates in its last two lines,
+            // and line uv + 2 would be past the area's end, an unmapped page: the device lost on a device without micromaps)
+            if (pc.uv + 2u < (pc.words & 0xffffu)) h = mix(h, floatBitsToUint(floor(uintBitsToFloat(r.w[record_word(pc.header, t * 3u, pc.uv + 2u)]))));
         }
         atomicAdd(s.w[4], h);
         atomicXor(s.w[5], (h * 0x27d4eb2fu) ^ (h >> 15));

@@ -12,10 +12,18 @@ RX_VK_MESH_FB_LAYOUT=aos). So this checks, from the source text:
   - vk_rt_scene.cpp passes the layout to them: every push's words is record_words(p), which sets the top bit from
     mesh_fallback_layout() (but a transform feedback capture's, 4 words a corner of its own buffer);
   - modelled: the soa writer's index (WriteFallbackLines, H + line * fit + record) and the shader's record_word agree over a
-    grid of record sizes and records, and the largest index stays inside the area (H + RECORD_WORDS).
+    grid of record sizes and records, and the largest index stays inside the area (H + RECORD_WORDS);
+  - modelled: no reader of a card's lines (rt_scene_omm.comp, rt_hit_uvhash.comp) reads a line its record does not have.
+    vk_rt_scene.cpp puts a card's coordinates at its record's last three lines (u, v and the layer: mesh_uv = 1 + lines - 3)
+    or, for a leaf cut by its outline alone, its last two (mesh_uv = 1 + lines - 2: no layer line). Line uv + 2 of such a
+    record is line W, which soa puts at H + W * fit + record: past the 128 MB area, an unmapped page. rt_hit_uvhash.comp read
+    it for every capture on a device without opacity micromaps (every card of RADV's; RX_VK_RT_OMM=0 elsewhere): the GPU's
+    page fault, the device lost on the first ray-traced frames over Hyrule Field's grass (an MMU fault on an RTX 5080, a
+    TCP read fault on an RX 9070 XT). Every read of a line from uv on must be under its own `line < (pc.words & 0xffffu)`
+    on its source line, or be a line every record has.
 
-Each source check is also run on a broken copy (the record-after-record index back, the clamp taken out, a raw words)
-and must catch it.
+Each source check is also run on a broken copy (the record-after-record index back, the clamp taken out, a raw words, a
+card's layer read without its guard) and must catch it.
 
     python -I -B tests/test_rt_mesh_records_layout.py
 """
@@ -83,11 +91,49 @@ def model_problems(header, record_words):
     return bad
 
 
+CARD_READERS = ("rt_scene_omm.comp", "rt_hit_uvhash.comp")
+
+
+def card_rules(scene):
+    """The lines before the record's end that vk_rt_scene.cpp puts a card's first coordinate at (3: u, v, layer; 2: u, v)"""
+    return sorted({int(m.group(1)) for m in re.finditer(r"S\.mesh_uv = 1 \+ lines - (\d+)", scene)})
+
+
+def card_line_problems(name, text, rules):
+    """Each read of a line from pc.uv on, for every record size and both of vk_rt_scene.cpp's places for the coordinates:
+    the line is inside the record (W words: lines 0 to W - 1), or the read is guarded on its source line by that line
+    being under pc.words' count"""
+    bad = []
+    if rules != [2, 3]:
+        return [name + ": vk_rt_scene.cpp's card coordinates are not at 1 + lines - 3 and 1 + lines - 2 (%s): update the model" % rules]
+    reads = 0
+    for src in text.splitlines():
+        for m in re.finditer(r"record_word\([^,()]+, [^,()]+(?:\([^()]*\))?[^,()]*, (pc\.uv(?: \+ (\d+)u)?)\)", src):
+            reads += 1
+            plus = int(m.group(2) or 0)
+            guarded = re.search(re.escape(m.group(1)) + r" < \(pc\.words & 0xffffu\)", src) is not None
+            for back in rules:
+                for w in range(back + 1, 41):   # (W = the validity word and the lines; at least the coordinates)
+                    uv = w - back
+                    if uv + plus >= w and not guarded:
+                        bad.append("%s: reads line %s, line %d of a %d-word record (coordinates %d before its end): past the record"
+                                   % (name, m.group(1), uv + plus, w, back))
+                        break
+                else:
+                    continue
+                break
+    if not reads:
+        bad.append(name + ": no read of a card's lines through record_word(..., pc.uv...)")
+    return bad
+
+
 def main():
     header, record_words, shift = constants()
     texts = {n: (ROOT / "gpu/vk/shaders" / n).read_text(encoding="utf-8") for n in SHADERS}
     scene = (ROOT / "gpu/vk/vk_rt_scene.cpp").read_text(encoding="utf-8")
+    rules = card_rules(scene)
     bad = [p for n in SHADERS for p in shader_problems(n, texts[n], shift)] + scene_problems(scene) + model_problems(header, record_words)
+    bad += [p for n in CARD_READERS for p in card_line_problems(n, texts[n], rules)]
     # (broken copies: each must be caught)
     mesh = texts["rt_scene_mesh.comp"]
     broken = {
@@ -98,6 +144,10 @@ def main():
     for what, text in broken.items():
         if text == mesh or not shader_problems("rt_scene_mesh.comp", text, shift):
             bad.append("a broken copy was not caught: " + what)
+    for n in CARD_READERS:
+        unguarded = re.sub(r"pc\.uv \+ 2u < \(pc\.words & 0xffffu\)", "true", texts[n])
+        if unguarded != texts[n] and not card_line_problems(n, unguarded, rules):   # (no guard at all: the check above says so)
+            bad.append("a broken copy was not caught: %s's layer read without its guard" % n)
     raw = scene.replace("mp.words = record_words(p), mp.cap", "mp.words = p.fallback_record_words, mp.cap")
     if raw == scene or not scene_problems(raw):
         bad.append("a broken copy was not caught: a raw words in vk_rt_scene.cpp")

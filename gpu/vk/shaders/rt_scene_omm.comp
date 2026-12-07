@@ -93,7 +93,8 @@ void main() {
             ok = ok && r.w[record_word(header, t * 3u + c, 0u)] != 0u;
             uv[c] = vec2(uintBitsToFloat(r.w[record_word(header, t * 3u + c, pc.uv)]), uintBitsToFloat(r.w[record_word(header, t * 3u + c, pc.uv + 1u)]));
         }
-        layer = floor(uintBitsToFloat(r.w[record_word(header, t * 3u, pc.uv + 2u)]));
+        // (where the record has a layer line: the SHAPE build's leaves have only their coordinates, and line uv + 2 is past the area)
+        if (pc.uv + 2u < (pc.words & 0xffffu)) layer = floor(uintBitsToFloat(r.w[record_word(header, t * 3u, pc.uv + 2u)]));
     }
     Out d = Out(data);
     for (uint w = 0u; w < words; w++) {
