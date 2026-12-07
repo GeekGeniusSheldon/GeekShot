@@ -104,6 +104,7 @@ SW(HOS_MAP_TRACE, diag, bool, "off", "Logs every GPU address space mapping chang
 SW(HOS_MARK_BITMAP_ALL, diag, bool, "off: the lifted stores mark GPU pages only (unless built with RX_MARK_BITMAP=0)", "=1 sets every page's bit at the start, so every store marks as without the bitmap, plus its test (the control of an A/B).")
 SW(HOS_MEMINFO_OLD, kill, bool, "used memory reported to the game counts its mapped pages too", "=1 reports used memory as program + system alone, as before.")
 SW(HOS_MEM_MAP, diag, bool, "off", "Logs how much of the guest window is committed and resident, with the renderer's mem: lines.")
+SW(HOS_MENU_CAP, kill, bool, "on: the title screen and file select at 60, the pause menu, game over and the Insert menu at the frame rate cap, 60 at least, the display's refresh at most (host/nn_vi.c)", "=0 runs the title and every menu at the display's refresh, as before.")
 SW(HOS_MENU_DRAG_GAIN, tune, float, "6.0", "Gain of a mouse drag turned into the stick for the game's menus.")
 SW(HOS_MENU_TRACE, diag, bool, "off", "Logs the game's menu screens, focus and the host's stick as the game reads it.")
 SW(HOS_MIC_LOG, diag, bool, "off", "Logs the microphone input's peaks as the game reads it.")

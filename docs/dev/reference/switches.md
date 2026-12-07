@@ -637,6 +637,7 @@ They were the switches `RX_VK_SHADOW_BIAS`, `RX_VK_CASCADE_BIAS` (and its log, `
 | Switch | What it does |
 |---|---|
 | `HOS_MOVIE_PACE=0` | Leave the game's limiter at the Game frame rate cap during movies instead of setting it to 240 for movie pictures (issue #73). Set, movies are presented at 60 a second under any cap; with `=0`, at the cap |
+| `HOS_MENU_CAP=0` | The title screen, file select, pause menu, game over and the Insert menu at the display's refresh, a refresh not known leaving the cap, as before. Set, the title and file select are presented at 60 and the other menus at the Game frame rate cap, 60 at least, the display's refresh at most |
 | `RX_VK_MOVIE_UPSCALE=linear` | The movies' neural upscale always replaced by a linear one (by default only where the networks can't run or measure too slow). `RX_VK_NETWORK_KEEP=all` wins over it |
 | `HOS_VIDEO_NO_CATCHUP=1` | Never skip pictures that are behind the movie's sound (by default they are, decoding ahead at most a picture's time in a frame, and not while the decoder is slower than the movie) |
 | `HOS_VIDEO_NO_HOLD=1` | Hand a movie's next picture out whenever the game asks for it, even when it is ahead of the movie's clock (by default one more than 25 ms early waits, and the last picture is shown again: issue 1964) |

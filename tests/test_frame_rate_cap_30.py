@@ -56,6 +56,7 @@ static int64_t movie_seen;   /* (game/game.h game_movie_seen_ns: a movie player'
 int64_t game_movie_seen_ns(void) { return movie_seen; }
 /* (no menu, no load, no refresh known: tests/test_pacing_policy.py's) */
 int game_menu_up(void) { return 0; }
+int game_title_up(void) { return 0; }
 int game_loading(void) { return 0; }
 int rx_menu_open(void) { return 0; }
 int rx_display_refresh_mhz(void) { return 0; }

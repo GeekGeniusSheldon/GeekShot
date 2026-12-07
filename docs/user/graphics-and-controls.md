@@ -334,9 +334,9 @@ holds workarounds to try when a helper asks you to, and its **FPS counter** rows
 - **Game frame rate cap** limits the frames the game renders: with a cap of 60 and Frame generation at 2x, the output
   reaches 120 FPS. A cap above 60 is experimental: the game keeps real time, but some cutscenes and bosses count frames
   and can misbehave. **Uncapped** renders as fast as the PC can; with V-Sync on, the display's refresh still holds it.
-  Not every screen follows the cap. Menus (the title screen and file select, the pause menu, the game over screen and the
-  menu) run at the display's refresh rate, whether that is above or below the cap. Movies play at 60. A loading
-  screen runs at the cap, 60 at most.
+  Not every screen follows the cap. The pause menu, the game over screen and the Insert menu run at the cap, but at 60
+  at least, and never above the display's refresh rate: on a display under 60 Hz they run at its refresh. The title screen and file select run at 60, as their movie does
+  (the Insert menu opened over them runs at its own rate). Movies play at 60. A loading screen runs at the cap, 60 at most.
   The 30 and 45 FPS caps keep the game at real-time speed, even when Game speed is Per frame.
 - **V-Sync:** Auto is mailbox where the driver has it (no tearing, no wait), else On, or Off on Windows. With NVIDIA's
   driver on Linux Auto is On: mailbox there made the game stutter now and then (`RX_VK_VSYNC_AUTO_FIFO=0` gives Auto's
