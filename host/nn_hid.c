@@ -867,6 +867,22 @@ static uint64_t pad_right_stick_way(const int32_t s[4]) {
     return 1ULL << (ax > ay ? (x > 0 ? HOS_PAD_RS_RIGHT : HOS_PAD_RS_LEFT) : (y > 0 ? HOS_PAD_RS_UP : HOS_PAD_RS_DOWN));
 }
 
+/* (longshot) The left stick pushed one way, as an input of its own (HOS_PAD_LS_*) the Insert menu moves on as on the
+   D-pad (gpu/vk/vk_ui_keys.h pad_ways); no control binds it. x and y as the game has them (dead zone and range applied,
+   y up). A way is taken once the stick is past half its travel, the way it leans most, and held (held: the last read's)
+   until that axis comes back under 30 percent, so a stick resting near the line or turning toward a diagonal does not
+   press again */
+static uint64_t pad_left_stick_way(int32_t x, int32_t y, uint64_t held) {
+    enum { ON = 16384, OFF = 9830 };
+    if (held & 1ULL << HOS_PAD_LS_UP && y > OFF) return 1ULL << HOS_PAD_LS_UP;
+    if (held & 1ULL << HOS_PAD_LS_DOWN && y < -OFF) return 1ULL << HOS_PAD_LS_DOWN;
+    if (held & 1ULL << HOS_PAD_LS_LEFT && x < -OFF) return 1ULL << HOS_PAD_LS_LEFT;
+    if (held & 1ULL << HOS_PAD_LS_RIGHT && x > OFF) return 1ULL << HOS_PAD_LS_RIGHT;
+    const int32_t ax = x < 0 ? -x : x, ay = y < 0 ? -y : y;
+    if (ax <= ON && ay <= ON) return 0;
+    return 1ULL << (ax > ay ? (x > 0 ? HOS_PAD_LS_RIGHT : HOS_PAD_LS_LEFT) : (y > 0 ? HOS_PAD_LS_UP : HOS_PAD_LS_DOWN));
+}
+
 static void pads_read(uint64_t *buttons, int32_t stick[4], int *deck_builtin_input) {
     static int64_t next_read;
     static uint64_t cached_buttons;
@@ -906,6 +922,7 @@ static void pads_read(uint64_t *buttons, int32_t stick[4], int *deck_builtin_inp
     if (!sdl_pads || poll_xinput_env) xinput_read(now, &raw, s, &xinput_pads);
     if (!sdl_pads && xinput_pads > 0) controlled = xinput_pads;   /* (XInput-only: no SDL pad to count it) */
     raw |= pad_right_stick_way(s);
+    raw |= pad_left_stick_way(s[0], s[1], (uint64_t)(uint32_t)pad_raw_now & HOS_PAD_LS_MASK);
     /* (while the ocarina waits for a note and the stick plays them: the stick is the notes', not the camera's) */
     if (oc_consumed_pads & HOS_PAD_RS_MASK) s[2] = s[3] = 0;
     InterlockedExchange(&pad_raw_now, (LONG)raw);

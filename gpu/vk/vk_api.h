@@ -104,6 +104,11 @@ enum { HOS_PAD_SOUTH, HOS_PAD_EAST, HOS_PAD_WEST, HOS_PAD_NORTH, HOS_PAD_BACK, H
        HOS_PAD_LSTICK, HOS_PAD_RSTICK, HOS_PAD_LSHOULDER, HOS_PAD_RSHOULDER, HOS_PAD_UP, HOS_PAD_DOWN, HOS_PAD_LEFT,
        HOS_PAD_RIGHT, HOS_PAD_LTRIGGER, HOS_PAD_RTRIGGER, HOS_PAD_RPADDLE1, HOS_PAD_LPADDLE1,
        HOS_PAD_RPADDLE2, HOS_PAD_LPADDLE2, HOS_PAD_N,
+       /* (longshot) the left stick pushed one way (host/nn_hid.c pads_read), for the Insert menu, which moves on them as
+          on the D-pad while it is open (gpu/vk/vk_ui_keys.h pad_ways): bits of their own past HOS_PAD_N, so no control
+          binds them and the game never sees them */
+       HOS_PAD_LS_UP = 22, HOS_PAD_LS_DOWN, HOS_PAD_LS_LEFT, HOS_PAD_LS_RIGHT,
+       HOS_PAD_LS_MASK = 1 << HOS_PAD_LS_UP | 1 << HOS_PAD_LS_DOWN | 1 << HOS_PAD_LS_LEFT | 1 << HOS_PAD_LS_RIGHT,
        /* (longshot) the right stick pushed one way (host/nn_hid.c pads_read), for the Ocarina controls row's N64 /
           GameCube, where it plays the notes as the C buttons did: bits of their own past HOS_PAD_N, as the touchpad's
           below, so no control binds them */

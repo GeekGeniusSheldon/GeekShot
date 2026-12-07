@@ -50,6 +50,11 @@
 static_assert(HOS_MOUSE_LEFT == MKW_UI_BUTTON_LEFT && HOS_MOUSE_RIGHT == MKW_UI_BUTTON_RIGHT && HOS_MOUSE_MIDDLE == MKW_UI_BUTTON_MIDDLE &&
               HOS_MOUSE_X1 == MKW_UI_BUTTON_X1 && HOS_MOUSE_X2 == MKW_UI_BUTTON_X2 &&
               MKW_UI_BUTTONS == (MKW_UI_BUTTON_LEFT | MKW_UI_BUTTON_RIGHT | MKW_UI_BUTTON_MIDDLE | MKW_UI_BUTTON_X1 | MKW_UI_BUTTON_X2));
+// (the menu's moves, vk_ui_keys.h pad_ways: the D-pad's bits and the left stick's are the host's)
+static_assert(mkwvk::ui_keys::kUp == HOS_PAD_UP && mkwvk::ui_keys::kDown == HOS_PAD_DOWN && mkwvk::ui_keys::kLeft == HOS_PAD_LEFT &&
+              mkwvk::ui_keys::kRight == HOS_PAD_RIGHT && mkwvk::ui_keys::kStickUp == HOS_PAD_LS_UP &&
+              mkwvk::ui_keys::kStickDown == HOS_PAD_LS_DOWN && mkwvk::ui_keys::kStickLeft == HOS_PAD_LS_LEFT &&
+              mkwvk::ui_keys::kStickRight == HOS_PAD_LS_RIGHT);
 
 namespace mkwvk {
 namespace {
@@ -70,12 +75,13 @@ std::atomic<uint32_t> asked{0};        // (MKW_UI_OUT_* of the last frame taken)
 // ---- the input's state across presents ----
 
 uint32_t held_buttons = 0, pad_held = 0;
+ui_keys::PadWays menu_ways;   // (the menu's moves held across presents: a stick pushed as the menu opens is no press)
 int64_t last_tick = 0;
 bool pad_last = false;   // (the last input was the controller's: its glyphs)
 bool text_on = false;    // (take_text is given HOS_TEXT_ON: the window's text input is on)
 int theme_told = -1;
 bool fonts_told = false;
-ui_keys::HeldRepeats pad_repeats[4];   // (the D-pad held)
+ui_keys::HeldRepeats pad_repeats[4];   // (the D-pad held, or the left stick in the Insert menu: pad_ways)
 // (the keys that move through a list, held: the window hands over a key's first press alone, so their repeats are made here)
 constexpr int kRepeatKeys[] = {VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, 'W', 'A', 'S', 'D', VK_PRIOR, VK_NEXT};
 ui_keys::HeldRepeats key_repeats[std::size(kRepeatKeys)];
@@ -760,15 +766,17 @@ void ui_tick() {
         const bool pass = ours && (last & MKW_UI_OUT_PASS_INPUT) && !(last & MKW_UI_OUT_TEXT);
         const uint32_t raw = host->pad_raw ? host->pad_raw() : 0, press = raw & ~pad_held;
         pad_held = raw;
+        uint32_t ways = 0;
+        const uint32_t way_press = menu_ways.tick(raw, modal, &ways);
         if (ours && !pass) {
-            // the controller: its D-pad (held: repeated as the menu's), the buttons A and B are bound to, the shoulders
+            // the controller: its D-pad, and its left stick in the Insert menu (held: repeated as the menu's), the buttons
+            // A and B are bound to, the shoulders
             int confirm = ui_keys::kSouth, back = ui_keys::kEast;
             if (host->binding) ui_keys::confirm_back(host->binding(HOS_BIND_PAD, HOS_SW_A, 0), host->binding(HOS_BIND_PAD, HOS_SW_B, 0), &confirm, &back);
-            const int pads[4] = {HOS_PAD_UP, HOS_PAD_DOWN, HOS_PAD_LEFT, HOS_PAD_RIGHT};
             const uint32_t dirs[4] = {MKW_UI_NAV_UP, MKW_UI_NAV_DOWN, MKW_UI_NAV_LEFT, MKW_UI_NAV_RIGHT};
             for (int i = 0; i < 4; i++) {
-                const bool pressed = (press >> pads[i] & 1) != 0;
-                if (pad_repeats[i].tick(pressed, (raw >> pads[i] & 1) != 0, now) || pressed) in.nav |= dirs[i];
+                const bool pressed = (way_press >> i & 1) != 0;
+                if (pad_repeats[i].tick(pressed, (ways >> i & 1) != 0, now) || pressed) in.nav |= dirs[i];
             }
             if (press >> confirm & 1) in.nav |= MKW_UI_NAV_CONFIRM;
             if (press >> back & 1) in.nav |= MKW_UI_NAV_BACK;

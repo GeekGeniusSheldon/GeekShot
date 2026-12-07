@@ -8,7 +8,7 @@ which settings to start with on your PC, and what every row does.
 | Input | Open or close the menu | Move around it |
 |---|---|---|
 | **Keyboard** | <kbd>F1</kbd>, <kbd>Insert</kbd> or <kbd>Esc</kbd> | <kbd>Q</kbd> and <kbd>E</kbd> (or <kbd>Tab</kbd> and <kbd>Shift</kbd>+<kbd>Tab</kbd>) switch tabs, the arrow keys choose and change, <kbd>Enter</kbd> changes too, <kbd>Esc</kbd> goes back |
-| **Controller** | **Select** and **Start** together, or the button picked in **Controls → Controller menu button** (**Home** by default; a back button, or the touchpad's click on a DualShock 4 or DualSense) | LB and RB (or the triggers) switch tabs, the D-pad chooses and changes, A changes and opens a page, B goes back |
+| **Controller** | **Select** and **Start** together, or the button picked in **Controls → Controller menu button** (**Home** by default; a back button, or the touchpad's click on a DualShock 4 or DualSense) | LB and RB (or the triggers) switch tabs, the D-pad or the left stick chooses and changes, A changes and opens a page, B goes back |
 | **Mouse** | | Click a tab or a row's name, click the left or right half of a value to lower or raise it, drag a slider, turn the wheel to scroll, right-click to go back |
 
 - <kbd>F1</kbd> always opens the menu. **Controls → Menu shortcut** can take <kbd>Esc</kbd> or <kbd>Insert</kbd> off
