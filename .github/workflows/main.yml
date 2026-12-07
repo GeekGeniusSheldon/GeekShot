@@ -1,0 +1,159 @@
+
+name: Build Windows Builder (CN)
+
+on:
+  push:
+    branches:
+      - fix/nightly-cjk-cheats
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-builder-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-windows:
+    name: Build self-contained Windows x64 Builder
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Install zstd
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y zstd
+
+      - name: Prepare build tools
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          echo "LS_CACHE=$RUNNER_TEMP/longshot-cache" >> "$GITHUB_ENV"
+          echo "LS_WORK=$RUNNER_TEMP/longshot-work" >> "$GITHUB_ENV"
+          echo "LS_TOOLS_CACHE=$RUNNER_TEMP/tools-cache" >> "$GITHUB_ENV"
+          echo "LS_PACKAGER=$RUNNER_TEMP/longshot-packager" >> "$GITHUB_ENV"
+          echo "LS_OBJECTS=$RUNNER_TEMP/third-party-objects" >> "$GITHUB_ENV"
+          echo "LS_GAME_RUST=$RUNNER_TEMP/game-rust" >> "$GITHUB_ENV"
+          echo "LS_PACK=$RUNNER_TEMP/sources.pack" >> "$GITHUB_ENV"
+          echo "LS_RAW_EXE=$RUNNER_TEMP/longshot-builder-raw.exe" >> "$GITHUB_ENV"
+
+          mkdir -p "$RUNNER_TEMP/longshot-cache"
+
+          MINGW="$(python3 -I scripts/longshot_builder.py llvm-mingw "$RUNNER_TEMP/llvm-mingw")"
+          echo "LS_MINGW=$MINGW" >> "$GITHUB_ENV"
+
+      - name: Build Linux packager
+        run: |
+          set -euo pipefail
+
+          python3 -I scripts/longshot_builder.py packager \
+            --cache "$LS_CACHE" \
+            --work "$LS_WORK" \
+            --out "$LS_PACKAGER" \
+            --jobs 2
+
+          "$LS_PACKAGER" tools check
+
+      - name: Install Windows build tools
+        run: |
+          set -euo pipefail
+
+          "$LS_PACKAGER" tools install . \
+            --system windows-x64 \
+            --cache "$LS_TOOLS_CACHE"
+
+      - name: Build Windows x64 Builder
+        run: |
+          set -euo pipefail
+
+          python3 -I scripts/longshot_builder.py build \
+            --target windows \
+            --profile dist \
+            --llvm-mingw "$LS_MINGW" \
+            --cache "$LS_CACHE" \
+            --work "$LS_WORK" \
+            --out "$LS_RAW_EXE" \
+            --jobs 2 \
+            --symbols "$RUNNER_TEMP/longshot-builder.exe.debug"
+
+      - name: Build Windows game Rust library
+        run: |
+          set -euo pipefail
+
+          python3 -I scripts/longshot_builder.py game-rust \
+            --target windows \
+            --llvm-mingw "$LS_MINGW" \
+            --cache "$LS_CACHE" \
+            --work "$RUNNER_TEMP/game-rust-work" \
+            --out "$LS_GAME_RUST" \
+            --jobs 2 \
+            --symbols "$RUNNER_TEMP/liblongshot_rs.a.debug"
+
+      - name: Compile third-party objects
+        run: |
+          set -euo pipefail
+
+          "$LS_PACKAGER" compile \
+            --work "$RUNNER_TEMP/compile-work" \
+            --root "$GITHUB_WORKSPACE" \
+            --third-party-objects "$LS_OBJECTS" \
+            --jobs 2
+
+      - name: Pack sources and tools into Builder
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          VERSION="custom-${GITHUB_SHA:0:8}"
+
+          "$LS_PACKAGER" release sources \
+            --out "$LS_PACK" \
+            --version "$VERSION" \
+            --root "$GITHUB_WORKSPACE" \
+            --third-party-objects "$LS_OBJECTS" \
+            --add "longshot-rs/prebuilt/windows-x64/liblongshot_rs.a=$LS_GAME_RUST/liblongshot_rs.a" \
+            --tools "$GITHUB_WORKSPACE/tools"
+
+          FINAL="$RUNNER_TEMP/longshot-builder-${VERSION}-windows-x64.exe"
+
+          "$LS_PACKAGER" release attach \
+            "$LS_RAW_EXE" \
+            "$LS_PACK" \
+            --out "$FINAL"
+
+          python3 -I scripts/longshot_builder.py check "$FINAL" --target windows
+
+          mkdir -p dist
+          cp "$FINAL" dist/
+          sha256sum "dist/$(basename "$FINAL")" > "dist/$(basename "$FINAL").sha256"
+
+          cat > dist/README.txt <<EOF
+          Longshot Windows x64 Builder
+          Build: $VERSION
+          Branch: fix/nightly-cjk-cheats
+          Commit: $GITHUB_SHA
+
+          This is a self-contained Builder, not the game executable.
+          Use your own legally obtained game dump when building a game.
+          EOF
+
+      - name: Upload Windows Builder
+        uses: actions/upload-artifact@v6
+        with:
+          name: LongshotBuilder-CN-windows-x64-${{ github.sha }}
+          path: dist/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
