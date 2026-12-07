@@ -165,15 +165,20 @@ inline Measured nvidia_cache(bool switched_off, const char* path, const char* xd
     return folder_bytes(d);
 }
 
-/// The folder NVIDIA's Windows driver keeps its Vulkan shader cache in: %LOCALAPPDATA%\NVIDIA\GLCache (driver 617: the
-/// pipelines a run compiles land in its files). Not known without LOCALAPPDATA. The driver reads no switch for it from the
-/// environment on Windows (its control panel sets the size): a folder emptied, nearly empty or not there reads as cold
-inline Measured nvidia_cache_windows(const char* localappdata, std::string* dir = nullptr) {
-    if (!localappdata || !*localappdata) {
+/// The folder NVIDIA's Windows driver keeps its Vulkan shader cache in: <__GL_SHADER_DISK_CACHE_PATH>\GLCache when
+/// __GL_SHADER_DISK_CACHE_PATH is set (NVIDIA's Windows driver honors it, as Steam's Shader Pre-Caching uses), else
+/// %LOCALAPPDATA%\NVIDIA\GLCache (driver 617/621). Not known without either; an emptied, nearly empty or missing folder reads as cold
+inline Measured nvidia_cache_windows(const char* localappdata, std::string* dir = nullptr,
+                                     const char* override_path = nullptr) {
+    std::filesystem::path d;
+    if (override_path && *override_path) {
+        d = std::filesystem::path(override_path) / "GLCache";
+    } else if (localappdata && *localappdata) {
+        d = std::filesystem::path(localappdata) / "NVIDIA" / "GLCache";
+    } else {
         if (dir) *dir = "%LOCALAPPDATA% (not set)";
         return {Cache::kUnknown, 0};
     }
-    const std::filesystem::path d = std::filesystem::path(localappdata) / "NVIDIA" / "GLCache";
     if (dir) *dir = d.string();
     return folder_bytes(d);
 }

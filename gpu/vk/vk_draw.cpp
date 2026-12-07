@@ -1481,7 +1481,7 @@ bool pcache_load_off() {
         std::string dir;
         const bool looked = pcache_load::needs_cache(sw, preparing, at_create, linux_nvidia, ram_mb, windows_nvidia);
         if (looked && windows_nvidia) {
-            cache = pcache_load::nvidia_cache_windows(getenv("LOCALAPPDATA"), &dir);
+            cache = pcache_load::nvidia_cache_windows(getenv("LOCALAPPDATA"), &dir, getenv("__GL_SHADER_DISK_CACHE_PATH"));
         } else if (looked) {
             const char* c = getenv("__GL_SHADER_DISK_CACHE");
             cache = pcache_load::nvidia_cache(c && *c && env_value_off(c), getenv("__GL_SHADER_DISK_CACHE_PATH"),
@@ -14990,9 +14990,13 @@ uint64_t driver_cache_bytes(std::string* where, bool* partial) {
     std::vector<fs::path> dirs;
 #ifdef _WIN32
     const auto env = [](const char* n) -> std::string { const char* v = getenv(n); return v ? v : ""; };
+    const std::string nv_override = env("__GL_SHADER_DISK_CACHE_PATH");
+    if (!nv_override.empty()) dirs.push_back(fs::path(nv_override) / "GLCache");
     const std::string local = env("LOCALAPPDATA");
-    if (!local.empty())
-        for (const char* d : {"NVIDIA\\GLCache", "AMD\\VkCache", "Intel\\ShaderCache"}) dirs.push_back(fs::path(local) / d);
+    if (!local.empty()) {
+        if (nv_override.empty()) dirs.push_back(fs::path(local) / "NVIDIA\\GLCache");
+        for (const char* d : {"AMD\\VkCache", "Intel\\ShaderCache"}) dirs.push_back(fs::path(local) / d);
+    }
 #else
     for (const std::string& d : driver_cache_env::folders(getenv)) dirs.push_back(fs::path(d));
 #endif

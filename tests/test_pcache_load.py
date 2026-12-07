@@ -276,6 +276,10 @@ def windows_cases():
         ("win-none", dict(small, LOCALAPPDATA="l"), {}, ["l"], 11, ["nearly empty", "0 MB in"], []),
         ("win-dx-only", dict(small, LOCALAPPDATA="l"), {"l/NVIDIA/DXCache/x.bin": MB600}, [], 11, ["nearly empty"], []),
         ("win-no-localappdata", dict(small), {}, [], 11, ["could not be measured"], []),
+        ("win-override-warm", dict(small, LOCALAPPDATA="l", __GL_SHADER_DISK_CACHE_PATH="nv"),
+         {"nv/GLCache/x.bin": MB600}, ["l"], 10, ["not read", "600 MB in"], []),
+        ("win-override-cold", dict(small, LOCALAPPDATA="l", __GL_SHADER_DISK_CACHE_PATH="nv"),
+         {"l/" + gl: MB600}, ["nv"], 11, ["read", "nearly empty", "0 MB in"], ["not read"]),
         ("win-amd", dict(small, LOCALAPPDATA="l", FAKE_DRIVER="amd"), {"l/" + gl: MB600}, [], 11, ["not NVIDIA's own driver"],
          ["MB in"]),
         ("win-start", dict(small, LOCALAPPDATA="l", FAKE_AT_CREATE="0"), {"l/" + gl: MB600}, [], 11, ["before the title"],
@@ -301,7 +305,7 @@ def run_windows(exe, root):
             (base / rel).mkdir(parents=True, exist_ok=True)
         e = dict(keep)
         for k, v in env.items():
-            e[k] = str(base / v) if k == "LOCALAPPDATA" else v
+            e[k] = str(base / v) if k in ("LOCALAPPDATA", "__GL_SHADER_DISK_CACHE_PATH") else v
         r = subprocess.run([str(exe)], capture_output=True, text=True, timeout=30, env=e, cwd=base)
         line = r.stdout.strip()
         ok = r.returncode == want and line.count("\n") == 0 and all(w in line for w in has) and not any(w in line for w in lacks)

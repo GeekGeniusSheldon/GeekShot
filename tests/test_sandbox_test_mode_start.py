@@ -60,6 +60,7 @@ void hos_relaunch_keep_env(void) {}
 static void load_longshot_env(void) {}
 static void profile_start_slot(void) {}
 static void hos_profiling_env(void) {}
+static void win_steam_driver_env_choose(void) {}
 void hos_options_choose(void) {}
 static void user_dir_early(void) {}
 int hos_save_dir_choose(void) { return 1; }
