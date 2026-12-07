@@ -17,14 +17,15 @@ namespace mkwvk {
 
 /// The time left, from the rate over the last few seconds, not from the start: a start after one that was closed part-way skips
 /// what is on disk already in a second or two, and that burst would have promised the rest at the same speed. Nothing is said
-/// before a sixth is done (the programs differ a lot: on an RTX 3090 the first 1,500 of 32,000 took half a minute, the next 10,000
-/// ten seconds, and the early estimates said 83 minutes for a 70-second job), and what is said is smoothed over about 8 s
+/// before a twentieth is done (the programs differ a lot: on an RTX 3090 the first 1,500 of 32,000 took half a minute, the next 10,000
+/// ten seconds, and the early estimates said 83 minutes for a 70-second job; a sixth hid it for most of a start), and what is
+/// said is smoothed over about 8 s
 /// (it went 1 min, 5 min, 1 min from one 10-second line to the next)
 struct ProgressClock {
     static constexpr int kSamples = 64;
     static constexpr double kWindow = 15.0;    // (seconds the rate is taken over)
     static constexpr double kFirst = 3.0;      // (seconds of samples before any estimate)
-    static constexpr double kMinShare = 1.0 / 6;
+    static constexpr double kMinShare = 1.0 / 20;
     static constexpr double kSmooth = 8.0;     // (seconds: the estimate's time constant)
     double t[kSamples]{};
     size_t done[kSamples]{};
