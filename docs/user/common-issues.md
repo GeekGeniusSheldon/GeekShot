@@ -125,7 +125,9 @@ the game prints there instead.
 ### Linux: a low-memory warning, or the desktop freezes while loading
 
 1. **Close other programs** and check `free -h`: the `Mem` and `Swap` rows are separate. Below 10 GiB of RAM the game
-   warns even with plenty of swap.
+   warns even with plenty of swap. On an AMD APU that shares its RAM with the graphics (a BC-250, some handhelds), the
+   memory the BIOS keeps for the GPU counts too: the log's `boot: LOW MEMORY` line says what was counted. A card that
+   isn't an AMD APU, or a system that won't say, counts its RAM alone.
 2. **Don't keep retrying** a load that locks up the PC. After restarting, keep the failed run's log, and check
    `journalctl -k -b -1` for an out-of-memory kill or a GPU reset.
 

@@ -56,6 +56,8 @@ const char *hos_version(void);   /* (host/version.c: the one file builder/crates
 #include <windows.h>   /* (linux: host/posix's) */
 #include <sys/mman.h>
 #ifdef __linux__
+#include <dirent.h>
+#include <sys/ioctl.h>
 #include <sys/prctl.h>
 #include <sys/sendfile.h>
 #include <sys/sysinfo.h>
@@ -329,6 +331,61 @@ int hos_camera_trace_enabled(void) {
    Warn below the existing 10 GiB floor in physical RAM there too; this is not a promise that 10 GiB is enough.
    The game starts anyway, and headless runs only log the warning. Windows keeps its commit-limit check. */
 #define HOS_MEMORY_NEEDED_MB 10240ull
+/* unified GPU memory: begin */
+#if defined(__linux__) && !defined(_WIN32)
+/* An AMD APU (a BC-250, a handheld) shares its RAM with the GPU: the BIOS keeps a part of it for the GPU (its "UMA frame
+   buffer"), and Linux reports only the rest as RAM. That part is memory the board has, so it counts toward the floor; a
+   discrete card's own memory is not system memory and never counts. The kernel says which card is an APU through the
+   amdgpu render node's device-info query (Mesa's `is_apu`), and how much it keeps through sysfs. Anything that can't be
+   read counts for nothing: the warning stays. The query is written out here (checked against libdrm's header in
+   tests/test_low_memory_notice.py) so the build needs no libdrm. */
+#ifndef HOS_DRM_SYSFS
+#define HOS_DRM_SYSFS "/sys/class/drm"
+#define HOS_DRM_DEV "/dev/dri"
+#define HOS_DRM_IOCTL ioctl
+#endif
+struct hos_amdgpu_info { uint64_t return_pointer; uint32_t return_size, query; uint32_t unused[4]; };   /* (drm_amdgpu_info) */
+#define HOS_AMDGPU_INFO_REQUEST _IOW('d', 0x40 + 0x05, struct hos_amdgpu_info)   /* (DRM_IOCTL_AMDGPU_INFO) */
+#define HOS_AMDGPU_DEV_INFO_QUERY 0x16   /* (AMDGPU_INFO_DEV_INFO) */
+#define HOS_AMDGPU_FLAGS_AT 136          /* (where drm_amdgpu_info_device's ids_flags is) */
+#define HOS_AMDGPU_FUSION 1ull           /* (AMDGPU_IDS_FLAGS_FUSION: an APU) */
+static int amd_apu_node(const char *node) {
+    char path[320];
+    snprintf(path, sizeof path, HOS_DRM_DEV "/%s", node);
+    const int fd = open(path, O_RDWR | O_CLOEXEC);
+    if (fd < 0) return 0;
+    unsigned char info[HOS_AMDGPU_FLAGS_AT + 8] = {0};   /* (the kernel copies what fits) */
+    struct hos_amdgpu_info request = {.return_pointer = (uintptr_t)info, .return_size = sizeof info, .query = HOS_AMDGPU_DEV_INFO_QUERY};
+    const int ok = HOS_DRM_IOCTL(fd, HOS_AMDGPU_INFO_REQUEST, &request) == 0;
+    close(fd);
+    uint64_t flags;
+    memcpy(&flags, info + HOS_AMDGPU_FLAGS_AT, sizeof flags);
+    return ok && (flags & HOS_AMDGPU_FUSION);
+}
+static unsigned long long drm_file_number(const char *node, const char *file, int base) {
+    char path[400], text[64] = "";
+    snprintf(path, sizeof path, HOS_DRM_SYSFS "/%s/device/%s", node, file);
+    FILE *f = fopen(path, "r");
+    if (!f) return 0;
+    if (!fgets(text, sizeof text, f)) text[0] = 0;
+    fclose(f);
+    return strtoull(text, NULL, base);
+}
+/* (MB: the largest the APUs keep, 0 when there is none) */
+static unsigned long long shared_gpu_mb(void) {
+    DIR *dir = opendir(HOS_DRM_SYSFS);
+    if (!dir) return 0;
+    unsigned long long best = 0;
+    for (const struct dirent *e; (e = readdir(dir));) {
+        if (strncmp(e->d_name, "renderD", 7) || drm_file_number(e->d_name, "vendor", 16) != 0x1002) continue;
+        const unsigned long long mb = drm_file_number(e->d_name, "mem_info_vram_total", 10) >> 20;
+        if (mb > best && amd_apu_node(e->d_name)) best = mb;
+    }
+    closedir(dir);
+    return best;
+}
+#endif
+/* unified GPU memory: end */
 static int memory_notice_text(unsigned long long ram_mb, unsigned long long swap_mb, char *out, size_t cap) {
 #if defined(__linux__) && !defined(_WIN32)
     if (ram_mb < HOS_MEMORY_NEEDED_MB) {
@@ -351,7 +408,7 @@ static int memory_notice_text(unsigned long long ram_mb, unsigned long long swap
 }
 #ifndef A64_MEM_ZERO
 static void memory_notice(void) {
-    unsigned long long ram = 0, swap = 0;   /* (MB) */
+    unsigned long long ram = 0, swap = 0, gpu = 0;   /* (MB; gpu: what an APU keeps for itself, counted with the RAM) */
 #ifdef _WIN32
     MEMORYSTATUSEX m = {.dwLength = sizeof m};
     if (!GlobalMemoryStatusEx(&m)) return;
@@ -361,17 +418,24 @@ static void memory_notice(void) {
     struct sysinfo si;
     if (sysinfo(&si)) return;
     ram = ((unsigned long long)si.totalram * si.mem_unit) >> 20, swap = ((unsigned long long)si.totalswap * si.mem_unit) >> 20;
+    gpu = shared_gpu_mb();
 #else
     return;
 #endif
-    char text[512];
-    if (!memory_notice_text(ram, swap, text, sizeof text)) {
-        hos_log("boot: %llu MB of memory, %llu MB of swap", ram, swap);
+    char text[768], counted[96] = "";
+    if (gpu) snprintf(counted, sizeof counted, ", %llu MB the GPU keeps for itself (counted)", gpu);
+    if (!memory_notice_text(ram + gpu, swap, text, sizeof text)) {
+        hos_log("boot: %llu MB of memory, %llu MB of swap%s", ram, swap, counted);
         return;
     }
 #if defined(__linux__) && !defined(_WIN32)
-    hos_log("boot: LOW MEMORY: %llu MB of memory, %llu MB of swap; below %llu MB of physical RAM: heavy swapping can make "
-            "the game and desktop unresponsive (16 GB RAM or more recommended)", ram, swap, HOS_MEMORY_NEEDED_MB);
+    if (gpu) {
+        const size_t used = strlen(text);
+        snprintf(text + used, sizeof text - used, "\n\nThat counts the %.1f GiB the integrated GPU keeps for itself (the BIOS's video "
+                 "memory setting) with the %.1f GiB of RAM Linux reports.", gpu / 1024.0, ram / 1024.0);
+    }
+    hos_log("boot: LOW MEMORY: %llu MB of memory, %llu MB of swap%s; below %llu MB of physical RAM: heavy swapping can make "
+            "the game and desktop unresponsive (16 GB RAM or more recommended)", ram, swap, counted, HOS_MEMORY_NEEDED_MB);
 #else
     hos_log("boot: LOW MEMORY: %llu MB of memory, %llu MB of swap, below the ~%llu MB the game needs", ram, swap, HOS_MEMORY_NEEDED_MB);
 #endif
