@@ -95,8 +95,9 @@ Read the GPU numbers as shares, not as an unprofiled frame's time, and never tak
   `wait_main_ms`;
 - the game's main thread in the frame: on the CPU (`main_cpu_ms`), blocked (`main_blocked_ms`), waiting for a virtual
   core (`main_vcore_ms`); the rest is time runnable but off the CPU; and its CPU time in the acquire phase
-  (`acquire_cpu_ms`: the game side's frame, every mod's frame and the services' steps, `host/nn_vi.c`; on Windows
-  another clock than `main_cpu_ms`'s, the thread's cycles against its 15.6 ms ticks, so compare it over many frames);
+  (`acquire_cpu_ms`: the game side's frame, every mod's frame and the services' steps, `host/nn_vi.c`). Both count the
+  thread's cycles on Windows, so a single frame's value holds (before, `main_cpu_ms` stepped by the scheduler's 15.6 ms
+  tick and only a run's mean meant anything);
 - `at_ns` (the present on the host's clock) and `ab_side` ([an A/B within one run](../developing.md#an-ab-within-one-run)).
 
 Texture step columns `create_ms`, `reuse_ms`, `astc_stage_ms`, `astc_record_ms`, `astc_view_ms`, and `astc_flush_ms` are CPU wall-time deltas in milliseconds since the preceding present; `astc_flushes` and `create_n` are count deltas. View and flush time are excluded from record time. Pool columns `pool_reused` (exact images), `pool_resized` (new images on pooled memory), `pool_new` (new allocations for pool-eligible images), `pool_put`, `pool_idle`, and `pool_destroyed` are count deltas. `pool_holds` and `dead_waiting` are image-count snapshots, and `compact_pass` is a 0/1 snapshot.

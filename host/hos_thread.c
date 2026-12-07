@@ -747,16 +747,33 @@ void hos_thread_join(HosThread *t) {
 
 /* (longshot) The frame trace's main-thread columns (RX_VK_FRAME_TRACE, through MkwVkHost thread_times): the thread named name's
    time so far, in ns: [0] waiting for a virtual core, [1] blocked (in a wait, a sleep or a join, the core given up), both counted
-   only while hos_fps_timing is on, and [2] its CPU time (the system's, GetThreadTimes). 0 when no thread has that name */
+   only while hos_fps_timing is on, and [2] its CPU time. 0 when no thread has that name. On Windows the CPU time is the
+   thread's cycle count (as hos_thread_cpu_ns), not GetThreadTimes: those step by the scheduler's 15.6 ms tick, so a frame's
+   difference read 0 or 15.6 ms and only a long run's mean meant anything */
+#ifdef _WIN32
+static double thread_cycle_ns(void);
+#endif
 int hos_thread_times_of(const char *name, int64_t out[3]) {
     int found = 0;
     out[0] = out[1] = out[2] = 0;
+#ifdef _WIN32
+    /* (one clock for the run: the cycles when the system keeps a count that goes with the timestamp counter; asked before
+       the lock, the first ask measuring for 1 ms) */
+    const double per = thread_cycle_ns();
+#endif
     AcquireSRWLockShared(&threads_lock);
     for (int i = 0; i < nthreads && !found; i++) {
         HosThread *t = threads[i];
         if (strcmp(t->name, name)) continue;
         found = 1;
         out[0] = t->vc_wait_total, out[1] = t->blocked_total;
+#ifdef _WIN32
+        unsigned long long cycles;
+        if (per > 0) {
+            if (t->handle && QueryThreadCycleTime(t->handle, &cycles)) out[2] = (int64_t)((double)cycles * per);
+            continue;
+        }
+#endif
         FILETIME c, e, k, u;
         if (t->handle && GetThreadTimes(t->handle, &c, &e, &k, &u))
             out[2] = (int64_t)(((uint64_t)k.dwHighDateTime << 32 | k.dwLowDateTime) + ((uint64_t)u.dwHighDateTime << 32 | u.dwLowDateTime)) * 100;
