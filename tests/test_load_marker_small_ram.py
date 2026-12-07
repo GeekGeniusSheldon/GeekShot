@@ -52,6 +52,7 @@ static uint32_t g_ram_mb;
 static std::string g_log;
 std::string load_fallback_path() { return g_marker; }
 uint32_t ram_total_mb() { return g_ram_mb; }
+uint64_t sampled_load_ram_mb() { return UINT64_MAX; }   // (there is no RAM sample: every long wait counts)
 bool env_on(const char* name) { const char* v = std::getenv(name); return v && *v && *v != '0'; }
 void logf(const char* fmt, ...) {
     char line[512];
