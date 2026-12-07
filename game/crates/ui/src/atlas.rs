@@ -35,7 +35,7 @@ const PAD: u32 = 1;
 /// Sub-pixel positions across a pixel.
 pub const X_BUCKETS: u8 = 4;
 /// R8 pages at most, by default.
-pub const R8_PAGES: usize = 4;
+pub const R8_PAGES: usize = 16;
 /// RGBA8 pages at most, by default.
 pub const RGBA_PAGES: usize = 2;
 /// The largest glyph rasterised, pixels a side (a larger one is skipped: no shelf could take it).
