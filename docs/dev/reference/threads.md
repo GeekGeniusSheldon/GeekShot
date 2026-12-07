@@ -100,10 +100,11 @@ The barrier bookkeeping is the recording thread's own (`vk_work.h`: `work_epoch`
 `vk_recorder.h` (`post_part`, `boundary_parts`, `queue_lock_event`, `Recorder::wait_until`) and `vk_replay.cpp`
 (`submit_recording`, `post_part_submit`, `part_submit`, `recording_wait`, `wait_rec_seq`).
 
-- **Who publishes.** The render thread (the holder of `replay_mu`) packs every `vkCmd*` call of a part into the ring but
-  publishes them only at the part's end, or in 256 KB chunks of a long one (`g_chunk_bytes`): one wake-up of the
-  recorder a part, not one a call. The recorder sleeps on the ring's counter between batches (WaitOnAddress, a futex
-  on Linux; a condition variable without them) after a 10 µs spin.
+- **Who publishes.** The render thread (the holder of `replay_mu`) packs every `vkCmd*` call of a part into the ring and
+  normally publishes them at the part's end or in 256 KB chunks of a long one (`g_chunk_bytes`).
+  `post_slot_begin` publishes the slot packet immediately, after reserving space for it. A reservation that needs
+  more ring room publishes pending work and waits for the recorder to make room. The recorder sleeps on the ring's
+  counter between batches (WaitOnAddress, a futex on Linux, or a condition variable) after a 10 µs spin.
 - **Who submits.** At a part's end `submit_recording` decides everything about the submit on the render thread (the
   timeline value it signals, its number on the recordings' timeline, the Reflex frame) and puts the recording where
   the waiters find it (`value_rec`, `part_rec`); the part's two `vkEndCommandBuffer` and its `vkQueueSubmit2` (or its
@@ -113,8 +114,13 @@ The barrier bookkeeping is the recording thread's own (`vk_work.h`: `work_epoch`
   submit or end goes to `device_lost` there, as on the render thread: the report, then the process ends.
 - **Who waits for what.** Nothing waits at a part's end. What needs a part *submitted* waits for that, not for the
   ring to empty:
-  - a slot's reuse waits for its own last part (`recording_wait`: `rec::wait_part`), then for its fence; its pools'
-    resets and begins are then made at once (`OwnSlot`: nothing in the ring names them);
+  - a slot's reuse waits for its own last part (`recording_wait`: `rec::wait_part`), then for GPU completion. It waits
+    for the slot's fence on an individual submit. For a batched submit it flushes the held batch if needed and waits
+    for its value on `batch_tl`. The command pools' resets and command buffers' begins then go into the ring as one
+    packet (`post_slot_begin`). The render thread can continue once it has room to post the packet, which the recorder
+    runs before the new recording's first packet
+    (`RX_VK_RECORDER_SLOT_BEGIN=0`, no hand-off by part, or no ring: made on the render thread in `OwnSlot`).
+    The render thread also resets the descriptor pool in `OwnSlot`, as it allocates sets from that pool next;
   - a render target that takes a pooled image's memory by size (`pool_take_memory`) destroys that image and its views
     at once when the recorder has run past the ring's position at the image's `pool_put` (`Retired`, `ring_mark`):
     every packet naming a target was written while it was alive, before it was pooled; not past it, or

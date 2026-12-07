@@ -3,7 +3,7 @@
 // producer never waits for it at a part's end, and what needs a part submitted waits for that. Deterministic: the recorder is held
 // in a gated packet instead of timed, and a watchdog (3 s) ends a wait that should not happen, as a failure.
 //
-//   recorder_parts_test <case>    exits 0 when the case holds, 1 (with a FAIL line) when it does not
+//   recorder_parts_test <case>    exits 0 on success, 1 on assertion failure, 3 on an injected slot fatal
 //
 //   handoff  two parts posted while the recorder is held in the first's packets: the producer neither waits at the part's
 //            end nor at replay_mu's release; the driver sees each part's calls, then its end and submit, on the recorder thread,
@@ -13,6 +13,13 @@
 //            waits for it at a part's submit does not wait for the recorder (no deadlock), and the part goes on once it is let go
 //   slot     a slot whose part is submitted resets its pool with another packet still in flight (OwnSlot without
 //            RX_VK_RECORDER_OWN)
+//   slot_begin      vk_replay.cpp's SlotBegin posted (RX_VK_RECORDER_SLOT_BEGIN) with another packet in flight: the post does not
+//                   wait and publishes the packet; the driver sees the slot's resets and begins on the recorder, after the packet ahead and before the
+//                   recording's first command; the packet is not counted as a part
+//   slot_begin_off  =0: not posted; the fallback (OwnSlot) makes them on the producer at once
+//   slot_fail_*     driver failures stop the packet at the failing reset or begin
+//   slot_reuse_*    real begin_recording and recording_wait with separate part and GPU gates
+//   env_slot_begin_on/_off  RX_VK_RECORDER_SLOT_BEGIN as mode_init reads it from the environment
 //   timeout  a wait for a part with a deadline comes back unmet in time and owes the next part's submit one flush of what is held
 //            (RX_VK_BATCH: a waiter's flush that came before its part was held); a poll does not wait, and owes none
 //   target   that flush is owed by the part the waiter waited for: the parts submitted before it do not send it
@@ -35,6 +42,7 @@
 #include <vector>
 
 #include "vk_work.h"
+#include "part_adaptive_fast.h"
 
 namespace mkwvk {
 thread_local uint64_t work_epoch = 0;   // (vk_work.h's counts, as vk_texture.cpp defines them)
@@ -83,11 +91,19 @@ static bool g_in_gate = false;           // (the recorder held at the gate, insi
 static std::vector<std::string> g_log;   // (what reached the driver, in order)
 static std::thread::id g_main_id;
 static bool g_off_main = true;           // (every end and submit made off the main thread: the recorder's)
+static int g_slot_fail_at = 0, g_slot_calls = 0;
+static VkResult g_slot_failure = VK_ERROR_OUT_OF_HOST_MEMORY;
 constexpr float kGated = 7.0f;
 
 static void note(const std::string& what) {
     std::lock_guard lk(g_mu);
     g_log.push_back(what);
+}
+[[noreturn]] static void fail(const std::string& what);
+static VkResult slot_result() {
+    if (!g_slot_fail_at) return VK_SUCCESS;
+    if (++g_slot_calls > g_slot_fail_at) fail("another slot operation ran after the driver failure");
+    return g_slot_calls == g_slot_fail_at ? g_slot_failure : VK_SUCCESS;
 }
 static std::string name(const void* h) { return std::to_string((unsigned)(uintptr_t)h); }
 static void VKAPI_CALL fake_line(VkCommandBuffer cb, float w) {
@@ -97,6 +113,7 @@ static void VKAPI_CALL fake_line(VkCommandBuffer cb, float w) {
         g_cv.wait(lk, [] { return g_gate_open; });
         g_in_gate = false;
     }
+    if (g_slot_fail_at && w == 5.0f) fail("the new recording's first command ran after the driver failure");
     note("line " + name(cb) + " " + std::to_string((int)w));
 }
 static VkResult VKAPI_CALL fake_end(VkCommandBuffer cb) {
@@ -113,13 +130,35 @@ static VkResult VKAPI_CALL fake_wait_fences(VkDevice, uint32_t, const VkFence*, 
     note("fence wait");
     return VK_SUCCESS;
 }
+// (slot_reuse_*: the reused slot's previous part, and its GPU work, the gates the release thread opens. A slot's resets and
+// begins before its GPU work is done are a fault, whichever thread makes them and whatever order the log shows: each
+// noted by kind, and the release thread fails on them when it opens the gate)
+static std::atomic<uint64_t> g_reuse_ticket{0};
+static std::atomic<bool> g_gpu_waiting{false}, g_gpu_done{false}, g_early_reset{false}, g_early_begin{false};
+static void slot_gate_open(std::atomic<bool>& early) {
+    if (g_reuse_ticket && !g_gpu_done) early = true;
+}
 static VkResult VKAPI_CALL fake_reset_pool(VkDevice, VkCommandPool p, VkCommandPoolResetFlags) {
+    slot_gate_open(g_early_reset);
     note("reset " + name(p));
-    return VK_SUCCESS;
+    return slot_result();
 }
 static void VKAPI_CALL fake_destroy_buffer(VkDevice, VkBuffer b, const VkAllocationCallbacks*) { note("destroy " + name(b)); }
 static void VKAPI_CALL fake_destroy_image(VkDevice, VkImage i, const VkAllocationCallbacks*) { note("destroy image " + name(i)); }
 static void VKAPI_CALL fake_destroy_view(VkDevice, VkImageView v, const VkAllocationCallbacks*) { note("destroy view " + name(v)); }
+static bool g_begin_on_main = false;   // (a command buffer's begin made on the main thread, the producer)
+static VkResult VKAPI_CALL fake_begin(VkCommandBuffer cb, const VkCommandBufferBeginInfo*) {
+    slot_gate_open(g_early_begin);
+    if (std::this_thread::get_id() == g_main_id) g_begin_on_main = true;
+    note("begin " + name(cb));
+    return slot_result();
+}
+
+namespace mkwvk {
+[[noreturn]] void device_lost(const char* why);
+[[noreturn]] void fatal_end(const char* why);
+#include "slot_begin.inc"   // (vk_replay.cpp's SlotBegin, cut from it by the Python side)
+} // namespace mkwvk
 
 static void gate(bool open) {
     {
@@ -148,6 +187,15 @@ static int at(const std::vector<std::string>& l, const std::string& what) {
     std::fflush(stdout);
     std::_Exit(1);
 }
+[[noreturn]] static void slot_fatal(const char* path, const char* why) {
+    if (!g_slot_fail_at || g_slot_calls != g_slot_fail_at || std::this_thread::get_id() == g_main_id)
+        fail("slot failure did not reach the fatal path on the recorder at the injected operation");
+    std::printf("%s: %s\n", path, why);
+    std::fflush(stdout);
+    std::_Exit(3);
+}
+void mkwvk::device_lost(const char* why) { slot_fatal("DEVICE LOST", why); }
+void mkwvk::fatal_end(const char* why) { slot_fatal("FATAL", why); }
 static void watchdog(const char* what) {   // (3 s, then the case fails: a wait that should not happen)
     std::thread([what] {
         std::this_thread::sleep_for(std::chrono::seconds(3));
@@ -168,6 +216,151 @@ static const VkDevice kDev = (VkDevice)(uintptr_t)0x20;
 static const VkQueue kQueue = (VkQueue)(uintptr_t)0x30;
 static rec::DrainingMutex replay_mu;
 static mkwvk::QueueMutex queue_mu;   // (the replay's queue's: the one a part's submit takes, as dev.present_mu)
+
+static const VkFence kSlotFence = (VkFence)(uintptr_t)0xF0;
+static const VkSemaphore kBatchTimeline = (VkSemaphore)(uintptr_t)0xF1;
+static constexpr uint64_t kBatchValue = 7;
+static bool g_reuse_batch;
+
+namespace mkwvk {
+#include "recording_state.inc"
+// Stand-ins for replay state and bookkeeping outside slot reuse.
+static struct {
+    VkDevice device = kDev;
+    QueueMutex present_mu;
+} dev;
+static const VkSemaphore batch_tl = kBatchTimeline;
+static uint64_t batch_flushed;
+static constexpr int FR_SLOT = 1;
+static int flush_reason;
+static void queue_flush_locked() {
+    if (!rec::t_queue_held || flush_reason != FR_SLOT || rec::g_rec.parts_done.load() < g_reuse_ticket)
+        fail("the replay flushed the batch before its part was held or outside the queue lock");
+    note("flush batch");
+    batch_flushed = kBatchValue;
+}
+namespace fps_stats { constexpr int kRtGpu = 0; }
+struct FpsRtWait { explicit FpsRtWait(int) {} };
+[[maybe_unused]] static int64_t st_wait_ns;   // (begin_recording's count, read by nothing here)
+static uint64_t rec_part_next;
+static struct { int (*ab_value)(const char*, int); } *host = nullptr;
+static void occ_collect() {}
+static void gpu_time_collect(Recording&) {}
+static void gprof_collect(int) {}
+static int part_adaptive_mode() { return 1; }
+static bool gprof_on() { return false; }
+static bool fo_tracking() { return false; }
+static void gpu_time_begin(Recording& r) {
+    if (g_reuse_ticket && !g_gpu_done) fail("recording started before the slot's GPU work completed");
+    vkCmdSetLineWidth(r.cmd, 5.0f);
+}
+static void gprof_begin_recording(int, VkCommandBuffer, VkCommandBuffer) {}
+static void memory_recording_part(uint64_t) {}
+static uint64_t completed() { return 0; }
+static void memory_recording_value(uint64_t, uint64_t) {}
+static void texture_complete_writes(uint64_t) {}
+static void texture_begin_recording(VkCommandBuffer, uint64_t) {}
+static void draw_begin_recording(int, VkCommandBuffer, uint64_t) {}
+#define PROF(...) ((void)0)
+#include "recording_reuse.inc"
+#undef PROF
+} // namespace mkwvk
+
+static void wait_for_slot_gpu(uint64_t timeout) {
+    if (rec::g_rec.parts_done.load() < g_reuse_ticket) fail("GPU wait reached the driver before the slot's part was handed over");
+    if (timeout != UINT64_MAX) fail("the slot's GPU wait was bounded");
+    std::unique_lock lk(g_mu);
+    g_gpu_waiting = true;
+    g_cv.wait(lk, [] { return g_gpu_done.load(); });
+}
+static VkResult VKAPI_CALL reuse_wait_fence(VkDevice device, uint32_t n, const VkFence* fences, VkBool32 all, uint64_t timeout) {
+    if (g_reuse_batch || device != kDev || n != 1 || fences[0] != kSlotFence || all != VK_TRUE)
+        fail("the replay waited for the wrong slot fence");
+    note("wait slot fence");
+    wait_for_slot_gpu(timeout);
+    return VK_SUCCESS;
+}
+static VkResult VKAPI_CALL reuse_reset_fence(VkDevice device, uint32_t n, const VkFence* fences) {
+    if (!g_gpu_done || g_reuse_batch || device != kDev || n != 1 || fences[0] != kSlotFence)
+        fail("the replay reset the wrong fence or reset it before GPU completion");
+    note("reset slot fence");
+    return VK_SUCCESS;
+}
+static VkResult VKAPI_CALL reuse_wait_batch(VkDevice device, const VkSemaphoreWaitInfo* wi, uint64_t timeout) {
+    if (!g_reuse_batch || device != kDev || wi->semaphoreCount != 1 || wi->pSemaphores[0] != kBatchTimeline ||
+        wi->pValues[0] != kBatchValue || mkwvk::batch_flushed != kBatchValue)
+        fail("the replay waited for the wrong batch timeline value or waited before flushing");
+    note("wait batch timeline");
+    wait_for_slot_gpu(timeout);
+    return VK_SUCCESS;
+}
+
+static void reuse_slot(bool batched, bool already_flushed) {
+    using namespace mkwvk;
+    g_reuse_batch = batched;
+    vkx::vkWaitForFences = reuse_wait_fence;
+    vkx::vkWaitSemaphores = reuse_wait_batch;
+    vkx::vkResetFences = reuse_reset_fence;
+    replay_mu.lock();
+    Recording& r = recordings[0];
+    r.pool = (VkCommandPool)(uintptr_t)0xE0;
+    r.upload_pool = (VkCommandPool)(uintptr_t)0xE1;
+    r.cmd = kA;
+    r.upload_bufs.push_back(kB);
+    r.fence = kSlotFence;
+    if (&begin_recording(1) != &r || r.value != 1) fail("first use did not mark the recording slot used");
+    rec::t_prod->flush();
+    if (!soon([] { return rec::g_rec.R.load() == rec::g_rec.W.load(); })) fail("the first recording did not reach the driver");
+    {
+        std::lock_guard lk(g_mu);
+        g_log.clear();
+    }
+
+    gate(false);
+    vkCmdSetLineWidth(kC, kGated);
+    rec_ticket[0] = rec::post_part([batched, already_flushed] {
+        Recording& r = recordings[0];   // (a global's: no capture, as clang's -Wunused-lambda-capture would have it)
+        std::lock_guard lk(dev.present_mu);
+        if (batched) r.batch = kBatchValue;
+        if (already_flushed) batch_flushed = kBatchValue;
+        r.submitted = true;
+        note("previous part handed over");
+    });
+    if (!rec_ticket[0]) fail("the previous part was not posted");
+    rec_end_pos[0] = rec::produced();
+    g_reuse_ticket = rec_ticket[0];
+    recording_index = 0;   // (the ring has come back to this slot)
+    std::thread release([] {
+        if (!soon([] { return rec::g_rec.part_waiters.load() != 0; })) fail("reuse did not wait for the previous part");
+        gate(true);
+        if (!soon([] { return g_gpu_waiting.load(); })) fail("reuse did not wait for the slot's GPU work");
+        // (the recorder idle before the GPU work completes: a slot's startup posted early has reached the driver by then)
+        if (!soon([] { return rec::g_rec.R.load() == rec::g_rec.W.load(); })) fail("the recorder did not go idle during the GPU wait");
+        if (g_early_reset || g_early_begin)   // (each kind on its own: a gate lost in either fake shows)
+            fail(std::string("the slot's resets and begins reached the driver before its GPU work completed (") +
+                 (g_early_reset ? "a reset" : "no reset") + ", " + (g_early_begin ? "a begin" : "no begin") + ")");
+        {
+            std::lock_guard lk(g_mu);
+            g_gpu_done = true;
+        }
+        g_cv.notify_all();
+    });
+    if (&begin_recording(2) != &r || r.value != 2 || r.submitted || r.batch)
+        fail("reuse did not retire the previous submission and mark the slot used again");
+    release.join();
+    rec::t_prod->flush();
+    if (!soon([] { return rec::g_rec.R.load() == rec::g_rec.W.load(); })) fail("the reused recording did not reach the driver");
+    replay_mu.unlock();
+    std::vector<std::string> want{"line 192 7", "previous part handed over"};
+    if (batched) {
+        if (!already_flushed) want.push_back("flush batch");
+        want.push_back("wait batch timeline");
+    } else {
+        want.insert(want.end(), {"wait slot fence", "reset slot fence"});
+    }
+    want.insert(want.end(), {"reset 224", "reset 225", "begin 160", "begin 176", "line 160 5"});
+    if (log_now() != want) fail("the previous part, GPU wait, slot operations and first command reached the driver out of order");
+}
 
 static std::atomic<int> g_owed[3] = {-1, -1, -1};   // (target: each part's take_flush_owed(), as part_submit asks it)
 /// A part's end and submit, as vk_replay.cpp's part_submit makes them: through vk_work.h's macros, under the queue's lock
@@ -244,14 +437,22 @@ int main(int argc, char** argv) {
     vkx::vkDestroyBuffer = fake_destroy_buffer;
     vkx::vkDestroyImage = fake_destroy_image;
     vkx::vkDestroyImageView = fake_destroy_view;
+    vkx::vkBeginCommandBuffer = fake_begin;
     rec::g_stats_log = false;
     rec::g_parts = c != "retired_drain";   // (retired_drain: RX_VK_RECORDER_PARTS=0's waits)
     rec::g_retired = c != "env_retired_on";   // (mode_init's on, for the cases that set the mode themselves; each env case
                                               // starts from the value it must not end with)
+    rec::g_slot_begin = c != "env_slot_begin_on";   // (on, for the cases that set the mode themselves; each env case starts
+                                                    // from the value it must not end with)
     rec::set_mode(rec::THREAD);
     mkwvk::queue_lock_hook = rec::queue_lock_event;
     warm_up();
 
+    if (c.starts_with("slot_reuse_")) {
+        watchdog("slot reuse did not complete");
+        reuse_slot(c != "slot_reuse_fence", c == "slot_reuse_batch_flushed");
+        pass(c);
+    }
     if (c == "handoff") {
         watchdog("the producer waited for the recorder at a part's end, or a part was never submitted");
         gate(false);
@@ -442,6 +643,59 @@ int main(int argc, char** argv) {
             fail("a buffer's destroy within Retired made without the wait");
         if (rec::t_retired) fail("Retired's scope outlived it");
         replay_mu.unlock();
+        pass(c);
+    }
+    if (c == "env_slot_begin_on" || c == "env_slot_begin_off") {   // (the switch as the renderer reads it: the Python side sets the env)
+        if (rec::mode_init() != rec::THREAD) fail("RX_VK_RECORDER=thread not read");
+        if (rec::g_slot_begin != (c == "env_slot_begin_on")) fail("RX_VK_RECORDER_SLOT_BEGIN not read as the renderer reads it");
+        pass(c);
+    }
+    if (c == "slot_begin" || c == "slot_begin_off" || c.starts_with("slot_fail_")) {
+        watchdog("a slot's resets and begins waited for the recorder held in another packet");
+        const bool on = c != "slot_begin_off";
+        if (c == "slot_fail_graphics_reset") g_slot_fail_at = 1;
+        if (c == "slot_fail_upload_reset") g_slot_fail_at = 2;
+        if (c == "slot_fail_graphics_begin" || c == "slot_fail_device_lost") g_slot_fail_at = 3;
+        if (c == "slot_fail_upload_begin") g_slot_fail_at = 4;
+        if (c == "slot_fail_device_lost") g_slot_failure = VK_ERROR_DEVICE_LOST;
+        rec::g_slot_begin = on;
+        replay_mu.lock();
+        const uint64_t a = part(kA, {1.0f});
+        const uint64_t end_pos = rec::produced();   // (as post_part_submit keeps it)
+        rec::wait_part(a);
+        const uint64_t done0 = rec::g_rec.parts_done.load(), sent0 = rec::g_rec.parts_sent.load();
+        {
+            std::lock_guard lk(g_mu);
+            g_log.clear();
+        }
+        gate(false);
+        vkCmdSetLineWidth(kC, kGated);   // (in flight, the recorder held in it)
+        rec::t_prod->flush();
+        rec::slot_begin(end_pos);
+        const mkwvk::SlotBegin sb{kDev, (VkCommandPool)(uintptr_t)0xE0, (VkCommandPool)(uintptr_t)0xE1, kA, kB};
+        const bool posted = rec::post_slot_begin(sb);
+        if (posted != on) fail(on ? "the slot's resets and begins not posted" : "posted with RX_VK_RECORDER_SLOT_BEGIN=0");
+        if (on && rec::g_rec.W.load() != rec::produced()) fail("the slot's packet not published at its post");
+        if (!posted) {   // (begin_recording's fallback)
+            rec::OwnSlot own;
+            sb();
+        }
+        rec::slot_done();
+        vkCmdSetLineWidth(kA, 5.0f);   // (the new recording's first command)
+        rec::t_prod->flush();
+        if (on && at(log_now(), "reset 224") >= 0) fail("the slot's reset reached the driver ahead of the packet in flight");
+        gate(true);
+        if (!soon([] { return rec::g_rec.R.load() == rec::g_rec.W.load(); })) fail("the recorder did not run the packets");
+        replay_mu.unlock();
+        const std::vector<std::string> l = log_now();
+        const std::vector<std::string> want =
+            on ? std::vector<std::string>{"line 192 7", "reset 224", "reset 225", "begin 160", "begin 176", "line 160 5"}
+               : std::vector<std::string>{"reset 224", "reset 225", "begin 160", "begin 176", "line 192 7", "line 160 5"};
+        if (l != want) fail(on ? "the driver did not see the slot's resets and begins after the packet ahead and before the recording's first command"
+                               : "the fallback's resets and begins did not reach the driver at once");
+        if (g_begin_on_main == on) fail(on ? "the begins made on the producer, not the recorder" : "the fallback's begins not made on the producer");
+        if (rec::g_rec.parts_done.load() != done0) fail("the slot's packet counted as a part");
+        if (rec::g_rec.parts_sent.load() != sent0) fail("the slot's packet counted as a part sent (a wait for it never met)");
         pass(c);
     }
     if (c == "timeout") {
