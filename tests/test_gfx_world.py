@@ -245,8 +245,9 @@ def check_wiring(c):
     picture = block(draw, "static Texture* upscale_picture(")
     c.true("renderer: the upscale's picture is looked for with a world layer to draw",
            "!framegen_hud_wanted() && !fx_any() && !world_layer_any()" in picture, picture[:400])
-    c.true("renderer: the stub's path too (the mods' parts where its format takes them)",
-           "finish_upscale_picture(cmd, stub_picture, 0, stub_input, temporal_colour_pair(stub_picture->format, stub_picture->format))" in draw)
+    c.true("renderer: the stub's path too (the mods' parts and ReShade/HUD where its format pair takes them)",
+           "const bool pair = temporal_colour_pair(stub_input->format, stub_picture->format);" in draw
+           and "finish_upscale_picture(cmd, stub_picture, 0, stub_input, pair, pair);" in draw)
     layer = (vk / "vk_world_layer.cpp").read_text(encoding="utf-8")
     run = block(layer, "bool world_layer_run(VkCommandBuffer cmd, Texture* picture) {")
     c.true("renderer: world_layer_run returns on one relaxed load with nothing to draw",

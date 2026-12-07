@@ -5,6 +5,11 @@ cooperative matrices): the temporal upscaler or FSR 3.1 draws it here, and upsca
 limiter's part, as dispatch does for the networks that translated; not with the row off or no program bound, and never
 for a blit, a typed fallback or a movie's upscale. Before this, it was never noted there: the row did nothing.
 
+Also dispatch's upscale_stub finish_upscale_picture gating: passes (stub_input->format, stub_picture->format) to
+temporal_colour_pair and forwards that result to both mods and others (symmetric with dispatch), so RGBA16F with the
+game's own upscaler runs only world layer + Sharpness (not effects, ReShade, or framegen_hud_before) and RGBA8 movie
+upscales run none of them.
+
 python tests/test_upscale_fallback.py [--source gpu/vk/vk_draw.cpp] [--cxx clang++]
 Use --cxx g++ on Linux, or --cxx cl in a configured Visual Studio compiler shell. No SDK needed.
 """
@@ -15,7 +20,7 @@ import subprocess
 import tempfile
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # (tests/srccut.py: python -I leaves this folder off the path)
-from srccut import block   # noqa: E402
+from srccut import between, block   # noqa: E402
 
 # (env_on, the switches' rule, before the code cut out of the sources: gpu/vk/compat/longshot_env.h)
 ENV_ON_H = str(Path(__file__).resolve().parents[1] / "gpu" / "vk" / "compat" / "longshot_env.h")
@@ -112,7 +117,11 @@ unsigned blits = 0, typed_calls = 0, views = 0, movie_calls = 0, writes = 0, gam
 unsigned full_size_logs = 0;
 struct {
     VkPhysicalDevice physical{};
+    bool hdr = false;
 } dev;
+struct {
+    int hdr = 0;
+} opts;
 void cs_slot_counts(const NvnState &, uint32_t *t, uint32_t *i) { *t = *i = 1; }
 bool texture_of(int h, nvn_tex *t, nvn_view *v, bool *hv) {
     assert(h == 1 || h == 2);
@@ -162,8 +171,39 @@ thread_local Texture *stub_picture = nullptr;   // (vk_draw.cpp: the output upsc
 thread_local Texture *stub_input = nullptr;     // (and its input, for the Sharpness row's depth)
 static bool sharpen_depth_wanted() { return false; }   // (vk_sharpen.h)
 static bool scene_takers_no_engine() { return false; }   // (vk_draw.cpp: the picture noted for them, test_gfx_world.py)
-static bool temporal_sharpen_pair(VkFormat, VkFormat) { return false; }
+bool rgba_colour_pair = false;
+VkFormat pair_in = VK_FORMAT_UNDEFINED, pair_out = VK_FORMAT_UNDEFINED;
+unsigned pair_calls = 0;
+static bool temporal_colour_pair(VkFormat in, VkFormat out) {
+    pair_calls++, pair_in = in, pair_out = out;
+    if (in == VK_FORMAT_B10G11R11_UFLOAT_PACK32 && out == VK_FORMAT_B10G11R11_UFLOAT_PACK32) return true;
+    return in == VK_FORMAT_R16G16B16A16_SFLOAT && out == VK_FORMAT_R16G16B16A16_SFLOAT && psycho && rgba_colour_pair;
+}
+static bool temporal_sharpen_pair(VkFormat in, VkFormat out) {
+    return temporal_colour_pair(in, out) ||
+           (in == VK_FORMAT_R16G16B16A16_SFLOAT && out == VK_FORMAT_R16G16B16A16_SFLOAT && psycho);
+}
 static void temporal_note_picture(const Texture *, uint32_t) {}
+struct Bound { void reset() {} };
+static Bound &bound() { static Bound b; return b; }
+constexpr int MKWVK_FX_AFTER_UPSCALE = 1;
+bool world_layer_on = false, sharpen_now = false, fx_on = false;
+unsigned world_layer_calls = 0, sharpen_calls = 0, fx_calls = 0, reshade_calls = 0, hud_calls = 0;
+static bool world_layer_any() { return world_layer_on; }
+static bool world_layer_run(VkCommandBuffer, Texture *) { world_layer_calls++; return true; }
+static bool sharpen_on() { return sharpen_now; }
+static bool temporal_mako_drew(const Texture *) { return false; }
+static bool sharpen_run(VkCommandBuffer, Texture *, const Texture *) { sharpen_calls++; return true; }
+static bool fx_any() { return fx_on; }
+static bool fx_run(VkCommandBuffer, int, Texture *, VkFormat) { fx_calls++; return true; }
+namespace reshade {
+std::atomic<bool> enabled{false};
+static bool record(VkCommandBuffer, Texture *, uint32_t, bool) { reshade_calls++; return true; }
+}
+static void framegen_hud_before(VkCommandBuffer, Texture *, uint32_t) { hud_calls++; }
+struct StubProg { bool failed = true; };
+uint64_t dispatch_key = 0, st_dispatches = 0;
+static uint64_t compute_code_key(const NvnState &) { return dispatch_key; }
 void full_barrier(VkCommandBuffer) {}
 bool dump_on() { return false; }
 void logf(const char *format, ...) {
@@ -322,6 +362,54 @@ int main(int argc, char **argv) {
         printf("PASS: %s\n", mode.c_str());
         return 0;
     }
+    if (mode.rfind("finish-", 0) == 0) {
+        world_layer_on = sharpen_now = fx_on = true;
+        reshade::enabled.store(true, std::memory_order_relaxed);
+        if (mode == "finish-mixed-format") {
+            src.format = VK_FORMAT_R8G8B8A8_UNORM;
+            dst.format = VK_FORMAT_B10G11R11_UFLOAT_PACK32;
+            stub_input = &src;
+            stub_picture = &dst;
+            finish_stub_only((VkCommandBuffer)5);
+            if (pair_in != VK_FORMAT_R8G8B8A8_UNORM || pair_out != VK_FORMAT_B10G11R11_UFLOAT_PACK32) {
+                printf("RED: %s: temporal_colour_pair saw (%u, %u), want (%u, %u)\n", mode.c_str(), pair_in, pair_out,
+                       VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_B10G11R11_UFLOAT_PACK32);
+                return 10;
+            }
+            if (world_layer_calls || sharpen_calls || fx_calls || reshade_calls || hud_calls) {
+                printf("RED: %s: mixed-format pair ran takers (wl=%u sh=%u fx=%u rs=%u hud=%u)\n", mode.c_str(),
+                       world_layer_calls, sharpen_calls, fx_calls, reshade_calls, hud_calls);
+                return 11;
+            }
+            printf("PASS: %s\n", mode.c_str());
+            return 0;
+        }
+        StubProg prog;
+        if (mode == "finish-rgba16f-game" || mode == "finish-rgba16f-engine") {
+            psycho = true;
+            rgba_colour_pair = mode == "finish-rgba16f-engine";
+            dispatch_key = 0xfd029a317a9a4b94ull;
+            src.format = dst.format = VK_FORMAT_R16G16B16A16_SFLOAT;
+        } else if (mode == "finish-movie") {
+            src.format = dst.format = VK_FORMAT_R8G8B8A8_UNORM;
+            movie = true;
+            dispatch_key = 0x0123456789abcdefull;
+        } else {
+            dispatch_key = 0x0775215f8da720e6ull;
+        }
+        dispatch_stub_branch((VkCommandBuffer)5, state, &prog, false);
+        assert(st_dispatches == 1);
+        const unsigned want_takes = mode == "finish-movie" ? 0u : 1u;
+        const unsigned want_full = (mode == "finish-b10g11r11" || mode == "finish-rgba16f-engine") ? 1u : 0u;
+        if (world_layer_calls != want_takes || sharpen_calls != want_takes ||
+            fx_calls != want_full || reshade_calls != want_full || hud_calls != want_full) {
+            printf("RED: %s: finish_upscale_picture takers (wl=%u sh=%u fx=%u rs=%u hud=%u), want takes=%u full=%u\n",
+                   mode.c_str(), world_layer_calls, sharpen_calls, fx_calls, reshade_calls, hud_calls, want_takes, want_full);
+            return 12;
+        }
+        printf("PASS: %s\n", mode.c_str());
+        return 0;
+    }
     if (mode.find("psycho") == 0) {
         psycho=true;key=0xfd029a317a9a4b94ull;
         src.format=dst.format=VK_FORMAT_R16G16B16A16_SFLOAT;
@@ -398,6 +486,14 @@ def main():
     body = block(draw, 'bool upscale_stub(')
     if 'bool fixed_share_network(uint64_t key)' in draw:   # (which keys fixed_share_upscale takes, as the source says)
         body = block(draw, 'bool fixed_share_network(uint64_t key)') + '\n' + body
+    finish = block(draw, 'static void finish_upscale_picture(')
+    stub_if = block(draw, 'if ((!cp || cp->failed || slow_network) && upscale_stub(')
+    stub_finish = between(stub_if, 'if (stub_picture)', 'return void(st_dispatches++);')
+    body = (body + '\n' + finish + '\n'
+            'static void dispatch_stub_branch(VkCommandBuffer cmd, const NvnState &s, const StubProg *cp, bool slow_network) {\n'
+            + stub_if + '\n}\n'
+            'static void finish_stub_only(VkCommandBuffer cmd) {\n'
+            + stub_finish + '\n}\n')
     env = os.environ.copy()
     with tempfile.TemporaryDirectory(prefix='upscale-fallback-') as tmp:
         tmp = Path(tmp)
@@ -419,7 +515,8 @@ def main():
                  'pipeline-failure', 'no-storage', 'no-e5-sample', 'no-e5-linear',
                  'null-input-view', 'null-output-view', 'psycho', 'psycho-mixed', 'psycho-view', 'psycho-mip',
                  'psycho-swizzle', 'psycho-no-storage', 'psycho-pipeline-failure', 'psycho-null-input', 'psycho-null-output',
-                 'stand-in', 'stand-in-row-off', 'stand-in-no-prog')
+                 'stand-in', 'stand-in-row-off', 'stand-in-no-prog',
+                 'finish-b10g11r11', 'finish-rgba16f-game', 'finish-rgba16f-engine', 'finish-movie', 'finish-mixed-format')
         for case in cases:
             subprocess.run([str(exe), case], env=env, check=True)
 
