@@ -89,8 +89,11 @@ def check_source():
           "if (for_linux) episode_given += freed - std::min(freed, want);",
           "vk: memory pressure on Linux: %d idle imports given back",
           "evicted_import_bytes -= std::min(evicted_import_bytes, p.hi - p.lo);",
-          "evicted_import_bytes += p.hi - p.lo;",
+          "import_evict(it, grace);",
           "if (freed >= want_bytes) break;"])
+    # (the valve's way out, shared with the imports outside every game pool: tests/test_import_dead.py)
+    need("vk_memory.cpp: import_evict()", block(mem, "void import_evict(std::map<uint64_t, Pool>::iterator it, bool wait) {"),
+         ["evicted_import_bytes += p.hi - p.lo;", "evicted_pools.push_back(imported_take(it));"])
     if "read_meminfo" in imp:
         raise SystemExit("vk_memory.cpp: imports_give_back() still reads /proc/meminfo under pools_mu")
 

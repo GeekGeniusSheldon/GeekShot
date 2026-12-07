@@ -3170,7 +3170,7 @@ void finish_recording(uint64_t value) {
     const uint64_t oldest = oldest_unfinished();
     const uint64_t at = oldest == UINT64_MAX ? done_max : std::min(done_max, oldest - 1);
     const bool signal = at > signaled;
-    if (signal) signaled = at;
+    if (signal) signaled = at, memory_replayed_through(at);
     submit_recording(r, signal, at);
     rec_close();   // (its last part is on the recordings' timeline now: an early read's writers are all known)
 }
@@ -6175,6 +6175,7 @@ void do_present(const nvn_tex* t, const int crop[4], uint64_t native_generation 
         submit_recording(r);   // (nothing is stopped at a present: drain)
         if (pushed.load() < value) pushed = value;
         done_max = std::max(done_max, value), signaled = std::max(signaled, value);
+        memory_replayed_through(signaled);
         shot_ask_take();   // (an earlier present's, when the GPU is past it)
         if (fg_after) {
             // (its slot is free again once the next submit's value is reached: that one comes after it)
@@ -9850,6 +9851,10 @@ uint64_t get_pushed() { return fence(); }
 
 
 } // namespace
+
+/// (vk_internal.h) The newest timeline value the game has been handed: every submission and present queued so far takes one
+/// when queued, and the replay records each with it (vk_memory.cpp imports_dead_give_back: import_dead.h)
+uint64_t vk_values_handed() { return fence(); }
 
 /// (frame overlap, vk_internal.h; vk_draw.cpp push_constants) A draw or a dispatch is recorded now; follows: a dispatch, or a
 /// draw whose program follows pointers into the game's memory: its recording reads that memory at the GPU's time
