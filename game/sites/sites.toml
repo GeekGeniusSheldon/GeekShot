@@ -1113,6 +1113,19 @@ signature = "f94002a0 39406008 37000008/fff8001f f9400008 f9401908 d63f0100 9100
 builds.e0f3ccfa = { fn = "f_80435860", offset = 0x74, to = 0x78 }   # (blr x8: the module's vt+48) # (add x21, x21, #8: the next module)
 
 [[site]]
+name = "sound.systemUpdate"
+engine = "hos_site_sound_system"
+doc = "The sound job's phase 0 is about to call the sound system's update, after its module loops; non-zero skips it and the rest of phase 0"
+at = "jump"
+shape = "data"
+thread = "worker"
+# e0f3ccfa: f_80435860 after its two module loops: bl f_8012f9c0 (the sound system's update), then the engine's own calls
+# and a third module loop. On a frame the gate held, all of it is skipped to the function's end (ldp x20, x19, [sp, #64]).
+signature_offset = 0xb0
+signature = "b9000fea f9400160 f9000be8 b8417288 b80173e8 94000000/fc000000"   # (str w10, [sp, #12]; ldr x0, [x11]; str x8, [sp, #16]; ldur w8, [x20, #23]; stur w8, [sp, #23]; bl *)
+builds.e0f3ccfa = { fn = "f_80435860", offset = 0xc4, to = 0x14c }   # (bl f_8012f9c0) # (ldp x20, x19, [sp, #64]: the function's end)
+
+[[site]]
 name = "music.update"
 engine = "hos_site_music_update"
 doc = "The music manager's update is about to run (each run of the sound job's phase that runs it)"

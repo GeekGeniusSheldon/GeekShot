@@ -162,6 +162,9 @@ pub mod high_fps {
     pub const MUSIC_VTABLE: u64 = 0x84bf_67c8;
     /// The song playbacks' note module's (its vt+0x30 is f_806aa3b0, which writes the note flag).
     pub const SONG_NOTE_VTABLE: u64 = 0x84bf_6df0;
+    /// The one-frame cues' module (its vt+0x30 is f_80ac6780, which starts the cues the game queues for a frame: the
+    /// Lens of Truth's on and off, the day's and night's start).
+    pub const EVENT_CUE_VTABLE: u64 = 0x84bf_6cb0;
     /// The music manager's change flags byte (x26 + 0x898; [[0x84c9dda0]]+0x4898 as the battle manager writes it).
     pub const BGM_FLAGS: u64 = 0x898;
     /// music.time: the time object's step beside the loaded seconds (x8 + 16).

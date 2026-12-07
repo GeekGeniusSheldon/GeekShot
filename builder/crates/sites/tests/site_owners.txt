@@ -92,6 +92,7 @@ sound.job	core
 sound.jobStep	core
 sound.moduleUpdate	core
 sound.moduleUpdateLate	core
+sound.systemUpdate	core
 music.update	core
 music.time	core
 music.changeFlags	core
