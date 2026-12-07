@@ -1171,5 +1171,11 @@
   "Drift correction": "漂移校正",
   "Autosave": "自动存档",
   "Skip cinematics": "跳过过场动画",
-  "Record input, on the Debug tab, records what you do from Link's next update until you press it again (here too: A or Enter starts one). The recordings are listed here, newest first, and kept in your folder, recordings.": "在“调试”页中使用“录制操作”，即可从林克下一次更新开始记录你的操作，再次按下即可停止（也可以在此处按 A 或 Enter 开始录制）。录制内容会按时间倒序列出，并保存在 recordings 文件夹中。"
+  "Record input, on the Debug tab, records what you do from Link's next update until you press it again (here too: A or Enter starts one). The recordings are listed here, newest first, and kept in your folder, recordings.": "在“调试”页中使用“录制操作”，即可从林克下一次更新开始记录你的操作，再次按下即可停止（也可以在此处按 A 或 Enter 开始录制）。录制内容会按时间倒序列出，并保存在 recordings 文件夹中。",
+  "DLAA before the bloom": "DLAA（泛光处理前）",
+  "Intel quick compute builds": "Intel 快速计算构建",
+  "Game queue priority": "游戏队列优先级",
+  "Intel shader compiles": "Intel 着色器编译",
+  "Present queue": "呈现队列",
+  "Threaded rendering": "多线程渲染"
 }
