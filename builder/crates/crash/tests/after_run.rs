@@ -160,6 +160,55 @@ fn a_crash_is_shown_reported_and_sent_once() {
 }
 
 #[test]
+fn the_report_keeps_drained_lines_in_its_bounded_lead_up() {
+    const NEXT_RUN: &str = "fedcba9876543210fedcba9876543210";
+    let game = folder("crash-drained-context");
+    let next_run_line = format!("[hos host] run_id: {NEXT_RUN}");
+    let mut lines = vec!["[hos Main] old context"; store::TAIL_LINES - 1];
+    lines.extend([
+        "[hos Main] last written before the crash",
+        "[hos Main] CRASH: exception 0xc0000005 (read 0x8) at longshot-game+0x10",
+        "[hos Main] CRASH: host backtrace: longshot-game+0x10",
+        "[longshot pre-crash] [hos audio] queued diagnostic",
+        "[longshot pre-crash] continued diagnostic",
+        "[longshot pre-crash] [hos Main] CRASH: [x19+0x10] 00 11 22",
+        "[hos Main] CRASH: [x19+0x10] 00 11 22",
+        "[hos Main] logged after the crash",
+        "[hos host] longshot v3.1.0 (source 1234abcd)",
+        &next_run_line,
+        "[hos Main] CRASH: exception 0xc0000005 (read 0x8) at longshot-game+0x20",
+        "[longshot pre-crash] [hos Main] another run's diagnostic",
+    ]);
+    log(&game, &lines);
+    let paths = Paths::of_game(&game);
+    let started = store::now() - 60;
+    let shown = crash::after_run(
+        &paths,
+        &Run { pid: 4243, started, exit: Exit { code: Some(139) }, oom: false, end: crashed(started) },
+    )
+    .expect("a crash");
+    let (crash, tail) = shown.log.crash_lines().unwrap();
+    assert_eq!(crash.len(), 2);
+    assert_eq!(tail.len(), store::TAIL_LINES);
+    assert_eq!(
+        tail[tail.len() - 3..],
+        ["[hos Main] last written before the crash", "[hos audio] queued diagnostic", "continued diagnostic"],
+    );
+    let (json, _) = shown.build_report().unwrap();
+    let (_, log_tail) = json.split_once("\"log_tail\":").unwrap();
+    assert!(log_tail.contains("[hos audio] queued diagnostic"));
+    assert!(!log_tail.contains("logged after the crash") && !log_tail.contains("[longshot pre-crash]"));
+    assert!(!log_tail.contains("another run's diagnostic") && !log_tail.contains("[x19+0x10]"));
+
+    let next = store::RunLog::find(paths.log.as_deref(), Some(NEXT_RUN), &shown.who);
+    let (crash, tail) = next.crash_lines().unwrap();
+    assert_eq!(crash.len(), 1);
+    assert!(crash[0].ends_with("longshot-game+0x20"));
+    assert_eq!(tail.len(), 3);
+    assert_eq!(tail[2], "[hos Main] another run's diagnostic");
+}
+
+#[test]
 fn send_1_sends_with_no_window() {
     let game = folder("send1");
     let started = store::now() - 60;

@@ -395,7 +395,7 @@ pub fn recent(paths: &Paths, now: i64) -> usize {
 
 /// The last lines of the log the report keeps.
 pub const LOG_LINES: usize = 200;
-/// The report's tail before the crash.
+/// The report's pre-crash context.
 pub const TAIL_LINES: usize = 150;
 /// The crash's lines at most.
 pub const CRASH_LINES: usize = 80;
@@ -410,6 +410,7 @@ pub struct RunLog {
     pub facts: LogFacts,
     /// Its last [`LOG_LINES`] lines, redacted.
     pub lines: Vec<String>,
+    from: u64, // (the selected run's banner in an appended log)
 }
 
 fn log_lines(path: &Path) -> Option<impl Iterator<Item = (u64, String)>> {
@@ -469,7 +470,7 @@ impl RunLog {
     }
 
     fn read(path: &Path, from: u64, who: &Who) -> RunLog {
-        let mut r = RunLog { path: Some(path.to_path_buf()), ..RunLog::default() };
+        let mut r = RunLog { path: Some(path.to_path_buf()), from, ..RunLog::default() };
         let mut ring = std::collections::VecDeque::with_capacity(LOG_LINES);
         for (at, line) in log_lines(path).into_iter().flatten() {
             let clean = who.redact(&line);
@@ -490,23 +491,34 @@ impl RunLog {
         self.path.is_some()
     }
 
-    /// The crash's lines as the report holds them ([`crate::clean::report_line`]: at most [`CRASH_LINES`]) and the
-    /// [`TAIL_LINES`] lines before its first; None when the log has no crash.
+    /// The crash's lines as the report holds them ([`crate::clean::report_line`]: at most [`CRASH_LINES`]) and up to
+    /// [`TAIL_LINES`] lines of lead-up, including queued lines the host drains after the report. None without a crash.
     pub fn crash_lines(&self) -> Option<(Vec<String>, Vec<String>)> {
         let mut tail = std::collections::VecDeque::with_capacity(TAIL_LINES);
         let mut crash = Vec::new();
         let mut found = false;
-        for (_, line) in log_lines(self.path.as_deref()?)? {
+        for (at, line) in log_lines(self.path.as_deref()?)? {
+            if at < self.from {
+                continue;
+            }
             let line = line.trim_end_matches(['\n', '\r']);
             let line = &line[..line.find(['\r', '\n']).unwrap_or(line.len())];
-            if !found && crate::clean::starts(line) {
+            if found && line.starts_with("[hos host] run_id: ") {
+                break;
+            }
+            // (host/hos_thread.c marks each drained line, even when the batch cannot finish)
+            let pre_crash = line.strip_prefix("[longshot pre-crash] ");
+            if pre_crash.is_none() && !found && crate::clean::starts(line) {
                 found = true;
             }
-            if !found {
+            if let Some(context) = pre_crash.or((!found).then_some(line)) {
+                if pre_crash.is_some() && crate::clean::memory_row(context) {
+                    continue;
+                }
                 if tail.len() == TAIL_LINES {
                     tail.pop_front();
                 }
-                tail.push_back(line.to_string());
+                tail.push_back(context.to_string());
             } else if crash.len() < CRASH_LINES
                 && let Some(l) = crate::clean::report_line(line)
             {

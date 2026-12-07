@@ -397,6 +397,7 @@ static int unwind_step(CONTEXT *ctx, StackRange s) {
 
 static LONG WINAPI report_crash(EXCEPTION_POINTERS *info) {
     record_exception(info);
+    const int log_report = hos_log_crash_begin();   /* (on Linux this is the signal handler: no heap or CRT stream) */
     EXCEPTION_RECORD *rec = info->ExceptionRecord;
     const uint64_t rip = info->ContextRecord->Rip;
     HMODULE mod = NULL;
@@ -475,9 +476,9 @@ static LONG WINAPI report_crash(EXCEPTION_POINTERS *info) {
                         (unsigned long long)peek_guest(base + row + 16), (unsigned long long)peek_guest(base + row + 24));
         }
     }
-    hos_log_flush();
-    void hos_hostcall_stats(void);
-    hos_hostcall_stats();   /* (HOS_HOSTCALL_STATS=1: the host calls made, and the last 256 of them) */
+    if (log_report) hos_log_crash_end();
+    void hos_hostcall_crash_stats(void);
+    hos_hostcall_crash_stats();   /* (HOS_HOSTCALL_STATS=1: the host calls made, and the last 256 of them) */
     return EXCEPTION_CONTINUE_SEARCH;
 }
 
@@ -520,6 +521,7 @@ static LONG CALLBACK report_fatal(EXCEPTION_POINTERS *info) {
 }
 
 void hos_commit_init(void) {
+    hos_log_crash_init();
     AddVectoredExceptionHandler(1, commit_on_touch);
 #ifdef _WIN32
     stack_spare = VirtualAlloc(NULL, STACK_SPARE, MEM_COMMIT, PAGE_READWRITE);

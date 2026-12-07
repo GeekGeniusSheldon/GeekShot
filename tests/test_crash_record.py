@@ -34,6 +34,8 @@ def source_contract():
     threads = (ROOT / "host/hos_thread.c").read_text(encoding="utf-8")
     report = block(glue, "static LONG WINAPI report_crash(")
     assert report.index("record_exception(info);") < report.index("GetModuleHandleExA(")
+    # (save the structured record first and give the report priority over queued lines)
+    assert report.index("record_exception(info);") < report.index("const int log_report = hos_log_crash_begin();") < report.index("hos_log(")
     assert 'if (code == 0xC0000374 || code == 0xC0000409) report_crash(info);' in glue
     assert 'SetUnhandledExceptionFilter(report_crash);' in glue
     assert 'AddVectoredExceptionHandler(1, commit_on_touch);' in glue
@@ -44,7 +46,8 @@ def source_contract():
         assert line in report, line
     fatal = block(threads, "void hos_fatal(")
     assert fatal.index("hos_crash_record_fatal(") < fatal.index("vsnprintf(")
-    assert "hos_log_flush();" in report and "log_flush();" in fatal
+    assert report.rindex("hos_log(") < report.index("if (log_report) hos_log_crash_end();")
+    assert "log_flush();" in fatal
     # (the failing thread's half: numbers into the block and the wait, nothing that opens, formats or allocates)
     record = (ROOT / "host/hos_crash_record.c").read_text(encoding="utf-8")
     writer = block(record, "int hos_crash_record_write(")
