@@ -509,6 +509,19 @@ impl GameFlagsApi for Services {
         Ok(values.map(str::to_owned).collect())
     }
 
+    fn text(&self, cx: &mut CallCx<'_>, name: &str) -> ApiResult<Option<String>> {
+        let name = &*flag_name(cx.mod_id, name).ok_or_else(|| no_flag(name))?;
+        // (before the game's flags are made: not known yet, as `get` cannot say either)
+        let Some(mgr) = game_core::flags::GameData::current() else { return Ok(None) };
+        // (one lookup: no such text flag is an error, one whose text cannot be read now is null)
+        mgr.text_found(flag_hash(name)).ok_or_else(|| {
+            ApiError::new(
+                ErrorClass::UnknownName,
+                format!("no text flag named {name:?} in this game build (a number or a switch: `flags.get`)"),
+            )
+        })
+    }
+
     fn set(&self, cx: &mut CallCx<'_>, name: &str, value: i64) -> ApiResult<bool> {
         let name = flag_name(cx.mod_id, name).ok_or_else(|| no_flag(name))?;
         self.flag_set(cx, &name, value)
@@ -633,6 +646,40 @@ mod tests {
             Some(own.as_str()),
             "a mod's tests name its flags as the mod does"
         );
+    }
+
+    /// A call's host that is asked for nothing: `flags.text` keeps no callback, makes no promise and charges no heap.
+    struct Unasked;
+
+    impl crate::call::CallHost for Unasked {
+        fn promise(&mut self) -> Promise {
+            unreachable!()
+        }
+        fn call_now(&mut self, _: CallbackId) -> ApiResult<Value> {
+            unreachable!()
+        }
+        fn keep(&mut self, _: CallbackId) {}
+        fn release(&mut self, _: CallbackId) {}
+        fn charge(&mut self, _: usize) -> Option<crate::call::HeapCharge> {
+            None
+        }
+        fn fault(&mut self, _: &str, _: &str) {}
+    }
+
+    /// Before the game made its flags (the title screen's first frames: no GameDataMgr), a text flag reads null, not an
+    /// error, so a mod reading from its start goes on; a `:` name that names no content flag is still refused.
+    #[test]
+    fn a_text_flag_before_the_games_flags_are_made_is_null() {
+        let main = MainThread::for_tests();
+        let disk = std::sync::Arc::new(crate::disk::MemDisk::new());
+        let services = Services::for_tests(disk as std::sync::Arc<dyn crate::disk::Disk>);
+        assert_eq!(game_core::flags::GameData::current(), None, "no flag manager in a unit test");
+        let me = ModId::new("features/flags");
+        let mut host = Unasked;
+        let mut cx = CallCx::on_main(&main, &me, &mut host);
+        assert_eq!(GameFlagsApi::text(&services, &mut cx, "PlayerStatus.EquipHeadArmor").ok(), Some(None));
+        let refused = GameFlagsApi::text(&services, &mut cx, ":9Seen").err().map(|e| e.class);
+        assert_eq!(refused, Some(ErrorClass::UnknownName));
     }
 
     /// Heard of nothing: the map events' dispatch is what is looked at.

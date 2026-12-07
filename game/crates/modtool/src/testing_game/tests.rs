@@ -454,6 +454,32 @@ update.on(() => log.info(`exp ${flags.evaluate("Door_IsAfter_Step01_Exp")} ${fla
 }
 
 #[test]
+fn text_flags_by_name() {
+    let s = a_mod(
+        "text",
+        r#"import { flags, update } from "longshot/game";
+import log from "longshot/log";
+// (a number flag is no text flag: `get` reads it)
+const refused = (name) => { try { flags.text(name); return "read"; } catch (e) { return e.name; } };
+update.on(() => log.info(`mask "${flags.text("PlayerStatus.EquipHeadArmor")}" ${refused("PlayerStatus.Life")}`));"#,
+        r#"export default {
+  "text": async (game, assert) => {
+    game.enterMap("test-field").setFlag("PlayerStatus.EquipHeadArmor", "", { kind: "text" });
+    game.setFlag("PlayerStatus.Life", 12, { kind: "int" });
+    await game.frames(1);
+    game.setFlag("PlayerStatus.EquipHeadArmor", "Armor_Child_Mask_Bunny", { kind: "text" });
+    await game.frames(1);
+    const said = game.logs.map((l) => l.text).filter((t) => t.startsWith("mask "));
+    assert.deepEqual(said.slice(-2),
+      ['mask "" UnknownNameError', 'mask "Armor_Child_Mask_Bunny" UnknownNameError']);
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "text").status, Status::Passed, "{r:#?}");
+}
+
+#[test]
 fn flags_settings_and_the_ui_as_the_mod_wrote_it() {
     let s = a_mod(
         "ui",
