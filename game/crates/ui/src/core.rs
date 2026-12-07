@@ -1785,6 +1785,41 @@ impl Core {
         }
     }
 
+    /// Where a click in the game's picture is the UI's now ([`Output::hits`]): the windows open there, as drawn, and an
+    /// open dropdown's options (its list may hang past its window); not the hosted page, nor a window popped out, nor a
+    /// dropdown of one.
+    fn hits_now(&self, mut hits: Vec<[f32; 4]>) -> Vec<[f32; 4]> {
+        hits.clear();
+        for k in &self.z {
+            if !self.widgets.closed.get(k).copied().unwrap_or(false)
+                && !self.popped_out(*k)
+                && !self.hosted.is_some_and(|h| h.0 == *k)
+                && let Some(f) = self.window_frame(*k)
+            {
+                hits.push(f);
+            }
+        }
+        // (a window holding the input (its focus, not passInput): the whole picture, so a click that misses every window
+        //  still reaches the UI, which takes the focus away (left_press), and never the camera's capture; the host
+        //  hears this with the frame that gave the focus, not after the game frees the mouse)
+        if self
+            .window_focus
+            .is_some_and(|k| !self.mods.get(&k.0).and_then(|d| d.nodes.get(&k.1)).is_some_and(|n| n.props.pass_input))
+        {
+            hits.push([f32::MIN, f32::MIN, f32::MAX, f32::MAX]);
+        }
+        let popup_root = self.widgets.popup.and_then(|pp| {
+            let d = self.mods.get(&pp.key.0)?;
+            Some((pp.key.0, d.root_of(pp.key.1)))
+        });
+        if let Some(r) = self.popup_hit_at()
+            && !popup_root.is_some_and(|w| self.popped_out(w) || self.hosted.is_some_and(|h| h.0 == w))
+        {
+            hits.push(r);
+        }
+        hits
+    }
+
     /// Window `w` is popped out: the host shows it in a system window.
     fn popped_out(&self, w: Key) -> bool {
         self.popped.contains_key(&w)
@@ -2620,6 +2655,8 @@ impl Core {
         let helped = self.help_over.filter(|_| !self.ring).and_then(props_of).or_else(|| props.clone());
         let copy = self.copied.take().or_else(|| self.out.copy.take());
         f |= std::mem::take(&mut self.host_asks) | (self.out.flags & (out::BACK | out::CLOSE));
+        let reuse = std::mem::take(&mut self.out.hits);
+        let hits = self.hits_now(reuse);
         self.out = Output {
             flags: f,
             ime_rect: ime,
@@ -2633,6 +2670,8 @@ impl Core {
             compacts: self.compacts,
             popouts: self.pop_asks(),
             theme_resets: self.theme_resets,
+            hits,
+            seen: input.serial,
         };
     }
 
@@ -3658,6 +3697,17 @@ impl Core {
         self.hover = hover;
         self.help_over = self.help_at(inp, over_window);
         self.canvas_pointer(inp, over_window);
+        // (the wheel scrolls what it turned over: a move or a press since, in this present or one the thread took with it,
+        //  does not carry it elsewhere; looked up before this present's press, which may raise another window over it)
+        let wp = inp.wheel_point();
+        let wheel_window = if wp == p { over_window } else { self.window_at(wp) };
+        let wheel_to = if inp.wheel[1] != 0.0 && !took_wheel {
+            wheel_window
+                .and_then(|w| self.top_hit(w, wp, &|h| matches!(h.kind, Kind::Scroll | Kind::List)))
+                .map(|h| (h.serial, h.id))
+        } else {
+            None
+        };
         self.drag_to(p);
         if inp.pressed & button::LEFT != 0 && !took_press {
             self.left_press(inp, over_window);
@@ -3665,12 +3715,8 @@ impl Core {
         if inp.released & button::LEFT != 0 {
             self.left_release(p);
         }
-        if inp.wheel[1] != 0.0
-            && !took_wheel
-            && let Some(w) = over_window
-            && let Some(h) = self.top_hit(w, p, &|h| matches!(h.kind, Kind::Scroll | Kind::List))
-        {
-            self.scroll_by((h.serial, h.id), -inp.wheel[1]);
+        if let Some(k) = wheel_to {
+            self.scroll_by(k, -inp.wheel[1]);
         }
         // (the keys and the controller: only for the window with the focus)
         let Some(w) = self.window_focus else { return };
@@ -3829,7 +3875,16 @@ impl Core {
             }
         }
         let mut took = (false, false, false);
-        if inp.wheel[1] != 0.0 && inside(hit, p) {
+        // (the wheel where it turned, as the pointer's own place is tested above)
+        let wp = inp.wheel_point();
+        let wheel_hit = if wp == p {
+            hit
+        } else if self.window_at(wp).is_none_or(|w| self.shows(w, pk.key)) {
+            self.popup_hit_at().unwrap_or(r)
+        } else {
+            [0.0; 4]
+        };
+        if inp.wheel[1] != 0.0 && inside(wheel_hit, wp) {
             if let Some(pp) = self.widgets.popup.as_mut() {
                 // (as every Scroll's: a notch glides, a touchpad's fine delta follows 1:1)
                 let units = -inp.wheel[1];

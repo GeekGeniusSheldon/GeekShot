@@ -429,6 +429,7 @@ void hos_display_paste(void);   /* display.c, posix/display_sdl.c: the clipboard
 void hos_display_text_area(void);   /* (version 66, the same files: the input method's windows placed again, hos_text_area) */
 void hos_display_clipboard(void);   /* (version 66: the clipboard written, hos_clipboard_take) */
 void hos_display_cursor(uint32_t shape);   /* (version 88, the same files: the cursor's shape, MKW_UI_CURSOR_*) */
+void hos_display_ui_hits(const float *rects, uint32_t n, uint32_t width, uint32_t height, uint32_t waiting);   /* (version 100, the same files: where a click is the UI's) */
 /* (version 94, the same files: the pop-out system windows, MkwVkHost.popouts_able, popouts, popout_show) */
 int hos_display_popouts_able(void);
 int hos_display_popouts(const struct MkwUiPopoutAsk *want, uint32_t nwant, MkwVkPopout *got, uint32_t max);
@@ -673,6 +674,7 @@ static const MkwVkHost vk_host = {
     .game_fog_palette_next = game_fog_palette_next,   /* (version 95: fog palette load notifications, game/game.h) */
     .output_picture = host_output_picture,   /* (version 96, longshot) */
     .page_written = host_page_written,   /* (version 97, longshot: one page's write mark, for a read of a page under repair) */
+    .ui_hits = hos_display_ui_hits,   /* (version 100, longshot: a click over a UI window is the UI's, the same files) */
 };
 
 static const MkwVkRenderer *vk;   /* the Vulkan back end, when it was chosen and started */

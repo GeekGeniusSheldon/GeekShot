@@ -82,6 +82,8 @@ void hos_mouse_give_back(int32_t dx, int32_t dy) {
 static HosPointer pointer = HOS_POINTER_INIT;
 static int ptr_in;
 static uint32_t ptr_held;
+static float ptr_ev_x, ptr_ev_y;   /* (the pointer's point as the window's events last gave it, in their order: the wheel's,
+                                      whose event carries none on SDL2; window-thread only) */
 static int menu_open;   /* window-thread only */
 static void *window;
 /* SDL window operations run on the main thread. One game frame requests the reveal. */
@@ -91,7 +93,6 @@ void hos_display_first_frame(void) {
     if (__atomic_load_n(&launcher_window, __ATOMIC_RELAXED) == hidden)
         __atomic_compare_exchange_n(&launcher_window, &hidden, 2, 0, __ATOMIC_RELEASE, __ATOMIC_RELAXED);
 }
-int hos_mouse_pointer(MkwVkPointer *out) { return hos_pointer_take(&pointer, out); }
 
 /* (longshot, tests) the control bridge's pointer (hos_display_pointer): while on, its point and buttons stand for the real
    mouse's in every sample, so a click lands where the test put it whatever the real cursor does; off again with its leave */
@@ -105,8 +106,64 @@ static int hos_env_set(const char *name) {
     return v && *v;
 }
 
+/* (longshot, MkwVkHost.ui_hits, version 100) where a click in the game's picture is the UI's: its windows open there and an
+   open dropdown's options, as last drawn, in the pixels of a picture ui_hits_w x ui_hits_h. Each press and the wheel are
+   tested at their own point, once, as they come, as on Windows (host/display.c). Not while the camera has the mouse. The
+   presenting thread tells; the window's thread reads */
+static SRWLOCK ui_hits_lock = SRWLOCK_INIT;
+static float (*ui_hits_rect)[4];   /* every one the UI gave: grown to fit, never shrunk */
+static uint32_t ui_hits_n, ui_hits_cap, ui_hits_w, ui_hits_h;
+static uint32_t ui_held;   /* the buttons whose press was the UI's: their release is its too (window-thread only) */
+static int ui_waiting;   /* the UI has not answered a press it read yet (ui_hits_lock: told with the rectangles that answer) */
+static int64_t ui_press_ns;   /* when the last press was given to the UI (hos_now_ns; window-thread only) */
+#define UI_ANSWER_NS 250000000LL   /* (a UI that has not answered in this long: a stalled one; clicks go on as before) */
+void hos_display_ui_hits(const float *rects, uint32_t n, uint32_t width, uint32_t height, uint32_t waiting) {
+    if (!rects) n = 0;
+    AcquireSRWLockExclusive(&ui_hits_lock);   /* (the rectangles and the answer together: a click sees both or neither) */
+    ui_waiting = waiting != 0;
+    if (n > ui_hits_cap) {   /* (all of them, however many windows the mods have open: none dropped) */
+        void *grown = realloc(ui_hits_rect, (size_t)n * sizeof *ui_hits_rect);
+        if (grown) ui_hits_rect = (float (*)[4])grown, ui_hits_cap = n;
+        else n = ui_hits_cap;
+    }
+    for (uint32_t i = 0; i < n; i++)
+        for (int j = 0; j < 4; j++) ui_hits_rect[i][j] = rects[i * 4 + j];
+    ui_hits_n = n, ui_hits_w = width, ui_hits_h = height;
+    ReleaseSRWLockExclusive(&ui_hits_lock);
+}
+/* the renderer's read of the UI's pointer: a press it takes waits for the UI's answer, from the same step (a click
+   between the read and the mark sees it unread or waiting, never neither) */
+int hos_mouse_pointer(MkwVkPointer *out) {
+    AcquireSRWLockExclusive(&ui_hits_lock);
+    const int active = hos_pointer_take(&pointer, out);
+    if (active && out->pressed) ui_waiting = 1;   /* (until the renderer says the UI answered it) */
+    ReleaseSRWLockExclusive(&ui_hits_lock);
+    return active;
+}
+/* the UI owns a press or the wheel at the window's point (x, y) (SDL's window coordinates): the Insert menu is open, or it is
+   over one of its windows with the mouse free; `due`, when asked: a left click there that misses is still its, its answer
+   to a press it was given to come (as on Windows, host/display.c's ui_hit). One snapshot of both */
+static int ui_owns(float x, float y, int *due) {
+    if (due) *due = 0;
+    if (menu_open) return 1;
+    if (__atomic_load_n(&mouse_captured, __ATOMIC_RELAXED)) return 0;
+    int ww = 0, wh = 0, hit = 0;
+    hos_sdl_window_size(window, &ww, &wh);
+    if (ww <= 0 || wh <= 0) return 0;
+    AcquireSRWLockShared(&ui_hits_lock);
+    const float px = x * (float)ui_hits_w / (float)ww, py = y * (float)ui_hits_h / (float)wh;
+    for (uint32_t i = 0; i < ui_hits_n && !hit; i++) {
+        const float *r = ui_hits_rect[i];
+        hit = px >= r[0] && px < r[2] && py >= r[1] && py < r[3];
+    }
+    if (due && !hit)
+        *due = hos_now_ns() - ui_press_ns < UI_ANSWER_NS && (ui_waiting || hos_pointer_pending_press(&pointer));
+    ReleaseSRWLockShared(&ui_hits_lock);
+    return hit;
+}
+
 /* SDL's window/mouse queries belong on the main thread, never on the renderer's pointer callback. */
-static void pointer_publish_at(float x, float y, uint32_t pressed, int wheel) {
+static void pointer_publish_with(float x, float y, uint32_t pressed, uint32_t released, int wheel) {
     int ww = 0, wh = 0, pw = 0, ph = 0;
     hos_sdl_window_size(window, &ww, &wh);
     hos_sdl_pixel_size(window, &pw, &ph);
@@ -117,7 +174,7 @@ static void pointer_publish_at(float x, float y, uint32_t pressed, int wheel) {
     const int valid = ww > 0 && wh > 0 && isfinite(px) && isfinite(py) &&
                       px >= INT32_MIN && px <= INT32_MAX && py >= INT32_MIN && py <= INT32_MAX;
     if (valid) sample.x = (int32_t)px, sample.y = (int32_t)py;
-    sample.held = ptr_held, sample.pressed = pressed, sample.wheel = wheel;
+    sample.held = ptr_held, sample.pressed = pressed, sample.released = released, sample.wheel = wheel;
     if (__atomic_load_n(&bridge_ptr_on, __ATOMIC_ACQUIRE)) {   /* (the bridge's point and buttons; the window's size still) */
         sample.x = __atomic_load_n(&bridge_ptr_x, __ATOMIC_RELAXED), sample.y = __atomic_load_n(&bridge_ptr_y, __ATOMIC_RELAXED);
         sample.held = __atomic_load_n(&bridge_ptr_held, __ATOMIC_RELAXED), sample.pressed = 0;
@@ -127,6 +184,7 @@ static void pointer_publish_at(float x, float y, uint32_t pressed, int wheel) {
     hos_pointer_publish(&pointer, sample, valid && ptr_in && !__atomic_load_n(&mouse_captured, __ATOMIC_RELAXED) &&
                        hos_posix_window[0]);
 }
+static void pointer_publish_at(float x, float y, uint32_t pressed, int wheel) { pointer_publish_with(x, y, pressed, 0, wheel); }
 static void pointer_update(uint32_t pressed, int wheel) {
     float x = 0, y = 0;
     hos_sdl_mouse_position(&x, &y);
@@ -1165,20 +1223,39 @@ void hos_display_loop(void) {
                     if (hos_text_focus()) text_key(&e);   /* (a text field of the Insert menu has the keyboard) */
                     break;
                 }
-                case HOS_SDL_EV_MOUSE_DOWN:
+                case HOS_SDL_EV_MOUSE_DOWN: {
+                    const uint32_t bit = sdl_button_bit(e.button);
+                    ptr_ev_x = e.x, ptr_ev_y = e.y;
                     ptr_in = 1;
-                    ptr_held |= sdl_button_bit(e.button);
+                    ptr_held |= bit;
                     gm_mouse_used();
-                    if (menu_open) pointer_publish_at(e.x, e.y, sdl_button_bit(e.button), 0);   /* (the menu's click) */
-                    else if (renderer && !__atomic_load_n(&mouse_captured, __ATOMIC_RELAXED)) mouse_capture(1);
+                    /* (the menu's click, or a UI window's at its point; the side buttons stay their controls' outside the
+                       menu, as on Windows) */
+                    int due = 0;   /* (one look: the UI's rectangles and its answer as they were together) */
+                    if (menu_open || (!(bit & (HOS_MOUSE_X1 | HOS_MOUSE_X2)) && ui_owns(e.x, e.y, &due)) ||
+                        (bit == HOS_MOUSE_LEFT && due)) {   /* (the UI's answer to its last click not in yet) */
+                        ui_held |= bit;
+                        ui_press_ns = hos_now_ns();
+                        pointer_publish_at(e.x, e.y, bit, 0);
+                    } else if (renderer && !__atomic_load_n(&mouse_captured, __ATOMIC_RELAXED)) mouse_capture(1);
                     break;
-                case HOS_SDL_EV_MOUSE_UP:
-                    ptr_held &= ~sdl_button_bit(e.button);
+                }
+                case HOS_SDL_EV_MOUSE_UP: {
+                    const uint32_t bit = sdl_button_bit(e.button);
+                    ptr_ev_x = e.x, ptr_ev_y = e.y;
+                    ptr_held &= ~bit;
+                    /* (the release of a press the UI took, latched: a tap's press and release between two frames) */
+                    if (menu_open || (ui_held & bit)) pointer_publish_with(e.x, e.y, 0, bit, 0);
+                    ui_held &= ~bit;
                     break;
-                case HOS_SDL_EV_MOUSE_WHEEL:
-                    if (menu_open) pointer_update(0, (int)(e.wheel * 120));
+                }
+                case HOS_SDL_EV_MOUSE_WHEEL:   /* (the UI's over one of its windows, at the point it turned: the event's
+                                                    own where the SDL gives it, else the one the events had reached) */
+                    if (e.at) ptr_ev_x = e.x, ptr_ev_y = e.y;
+                    if (ui_owns(ptr_ev_x, ptr_ev_y, NULL)) pointer_publish_at(ptr_ev_x, ptr_ev_y, 0, (int)(e.wheel * 120));
                     break;
                 case HOS_SDL_EV_MOUSE_MOTION:
+                    ptr_ev_x = e.x, ptr_ev_y = e.y;
                     if (!__atomic_load_n(&mouse_captured, __ATOMIC_RELAXED)) ptr_in = 1, gm_mouse_moved(e.x, e.y);
                     else {   /* (SDL3's motion comes in fractions of a pixel: the remainders kept for the next) */
                         static float rx, ry;

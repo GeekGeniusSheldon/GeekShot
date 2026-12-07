@@ -1,7 +1,52 @@
 #define _Static_assert static_assert
+#include <windows.h>
+#include <functional>
+// (the host's locks as the code under test takes them: a test can run a click at each point of a transition where that
+//  code holds none of them (fx_gap), as another thread's click could come there; never inside one, where it would wait)
+static thread_local int fx_locks;
+static std::function<void()> fx_gap;
+static int fx_gaps, fx_gap_at = -1;   // (the gaps met so far; the one to click at, -1 every one)
+static void fx_at_gap() {
+    if (fx_locks || !fx_gap) return;
+    const int at = fx_gaps++;
+    if (fx_gap_at >= 0 && at != fx_gap_at) return;
+    std::function<void()> g = std::move(fx_gap);   // (not again inside the click's own locks)
+    fx_gap = nullptr;
+    g();
+    fx_gap = std::move(g);
+}
+// (a transition probed at each of its gaps in turn, every run from the same start and with one click alone, so no earlier
+//  probe's press stands in for the state a real click would meet there: the number of gaps)
+static int fx_each_gap(const std::function<void()>& start, const std::function<void()>& step,
+                       const std::function<void()>& click, const std::function<void(int)>& check) {
+    start();
+    fx_gaps = 0, fx_gap_at = 1 << 30, fx_gap = click;   // (counted, none clicked at)
+    step();
+    const int n = fx_gaps;
+    for (int k = 0; k < n; k++) {
+        start();
+        fx_gaps = 0, fx_gap_at = k, fx_gap = click;
+        step();
+        fx_gap = nullptr, fx_gap_at = -1;
+        check(k);
+    }
+    fx_gap = nullptr, fx_gap_at = -1;
+    return n;
+}
+static void fx_acquire_ex(SRWLOCK* l) { fx_at_gap(); (AcquireSRWLockExclusive)(l); fx_locks++; }
+static void fx_release_ex(SRWLOCK* l) { (ReleaseSRWLockExclusive)(l); fx_locks--; fx_at_gap(); }
+static void fx_acquire_sh(SRWLOCK* l) { fx_at_gap(); (AcquireSRWLockShared)(l); fx_locks++; }
+static void fx_release_sh(SRWLOCK* l) { (ReleaseSRWLockShared)(l); fx_locks--; fx_at_gap(); }
+#define AcquireSRWLockExclusive(l) fx_acquire_ex(l)
+#define ReleaseSRWLockExclusive(l) fx_release_ex(l)
+#define AcquireSRWLockShared(l) fx_acquire_sh(l)
+#define ReleaseSRWLockShared(l) fx_release_sh(l)
 #include "host/display_pointer.h"
 #include "host/hos_sdl.h"
 #include "game/settings_abi.h"
+#include "gpu/vk/ui_draw.h"   // (MkwUiOutput: the renderer's tell_hits reads its hits)
+#include <vector>
+/* ADAPT */
 // (#2434: host/game_settings.h's HOS_SETTING as the cut code reads it: the field must be the game's snapshot's, the value
 // the fixture's setting_value stub's for the field's name)
 #define HOS_SETTING(field, otherwise) ((void)sizeof(((const LsSettings *)0)->field), setting_value(#field, (otherwise)))
@@ -74,6 +119,7 @@ namespace win {
 [[maybe_unused]] static int mouse_captured, pointer_tracking, cursor_hidden;
 static HosPointer game_pointer = HOS_POINTER_INIT;
 static int menu_open = 1, game_menu_open;
+[[maybe_unused]] static int renderer = 1;   // (the renderer presents into the window: a click in play takes the mouse)
 static LONG game_menu_mouse;   // (a game menu has the mouse, the Insert menu closed: the side buttons' rule, nn_hid.c)
 [[maybe_unused]] static LONG gm_mx, gm_my, gm_shown;
 [[maybe_unused]] static LONG64 gm_mouse_ns;   // (the idle delay restarts when the capture is let go, host/display.c)
@@ -84,7 +130,8 @@ static int captured_before_menu, esc_had_capture;   // (Esc's note: host/display
 [[maybe_unused]] static int builder_clip;
 [[maybe_unused]] static int game_builder_clip_cursor(int) { return -1; }
 [[maybe_unused]] static void hos_log(const char*, ...) {}
-static int64_t hos_now_ns() { return 100000000; }
+static int64_t now_ns = 100000000;   // (the host's clock: the UI's answer to a press is due for a while)
+static int64_t hos_now_ns() { return now_ns; }
 static void gm_cursor_off(HWND) {}
 [[maybe_unused]] static void cursor_shape_now(HWND) {}   // (UI's cursor shape, set as a menu opens)
 
@@ -146,6 +193,7 @@ int setting_value(const char*, int otherwise) { return otherwise; }   // (the ga
 /* ACTUAL_MOVE */
 /* ACTUAL_WHEEL */
 /* ACTUAL_BUTTONS */
+/* ACTUAL_LEFT */
 #undef GetForegroundWindow
 #undef GetAsyncKeyState
 #undef GetClientRect
@@ -173,8 +221,11 @@ namespace sdl {
 [[maybe_unused]] static volatile int32_t bridge_ptr_x, bridge_ptr_y;
 [[maybe_unused]] static volatile uint32_t bridge_ptr_held;
 static int menu_open=1, renderer;
+[[maybe_unused]] static float ptr_ev_x, ptr_ev_y;   // (the point the window's events last gave: display_sdl.c's, for the wheel)
 static void mouse_capture(int on){mouse_captured=on;}
 [[maybe_unused]] static void gm_mouse_used() {}   // (a click shows the cursor: tests/test_cursor_hidden_linux.py)
+[[maybe_unused]] static int64_t now_ns = 100000000;
+[[maybe_unused]] static int64_t hos_now_ns() { return now_ns; }
 [[maybe_unused]] static LONG ptr_x, ptr_y, ptr_pressed, ptr_wheel;
 [[maybe_unused]] static void* window = (void*)(uintptr_t)1;
 [[maybe_unused]] static int ww = 1280, wh = 720, pw = 1280, ph = 720;
@@ -198,6 +249,14 @@ static void request_menu(bool open, bool escape) {
     if (request>=0) menu_mouse(request);
 }
 /* ACTUAL_DOWN */
+/* ACTUAL_UP */
+/* ACTUAL_SDL_WHEEL */
+}
+
+namespace vkui {   // (the renderer's side, gpu/vk/vk_ui.cpp: where a click is the UI's, handed to the host)
+static MkwVkHost table{};
+static const MkwVkHost* host = &table;
+/* ACTUAL_TELL_HITS */
 }
 
 namespace adapter {
@@ -409,6 +468,229 @@ int main() {
     CHECK(!sdl::mouse_captured);
     sdl::request_menu(false,false);
     CHECK(sdl::mouse_captured);
+    // A click or the wheel is the UI's alone where one of its windows is drawn: the renderer's tell_hits hands the host the
+    // rectangles (MkwVkHost.ui_hits), and each event is tested at its own point as it comes, with no hover first (a move
+    // onto a window and a click in one batch). With a game menu open, and in play while the mouse is free; elsewhere the
+    // game menu's or the camera's; once the camera has the mouse, the camera's. The owner is chosen once, at the event,
+    // and a press's release goes with it, latched: a tap between two reads is both edges.
+    const float drawn[4] = {20, 30, 220, 130};   // (a window, in the picture's pixels: 1280 x 720 as the client area)
+    MkwUiOutput told{};told.hits = drawn;told.nhits = 1;
+    // (the window with the input's focus: its frame and the whole picture, Core::hits_now's)
+    const float focus_rects[8] = {20, 30, 220, 130, -3.4e38f, -3.4e38f, 3.4e38f, 3.4e38f};
+    MkwUiOutput focused{};focused.hits = focus_rects;focused.nhits = 2;
+    vkui::table.version = 100;vkui::table.ui_hits = win::hos_display_ui_hits;
+    TELL_HITS(told, 1280, 720, false);
+    hos_pointer_reset(&win::pointer);hos_pointer_reset(&win::game_pointer);
+    win::origin_x=win::origin_y=0;win::width=1280;win::height=720;win::covered=false;win::focus=true;win::shown=true;
+    win::cursor_x=40;win::cursor_y=50;win::key_down=-1;win::window_has_capture=false;
+    win::menu_open=0;win::game_menu_open=1;win::mouse_captured=0;
+    win::left_event(win::hwnd,MAKELPARAM(40,50));
+    win::button_event(win::hwnd,WM_LBUTTONUP,0,MAKELPARAM(40,50));   // (let go before the renderer reads: a tap)
+    CHECK(win::hos_mouse_pointer(&out) && out.pressed==HOS_MOUSE_LEFT && out.released==HOS_MOUSE_LEFT && out.x==40 && out.y==50);
+    pressed=0;win::hos_mouse_game_pointer(&gx,&gy,&gw,&gh,&pressed,&wheel);CHECK(!pressed);   // (never both)
+    win::button_event(win::hwnd,WM_RBUTTONDOWN,0,MAKELPARAM(40,50));
+    CHECK(win::hos_mouse_pointer(&out) && out.pressed==HOS_MOUSE_RIGHT && !out.released);
+    win::button_event(win::hwnd,WM_RBUTTONUP,0,MAKELPARAM(40,50));
+    CHECK(win::hos_mouse_pointer(&out) && out.released==HOS_MOUSE_RIGHT);
+    pressed=0;win::hos_mouse_game_pointer(&gx,&gy,&gw,&gh,&pressed,&wheel);CHECK(!pressed);
+    win::wheel_event(win::hwnd,MAKEWPARAM(0,120));   // (at the cursor's point, over the window)
+    CHECK(win::hos_mouse_pointer(&out) && out.wheel==1);
+    wheel=0;win::hos_mouse_game_pointer(&gx,&gy,&gw,&gh,&pressed,&wheel);CHECK(!wheel);
+    // (a wheel message queued over the window, the cursor moved on to the game since: the message's point, the UI's)
+    win::cursor_x=400;win::cursor_y=300;
+    win::wheel_event_at(win::hwnd,MAKEWPARAM(0,120),MAKELPARAM(40,50));
+    CHECK(win::hos_mouse_pointer(&out) && out.wheel==1);
+    wheel=0;win::hos_mouse_game_pointer(&gx,&gy,&gw,&gh,&pressed,&wheel);CHECK(!wheel);
+    // (a move published before the read: the notch keeps the point it turned at, where the UI scrolls; the next read the
+    //  pointer's own)
+    win::wheel_event_at(win::hwnd,MAKEWPARAM(0,120),MAKELPARAM(40,50));win::pointer_update(win::hwnd,0,0);
+    CHECK(win::hos_mouse_pointer(&out) && out.wheel==1 && WHEEL_X(out)==40 && WHEEL_Y(out)==50);
+    CHECK(out.x==400 && out.y==300);   // (and the pointer the live one, for the game menu's hover and drag)
+    win::pointer_update(win::hwnd,0,0);CHECK(win::hos_mouse_pointer(&out) && !out.wheel && out.x==400 && out.y==300);
+    // (a press and a notch in one read: the press at its point, the wheel at its own)
+    win::wheel_event_at(win::hwnd,MAKEWPARAM(0,120),MAKELPARAM(40,50));
+    win::menu_open=1;win::left_event(win::hwnd,MAKELPARAM(60,70));win::button_event(win::hwnd,WM_LBUTTONUP,0,MAKELPARAM(60,70));win::menu_open=0;
+    CHECK(win::hos_mouse_pointer(&out) && out.pressed==HOS_MOUSE_LEFT && out.x==60 && out.y==70);
+    CHECK(out.wheel==1 && WHEEL_X(out)==40 && WHEEL_Y(out)==50);
+    win::cursor_x=40;win::cursor_y=50;   // (and the other way: turned over the game, the cursor on the window now)
+    win::wheel_event_at(win::hwnd,MAKEWPARAM(0,120),MAKELPARAM(400,300));
+    CHECK(!win::hos_mouse_pointer(&out) || !out.wheel);
+    wheel=0;win::hos_mouse_game_pointer(&gx,&gy,&gw,&gh,&pressed,&wheel);CHECK(wheel==1);
+    win::cursor_x=400;win::cursor_y=300;   // (off the window: the game menu's click, wheel and release, as before)
+    win::left_event(win::hwnd,MAKELPARAM(400,300));
+    win::button_event(win::hwnd,WM_LBUTTONUP,0,MAKELPARAM(400,300));
+    CHECK(!win::hos_mouse_pointer(&out) || (!out.pressed && !out.released));
+    pressed=0;win::hos_mouse_game_pointer(&gx,&gy,&gw,&gh,&pressed,&wheel);CHECK(pressed==HOS_MOUSE_LEFT);
+    win::wheel_event(win::hwnd,MAKEWPARAM(0,120));
+    CHECK(!win::hos_mouse_pointer(&out) || !out.wheel);
+    wheel=0;win::hos_mouse_game_pointer(&gx,&gy,&gw,&gh,&pressed,&wheel);CHECK(wheel==1);
+    // (the owner chosen once: the UI's press goes on to its mailbox even if the window is gone from the next frame
+    //  before it is published, and its release follows it)
+    const MkwUiOutput none{};   // (the next frame draws no window: what the renderer hands over then, through tell_hits)
+    TELL_HITS(none, 1280, 720, false);
+    win::menu_press(win::hwnd,MAKELPARAM(40,50),HOS_MOUSE_LEFT);
+    CHECK(win::hos_mouse_pointer(&out) && out.pressed==HOS_MOUSE_LEFT);
+    pressed=0;win::hos_mouse_game_pointer(&gx,&gy,&gw,&gh,&pressed,&wheel);CHECK(!pressed);
+    win::button_event(win::hwnd,WM_LBUTTONUP,0,MAKELPARAM(40,50));
+    CHECK(win::hos_mouse_pointer(&out) && out.released==HOS_MOUSE_LEFT);
+    TELL_HITS(told, 1280, 720, false);
+    win::game_menu_open=0;win::play_wheel=0;win::play_wheel_ns=0;   // (in play, the mouse free)
+    win::cursor_x=40;win::cursor_y=50;
+    win::left_event(win::hwnd,MAKELPARAM(40,50));
+    CHECK(win::hos_mouse_pointer(&out) && out.pressed==HOS_MOUSE_LEFT && !win::mouse_captured);
+    win::button_event(win::hwnd,WM_LBUTTONUP,0,MAKELPARAM(40,50));
+    win::wheel_event(win::hwnd,MAKEWPARAM(0,120));
+    CHECK(win::hos_mouse_pointer(&out) && out.wheel==1 && win::play_wheel==0);
+    win::button_event(win::hwnd,WM_XBUTTONDOWN,MAKEWPARAM(0,XBUTTON1),MAKELPARAM(40,50));   // (the side buttons: their controls')
+    CHECK(!win::hos_mouse_pointer(&out) || !out.pressed);
+    TELL_HITS(told, 1280, 720, true);TELL_HITS(told, 1280, 720, false);   // (the UI answered the click on its window)
+    win::left_event(win::hwnd,MAKELPARAM(400,300));   // (off any window: the camera takes the mouse)
+    CHECK(win::mouse_captured);
+    win::left_event(win::hwnd,MAKELPARAM(40,50));   // (the camera has it: a click is its, whatever is under the hidden cursor)
+    CHECK(!win::hos_mouse_pointer(&out) || !out.pressed);
+    // (every rectangle the UI gives is kept, however many windows are open: the 70th, a dropdown's list, takes its click)
+    win::mouse_capture(win::hwnd,0);win::game_menu_open=1;
+    static float many[70][4];
+    for (int i = 0; i < 69; i++) many[i][0] = 1200, many[i][1] = (float)i, many[i][2] = 1201, many[i][3] = (float)i + 1;
+    many[69][0] = 600, many[69][1] = 400, many[69][2] = 700, many[69][3] = 500;
+    MkwUiOutput crowd{};crowd.hits = &many[0][0];crowd.nhits = 70;
+    TELL_HITS(crowd, 1280, 720, false);
+    win::left_event(win::hwnd,MAKELPARAM(650,450));
+    CHECK(win::hos_mouse_pointer(&out) && out.pressed==HOS_MOUSE_LEFT);
+    pressed=0;win::hos_mouse_game_pointer(&gx,&gy,&gw,&gh,&pressed,&wheel);CHECK(!pressed);
+    win::button_event(win::hwnd,WM_LBUTTONUP,0,MAKELPARAM(650,450));win::game_menu_open=0;
+    // (L13: a click on a window, read (the renderer tells it waiting), then one on the scene before the UI answered it:
+    //  the UI's still, never the camera's; once it answered, the camera's; and a UI that does not answer in a while
+    //  leaves the clicks as they were)
+    TELL_HITS(told, 1280, 720, false);
+    win::left_event(win::hwnd,MAKELPARAM(40,50));win::button_event(win::hwnd,WM_LBUTTONUP,0,MAKELPARAM(40,50));
+    CHECK(win::hos_mouse_pointer(&out) && out.pressed==HOS_MOUSE_LEFT);
+    TELL_HITS(told, 1280, 720, true);
+    win::left_event(win::hwnd,MAKELPARAM(400,300));win::button_event(win::hwnd,WM_LBUTTONUP,0,MAKELPARAM(400,300));
+    CHECK(!win::mouse_captured && win::hos_mouse_pointer(&out) && out.pressed==HOS_MOUSE_LEFT && out.x==400);
+    // (the answer that gives the window the focus, its whole-picture rectangle told with it in one step: the next click
+    //  on the scene is the UI's by that rectangle, nothing waiting; once the focus went, the camera's)
+    TELL_HITS(focused, 1280, 720, false);
+    win::left_event(win::hwnd,MAKELPARAM(400,300));win::button_event(win::hwnd,WM_LBUTTONUP,0,MAKELPARAM(400,300));
+    CHECK(!win::mouse_captured && win::hos_mouse_pointer(&out) && out.pressed==HOS_MOUSE_LEFT && out.x==400);
+    TELL_HITS(focused, 1280, 720, true);
+    TELL_HITS(told, 1280, 720, false);   // (answered)
+    win::left_event(win::hwnd,MAKELPARAM(400,300));CHECK(win::mouse_captured);
+    win::button_event(win::hwnd,WM_LBUTTONUP,0,MAKELPARAM(400,300));win::mouse_capture(win::hwnd,0);
+    win::left_event(win::hwnd,MAKELPARAM(40,50));win::button_event(win::hwnd,WM_LBUTTONUP,0,MAKELPARAM(40,50));
+    CHECK(win::hos_mouse_pointer(&out) && out.pressed==HOS_MOUSE_LEFT);
+    TELL_HITS(told, 1280, 720, true);
+    win::now_ns+=300000000;   // (no answer in 0.3 s: a stalled UI)
+    win::left_event(win::hwnd,MAKELPARAM(400,300));CHECK(win::mouse_captured);
+    win::button_event(win::hwnd,WM_LBUTTONUP,0,MAKELPARAM(400,300));win::mouse_capture(win::hwnd,0);
+    // (one click on the scene at one point of a transition where the host holds no lock of its own, each run from the
+    //  same start: the read that marks a press waiting, and the answer that clears it bringing the focus's whole
+    //  picture. Each is the UI's: a click never sees the press neither unread nor waiting, nor the answer without the
+    //  rectangles it brings)
+    int win_took = 0, win_clicks = 0;
+    const auto win_scene = [&] {
+        win_clicks++;
+        win::left_event(win::hwnd,MAKELPARAM(400,300));
+        win_took |= win::mouse_captured;
+        win::button_event(win::hwnd,WM_LBUTTONUP,0,MAKELPARAM(400,300));
+        if (win::mouse_captured) win::mouse_capture(win::hwnd,0);
+    };
+    // (the start: the window's rectangle alone, nothing waiting, an empty mailbox, the mouse free; a click on the window,
+    //  not read yet)
+    const auto win_unread = [&] {
+        // (told twice: the renderer tells the host only a change, and a run's read left it waiting)
+        TELL_HITS(told, 1280, 720, true);TELL_HITS(told, 1280, 720, false);hos_pointer_reset(&win::pointer);win::mouse_capture(win::hwnd,0);
+        win::left_event(win::hwnd,MAKELPARAM(40,50));win::button_event(win::hwnd,WM_LBUTTONUP,0,MAKELPARAM(40,50));
+        win_took = win_clicks = 0;
+    };
+    // (... and read: one press waiting, the mailbox empty, the window's rectangle alone)
+    const auto win_waiting = [&] {
+        win_unread();win::hos_mouse_pointer(&out);TELL_HITS(told, 1280, 720, true);
+        win_took = win_clicks = 0;
+    };
+    const auto win_one = [&](const char* what) {
+        return [&, what](int k) {
+            if (win_clicks != 1 || win_took) printf("FAIL: Windows, %s, gap %d: %d click(s), the camera %s\n", what, k, win_clicks, win_took ? "took it" : "did not");
+            CHECK(win_clicks == 1 && !win_took);
+        };
+    };
+    CHECK(fx_each_gap(win_unread, [&] { CHECK(win::hos_mouse_pointer(&out) && out.pressed==HOS_MOUSE_LEFT); },
+                      win_scene, win_one("the read")) >= 2);
+    CHECK(fx_each_gap(win_waiting, [&] { TELL_HITS(focused, 1280, 720, false); }, win_scene, win_one("the answer")) >= 2);
+    win::hos_mouse_pointer(&out);TELL_HITS(told, 1280, 720, false);hos_pointer_reset(&win::pointer);
+    TELL_HITS(none, 1280, 720, false);win::menu_open=1;
+    hos_pointer_reset(&sdl::pointer);sdl::ww=sdl::pw=1280;sdl::wh=sdl::ph=720;sdl::ptr_held=0;
+    sdl::menu_open=0;sdl::renderer=1;sdl::mouse_captured=0;
+    sdl::hos_display_ui_hits(UI_HITS_ARGS(drawn,1,1280,720,0));
+    sdl::down(40,50);sdl::up(40,50);   // (a tap over the window, both edges before a read)
+    CHECK(sdl::hos_mouse_pointer(&out) && out.pressed==HOS_MOUSE_LEFT && out.released==HOS_MOUSE_LEFT && !sdl::mouse_captured);
+    // (the wheel at the point the window's events had reached as it turned, not the cursor's now: SDL2's wheel event
+    //  carries none)
+    sdl::ptr_ev_x=40;sdl::ptr_ev_y=50;sdl::x=400;sdl::y=300;sdl::wheel_ev(1);
+    CHECK(sdl::hos_mouse_pointer(&out) && out.wheel==1);
+    sdl::ptr_ev_x=400;sdl::ptr_ev_y=300;sdl::x=40;sdl::y=50;sdl::wheel_ev(1);   // (turned off the window: not the UI's)
+    CHECK(!sdl::hos_mouse_pointer(&out) || !out.wheel);
+    // (an event with its own point (SDL3, SDL2 2.26+): that point, the events' one before it and the cursor's now
+    //  elsewhere; and a move published before the read: the notch keeps it)
+    sdl::x=400;sdl::y=300;sdl::wheel_ev_at(1,40,50);
+    CHECK(sdl::ptr_ev_x==40 && sdl::ptr_ev_y==50);
+    sdl::pointer_update(0,0);
+    CHECK(sdl::hos_mouse_pointer(&out) && out.wheel==1 && WHEEL_X(out)==40 && WHEEL_Y(out)==50 && out.x==400 && out.y==300);
+    // (L13: a click on a window, then one on the scene before the UI answered it (the frame with its new rectangles):
+    //  the UI's still, never the camera's; once it answered, the camera's; and not for ever: a UI that does not answer
+    //  leaves the clicks as they were)
+    sdl::down(40,50);sdl::up(40,50);
+    CHECK(sdl::hos_mouse_pointer(&out) && out.pressed==HOS_MOUSE_LEFT);
+    sdl::down(400,300);sdl::up(400,300);
+    CHECK(!sdl::mouse_captured && sdl::hos_mouse_pointer(&out) && out.pressed==HOS_MOUSE_LEFT && out.x==400);
+    sdl::hos_display_ui_hits(UI_HITS_ARGS(focus_rects,2,1280,720,0));   // (the answer bringing the focus' whole picture)
+    sdl::down(400,300);sdl::up(400,300);
+    CHECK(!sdl::mouse_captured && sdl::hos_mouse_pointer(&out) && out.pressed==HOS_MOUSE_LEFT && out.x==400);
+    sdl::hos_display_ui_hits(UI_HITS_ARGS(drawn,1,1280,720,0));   // (answered: the focus gone)
+    sdl::down(400,300);sdl::up(400,300);CHECK(sdl::mouse_captured);
+    sdl::mouse_capture(0);sdl::ptr_held=0;
+    sdl::down(40,50);sdl::up(40,50);CHECK(sdl::hos_mouse_pointer(&out) && out.pressed==HOS_MOUSE_LEFT);
+    sdl::now_ns+=300000000;   // (no answer in 0.3 s: a stalled UI)
+    sdl::down(400,300);sdl::up(400,300);CHECK(sdl::mouse_captured);
+    sdl::mouse_capture(0);sdl::ptr_held=0;sdl::hos_display_ui_hits(UI_HITS_ARGS(drawn,1,1280,720,0));
+    hos_pointer_reset(&sdl::pointer);
+    // (the same two transitions on Linux, one click at one gap a run, each run from the same start)
+    int sdl_took = 0, sdl_clicks = 0;
+    const auto sdl_scene = [&] {
+        sdl_clicks++;
+        sdl::down(400,300);
+        sdl_took |= sdl::mouse_captured;
+        sdl::up(400,300);
+        if (sdl::mouse_captured) sdl::mouse_capture(0);
+        sdl::ptr_held = 0;
+    };
+    const auto sdl_unread = [&] {
+        sdl::hos_display_ui_hits(UI_HITS_ARGS(drawn,1,1280,720,0));hos_pointer_reset(&sdl::pointer);
+        sdl::mouse_capture(0);sdl::ptr_held=0;
+        sdl::down(40,50);sdl::up(40,50);
+        sdl_took = sdl_clicks = 0;
+    };
+    const auto sdl_waiting = [&] { sdl_unread();sdl::hos_mouse_pointer(&out);sdl_took = sdl_clicks = 0; };
+    const auto sdl_one = [&](const char* what) {
+        return [&, what](int k) {
+            if (sdl_clicks != 1 || sdl_took) printf("FAIL: Linux, %s, gap %d: %d click(s), the camera %s\n", what, k, sdl_clicks, sdl_took ? "took it" : "did not");
+            CHECK(sdl_clicks == 1 && !sdl_took);
+        };
+    };
+    CHECK(fx_each_gap(sdl_unread, [&] { CHECK(sdl::hos_mouse_pointer(&out) && out.pressed==HOS_MOUSE_LEFT); },
+                      sdl_scene, sdl_one("the read")) >= 2);
+    CHECK(fx_each_gap(sdl_waiting, [&] { sdl::hos_display_ui_hits(UI_HITS_ARGS(focus_rects,2,1280,720,0)); },
+                      sdl_scene, sdl_one("the answer")) >= 2);
+    sdl::hos_mouse_pointer(&out);sdl::hos_display_ui_hits(UI_HITS_ARGS(drawn,1,1280,720,0));hos_pointer_reset(&sdl::pointer);
+    sdl::down(40,50,4);sdl::up(40,50,4);   // (a side button: its controls', and the camera takes the mouse, as before)
+    CHECK(!sdl::hos_mouse_pointer(&out) || !out.pressed);
+    CHECK(sdl::mouse_captured);
+    sdl::mouse_capture(0);sdl::ptr_held=0;
+    sdl::down(400,300);   // (off the window: the camera's)
+    CHECK(sdl::mouse_captured);
+    sdl::ptr_held=0;sdl::down(40,50);   // (the camera has it: the camera's)
+    CHECK(!sdl::hos_mouse_pointer(&out) || !out.pressed);
+    sdl::mouse_capture(0);sdl::hos_display_ui_hits(UI_HITS_ARGS(nullptr,0,1280,720,0));sdl::menu_open=1;sdl::ptr_held=0;
     // Concurrent resize/scale samples are never torn. All button edges and wheel steps are drained once.
     HosPointer state = HOS_POINTER_INIT;
     std::atomic<bool> done{false}; std::atomic<int> reads{0};
