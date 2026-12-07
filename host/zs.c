@@ -22,6 +22,8 @@ void hos_log(const char *fmt, ...);
 #ifdef _WIN32
 #include <io.h>
 #else
+#include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 #define ZSTD_STATIC_LINKING_ONLY
@@ -316,22 +318,76 @@ uint64_t hos_zs_content_size(const char *path) {
 /* a zstd frame of raw blocks: its header for n bytes (the 4-byte content size, a window of 128 KB: raw blocks never look back,
    and a single-segment frame's window, the whole content, is more than decoders take: zstd's own refuses 244 MB); 0 when n
    does not fit in 4 bytes. Then each raw block: k bytes (at most 128 KB), last for the frame's last */
+static void zs_raw_head_bytes(uint8_t head[10], uint64_t n) {
+    const uint8_t h[10] = {0x28, 0xB5, 0x2F, 0xFD, 0x80 /* (FCS 4 bytes, not single segment, no checksum, no dictionary) */,
+                           7 << 3 /* (window 2^(10+7)) */, (uint8_t)n, (uint8_t)(n >> 8), (uint8_t)(n >> 16), (uint8_t)(n >> 24)};
+    memcpy(head, h, 10);
+}
+static void zs_raw_block_bytes(uint8_t b3[3], size_t k, int last) {
+    const uint32_t bh = (uint32_t)(k << 3) | (last ? 1u : 0u);
+    b3[0] = (uint8_t)bh, b3[1] = (uint8_t)(bh >> 8), b3[2] = (uint8_t)(bh >> 16);
+}
 static int zs_raw_head(FILE *out, uint64_t n) {
     if (n >= 0xFFFFFFFFull) return 0;
-    const uint8_t head[10] = {0x28, 0xB5, 0x2F, 0xFD, 0x80 /* (FCS 4 bytes, not single segment, no checksum, no dictionary) */,
-                              7 << 3 /* (window 2^(10+7)) */, (uint8_t)n, (uint8_t)(n >> 8), (uint8_t)(n >> 16), (uint8_t)(n >> 24)};
+    uint8_t head[10];
+    zs_raw_head_bytes(head, n);
     return fwrite(head, 1, 10, out) == 10;
 }
 static int zs_raw_block(FILE *out, const uint8_t *data, size_t k, int last) {
-    const uint32_t bh = (uint32_t)(k << 3) | (last ? 1u : 0u);
-    const uint8_t b3[3] = {(uint8_t)bh, (uint8_t)(bh >> 8), (uint8_t)(bh >> 16)};
+    uint8_t b3[3];
+    zs_raw_block_bytes(b3, k, last);
     return fwrite(b3, 1, 3, out) == 3 && fwrite(data, 1, k, out) == k;
 }
 
-/* data as a zstd frame of raw blocks of 128 KB, written beside path and moved over it */
-int hos_zs_write(const char *path, const uint8_t *data, size_t n) {
+/* 1 when path already holds data as hos_zs_write writes it: the same raw blocks, so the same bytes once decoded. The
+   prompts' font and size tables are made again at each start and come out the same: read back (1.8 MB, most often from
+   the system's cache), they need no write, no flush to the disk and no rename. Compared block by block as the file is
+   read, against the bytes zs_raw_head and zs_raw_block would write: no second copy, nothing decoded. Its length first: a
+   file of another length is written without a read, and nothing can follow the last block */
+static int zs_same(const char *path, const uint8_t *data, size_t n) {
+    if (n >= 0xFFFFFFFFull) return 0;
+#ifdef _WIN32
+    FILE *f = fopen(path, "rb");
+#else
+    struct stat st;   /* (a regular file only: a FIFO or a device there is not waited on, it is written over as before) */
+    const int fd = open(path, O_RDONLY | O_NONBLOCK);
+    FILE *f = fd >= 0 && fstat(fd, &st) == 0 && S_ISREG(st.st_mode) ? fdopen(fd, "rb") : NULL;
+    if (fd >= 0 && !f) close(fd);
+#endif
+    if (!f) return 0;
+    const long long blocks = n ? (long long)((n + 131071) / 131072) : 1;   /* (an empty data's one block) */
+    uint8_t *got = NULL, want[10];
+    int same = fseek(f, 0, SEEK_END) == 0 && _ftelli64(f) == 10 + 3 * blocks + (long long)n && fseek(f, 0, SEEK_SET) == 0 &&
+               (got = (uint8_t *)malloc(131072)) != NULL;
+    zs_raw_head_bytes(want, n);
+    same = same && fread(got, 1, 10, f) == 10 && !memcmp(got, want, 10);
+    size_t at = 0;
+    while (same) {
+        const size_t k = n - at < 131072 ? n - at : 131072;
+        zs_raw_block_bytes(want, k, at + k == n);
+        same = fread(got, 1, 3, f) == 3 && !memcmp(got, want, 3) && fread(got, 1, k, f) == k && (!k || !memcmp(got, data + at, k));
+        at += k;
+        if (at == n) break;
+    }
+    fclose(f);
+    free(got);
+    return same;
+}
+static int zs_there(const char *path) {
+#ifdef _WIN32
+    return _access(path, 0) == 0;
+#else
+    return access(path, F_OK) == 0;
+#endif
+}
+
+/* data as a zstd frame of raw blocks of 128 KB, written beside path and moved over it; with keep, nothing written when
+   path holds that already (zs_same) and no .new is beside it (one a write stopped before its rename left: written, the
+   write takes it) */
+static int zs_write(const char *path, const uint8_t *data, size_t n, int keep) {
     char tmp[4096 + 8];   /* (HOS_PATH_CAP and ".new": a path that does not fit is refused, never cut) */
     if (snprintf(tmp, sizeof tmp, "%s.new", path) >= (int)sizeof tmp) return 0;
+    if (keep && !zs_there(tmp) && zs_same(path, data, n)) return 1;
     FILE *f = fopen(tmp, "wb");
     if (!f) return 0;
     int ok = zs_raw_head(f, n);
@@ -351,3 +407,8 @@ int hos_zs_write(const char *path, const uint8_t *data, size_t n) {
     if (!ok) return remove(tmp), 0;
     return MoveFileExA(tmp, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
 }
+int hos_zs_write(const char *path, const uint8_t *data, size_t n) { return zs_write(path, data, n, 0); }
+/* hos_zs_write, but nothing written when path holds data already (1 then too): for the button prompts' font and size
+   tables (host/prompts.c), made again at each start and the same. The other writers (content's merged size table, the
+   mod cache's archives) count and date what they write: theirs is always written */
+int hos_zs_keep(const char *path, const uint8_t *data, size_t n) { return zs_write(path, data, n, 1); }
