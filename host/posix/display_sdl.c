@@ -510,7 +510,11 @@ static void set_fullscreen(int on) {
         return;
     }
     failed_logged=0;
-    fullscreen=hos_sdl_is_fullscreen(window); hos_posix_window[3]=fullscreen;
+    /* (what was asked is the state: SteamOS's Gamescope composites the game to the whole screen but never grants
+       SDL's fullscreen flag, and a menu that read the flag back would "correct" the player's own Fullscreen off
+       and save that, starting them windowed every time: issue #3498. hos_sdl_fullscreen_target already returned
+       ok, so the request stands.) */
+    fullscreen=on; hos_posix_window[3]=on;
     refresh_monitors();
     hos_log("display: %s", fullscreen ? "fullscreen (F11 for a window)" : "windowed");
 }
@@ -1144,7 +1148,8 @@ void hos_display_loop(void) {
         hos_sdl_pads_pump();
         if (GetTickCount() - refresh_asked >= 1000) {   /* (the window may have moved to another display) */
             refresh_asked = GetTickCount();
-            fullscreen=hos_sdl_is_fullscreen(window); hos_posix_window[3]=fullscreen;
+            /* (fullscreen stays what was asked, not what the compositor reports: see set_fullscreen, issue #3498.
+               refresh_monitors and the retarget below still follow a display change.) */
             refresh_monitors();
             if (fullscreen) set_fullscreen(1);
             int dw,dh;
