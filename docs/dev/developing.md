@@ -724,6 +724,87 @@ other than to 0 against unset: the renderer takes `HOS_AB`'s bare number, which 
 only there (`RX_VK_PIPE_FAST=3` is mode 1 from the environment, mode 2 from `HOS_AB`). An in-run comparison with no
 frames of a side (`HOS_AB` refused) is refused, not reported.
 
+### Benchmark the replay without the game
+
+A change to the replay's per-draw path (`gpu/vk/vk_replay.cpp`, `vk_draw.cpp`, the program pick, descriptors, the
+recording) can be measured and checked without the game. [`tests/replay_bench.cpp`](../../tests/replay_bench.cpp) loads
+a built `longshot_vk.dll` (`.so`) with a host of its own, writes synthetic NVN work (a render target, textures, uniform,
+storage, index and vertex buffers, and programs of a few hand-encoded instructions that read them; no game code or data),
+and replays it on the real Vulkan device: the real `replay()`, `draw()` and `dispatch()`. It times each frame's replay
+and reports the time per draw or dispatch; with `--census` it also counts and hashes every Vulkan command the renderer
+records, and reads back the picture (each draw covers most of the target: the last draws show) and the storage buffers the dispatches wrote.
+
+1. Build each renderer: `python -I scripts/dev.py vk` builds `build-windows/vk-work/build/longshot_vk.dll`.
+   Copy `main`'s aside before building the change.
+2. Run it (one job at a time on the PC, like any measurement):
+
+   ```sh
+   python -I tests/test_replay_bench.py --dll main/longshot_vk.dll                                  # one renderer
+   python -I tests/test_replay_bench.py --dll main/longshot_vk.dll --dll-b change/longshot_vk.dll --census
+   python -I tests/test_replay_bench.py --dll change/longshot_vk.dll --env-b RX_VK_MY_SWITCH=0 --census   # a switch
+   python -I tests/test_replay_bench.py --dll main/longshot_vk.dll -- --scene dispatches --programs 32
+   ```
+
+   Each run is its own process from an empty folder, A and B alternated (`--runs`, 5 a side). `--cxx` and `--headers`
+   (Vulkan-Headers' `include`) default to what `tests/run_all.py` finds: a new worktree has neither `tools/headers`
+   (`mise run tools`) nor `_deps` (`mise run test-deps`), so there set `LONGSHOT_HEADERS` to a tools bundle's `headers`
+   folder (the one holding `vulkanheaders/<version>/include`), or pass `--headers <Vulkan-Headers>/include`.
+3. Read it: each side's scene and empty-frame replay times, `us each` (the replay's time per draw or dispatch: scene
+   less empty, divided by their count) of the fastest frames and of the medians, and `B - A` of each. The fastest
+   frames' is the steadier: `main` against itself, 5 runs a side, came within 2.2 % with draws in two sets of runs
+   (within 1.6 % in four with `--geom-mb 0`; the medians within 4 %), and within 2.5 % with dispatches alone, whose
+   frames are short. A smaller difference than that needs more runs (`--runs 10`) or a set repeated. With
+   `--census`: how many of the scene's draws and
+   dispatches reached Vulkan (fewer is a skipped draw: a program that did not translate, a missing binding), and
+   whether A and B record the same commands (by kind: count and a hash of the arguments and the data they point to,
+   handles numbered as first submitted), in the same order and the same picture. The order is the commands' as their command buffers were submitted,
+   whichever thread recorded each buffer and however the commands were split into buffers: a path recording parts on
+   another thread compares with the serial one. A fast path with its switch off and on must give the same census.
+   A bound descriptor set is hashed as what was written to it, its handles numbered with the bind's, not by its own
+   handle, which a pool reset gives out again; descriptor writes, made on the device, are counted as made.
+   `vkCmdUpdateBuffer`'s bytes are left out (the guest page table's device addresses differ from run to run), and so
+   are `pNext` chains. Another handle the driver gives out again (a buffer, an image) keeps the number it first had.
+   A pipeline is compared by its place among those used, and the bench's programs draw alike: a path that swaps two
+   programs at every bind is not seen. The census covers 4 scene frames after the warm-up (`--warmup`).
+   Each `us each` also comes as `us a frame`, times the scene's draws and dispatches: the default scene's 2000 draws are
+   about the Market's a frame (some 2,100), so read it against the game's frame, 10.6 ms at 94 fps in the Market center
+   on a Ryzen 7 5700X3D with an RX 9070 XT, where 3-pair A/Bs in the game have moved by 1 to 2 % from pair to pair. A
+   gain of 100 us a frame (1 %) does not show there, however large a share of a draw it is.
+
+| Bench option (after `--`) | Default | What it changes |
+|---|---|---|
+| `--scene draws\|dispatches\|mixed` | `draws` | What a frame holds |
+| `--draws N`, `--dispatches N` | 2000, 150 | How many a frame |
+| `--programs N` | 8 | Programs cycled through (each its own translation and pipeline) |
+| `--textures N`, `--ubos N` | 4, 2 | Textures the fragment stage samples, uniform buffers bound to each of the draws' stages (0..32, 0..14; a dispatch uses one, whatever N). Each round of the programs, a program meets the next ones |
+| `--change-every N` | 2 | Every N draws, and every N dispatches, a program and its bindings are bound again, going round the programs (below 1 counts as 1; about the Market's mix: 0.5 a draw) |
+| `--arrays` | indexed | Draws without an index buffer |
+| `--geom-mb N` | 256 | Each draw's indices, and each vertex buffer it binds, at a place of their own, spread over N MB of 64 MB pools that the renderer imports and mirrors as it does the game's (sparse mirrors where the device has them). 0: eight meshes in one pool, which every index and vertex lookup finds again |
+| `--frames N`, `--warmup N` | 60, 20 | Measured and warm-up frames (each measured scene frame is paired with an empty one) |
+
+Keep the geometry pools for a change to how buffers are found (`gpu_buffer_bind`, the read spans, the draws' index and
+vertex lookups): with the eight meshes a cache there hits all but every lookup, and the game's draws are spread over
+hundreds of megabytes of models. One such cache (`RX_VK_GEOM_SPAN_FAST`) found 99.9 % of its lookups in it with the
+meshes, 33 % with the pools and 40 % in the game, and was no faster with the pools, nor in the game. The mirrors are
+the device's: sparse on a discrete GPU with strict sparse residency for buffers (as an RX 9070 XT), whole on other
+discrete GPUs, where a lookup takes another path (`RX_VK_MIRROR_SPARSE=0` on both sides gives whole ones, for a second
+A/B of such a change); an integrated GPU mirrors none, and its lookups read the imported pools.
+`--keep-logs DIR` keeps each run's renderer log (`A-1.log`, `census-B.log`, ...), where a switch's check mode counts.
+
+The bench's environment is the shell's without its `RX_`, `HOS_`, `LONGSHOT_` and `OOT_` variables (it names those
+it left out): a switch reaches a side only through `--env-a` or `--env-b`.
+The renderer's switches come from the environment, as in the game (not `switches.def`'s `SETTING` rows or
+`LONGSHOT_SET`: the bench's host has no settings, and refuses them); the bench sets `RX_VK_ASYNC=0` (the replay runs on the submitting thread, so the
+call's time is the replay thread's: the replay, its captures of guest memory and its submissions to the driver),
+`RX_VK_RECORDER=0`, `RX_VK_PRECOMPILE=0` and `RX_VK_FRAMEGEN=0` when they are not set. With `RX_VK_ASYNC=1` a frame is
+timed until `nvn_replayed` reports it, which follows the GPU's progress too. The census needs the renderer to load
+Vulkan through the host, as it does on Windows; on Linux it opens `libvulkan.so.1` itself, and the census refuses.
+Where the renderer diffs its write-backs on the GPU (a mirrored pool), that pass's dispatch and its table's address
+enter the census too: if two runs of one renderer differ there, compare with `RX_VK_WB_DIFF=0` on both sides. The
+storage hash is each storage buffer's last dispatch's result. The bench measures the CPU's side of the replay: its
+shaders are a few instructions and its target 256 x 256, so the GPU's time is not the game's. A gain here still needs the game's A/B ([above](#measure-a-change)) before it is
+claimed. In `tests/run_all.py`, without a GPU, the bench's self-test runs: its streams, programs and census hashing.
+
 ### Measure the build time
 
 A change to the lifter, the compile flags, the shader preparation or `tools.lock` measures the players' build time
