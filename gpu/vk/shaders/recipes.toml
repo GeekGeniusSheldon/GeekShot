@@ -375,6 +375,15 @@ GetBilinearSamplingData(fUv + fMotionVectorHalf * CurrScale(), GetOpticalFlowSiz
 '''
 
 [[fsr3.patches]]
+file = "ffx_frameinterpolation_callbacks_glsl.h"
+old = '''
+    FfxInt32x2 iOpticalFlowSize = FfxInt32x2((1.0 / cbFI.opticalFlowScale) / FfxFloat32x2(cbFI.opticalFlowBlockSize.xx));
+'''
+new = '''
+    FfxInt32x2 iOpticalFlowSize = FfxInt32x2(ceil((1.0 / cbFI.opticalFlowScale) / FfxFloat32x2(cbFI.opticalFlowBlockSize.xx) - 1e-4));
+'''
+
+[[fsr3.patches]]
 file = "ffx_frameinterpolation_reconstruct_previous_depth.h"
 old = '''
     ReconstructPrevDepth(iPxPos, 1, fDilatedDepth, fMotionVector * 0.5f, RenderSize());

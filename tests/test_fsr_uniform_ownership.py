@@ -38,7 +38,7 @@ def main():
             fields = "slot_fi=0,slot_pyramid=0,slot_of=0,slot_of_spd=0" if fi else "slot_fsr=0,slot_spd=0"
             # (frame interpolation: generate returns how many frames it made, 0 for none, and has a block per made frame;
             # these are made frame 0's, of a set with none to make: AMD's midpoint, the bytes as set)
-            ready = "uint32_t ready=1;" if fi else ""
+            ready = "uint32_t ready=1,of_width=1920,of_height=1080,of_levels=7;" if fi else ""
             state = "struct { VkDeviceSize " + fields + ",frame_stride=0;bool lut_uploaded=true,first_evaluation=true,first_frame=true,prepared_dynamic=false;uint64_t sequence=0;uint32_t parity=0;" + ready + "Image made[1];} g;"
             refused = "return 0;" if fi else "return false;"
             if fi:
@@ -66,7 +66,7 @@ def main():
                 extra += "pending.push_back({{" + binding + ".buffer," + binding + ".offset," + binding + ".size,0},{reinterpret_cast<uint8_t*>(&" + expected + "),reinterpret_cast<uint8_t*>(&" + expected + ")+sizeof " + expected + "}});"
             if fi:
                 extra += block(source, "    const auto cb_of =") + ";"
-                extra += "for(uint32_t level=0;level<=kOfLevels;level++){OfConstants expected=of;if(level)expected.pyramid_level=level-1;auto r=cb_of(level);pending.push_back({{r.buffer,r.offset,r.size,0},{reinterpret_cast<uint8_t*>(&expected),reinterpret_cast<uint8_t*>(&expected)+sizeof expected}});}"
+                extra += "for(uint32_t level=0;level<=g.of_levels;level++){OfConstants expected=of;if(level){expected.input_luma_resolution[0]=(int32_t)g.of_width;expected.input_luma_resolution[1]=(int32_t)g.of_height;expected.pyramid_level_count=g.of_levels;expected.pyramid_level=level-1;}auto r=cb_of(level);pending.push_back({{r.buffer,r.offset,r.size,0},{reinterpret_cast<uint8_t*>(&expected),reinterpret_cast<uint8_t*>(&expected)+sizeof expected}});}"
             entry = "uint32_t generate(" if fi else "bool upscale("
             a = source.index(entry)
             b = source.index("if (!uniforms.binding) " + refused, a) + len("if (!uniforms.binding) " + refused)

@@ -320,6 +320,9 @@ struct State {
     bool sized = false;                  ///< the images but `made` exist, at the sizes above
     uint32_t ready = 0;                  ///< how many of `made` exist (as many as a set has asked for: ensure_made)
     uint32_t general = 0;                ///< made[0..general) are in GENERAL; those after, made since, are not yet
+    bool of_half_res = false;            ///< optical flow runs on luma mips 1..6 (uw/2 x uh/2) instead of 0..6
+    uint32_t of_width = 0, of_height = 0; ///< luma dimensions the optical flow search runs at (uw/2 x uh/2 or uw x uh)
+    uint32_t of_levels = kOfLevels;      ///< pyramid levels walked by OF search (6 in half-res, 7 in full-res)
     uint32_t flow_width[kOfLevels]{}, flow_height[kOfLevels]{};
 
     // Constant block layout; storage belongs to each recording, not a fixed frame ring.
@@ -746,6 +749,14 @@ bool ensure_made(uint32_t n) {
     return true;
 }
 
+/// Whether FSR 3.1 optical flow runs at half display resolution (luma mips 1..6 instead of 0..6, 4x fewer search/filter pixels):
+/// >= 1080p on integrated GPUs, >= 1440p on discrete GPUs; requires both dimensions >= 16 so half-res has >= 8x8 blocks.
+bool optical_flow_half_res(uint32_t width, uint32_t height, bool integrated) {
+    if (width < 16 || height < 16) return false;
+    const uint64_t pixels = (uint64_t)width * height;
+    return integrated ? pixels >= 1920ull * 1080ull : pixels >= 2560ull * 1440ull;
+}
+
 bool prepare(uint32_t width, uint32_t height, uint32_t render_width, uint32_t render_height,
              VkFormat present_format, uint32_t made_frames) {
     if (!capable() || g.failed) return false;
@@ -818,12 +829,19 @@ bool prepare(uint32_t width, uint32_t height, uint32_t render_width, uint32_t re
     // The flow pyramid's levels are halved rounding up, which is not what a mip chain does: the SDK
     // allocates a texture a level for exactly this reason, and so does this. The luma pyramid's
     // levels are halved rounding down, which is a mip chain, so that one is a single mipped image.
-    g.flow_width[0] = (uw + kOfBlockSize - 1) / kOfBlockSize;
-    g.flow_height[0] = (uh + kOfBlockSize - 1) / kOfBlockSize;
-    for (uint32_t l = 1; l < kOfLevels; l++) {
+    // In half-res mode, luma is still prepared at display size (mips 0..6) and optical flow walks
+    // mips 1..6 (uw/2 x uh/2 -> 6 levels), cutting search/filter/scale/vector-field work by 4x.
+    const bool half_res = optical_flow_half_res(uw, uh, dev.props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU);
+    const uint32_t of_w = half_res ? std::max(1u, uw / 2) : uw;
+    const uint32_t of_h = half_res ? std::max(1u, uh / 2) : uh;
+    const uint32_t of_levels = half_res ? kOfLevels - 1 : kOfLevels;
+    g.flow_width[0] = (of_w + kOfBlockSize - 1) / kOfBlockSize;
+    g.flow_height[0] = (of_h + kOfBlockSize - 1) / kOfBlockSize;
+    for (uint32_t l = 1; l < of_levels; l++) {
         g.flow_width[l] = (g.flow_width[l - 1] + 1) / 2;
         g.flow_height[l] = (g.flow_height[l - 1] + 1) / 2;
     }
+    for (uint32_t l = of_levels; l < kOfLevels; l++) g.flow_width[l] = g.flow_height[l] = 0;
     const uint32_t pyramid_w = std::max(1u, uw / 2), pyramid_h = std::max(1u, uh / 2);
     const uint32_t pyramid_levels = std::min(
         kPyramidMips,
@@ -838,9 +856,10 @@ bool prepare(uint32_t width, uint32_t height, uint32_t render_width, uint32_t re
     bool made = true;
     for (uint32_t i = 0; i < 2 && made; i++) {
         made = made && make_image(g.of_luma[i], VK_FORMAT_R8_UINT, uw, uh, luma_levels);
-        for (uint32_t l = 0; l < kOfLevels && made; l++)
+        for (uint32_t l = 0; l < of_levels && made; l++)
             made = made && make_image(g.of_flow[i][l], VK_FORMAT_R16G16_SINT, g.flow_width[l],
                                       g.flow_height[l]);
+        for (uint32_t l = of_levels; l < kOfLevels; l++) drop_image(g.of_flow[i][l]);
     }
     made = made && make_image(g.of_vector, VK_FORMAT_R16G16_SINT, g.flow_width[0], g.flow_height[0]);
     // The flow this backend records carries no per-block confidence, and neither does the SDK's: its
@@ -869,6 +888,7 @@ bool prepare(uint32_t width, uint32_t height, uint32_t render_width, uint32_t re
         return false;
     }
     g.width = uw, g.height = uh, g.render_width = rw, g.render_height = rh;
+    g.of_half_res = half_res, g.of_width = of_w, g.of_height = of_h, g.of_levels = of_levels;
     g.present_format = present_format;
     g.sized = true;
     g.in_general = false;
@@ -876,9 +896,9 @@ bool prepare(uint32_t width, uint32_t height, uint32_t render_width, uint32_t re
     g.first_frame = true;
     g.parity = 0;
     g.of_frame_index = 0;
-    logf("vk: fsr3fi: %ux%u from %ux%u inputs, flow %ux%u, pyramid %ux%u with %u levels (format %d)",
-         uw, uh, rw, rh, g.flow_width[0], g.flow_height[0], pyramid_w, pyramid_h, pyramid_levels,
-         (int)present_format);
+    logf("vk: fsr3fi: %ux%u from %ux%u inputs, flow %ux%u%s, pyramid %ux%u with %u levels (format %d)",
+         uw, uh, rw, rh, g.flow_width[0], g.flow_height[0], half_res ? " (half-res)" : "",
+         pyramid_w, pyramid_h, pyramid_levels, (int)present_format);
     return ensure_made(made_frames);
 }
 
@@ -978,16 +998,17 @@ uint32_t generate(VkCommandBuffer cmd, const Inputs& in, const float* times, uin
     // the game drew on it)
     k.hudless_attached_factor = hudless ? 1 : 0;
     k.distortion_field_size[0] = 1, k.distortion_field_size[1] = 1;
-    // GetOpticalFlowSize() in the GLSL reads this back as (1 / scale) / block size, so the scale is
-    // the reciprocal of the display size and nothing else; it is also what turns a flow vector in
-    // luma pixels into the UV motion the vector field packs.
-    k.optical_flow_scale[0] = 1.0f / (float)uw, k.optical_flow_scale[1] = 1.0f / (float)uh;
+    // GetOpticalFlowSize() in the GLSL reads this back as ceil((1.0 / scale) / block_size - 1e-4),
+    // rounding up partial 8x8 blocks so half-res sizes like 960x540 produce 120x68 matching
+    // g.flow_width[0] x g.flow_height[0]; it is also what turns a flow vector in luma pixels into
+    // the UV motion the vector field packs.
+    k.optical_flow_scale[0] = 1.0f / (float)g.of_width, k.optical_flow_scale[1] = 1.0f / (float)g.of_height;
     k.optical_flow_block_size = (int32_t)kOfBlockSize;
     // (no debug view, no debug bar; the HUD kept where it is: marked in the colour's alpha, or else guessed)
     // (HUD-less: no HUD in either source to keep, and AMD's inpainting lays this frame's over the made one)
     k.dispatch_flags = hudless ? 0u : keep_static_flag() | (keep_static_flag() && in.hud_mask ? kHudMask : 0u);
     k.max_render_size[0] = rw, k.max_render_size[1] = rh;
-    k.optical_flow_half_res_mode = 0;
+    k.optical_flow_half_res_mode = g.of_half_res ? 1 : 0;
     k.num_instances = 1;
     k.interpolation_rect_base[0] = 0, k.interpolation_rect_base[1] = 0;
     k.interpolation_rect_size[0] = uw, k.interpolation_rect_size[1] = uh;
@@ -1052,9 +1073,13 @@ uint32_t generate(VkCommandBuffer cmd, const Inputs& in, const float* times, uin
     }
     memcpy(mapped + at_game_pyramid, &game_pyramid, sizeof game_pyramid);
     memcpy(mapped + at_frame_pyramid, &frame_pyramid, sizeof frame_pyramid);
-    memcpy(mapped + at_of, &of, sizeof of);   // (slot 0: the passes before the flow's own pyramid)
-    for (uint32_t l = 0; l < kOfLevels; l++) {
+    memcpy(mapped + at_of, &of, sizeof of);   // (slot 0: prepare_luma / luminance_pyramid / scd at full uw x uh)
+    for (uint32_t l = 0; l < g.of_levels; l++) {
         OfConstants level = of;
+        // LoadFirstImagePackedLuma/LoadSecondImagePackedLuma clamp against DisplaySize() >> pyramid_level,
+        // so the search/scale passes receive g.of_width x g.of_height (uw/2 x uh/2 in half-res mode).
+        level.input_luma_resolution[0] = (int32_t)g.of_width, level.input_luma_resolution[1] = (int32_t)g.of_height;
+        level.pyramid_level_count = g.of_levels;
         level.pyramid_level = l;
         memcpy(mapped + at_of + (VkDeviceSize)(l + 1) * g.slot_of, &level, sizeof level);
     }
@@ -1142,11 +1167,13 @@ uint32_t generate(VkCommandBuffer cmd, const Inputs& in, const float* times, uin
     // at every level as well as at every frame: the search writes A, the filter reads A and writes B,
     // and the scale reads B and seeds the next level down. The index arithmetic is the SDK's
     // (isOddFrame != isOddLevel), written as one exclusive or.
-    for (int32_t l = (int32_t)kOfLevels - 1; l >= 0; l--) {
+    const uint32_t mip_shift = g.of_half_res ? 1u : 0u;
+    for (int32_t l = (int32_t)g.of_levels - 1; l >= 0; l--) {
         const uint32_t a = ((p ^ (uint32_t)l) & 1u), b = a ^ 1u;
-        const uint32_t luma_w = std::max(1u, (uint32_t)uw >> l), luma_h = std::max(1u, (uint32_t)uh >> l);
+        const uint32_t luma_w = std::max(1u, g.of_width >> l), luma_h = std::max(1u, g.of_height >> l);
         {
-            const Resource res[]{level(g.of_luma[p], (uint32_t)l), level(g.of_luma[q], (uint32_t)l),
+            const Resource res[]{level(g.of_luma[p], (uint32_t)l + mip_shift),
+                                 level(g.of_luma[q], (uint32_t)l + mip_shift),
                                  tex(g.of_flow[a][l]), tex(g.of_scd_output),
                                  cb_of((uint32_t)l + 1)};
             // 64 threads a group, each covering four luma pixels across and sixteen rows down.
@@ -1162,7 +1189,8 @@ uint32_t generate(VkCommandBuffer cmd, const Inputs& in, const float* times, uin
                         groups(g.flow_height[l], 4));
         }
         if (l > 0) {
-            const Resource res[]{level(g.of_luma[p], (uint32_t)l), level(g.of_luma[q], (uint32_t)l),
+            const Resource res[]{level(g.of_luma[p], (uint32_t)l + mip_shift),
+                                 level(g.of_luma[q], (uint32_t)l + mip_shift),
                                  tex(g.of_flow[b][l]), tex(g.of_flow[b][l - 1]),
                                  tex(g.of_scd_output), cb_of((uint32_t)l + 1)};
             record_pass(cmd, P_OF_SCALE, res, 6, groups(g.flow_width[l - 1], 4),

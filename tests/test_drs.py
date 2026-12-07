@@ -736,7 +736,10 @@ constexpr VkImageSubresourceRange ALL_LEVELS{VK_IMAGE_ASPECT_COLOR_BIT, 0, VK_RE
 enum PassId { P_COUNT = 1 };
 static int PASSES[P_COUNT] = {};
 struct Pipeline { VkPipeline pipeline = VK_NULL_HANDLE; };
-struct { VkPhysicalDevice physical = (VkPhysicalDevice)(uintptr_t)1; } dev;
+struct {
+    VkPhysicalDevice physical = (VkPhysicalDevice)(uintptr_t)1;
+    VkPhysicalDeviceProperties props{};
+} dev;
 
 static int checks = 0, failures = 0;
 #define CHECK(cond) do { \
@@ -904,7 +907,7 @@ def check_fsr3fi(cxx, headers):
         block(fi, "struct State {") + ";",
         FSR3FI_SPIES,
     ]
-    for marker in ("std::vector<Image*> display_images()", "std::vector<Image*> render_images()",
+    for marker in ("bool optical_flow_half_res(", "std::vector<Image*> display_images()", "std::vector<Image*> render_images()",
                    "std::vector<Image*> all_images()", "bool ensure_made(", "bool prepare("):
         if marker in fi:
             parts.append(block(fi, marker))
