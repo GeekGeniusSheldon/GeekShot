@@ -2960,11 +2960,8 @@ fn popped_out_list() -> (Ui, Input) {
     let can = Input { flags: flag::POPOUTS, ..Input::default() };
     u.tick(&can);
     pop_box_pressed(&mut u, &can);
-    let shown = Input {
-        popouts: vec![Popout { key: POPPED, scale: u.core.scale, close: false }],
-        focus_in: POPPED,
-        ..can
-    };
+    let shown =
+        Input { popouts: vec![Popout { key: POPPED, scale: u.core.scale, close: false }], focus_in: POPPED, ..can };
     u.tick(&shown);
     assert_eq!(u.core.focused(), (Some((1, 1)), Some((1, 2))));
     (u, shown)

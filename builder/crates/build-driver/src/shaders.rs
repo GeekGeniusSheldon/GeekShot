@@ -363,12 +363,10 @@ pub(crate) fn pipeline_cache_identity(game: &Path, profile: Option<&Path>) -> Op
     {
         return None;
     }
-    let switch = |key: &str| {
-        get(key).map(|s| s.to_string_lossy().into_owned()).or_else(|| switches.get(key).map(str::to_owned))
-    };
-    let validation = switch("RX_VK_VALIDATION").is_some_and(|v| {
-        !matches!(v.trim().to_ascii_lowercase().as_str(), "" | "0" | "false" | "off" | "no")
-    });
+    let switch =
+        |key: &str| get(key).map(|s| s.to_string_lossy().into_owned()).or_else(|| switches.get(key).map(str::to_owned));
+    let validation = switch("RX_VK_VALIDATION")
+        .is_some_and(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "" | "0" | "false" | "off" | "no"));
     let mut cmd = build_core::child::command(&exe);
     cmd.args([PIPELINE_CACHE_PROBE_ARG, if validation { "1" } else { "0" }]).current_dir(cwd);
     cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -378,7 +376,9 @@ pub(crate) fn pipeline_cache_identity(game: &Path, profile: Option<&Path>) -> Op
     let exit = wait_for_child(
         child,
         &|stream, line| {
-            if stream == Some("stdout") && let Ok(devices) = serde_json::from_str::<build_core::vulkan::Vulkan>(line) {
+            if stream == Some("stdout")
+                && let Ok(devices) = serde_json::from_str::<build_core::vulkan::Vulkan>(line)
+            {
                 result.set(Some(devices));
             }
         },
@@ -411,11 +411,7 @@ fn gpu_settings(game: &Path, profile: Option<&Path>) -> (usize, String) {
     let mut card = String::new();
     let mut launcher_read = String::new();
     let ini = |text: &str, key: &str| {
-        text.lines()
-            .rev()
-            .filter_map(|line| line.split_once('='))
-            .find(|&(k, _)| k == key)
-            .map(|(_, v)| v.to_owned())
+        text.lines().rev().filter_map(|line| line.split_once('=')).find(|&(k, _)| k == key).map(|(_, v)| v.to_owned())
     };
     // Look in the old locations the builder would move or copy at game startup. Give-back only reads them.
     let path = if profile.is_none() && !dir.join("settings.toml").exists() && game.join("settings.toml").is_file() {
@@ -425,8 +421,7 @@ fn gpu_settings(game: &Path, profile: Option<&Path>) -> (usize, String) {
         if old.is_file() {
             old
         } else if !path.exists() {
-            let game_dir =
-                build_core::settings_folder::game_folder_dir(game, build_core::game_layout::organized(game));
+            let game_dir = build_core::settings_folder::game_folder_dir(game, build_core::game_layout::organized(game));
             [game_dir.join("settings.ini"), game.join("longshot_options.ini")]
                 .into_iter()
                 .find(|p| p.is_file())
@@ -441,12 +436,11 @@ fn gpu_settings(game: &Path, profile: Option<&Path>) -> (usize, String) {
         if path.extension().is_some_and(|ext| ext == "toml") {
             if let Ok(doc) = text.parse::<toml::Table>() {
                 for table in doc.values().filter_map(toml::Value::as_table) {
-                    if let Some(value) = table.get("gpu_device") {
-                        if let Some(n) = value.as_integer().or_else(|| value.as_str()?.trim().parse().ok())
-                            && n >= 0
-                        {
-                            menu = n.min(i64::from(i32::MAX)) as usize;
-                        }
+                    if let Some(value) = table.get("gpu_device")
+                        && let Some(n) = value.as_integer().or_else(|| value.as_str()?.trim().parse().ok())
+                        && n >= 0
+                    {
+                        menu = n.min(i64::from(i32::MAX)) as usize;
                     }
                     if let Some(value) = table.get("gpu_device_id").and_then(toml::Value::as_str) {
                         card = value.to_owned();

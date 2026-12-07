@@ -367,8 +367,7 @@ fn xess_replacement(from: &Path, to: &Path, current: Option<shaders::PipelineCac
         Ok(Some((_, _, dst_id))) if current.is_some_and(|id| id != dst_id) => true,
         Ok(Some((_, dst, dst_id))) if src_id == dst_id => {
             src.len() > dst.len()
-                || (src.len() == dst.len()
-                    && src.modified().ok().zip(dst.modified().ok()).is_some_and(|(s, d)| s > d))
+                || (src.len() == dst.len() && src.modified().ok().zip(dst.modified().ok()).is_some_and(|(s, d)| s > d))
         }
         _ => false,
     };
@@ -571,7 +570,12 @@ pub fn publish(game: &Path, profile: Option<&Path>, shared: &Path, r: &Reporter)
     publish_caches(&cache, shared, identity, r)
 }
 
-fn publish_caches(cache: &Path, shared: &Path, identity: Option<shaders::PipelineCacheIdentity>, r: &Reporter) -> Vec<String> {
+fn publish_caches(
+    cache: &Path,
+    shared: &Path,
+    identity: Option<shaders::PipelineCacheIdentity>,
+    r: &Reporter,
+) -> Vec<String> {
     let not = |why: String| {
         r.warn(
             "shader_cache_not_published",
