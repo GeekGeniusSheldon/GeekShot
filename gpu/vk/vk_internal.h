@@ -137,6 +137,7 @@ struct Device {
     }
     VkPhysicalDeviceVulkan12Features vk12{};
     VkPhysicalDeviceVulkan13Features vk13{};
+    bool storage_16bit = false;   // (f11.storageBuffer16BitAccess && f11.uniformAndStorageBuffer16BitAccess: FFX_HALF=1)
     VkPhysicalDeviceFloatControlsProperties float_controls{};   // (the float execution modes shaders may declare: make_profile)
     VkShaderStageFlags subgroup_stages = 0;   // (subgroupSupportedStages: the stages subgroup operations may be used in)
     VkShaderStageFlags sg32_stages = 0;   // (stages that run at 32 lanes when asked: the size the translated programs assume)

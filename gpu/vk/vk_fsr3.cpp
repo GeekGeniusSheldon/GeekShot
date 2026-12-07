@@ -31,13 +31,16 @@
 #include "vk_builtin_spv.h"   // (RX_VK_SHADER_DIR)
 #include "shaders/dlss_out_comp_spv.h"   // (the network's output from a picture: its encoding squared back, as for DLSS)
 #include "shaders/fsr3_accumulate_comp_spv.h"
+#include "shaders/fsr3_accumulate_fp16_comp_spv.h"
 #include "shaders/fsr3_luma_instability_comp_spv.h"
 #include "shaders/fsr3_luma_pyramid_comp_spv.h"
+#include "shaders/fsr3_luma_pyramid_fp16_comp_spv.h"
 #include "shaders/fsr3_luma_pyramid_nowave_comp_spv.h"
 #include "shaders/fsr3_prepare_inputs_comp_spv.h"
 #include "shaders/fsr3_prepare_reactivity_comp_spv.h"
 #include "shaders/fsr3_shading_change_comp_spv.h"
 #include "shaders/fsr3_shading_change_pyramid_comp_spv.h"
+#include "shaders/fsr3_shading_change_pyramid_fp16_comp_spv.h"
 #include "shaders/fsr3_shading_change_pyramid_nowave_comp_spv.h"
 #include "vk_work.h"   // (after the others: counts the commands that do GPU work, for full_barrier)
 
@@ -85,6 +88,17 @@ const PassInfo PASSES[]{
     PASS("prepare_reactivity", FSR3_PREPARE_REACTIVITY_COMP_SPV, PREPARE_REACTIVITY),
     PASS("luma_instability", FSR3_LUMA_INSTABILITY_COMP_SPV, LUMA_INSTABILITY),
     PASS("accumulate", FSR3_ACCUMULATE_COMP_SPV, ACCUMULATE),
+};
+const PassInfo PASSES_FP16[]{
+    PassInfo{},
+    PASS("luma_pyramid", FSR3_LUMA_PYRAMID_FP16_COMP_SPV, LUMA_PYRAMID),
+    PassInfo{},
+    PASS("shading_change_pyramid", FSR3_SHADING_CHANGE_PYRAMID_FP16_COMP_SPV, SHADING_CHANGE_PYRAMID),
+    PassInfo{},
+    PassInfo{},
+    PassInfo{},
+    PassInfo{},
+    PASS("accumulate", FSR3_ACCUMULATE_FP16_COMP_SPV, ACCUMULATE),
 };
 #undef PASS
 
@@ -179,6 +193,7 @@ struct State {
     bool tried = false;
     bool ok = false;
     bool wave = true;   ///< the pyramids with subgroup operations (else their _nowave variants)
+    uint32_t fp16_passes = 0;
     Pipeline passes[kPassCount];
     VkSampler point = VK_NULL_HANDLE;
     VkSampler linear = VK_NULL_HANDLE;
@@ -271,7 +286,7 @@ bool make_image(Image& t, VkFormat format, uint32_t width, uint32_t height, uint
     return true;
 }
 
-bool make_pipeline(Pipeline& p, const PassInfo& info) {
+bool make_pipeline_one(Pipeline& p, const PassInfo& info) {
     std::vector<VkDescriptorSetLayoutBinding> bindings;
     bindings.reserve(info.binding_count + 2);
     for (size_t i = 0; i < info.binding_count; i++) {
@@ -290,7 +305,11 @@ bool make_pipeline(Pipeline& p, const PassInfo& info) {
     if (vkCreateDescriptorSetLayout(dev.device, &li, nullptr, &p.set) != VK_SUCCESS) return false;
     VkPipelineLayoutCreateInfo pi{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
     pi.setLayoutCount = 1, pi.pSetLayouts = &p.set;
-    if (vkCreatePipelineLayout(dev.device, &pi, nullptr, &p.layout) != VK_SUCCESS) return false;
+    if (vkCreatePipelineLayout(dev.device, &pi, nullptr, &p.layout) != VK_SUCCESS) {
+        vkDestroyDescriptorSetLayout(dev.device, p.set, nullptr);
+        p.set = VK_NULL_HANDLE;
+        return false;
+    }
     VkShaderModuleCreateInfo mi{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
     const auto spv = builtin_spv(info.spv_name, info.spv, info.spv_bytes);
     mi.codeSize = spv.size;
@@ -298,7 +317,12 @@ bool make_pipeline(Pipeline& p, const PassInfo& info) {
     VkShaderModule m = VK_NULL_HANDLE;
     {
         IntelDriverGate gate;   // (released before shared_compute_pipeline, which takes the same lock)
-        if (extern_guarded_shader_module(&mi, &m) != VK_SUCCESS) return false;
+        if (extern_guarded_shader_module(&mi, &m) != VK_SUCCESS) {
+            vkDestroyPipelineLayout(dev.device, p.layout, nullptr);
+            vkDestroyDescriptorSetLayout(dev.device, p.set, nullptr);
+            p.layout = VK_NULL_HANDLE, p.set = VK_NULL_HANDLE;
+            return false;
+        }
     }
     VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
     ci.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_COMPUTE_BIT, m, "main",
@@ -310,10 +334,24 @@ bool make_pipeline(Pipeline& p, const PassInfo& info) {
     vkDestroyShaderModule(dev.device, m, nullptr);
     if (made != VK_SUCCESS) {
         logf("vk: fsr3: the %s pass pipeline was not made (%d)", info.name, (int)made);
-        p.pipeline = VK_NULL_HANDLE;
+        vkDestroyPipelineLayout(dev.device, p.layout, nullptr);
+        vkDestroyDescriptorSetLayout(dev.device, p.set, nullptr);
+        p.pipeline = VK_NULL_HANDLE, p.layout = VK_NULL_HANDLE, p.set = VK_NULL_HANDLE;
         return false;
     }
     return true;
+}
+
+bool make_pipeline(Pipeline& p, const PassInfo& info) {
+    const size_t idx = (size_t)(&info - PASSES);
+    if (g.wave &&
+        fsr3_half_wanted(dev.facts, dev.vk12.shaderFloat16 != VK_FALSE, dev.features.shaderInt16 != VK_FALSE,
+                         dev.storage_16bit, dev.vk12.shaderSubgroupExtendedTypes != VK_FALSE) &&
+        idx < kPassCount && PASSES_FP16[idx].spv && make_pipeline_one(p, PASSES_FP16[idx])) {
+        g.fp16_passes++;
+        return true;
+    }
+    return make_pipeline_one(p, info);
 }
 
 bool make_samplers() {
@@ -441,7 +479,7 @@ bool prepare(uint32_t render_width, uint32_t render_height, uint32_t upscale_wid
                                        : (i != P_LUMA_PYRAMID && i != P_SHADING_CHANGE_PYRAMID);
             if (needed) g.ok = make_pipeline(g.passes[i], PASSES[i]);
         }
-        if (g.ok) logf("vk: fsr3: its passes are ready (%s subgroup operations)", g.wave ? "with" : "without");
+        if (g.ok) logf("vk: fsr3: its passes are ready (%s subgroup operations, %u FP16)", g.wave ? "with" : "without", g.fp16_passes);
     }
     if (!g.ok) return false;
     const uint32_t rw = std::max(1u, render_width), rh = std::max(1u, render_height);
