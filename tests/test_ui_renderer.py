@@ -44,14 +44,14 @@ class Checks:
 def check_header_compiles(cxx, tmp, c):
     """ui_draw.h as C (game.h's way) and as C++, its static_asserts held; and the numbers the Rust twins test"""
     src = tmp / "ui_draw_check.c"
-    src.write_text('#include "ui_draw.h"\nint main(void) { return MKW_UI_VERSION == 13u ? 0 : 1; }\n', encoding="utf-8")
+    src.write_text('#include "ui_draw.h"\nint main(void) { return MKW_UI_VERSION == 14u ? 0 : 1; }\n', encoding="utf-8")
     for lang, std in (("c", "c11"), ("c++", "c++17")):
         r = subprocess.run([cxx, "-x", lang, "-std=" + std, "-fsyntax-only", "-Wall", "-Wextra", "-Werror", "-I", str(VK), str(src)],
                            capture_output=True, text=True, timeout=120)
         c.true("ui_draw.h compiles as %s, its sizes held" % lang, r.returncode == 0, r.stdout + r.stderr)
     draw = (ROOT / "game/crates/ui/src/draw.rs").read_text(encoding="utf-8")
     for line in ("size_of::<Quad>(), 112", "size_of::<Vertex>(), 24", "size_of::<Clip>(), 48", "size_of::<Batch>(), 20",
-                 "size_of::<Page>(), 48", "size_of::<Image>(), 24", "pub const VERSION: u32 = 13;"):
+                 "size_of::<Page>(), 48", "size_of::<Image>(), 24", "pub const VERSION: u32 = 14;"):
         c.true("draw.rs: its twins hold %s, as ui_draw.h" % line, line in draw)
     header = (VK / "ui_draw.h").read_text(encoding="utf-8")
     c.true("ui_draw.h: the frame is 144 bytes, as draw.rs's FrameC (24 + 9 pointers + 10 counts + the roots' pointer)",
@@ -169,14 +169,14 @@ def check_cursor(c):
 
 def check_popouts(c):
     """The pop-out windows (MkwVkHost version 94): the host's three members after version 93's texture packs, set to each
-    system's display file's; the renderer offering the pop-out box only with a host of version 94 that says it can, routing
+    system's display file's; the renderer offering the pop-out box only with a host of version 99 that says it can, routing
     a popped-out window's pointer and keys to UI as that window's, and drawing its root into its own picture (never over
     the game's); each host routing a pop-out window's events to it, never to the game window (closing one never ends the
     game), and none under gamescope"""
     api = (VK / "vk_api.h").read_text(encoding="utf-8")
     c.true("vk_api.h: version 94's popouts_able, popouts and popout_show after version 93's texture packs",
            in_order(host_members(api), ["game_texture_replacements_generation", "popouts_able", "popouts", "popout_show"])
-           and api_version(api) >= 94)
+           and api_version(api) >= 99)
     backend = (ROOT / "host/rx_backend.c").read_text(encoding="utf-8")
     for windows in (True, False):
         t = host_table(backend, windows)
@@ -185,8 +185,8 @@ def check_popouts(c):
                and t.get("popout_show") == "hos_display_popout_show")
     ui = (VK / "vk_ui.cpp").read_text(encoding="utf-8")
     tick = block(ui, "void ui_tick() {")
-    c.true("vk_ui.cpp: the pop-out box offered only by a host of version 94 that can, never headless",
-           "!dev.offscreen && host->version >= 94 && host->popouts" in tick
+    c.true("vk_ui.cpp: the pop-out box offered only by a host with version 99's input contract, never headless",
+           "!dev.offscreen && host->version >= 99 && host->popouts" in tick
            and "if (pop_host && host->popouts_able()) in.flags |= MKW_UI_IN_POPOUTS;" in tick)
     c.true("vk_ui.cpp: a popped-out window's pointer and keys are its own (pointer_in, focus_in)",
            "in.pointer_in = pop_ptr->key;" in tick and "in.focus_in = pop_focus ? pop_focus->key : 0;" in tick)

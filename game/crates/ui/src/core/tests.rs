@@ -2759,6 +2759,132 @@ fn a_page_opened_by_a_key_or_a_button_shows_its_focus_though_the_pointer_jumped_
 /// The window's key as the host has it (`PopoutAsk::key`, `Popout::key`).
 const POPPED: u64 = 1 << 32 | 1;
 
+fn popped_out_list() -> (Ui, Input) {
+    let mut u = Ui::new();
+    u.commit(json!([["create", 1, "Window", {"title": "W"}], ["style", 1, {"size": {"height": 120}}],
+        ["create", 2, "List", {"count": 3, "itemSize": 40, "style": 1, "autoFocus": true,
+            "onPress": true, "onChange": true}],
+        ["insert", 1, 2, 0], ["mount", 1, "window", {"focus": true}]]));
+    let can = Input { flags: flag::POPOUTS, ..Input::default() };
+    u.tick(&can);
+    pop_box_pressed(&mut u, &can);
+    let shown = Input {
+        popouts: vec![Popout { key: POPPED, scale: u.core.scale, close: false }],
+        focus_in: POPPED,
+        ..can
+    };
+    u.tick(&shown);
+    assert_eq!(u.core.focused(), (Some((1, 1)), Some((1, 2))));
+    (u, shown)
+}
+
+#[test]
+fn a_popped_out_list_confirms_the_current_row_with_a_down_repeat_queued() {
+    let (mut u, shown) = popped_out_list();
+    let events = |u: &mut Ui| -> Vec<(Ev, Payload)> {
+        u.core.take_events().into_iter().filter(|e| e.node == 2).map(|e| (e.kind, e.payload)).collect()
+    };
+    u.tick(&Input { nav: navb::DOWN, keys: vec![vk::DOWN], ..shown.clone() });
+    assert_eq!(events(&mut u), [(Ev::Change, Payload::Number(0.0))]);
+    u.tick(&Input { repeat_keys: vec![vk::DOWN], ..shown.clone() });
+    assert_eq!(events(&mut u), [(Ev::Change, Payload::Number(1.0))]);
+    u.tick(&Input { nav: navb::CONFIRM, keys: vec![vk::RETURN], repeat_keys: vec![vk::DOWN], ..shown });
+    assert_eq!(events(&mut u), [(Ev::Press, Payload::Number(1.0))]);
+}
+
+#[test]
+fn a_fresh_up_moves_a_popped_out_list_with_a_down_repeat_queued() {
+    let (mut u, shown) = popped_out_list();
+    u.tick(&Input { nav: navb::DOWN, keys: vec![vk::DOWN], ..shown.clone() });
+    u.tick(&Input { repeat_keys: vec![vk::DOWN], ..shown.clone() });
+    u.core.take_events();
+
+    u.tick(&Input { nav: navb::UP, keys: vec![vk::UP], repeat_keys: vec![vk::DOWN], ..shown });
+    let changes: Vec<_> = u.core.take_events().into_iter().filter(|e| e.node == 2 && e.kind == Ev::Change).collect();
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].payload, Payload::Number(0.0));
+}
+
+#[test]
+fn a_choice_in_a_popped_out_windows_slot_takes_repeats_and_back() {
+    let mut u = Ui::new();
+    u.commit(json!([["create", 1, "Window", {"title": "W", "width": 600}],
+        ["create", 3, "Slot", {"name": "body"}], ["insert", 1, 3, 0], ["mount", 1, "window", {"focus": true}]]));
+    let hash = format!("{:x}", crate::ops::slot_hash("test", "body"));
+    let b = json!([["style", 1, {"size": {"width": 540, "height": 60}}],
+        ["create", 6, "Choice", {"style": 1, "options": ["A", "B", "C", "D"], "value": 0, "onChange": true}],
+        ["mount", 6, "slot", {"hash": hash}]]);
+    let changes = Shadow::default().commit(&b, ALL, &|_| Ok(())).unwrap();
+    u.core.apply(Msg::Batch { mod_serial: 2, id: Arc::from("filler"), name: Arc::from("Filler"), changes });
+    let can = Input { flags: flag::POPOUTS, ..Input::default() };
+    for _ in 0..3 {
+        u.tick(&can);
+    }
+    pop_box_pressed(&mut u, &can);
+    let mut shown = Input {
+        flags: flag::POPOUTS | flag::POINTER_IN,
+        popouts: vec![Popout { key: POPPED, scale: u.core.scale, close: false }],
+        focus_in: POPPED,
+        pointer_in: POPPED,
+        ..can
+    };
+    u.tick(&shown);
+    shown.pointer = middle(u.core.hit((2, 6)).unwrap().visible);
+    click(&mut u, &shown, shown.pointer);
+    assert_eq!(u.core.dropdown().map(|d| d.0), Some((2, 6)), "the filler's Choice opened");
+    u.tick(&Input { nav: navb::DOWN, keys: vec![vk::DOWN], ..shown.clone() });
+    assert_eq!(u.core.dropdown_cursor(), Some(1), "the first Down press");
+    for cursor in 2..=3 {
+        u.tick(&Input { repeat_keys: vec![vk::DOWN], ..shown.clone() });
+        assert_eq!(u.core.dropdown_cursor(), Some(cursor), "the held Down advances the dropdown");
+    }
+    u.tick(&Input { nav: navb::BACK, keys: vec![vk::ESCAPE], repeat_keys: vec![vk::DOWN], ..shown });
+    assert!(u.core.dropdown().is_none(), "Escape closes the dropdown even with a repeat in the batch");
+    assert!(u.core.popped_out((1, 1)), "Escape leaves the window popped out");
+    assert_eq!(u.core.output().popouts.len(), 1, "the host is still asked to keep the pop-out");
+    assert!(!u.core.take_events().iter().any(|e| e.kind == Ev::Change), "Escape chooses no option");
+}
+
+#[test]
+fn a_popout_repeat_cannot_bind_a_key_on_the_click_that_starts_listening() {
+    let mut u = Ui::new();
+    u.commit(json!([["create", 1, "Window", {"title": "W"}], ["style", 91, {"size": {"width": 540, "height": 60}}],
+        ["create", 2, "Keybind", {"style": 91, "onChange": true}], ["insert", 1, 2, 0],
+        ["create", 3, "Pressable", {"style": 91}], ["insert", 1, 3, 0],
+        ["mount", 1, "window", {"focus": true}]]));
+    let can = Input { flags: flag::POPOUTS, ..Input::default() };
+    u.tick(&can);
+    pop_box_pressed(&mut u, &can);
+    let shown = Input {
+        flags: flag::POPOUTS | flag::POINTER_IN,
+        popouts: vec![Popout { key: POPPED, scale: u.core.scale, close: false }],
+        focus_in: POPPED,
+        pointer_in: POPPED,
+        ..can
+    };
+    u.tick(&shown);
+    assert_eq!(u.core.focused().1, Some((1, 2)));
+    u.tick(&Input { repeat_keys: vec![vk::DOWN], ..shown.clone() });
+    assert_eq!(u.core.focused().1, Some((1, 3)), "a repeat navigates when nothing is listening");
+    let pointer = middle(u.core.hit((1, 2)).unwrap().rect);
+    let changes = |u: &mut Ui| -> Vec<Payload> {
+        u.core.take_events().into_iter().filter(|e| e.node == 2 && e.kind == Ev::Change).map(|e| e.payload).collect()
+    };
+    assert_eq!(u.core.output().flags & out::LISTENS, 0);
+    u.tick(&Input {
+        pointer,
+        buttons: button::LEFT,
+        pressed: button::LEFT,
+        repeat_keys: vec![vk::DOWN],
+        ..shown.clone()
+    });
+    assert_ne!(u.core.output().flags & out::LISTENS, 0);
+    assert!(changes(&mut u).is_empty());
+    u.tick(&Input { pointer, released: button::LEFT, keys: vec![vk::X], repeat_keys: vec![vk::DOWN], ..shown });
+    assert_eq!(changes(&mut u), [Payload::Text("X".into())]);
+    assert_eq!(u.core.output().flags & out::LISTENS, 0);
+}
+
 fn middle(r: [f32; 4]) -> [f32; 2] {
     [(r[0] + r[2]) * 0.5, (r[1] + r[3]) * 0.5]
 }

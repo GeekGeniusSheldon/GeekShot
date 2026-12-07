@@ -683,6 +683,8 @@ typedef struct Pop {
     int wheel;   /* 1/120 notches */
     uint32_t nkeys, ntext;
     uint16_t keys[MKW_VK_POPOUT_KEYS];
+    uint32_t nrepeats;
+    uint16_t repeats[MKW_VK_POPOUT_REPEATS];
     uint32_t text[MKW_VK_POPOUT_TEXT];
     uint8_t *pix;
     uint32_t pw, ph, pcap;
@@ -751,10 +753,11 @@ int hos_display_popouts(const struct MkwUiPopoutAsk *want, uint32_t nwant, MkwVk
         g->focused = (uint32_t)p->focused, g->pointer_in = (uint32_t)(p->pointer_in || p->pressed || p->released);
         g->x = p->x, g->y = p->y, g->held = p->held, g->pressed = p->pressed, g->released = p->released;
         g->wheel = p->wheel / 120, p->wheel %= 120;
-        g->nkeys = p->nkeys, g->ntext = p->ntext;
+        g->nkeys = p->nkeys, g->ntext = p->ntext, g->nrepeats = p->nrepeats;
         memcpy(g->keys, p->keys, sizeof g->keys);
+        memcpy(g->repeats, p->repeats, sizeof g->repeats);
         memcpy(g->text, p->text, sizeof g->text);
-        p->pressed = p->released = 0, p->nkeys = p->ntext = 0;
+        p->pressed = p->released = 0, p->nkeys = p->ntext = p->nrepeats = 0;
     }
     ReleaseSRWLockExclusive(&pop_lock);
     if (sync) __atomic_store_n(&pop_sync_asked, 1, __ATOMIC_RELEASE);
@@ -846,7 +849,10 @@ static int popout_event(const HosSdlEvent *e) {
             int vk = ui_key_vk(e->key, e->scancode);
             if (vk == VK_LSHIFT || vk == VK_RSHIFT) vk = VK_SHIFT;
             if (vk == VK_LCONTROL || vk == VK_RCONTROL) vk = VK_CONTROL;
-            if (vk && !e->repeat && !(e->mod & 0x300) && p->nkeys < MKW_VK_POPOUT_KEYS) p->keys[p->nkeys++] = (uint16_t)vk;
+            if (vk && !(e->mod & 0x300)) {
+                if (e->repeat) mkw_vk_popout_repeat(p->repeats, &p->nrepeats, (uint16_t)vk);
+                else if (p->nkeys < MKW_VK_POPOUT_KEYS) p->keys[p->nkeys++] = (uint16_t)vk;
+            }
             /* (a text field's editing keys, repeats too; UI's select all, copy, cut) */
             int edit = 0;
             if ((e->key == 'a' || e->key == 'c' || e->key == 'x') && (e->mod & 0xC0) && !(e->mod & 0x300))
@@ -877,7 +883,10 @@ static int popout_event(const HosSdlEvent *e) {
         ReleaseSRWLockExclusive(&pop_lock);
         hos_sdl_free(t);
     }
-    return ours;
+    /* (one of a pop-out window gone: SDL2 sends a destroyed window's focus lost and leave as it goes, after popouts_turn
+       emptied its slot. No window's: not the game window's, whose close ends the game) */
+    const uint32_t game = hos_sdl_window_id(window);
+    return ours || (game && e->window != game);
 }
 
 /* this thread's turn: the windows made, closed, sized and titled as last asked; their scales read; the newest pictures shown */

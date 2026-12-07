@@ -1429,6 +1429,7 @@ impl Core {
             if self.stray_focus {
                 s.nav = 0;
                 s.keys.clear();
+                s.repeat_keys.clear();
                 s.text.clear();
                 s.compose.clear();
                 s.compose_caret = None;
@@ -1444,6 +1445,7 @@ impl Core {
         let early = (!input.early.is_empty()).then(|| Input {
             nav: input.early.nav,
             keys: input.early.keys.clone(),
+            repeat_keys: input.early.repeat_keys.clone(),
             text: input.early.text.clone(),
             pressed: 0,
             released: 0,
@@ -1551,21 +1553,25 @@ impl Core {
         }
         let mut nav = input.nav;
         for k in &input.keys {
-            nav |= match *k {
-                vk::HOME if self.widgets.popup.is_none() => navb::TAB_PREV,
-                vk::END if self.widgets.popup.is_none() => navb::TAB_NEXT,
-                _ if hosted.is_none() => 0,
-                0x57 => navb::UP,
-                0x41 => navb::LEFT,
-                0x53 => navb::DOWN,
-                0x44 => navb::RIGHT,
-                0x51 => navb::TAB_PREV,
-                0x45 => navb::TAB_NEXT,
-                0x20 => navb::CONFIRM,
-                _ => 0,
-            };
+            nav |= self.menu_key_nav(*k, hosted);
         }
         (nav != input.nav).then(|| Input { nav, ..input.clone() })
+    }
+
+    fn menu_key_nav(&self, key: u16, hosted: Option<Key>) -> u32 {
+        match key {
+            vk::HOME if self.widgets.popup.is_none() => navb::TAB_PREV,
+            vk::END if self.widgets.popup.is_none() => navb::TAB_NEXT,
+            _ if hosted.is_none() => 0,
+            0x57 => navb::UP,
+            0x41 => navb::LEFT,
+            0x53 => navb::DOWN,
+            0x44 => navb::RIGHT,
+            0x51 => navb::TAB_PREV,
+            0x45 => navb::TAB_NEXT,
+            0x20 => navb::CONFIRM,
+            _ => 0,
+        }
     }
 
     /// The hosted page's room above the host's hint bar, eased with the bar's slide (0.18 s, ease-out: about three time
@@ -3682,6 +3688,61 @@ impl Core {
             self.edit_keys(k, inp);
             return;
         }
+        // (a click can start a Keybind or text editor in this batch, or move focus to another window)
+        // (skip queued repeats on a fresh Confirm so it acts on the current row)
+        let repeated = if !inp.repeat_keys.is_empty()
+            && inp.nav & navb::CONFIRM == 0
+            && inp.focus_in == (u64::from(w.0) << 32 | u64::from(w.1))
+            && self.popped_out(w)
+        {
+            let hosted = self.hosted.map(|h| h.0);
+            let fresh = self.menu_keys(inp, hosted);
+            let mut next = fresh.unwrap_or_else(|| inp.clone());
+            let fresh_nav = next.nav;
+            for &vk in &inp.repeat_keys {
+                let dir = match vk {
+                    vk::UP => navb::UP,
+                    vk::DOWN => navb::DOWN,
+                    vk::LEFT => navb::LEFT,
+                    vk::RIGHT => navb::RIGHT,
+                    _ => self.menu_key_nav(vk, hosted),
+                };
+                let opposite = match dir {
+                    navb::UP => navb::DOWN,
+                    navb::DOWN => navb::UP,
+                    navb::LEFT => navb::RIGHT,
+                    navb::RIGHT => navb::LEFT,
+                    _ => 0,
+                };
+                // (a fresh tap takes precedence over a queued repeat in the opposite direction)
+                if fresh_nav & opposite == 0 {
+                    next.nav |= dir;
+                    next.keys.push(vk);
+                }
+            }
+            for pair in [navb::UP | navb::DOWN, navb::LEFT | navb::RIGHT] {
+                if next.nav & pair == pair {
+                    next.nav &= !pair;
+                }
+            }
+            self.set_ring(true);
+            Some(next)
+        } else {
+            None
+        };
+        let inp = repeated.as_ref().unwrap_or(inp);
+        if !inp.repeat_keys.is_empty()
+            && !took_press
+            && self.widgets.popup.is_some_and(|pk| {
+                self.mods.get(&pk.key.0).is_some_and(|d| {
+                    let root = (pk.key.0, d.root_of(pk.key.1));
+                    root == w || self.fills(w, root)
+                })
+            })
+            && self.popup_nav(inp.nav)
+        {
+            return;
+        }
         // (a reorderable list's item grabbed, or held: its keys are the hold's)
         if self.reorder_keys(inp) {
             return;
@@ -3818,37 +3879,47 @@ impl Core {
             self.close_popup();
             took.0 = true;
         }
-        if inp.nav != 0 && self.widgets.popup.is_some() {
-            took.2 = true;
-            if inp.nav & navb::BACK != 0 {
-                self.close_popup();
-            } else if inp.nav & navb::CONFIRM != 0 {
-                let i = self.widgets.popup.map_or(0, |pp| pp.cursor);
-                #[allow(clippy::cast_precision_loss)]
-                self.post_if(pk.key, want::CHANGE, Ev::Change, Payload::Number(i as f64));
-                self.close_popup();
-            } else if inp.nav & (navb::UP | navb::DOWN) != 0 {
-                let view = (r[3] - r[1]) / s;
-                if let Some(pp) = self.widgets.popup.as_mut() {
-                    pp.cursor = if inp.nav & navb::UP != 0 {
-                        pp.cursor.saturating_sub(1)
-                    } else {
-                        (pp.cursor + 1).min(n.saturating_sub(1))
-                    };
-                    // (the cursor kept in view: the list eases to it)
-                    #[allow(clippy::cast_precision_loss)]
-                    let top = pp.cursor as f32 * POPUP_ROW;
-                    let to = pp.motion.rest(pp.scroll).min(top).max(top + POPUP_ROW - view).clamp(0.0, most);
-                    pp.most = most;
-                    pp.motion = pp.motion.reveal(to);
-                }
-                self.dirty_root_of(pk.key);
-            } else if inp.nav & (navb::LEFT | navb::RIGHT) == 0 {
-                took.2 = false;
-                self.close_popup();
-            }
+        if inp.repeat_keys.is_empty() {
+            took.2 = self.popup_nav(inp.nav);
         }
         took
+    }
+
+    /// Navigation for the open dropdown, after its pointer input.
+    fn popup_nav(&mut self, nav: u32) -> bool {
+        let Some(pk) = self.widgets.popup.filter(|_| nav != 0) else { return false };
+        if nav & navb::BACK != 0 {
+            self.close_popup();
+        } else if nav & navb::CONFIRM != 0 {
+            #[allow(clippy::cast_precision_loss)]
+            self.post_if(pk.key, want::CHANGE, Ev::Change, Payload::Number(pk.cursor as f64));
+            self.close_popup();
+        } else if nav & (navb::UP | navb::DOWN) != 0 {
+            let Some((r, _)) = self.popup_at() else { return false };
+            let s = self.scale_of(pk.key);
+            let n = self.hit(pk.key).map_or(0, |h| h.props.options.len());
+            let view = (r[3] - r[1]) / s;
+            #[allow(clippy::cast_precision_loss)]
+            let most = (n as f32 * POPUP_ROW - view).max(0.0);
+            if let Some(pp) = self.widgets.popup.as_mut() {
+                pp.cursor = if nav & navb::UP != 0 {
+                    pp.cursor.saturating_sub(1)
+                } else {
+                    (pp.cursor + 1).min(n.saturating_sub(1))
+                };
+                // (the cursor kept in view: the list eases to it)
+                #[allow(clippy::cast_precision_loss)]
+                let top = pp.cursor as f32 * POPUP_ROW;
+                let to = pp.motion.rest(pp.scroll).min(top).max(top + POPUP_ROW - view).clamp(0.0, most);
+                pp.most = most;
+                pp.motion = pp.motion.reveal(to);
+            }
+            self.dirty_root_of(pk.key);
+        } else if nav & (navb::LEFT | navb::RIGHT) == 0 {
+            self.close_popup();
+            return false;
+        }
+        true
     }
 
     /// Choice `k` (`h`) opened as a dropdown, its cursor on its value, the list scrolled to show it in the middle.

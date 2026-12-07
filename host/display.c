@@ -1139,6 +1139,8 @@ typedef struct Pop {
     int wheel;   /* 1/120 notches */
     uint32_t nkeys, ntext;
     uint16_t keys[MKW_VK_POPOUT_KEYS];
+    uint32_t nrepeats;
+    uint16_t repeats[MKW_VK_POPOUT_REPEATS];
     uint32_t text[MKW_VK_POPOUT_TEXT];
     int tracking;
     /* its picture: the newest the renderer gave, painted by the window's thread */
@@ -1200,10 +1202,11 @@ int hos_display_popouts(const struct MkwUiPopoutAsk *want, uint32_t nwant, MkwVk
         g->focused = (uint32_t)p->focused, g->pointer_in = (uint32_t)(p->pointer_in || p->pressed || p->released);
         g->x = p->x, g->y = p->y, g->held = p->held, g->pressed = p->pressed, g->released = p->released;
         g->wheel = p->wheel / 120, p->wheel %= 120;
-        g->nkeys = p->nkeys, g->ntext = p->ntext;
+        g->nkeys = p->nkeys, g->ntext = p->ntext, g->nrepeats = p->nrepeats;
         memcpy(g->keys, p->keys, sizeof g->keys);
+        memcpy(g->repeats, p->repeats, sizeof g->repeats);
         memcpy(g->text, p->text, sizeof g->text);
-        p->pressed = p->released = 0, p->nkeys = p->ntext = 0;
+        p->pressed = p->released = 0, p->nkeys = p->ntext = p->nrepeats = 0;
     }
     ReleaseSRWLockExclusive(&pop_lock);
     if (sync && hwnd) PostMessageA(hwnd, WM_APP + 17, 0, 0);
@@ -1371,7 +1374,10 @@ static LRESULT CALLBACK pop_wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
                                     ? clipboard_line(w, paste, MKW_VK_POPOUT_TEXT) : 0;
         AcquireSRWLockExclusive(&pop_lock);
         Pop *p = pop_of_window(w);
-        if (p && first && p->nkeys < MKW_VK_POPOUT_KEYS) p->keys[p->nkeys++] = (uint16_t)wp;
+        if (p) {
+            if (!first) mkw_vk_popout_repeat(p->repeats, &p->nrepeats, (uint16_t)wp);
+            else if (p->nkeys < MKW_VK_POPOUT_KEYS) p->keys[p->nkeys++] = (uint16_t)wp;
+        }
         if (p && edit && p->ntext < MKW_VK_POPOUT_TEXT) p->text[p->ntext++] = HOS_TEXT_KEY | (uint32_t)wp;   /* (repeats too) */
         for (uint32_t i = 0; p && i < npaste && p->ntext < MKW_VK_POPOUT_TEXT; i++) p->text[p->ntext++] = paste[i];
         ReleaseSRWLockExclusive(&pop_lock);

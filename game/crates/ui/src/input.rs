@@ -207,12 +207,14 @@ pub struct InputC {
     pub popouts: *const PopoutC,
     /// How many.
     pub npopouts: u32,
-    /// (padding)
-    pub pad: u32,
+    /// (version 14) How many pop-out navigation repeats.
+    pub nrepeat_keys: u32,
     /// The popped-out window the pointer is in (its key; 0: the game's picture): `pointer` is in its pixels then.
     pub pointer_in: u64,
     /// The popped-out window with the system's focus (its key; 0 none).
     pub focus_in: u64,
+    /// (version 14) The focused pop-out's navigation repeats, Windows virtual-key codes.
+    pub repeat_keys: *const u16,
 }
 
 /// `MkwUiPopoutIn`: a window the host shows popped out ([`Popout`]).
@@ -408,6 +410,8 @@ pub struct Input {
     pub glyphs: u32,
     /// Keys pressed, virtual-key codes.
     pub keys: Vec<u16>,
+    /// Pop-out navigation repeats, kept apart from keys that a Keybind or text editor can take.
+    pub repeat_keys: Vec<u16>,
     /// Text typed.
     pub text: String,
     /// The IME's composition (empty: none), and its caret in bytes.
@@ -427,7 +431,7 @@ pub struct Input {
     pub focus_in: u64,
     /// What was typed while another system window had the focus, in presents merged into this one ([`Input::absorb`]),
     /// kept aside by that focus, in order: given back if a present merged later has that focus again, else never
-    /// delivered. The UI reads only `nav`, `keys` and `text`.
+    /// delivered. The UI reads only `nav`, `keys`, `repeat_keys` and `text`.
     pub parked: Vec<Typed>,
     /// Typing of presents merged into this one ([`Input::absorb`]) that came before this present's own press: the UI
     /// takes it first, so it reaches the field being typed into, not one this present's click moves the editing to.
@@ -443,6 +447,8 @@ pub struct Typed {
     pub nav: u32,
     /// Its keys, in order ([`Input::keys`]).
     pub keys: Vec<u16>,
+    /// Its pop-out navigation repeats ([`Input::repeat_keys`]).
+    pub repeat_keys: Vec<u16>,
     /// Its typed text ([`Input::text`]).
     pub text: String,
 }
@@ -451,12 +457,13 @@ impl Typed {
     /// Nothing typed.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.nav == 0 && self.keys.is_empty() && self.text.is_empty()
+        self.nav == 0 && self.keys.is_empty() && self.repeat_keys.is_empty() && self.text.is_empty()
     }
 
     fn take(&mut self, g: Typed) {
         self.nav |= g.nav;
         self.keys.extend(g.keys);
+        self.repeat_keys.extend(g.repeat_keys);
         self.text.push_str(&g.text);
     }
 }
@@ -488,7 +495,13 @@ impl Input {
         // (the earlier present's own typing after what it had parked and what came before its own press: oldest first; no
         //  list made for it, as this runs under the UI handoff's lock)
         let before = Typed { focus_in: earlier.focus_in, ..earlier.early };
-        let own = Typed { focus_in: earlier.focus_in, nav: earlier.nav, keys: earlier.keys, text: earlier.text };
+        let own = Typed {
+            focus_in: earlier.focus_in,
+            nav: earlier.nav,
+            keys: earlier.keys,
+            repeat_keys: earlier.repeat_keys,
+            text: earlier.text,
+        };
         let mut mine = Typed::default(); // (before the earlier present's own press, or all of it when it had none)
         let mut after = Typed::default(); // (the earlier present's own typing after its own press)
         for (g, is_own) in earlier.parked.into_iter().map(|g| (g, false)).chain([(before, false), (own, true)]) {
@@ -526,6 +539,8 @@ impl Input {
         self.nav |= g.nav;
         g.keys.append(&mut self.keys);
         self.keys = g.keys;
+        g.repeat_keys.append(&mut self.repeat_keys);
+        self.repeat_keys = g.repeat_keys;
         self.text.insert_str(0, &g.text);
     }
 
@@ -537,6 +552,7 @@ impl Input {
             && self.nav == 0
             && self.wheel == [0.0, 0.0]
             && self.keys.is_empty()
+            && self.repeat_keys.is_empty()
             && self.text.is_empty()
             && self.early.is_empty()
             && self.compose == last.compose

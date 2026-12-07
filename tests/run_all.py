@@ -29,9 +29,10 @@ no arguments and its own defaults.
     RUN_ALL_ALONE = True                                                  # it measures time or CPU: run alone, after
                                                                           # the others, one at a time
 
-{name} in an argument is a tool or folder find_tools looks for (cc, cxx, clang, vulkan_headers, spirv_headers, spirv_val,
+{name} in an argument is a tool or folder find_tools looks for (cc, cxx, cxx_command, clang, vulkan_headers, spirv_headers, spirv_val,
 glslang, dav1d, cargo, windres, llvm_mc, llvm_nm, cmake; clang is a C compiler that is clang on every OS, $CLANG else PATH's, for the checks
-that link an object clang made); a check whose tool, compiler (the word after --cc or --cxx) or module is missing here is skipped, or fails
+that link an object clang made). Use cxx_command if the check parses a CXX command with arguments. A check whose tool,
+compiler (the command after --cc or --cxx) or module is missing here is skipped, or fails
 with --strict. A check skipped on both OSes (a GPU, the game) names both. A declaration that is not a plain literal of
 that shape, names an unknown placeholder or OS, or any other RUN_ALL_ name, stops the run with the file and line; so
 does one set or changed anywhere but its own top-level line (inside an if or a try, .append(...), +=, a subscript).
@@ -163,6 +164,12 @@ def bundled_mingw():
 
 
 def find_tools():
+    configured_cxx = os.environ.get("CXX", "")
+    try:
+        cxx_argv = parse_compiler(configured_cxx)
+    except ValueError:
+        cxx_argv = []   # (preflight reports the invalid command to checks using cxx_command)
+    cxx = which(*(cxx_argv if len(cxx_argv) == 1 else []), "clang++", "g++", "c++")
     return {
         "dav1d": None if WINDOWS else dav1d_prefix(),
         "spirv_headers": header_dir("LONGSHOT_SPIRV_HEADERS", "spirv-headers", os.path.join("spirv", "unified1", "spirv.h"), "spirv-headers"),
@@ -171,7 +178,9 @@ def find_tools():
         # (tools.lock's, mise run tools, else the PATH's)
         "glslang": which(os.path.join(ROOT, "toolchain", "glslang", "bin", "glslangValidator"), "glslangValidator", "glslang"),
         "cc": os.environ.get("CC") or which("gcc", "clang"),
-        "cxx": which(os.environ.get("CXX", ""), "clang++", "g++", "c++"),
+        "cxx": cxx,
+        # (the checks that parse a command can take its arguments; the others take an executable path)
+        "cxx_command": configured_cxx or cxx,
         "clang": which(os.environ.get("CLANG", ""), "clang", "clang-23"),
         "cargo": which("cargo"),
         "windres": which("windres"),
@@ -325,7 +334,7 @@ def python_check(rel, decl, tools, timeout):
     for i, a in enumerate(args[:-1]):
         if a in ("--cc", "--cxx"):
             try:
-                command = parse_compiler(args[i + 1]) if a == "--cc" else [args[i + 1]]
+                command = parse_compiler(args[i + 1])
             except ValueError:
                 missing.append("invalid compiler setting: " + args[i + 1])
                 continue
