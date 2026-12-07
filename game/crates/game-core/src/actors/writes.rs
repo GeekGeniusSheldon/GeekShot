@@ -722,15 +722,15 @@ impl ActorList {
         }
         let controller = super::controller(a.address);
         let body = super::body(a.address);
-        // (a rigid body's transform is set whole: its rotation and position as this poll read them complete it)
+        // (a rigid body's transform is set whole, the half not written from the body's own: only for an actor whose
+        // rotation and position this poll read)
         let whole = a.pos.is_some() && a.rot.is_some() && super::has(Location::actors_bodySetTransform);
         if what.contains(WriteKinds::POS)
             && !(features.contains(Features::WRITE_POS) && (controller.is_some() || (body.is_some() && whole)))
         {
             return false;
         }
-        let turner =
-            super::controller_with(a.address, layout::CCT_CHANGE_ROTATION_SLOT, Location::actors_cctChangeRotation);
+        let turner = turner(a.address);
         if what.contains(WriteKinds::ROT)
             && !(features.contains(Features::WRITE_ROT)
                 && (turner.is_some() || (controller.is_none() && body.is_some() && whole)))
@@ -890,29 +890,49 @@ fn write_body(g: &mut GuestCtx<'_>, body: u64, rot: &[f32; 9], pos: &[f32; 3]) -
     call::actors::body_set_transform(g, body, arg).is_ok()
 }
 
-/// The actor's rotation and position now (its frame's copy, at the entry of its update), for a body's whole transform.
-fn frame_transform(actor: u64) -> Option<([f32; 9], [f32; 3])> {
-    let rot = floats(actor, layout::ROT).filter(is_rotation)?;
-    let pos = floats(actor, layout::POS).filter(|p| finite_within(p, 1e6))?;
-    Some((rot, pos))
+/// The body's own transform now (`layout::BODY_TRANSFORM`): its rotation and its position, each checked alone (a
+/// write keeps one and replaces the other). Not the actor's copy (`layout::POS`, `layout::ROT`): it takes the body's
+/// transform an update after the body does, so at the update after a write it still holds the one from before, and the
+/// half a second write filled from it would put the first write's back.
+fn body_transform(body: u64) -> Option<[f32; 12]> {
+    floats(body, layout::BODY_TRANSFORM)
+}
+
+/// The rotation of a body's transform ([`body_transform`]), when it is one.
+fn body_rot(m: &[f32; 12]) -> Option<[f32; 9]> {
+    Some([m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10]]).filter(is_rotation)
+}
+
+/// The position of a body's transform ([`body_transform`]), when finite and within 1,000 km.
+fn body_pos(m: &[f32; 12]) -> Option<[f32; 3]> {
+    Some([m[3], m[7], m[11]]).filter(|p| finite_within(p, 1e6))
+}
+
+/// The actor's character controller when its class turns it with the game's method (OneShotCctChangeRotation's).
+fn turner(actor: u64) -> Option<u64> {
+    super::controller_with(actor, layout::CCT_CHANGE_ROTATION_SLOT, Location::actors_cctChangeRotation)
 }
 
 /// The controller moved by its own method, called on this thread (the Debug tab's flight calls it so); without one,
-/// the main rigid body's transform with the actor's rotation now.
+/// the main rigid body's transform with its own rotation now, or with the rotation of the same write (one call, made
+/// by [`write_rot`]).
 fn write_pos(g: &mut GuestCtx<'_>, e: &WriteEntry) -> bool {
     if let Some(c) = super::controller(e.actor) {
         let Some(arg) = below_stack(g, &[e.pos[0], e.pos[1], e.pos[2], 0.0]) else { return false };
         return call::actors::cct_change_position(g, c, arg).is_ok();
     }
     let Some(body) = super::body(e.actor) else { return false };
-    let Some((rot, _)) = frame_transform(e.actor) else { return false };
+    if WriteKinds(e.what).contains(WriteKinds::ROT) && turner(e.actor).is_none() {
+        return true; // (turned in the same write, through the body: write_rot sets both)
+    }
+    let Some(rot) = body_transform(body).as_ref().and_then(body_rot) else { return false };
     write_body(g, body, &rot, &e.pos)
 }
 
-/// The controller's rotation method (OneShotCctChangeRotation's); without a controller, the body's transform.
+/// The controller's rotation method (OneShotCctChangeRotation's); without a controller, the body's transform with its
+/// own position now, or with the position of the same write.
 fn write_rot(g: &mut GuestCtx<'_>, e: &WriteEntry) -> bool {
-    let turner = super::controller_with(e.actor, layout::CCT_CHANGE_ROTATION_SLOT, Location::actors_cctChangeRotation);
-    if let Some(t) = turner {
+    if let Some(t) = turner(e.actor) {
         let Some(arg) = below_stack(g, &e.rot) else { return false };
         return call::actors::cct_change_rotation(g, t, arg).is_ok();
     }
@@ -920,9 +940,12 @@ fn write_rot(g: &mut GuestCtx<'_>, e: &WriteEntry) -> bool {
         return false; // (a controller of another class: not set)
     }
     let Some(body) = super::body(e.actor) else { return false };
-    let Some((_, now)) = frame_transform(e.actor) else { return false };
-    // (moved in the same write: where it went)
-    let pos = if WriteKinds(e.what).contains(WriteKinds::POS) { e.pos } else { now };
+    let pos = if WriteKinds(e.what).contains(WriteKinds::POS) {
+        e.pos // (moved in the same write: where it went, and nothing of the body's read)
+    } else {
+        let Some(now) = body_transform(body).as_ref().and_then(body_pos) else { return false };
+        now
+    };
     write_body(g, body, &e.rot, &pos)
 }
 
@@ -1830,5 +1853,139 @@ mod tests {
         let mut want = [0u8; 16];
         put_floats(&mut want, &[1.0, 2.0, 3.0, 0.0]);
         assert_eq!(*got.borrow(), [(cct, want.to_vec())]);
+    }
+
+    /// Actor 0 with a main rigid body and no controller, its frame copy at the origin facing +z, and the body's
+    /// transform setter faked: the 3x4s it was handed, by rows. As in the game, the body takes one at the physics step
+    /// after the update that set it ([`frame_of`]), and the actor's frame copy keeps the old one an update longer.
+    fn body_actor() -> std::rc::Rc<std::cell::RefCell<Vec<[f32; 12]>>> {
+        world();
+        put_actor(0, 1);
+        put_pos(0, [0.0, 0.0, 0.0]);
+        let ident = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+        let mut b = [0u8; 36];
+        put_floats(&mut b, &ident);
+        fake::write(actor(0) + layout::ROT.offset(), &b);
+        let (phys, bodies, body) = (MISC + 0x100, MISC + 0x200, BODY);
+        fake::write_u64(components(0) + layout::PHYSICS.offset(), phys);
+        fake::write_u64(phys + layout::PHYSICS_BODIES.offset(), bodies);
+        fake::write_u64(bodies + layout::BODIES_MAIN.offset(), body);
+        let mut m = [0u8; 48];
+        put_floats(&mut m, &[1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0]);
+        fake::write(body + layout::BODY_TRANSFORM.offset(), &m);
+        // (the features of a build with the writes: a controller's methods named, though this actor has none)
+        for (at, f) in
+            [(Location::actors_cctChangePosition, 0x8e20_0000), (Location::actors_cctChangeRotation, 0x8e20_1000)]
+        {
+            crate::locations::fake::set(at, f);
+            fake::add_function(f, |_| panic!("a controller's method called for an actor without one"));
+        }
+        let setter = 0x8e20_2000;
+        crate::locations::fake::set(Location::actors_bodySetTransform, setter);
+        let got = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let g2 = got.clone();
+        fake::add_function(setter, move |args| {
+            assert_eq!(args[0], body);
+            let raw = fake::read(args[1], 48);
+            let mut m = [0f32; 12];
+            for (i, v) in m.iter_mut().enumerate() {
+                *v = f32::from_le_bytes(raw[4 * i..4 * i + 4].try_into().unwrap());
+            }
+            g2.borrow_mut().push(m);
+            host_sys::call::CallResult::default()
+        });
+        got
+    }
+
+    /// [`body_actor`]'s rigid body.
+    const BODY: u64 = MISC + 0x1000;
+
+    /// One frame: the physics step (the body takes the last transform its setter was handed), then `w` queued against
+    /// the list and published, and the actor's update reaches the site.
+    fn frame_of(q: &mut WriteQueue, list: &ActorList, set: &std::cell::RefCell<Vec<[f32; 12]>>, w: ActorWrite) {
+        if let Some(m) = set.borrow().last() {
+            let mut b = [0u8; 48];
+            put_floats(&mut b, m);
+            fake::write(BODY + layout::BODY_TRANSFORM.offset(), &b);
+        }
+        let mut published = Published::default();
+        q.writes(list, features(), &[w], &mut |t| {
+            published.0.push(t);
+            true
+        });
+        site(published.last(), actor(0));
+    }
+
+    #[test]
+    fn a_position_and_a_rotation_of_consecutive_frames_set_a_bodys_transform_whole() {
+        let h = Handle { id: 1, generation: 1 };
+        let pos = |p| ActorWrite { pos: Some(p), ..ActorWrite::new(WriteTarget::Listed(h)) };
+        let turned = ActorWrite {
+            rot: Some([0.0, 0.0, 1.0, 0.0, 1.0, 0.0, -1.0, 0.0, 0.0]), // (yaw 90)
+            ..ActorWrite::new(WriteTarget::Listed(h))
+        };
+        // the position, then the rotation the next frame: the rotation's transform keeps the position written
+        let got = body_actor();
+        let list = listed(&[0]);
+        assert!(list.can_write(h, WriteKinds::POS | WriteKinds::ROT, features()));
+        let mut q = queue();
+        frame_of(&mut q, &list, &got, pos([0.5, 0.0, 0.0]));
+        frame_of(&mut q, &list, &got, turned);
+        let calls = got.borrow().clone();
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[1], [0.0, 0.0, 1.0, 0.5, 0.0, 1.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0], "the position kept");
+        // the rotation, then the position the next frame: the position's transform keeps the rotation written
+        let got = body_actor();
+        let list = listed(&[0]);
+        let mut q = queue();
+        frame_of(&mut q, &list, &got, turned);
+        frame_of(&mut q, &list, &got, pos([0.0, 0.0, 0.5]));
+        let calls = got.borrow().clone();
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[1], [0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.5], "the rotation kept");
+    }
+
+    /// The body's own transform put as given (by rows).
+    fn put_body(m: [f32; 12]) {
+        let mut b = [0u8; 48];
+        put_floats(&mut b, &m);
+        fake::write(BODY + layout::BODY_TRANSFORM.offset(), &b);
+    }
+
+    #[test]
+    fn a_bodys_write_checks_only_the_half_it_keeps_and_sets_both_halves_in_one_call() {
+        let h = Handle { id: 1, generation: 1 };
+        let target = WriteTarget::Listed(h);
+        let yaw90 = [0.0, 0.0, 1.0, 0.0, 1.0, 0.0, -1.0, 0.0, 0.0];
+        let (nan, torn) = (f32::NAN, [2.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]);
+        // position and rotation in one write: one call with both, the body's transform unread (not a rotation here)
+        let got = body_actor();
+        let list = listed(&[0]);
+        put_body([2.0, 0.0, 0.0, nan, 0.0, 1.0, 0.0, nan, 0.0, 0.0, 1.0, nan]);
+        let both = ActorWrite { pos: Some([0.5, 0.0, 0.0]), rot: Some(yaw90), ..ActorWrite::new(target) };
+        frame_of(&mut queue(), &list, &std::cell::RefCell::new(Vec::new()), both);
+        assert_eq!(*got.borrow(), [[0.0, 0.0, 1.0, 0.5, 0.0, 1.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0]], "one call");
+        // a position alone: the body's position may be anything (it is replaced), its rotation is kept
+        let got = body_actor();
+        let list = listed(&[0]);
+        put_body([0.0, 0.0, 1.0, nan, 0.0, 1.0, 0.0, 2e7, -1.0, 0.0, 0.0, 0.0]);
+        let pos = ActorWrite { pos: Some([0.5, 0.0, 0.0]), ..ActorWrite::new(target) };
+        frame_of(&mut queue(), &list, &std::cell::RefCell::new(Vec::new()), pos);
+        assert_eq!(*got.borrow(), [[0.0, 0.0, 1.0, 0.5, 0.0, 1.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0]]);
+        // a rotation alone: the body's rotation may be anything, its position is kept
+        let got = body_actor();
+        let list = listed(&[0]);
+        put_body([torn[0], torn[1], torn[2], 1.0, torn[3], torn[4], torn[5], 2.0, torn[6], torn[7], torn[8], 3.0]);
+        let rot = ActorWrite { rot: Some(yaw90), ..ActorWrite::new(target) };
+        frame_of(&mut queue(), &list, &std::cell::RefCell::new(Vec::new()), rot);
+        assert_eq!(*got.borrow(), [[0.0, 0.0, 1.0, 1.0, 0.0, 1.0, 0.0, 2.0, -1.0, 0.0, 0.0, 3.0]]);
+        // the half kept not a rotation, or not a position: refused, nothing set
+        let got = body_actor();
+        let list = listed(&[0]);
+        put_body([torn[0], torn[1], torn[2], 0.0, torn[3], torn[4], torn[5], 0.0, torn[6], torn[7], torn[8], 0.0]);
+        frame_of(&mut queue(), &list, &std::cell::RefCell::new(Vec::new()), pos);
+        put_body([0.0, 0.0, 1.0, nan, 0.0, 1.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0]);
+        frame_of(&mut queue(), &list, &std::cell::RefCell::new(Vec::new()), rot);
+        assert!(got.borrow().is_empty(), "refused");
     }
 }
