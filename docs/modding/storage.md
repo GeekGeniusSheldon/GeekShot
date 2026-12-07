@@ -351,14 +351,16 @@ never overwritten, and the folders emptied are removed. The profile's game saves
 Written and tested without the game. These rest on the game's own save code and need a run in the game:
 
 - **Which file calls are a load and a save.** The game's slot moments are seen where it reads and writes
-  `slot_NN/progress.sav`: an open for reading is a load, a write that ends (or a rename onto it) a save, a slot folder
-  or `progress.sav` made anew while another slot is loaded a new game, and a deletion a deletion. If the file select
+  `slot_NN/progress.sav`: an open for reading is a load, and a write that closes and is committed is a save. Making
+  a slot folder during a pending save request keeps the current playthrough. With no save pending, making a slot
+  folder while another slot is loaded starts a new game. Deleting a slot folder removes its mod data. If the file select
   reads every slot's `progress.sav` to show it (rather than `caption.sav`), or the game loads a slot it read earlier
   without reading it again, `slot()` would name the wrong slot, and `save.loaded` would fire for a slot that was only shown.
 - **Going back after a game over.** The data goes back exactly when the game reads its save file again. If the game
   restores from a copy in memory instead, the mod's data would not go back with it.
-- **Copies in the game.** If the game copies a slot by making the other slot's files anew while one is loaded, the
-  copy is taken for a new game there and starts empty.
+- **Copies in the game.** Saving the loaded playthrough into another slot carries its data there, including when
+  autosave or Save as New makes the destination folder after asking for the save. `save.loaded` does not fire for
+  that save. If the game makes a different slot folder without asking for a save, its data starts empty.
 - **The save request.** The data is taken at the save request site (the one Transition autosave uses), at the next
   frame; requests the game makes elsewhere fall back to the data as it is when the save is written.
 - **The title screen.** It is seen through `game.state()`'s `mode` (`"title"`). If that mode is late or missed at the
