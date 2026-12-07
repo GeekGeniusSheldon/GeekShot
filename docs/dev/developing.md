@@ -662,7 +662,7 @@ python -I scripts/dev.py ab --env RX_VK_ASYNC=0 --dry-run      # the plan, nothi
 |---|---|
 | Build | A change: `dev.py base` when missing, then `rt` and `rt --empty` when they are not current (each is kept while its base, the checkout's commit and sources and the build switches are the ones it was made from: `dev_packs.json`'s `head`; else refreshed in place, only what changed builds). A switch: no build, `rt-<checkout>` (else `rt-base`, or `--runtime`) |
 | Start | Each run is one `timing` job of the queue; the game starts once, from the scene's save in a user folder of the run's own, with the title skipped (the Skip title screen row) |
-| Scene | `--scene`: a repository save, then the Debug tab's age switch and teleport (and the hour); `--save FOLDER` starts from your own save |
+| Scene | `--scene`: a repository save, then the Debug tab's age switch and teleport (and the hour, set again when the warm-up ends: the clock ran through it, for a time that differs run to run); `--save FOLDER` starts from your own save |
 | Settings | One pinned options file (`--options FILE`, else the defaults) copied for every run; `HOS_FPS_MAX=1000`, V-Sync and frame generation off unless `--vsync` / `--framegen`; the Render resolution at 67 % where the file leaves it at Auto, unless `--dynamic`; `--set NAME=VALUE` for both sides |
 | Render resolution | Auto is the game's dynamic resolution: it sizes the 3D to the GPU's load, so a GPU saving shows as a larger picture, not as frames, and each run settles at a size of its own. One switch came out +6.0 % and then -6.5 % at Auto (Hyrule Field at 4K, RTX 3090), +1.1 % at 67 %. `--dynamic` keeps Auto, to see what a player on Auto gets |
 | Warm-up | `--warmup` seconds at least, then until no frame waited for a pipeline or a shader for 5 s (120 s at most) |
@@ -712,10 +712,17 @@ switch in one run ([`host/hos_ab.c`](../../host/hos_ab.c)):
    side's frames, mean, median, p99, share of frames of 16.7 ms or more and fps, then side 1 less side 0 with a 95 %
    bootstrap interval and whether it holds 0. The log's closing `ab:` line says if the switch was never read.
 
-Only switches whose reader calls `hos_ab_value` at each use take part: their rows in
+Only switches whose reader calls `hos_ab_value` at each use take part (the renderer's through the host's table,
+`host->ab_value("NAME", ...)`): their rows in
 [`switches.def`](../../gpu/vk/switches.def) say "HOS_AB may flip it", and
 [`tests/test_hos_ab.py`](../../tests/test_hos_ab.py) lists them. Wire another only if it can change between two calls
 without breaking what the other value built.
+
+`dev.py ab` still runs the sides apart when one run can't stand for both: each side its own runtime (`--a-runtime`), a
+route (each side the whole replay), a value `HOS_AB` refuses (a whole number from -10⁹ to 10⁹), and a renderer switch set
+other than to 0 against unset: the renderer takes `HOS_AB`'s bare number, which means what its environment's text does
+only there (`RX_VK_PIPE_FAST=3` is mode 1 from the environment, mode 2 from `HOS_AB`). An in-run comparison with no
+frames of a side (`HOS_AB` refused) is refused, not reported.
 
 ### Measure the build time
 
