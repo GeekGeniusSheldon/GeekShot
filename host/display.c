@@ -812,6 +812,9 @@ static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_SYSCOMMAND:
+        /* (an Alt tap, released: DefWindowProc's SC_KEYMENU with no character starts Windows' keyboard menu mode,
+           which then beeps at the next key with no menu to open; Alt+Space's lParam is the space, its system menu) */
+        if ((wp & 0xFFF0) == SC_KEYMENU && lp == 0) return 0;
         /* (asked only of the framed fullscreen window: the plain one makes no call here) */
         if (fullscreen && framed_fullscreen && hos_fullscreen_refuses_command(1, 1, IsIconic(w), (unsigned long)wp)) return 0;
         if ((wp & 0xFFF0) == SC_SCREENSAVE && !(wp & SCF_ISSECURE) &&
@@ -892,9 +895,9 @@ static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
         break;
-    case WM_SYSCHAR:   /* (its character: without this Windows beeps, as for an Alt key with no menu) */
-        if (wp == '\r') return 0;
-        break;
+    case WM_SYSCHAR:   /* (every Alt character but space is taken: Windows beeps at one with no menu, and space is its window menu) */
+        if (wp == ' ') break;
+        return 0;
     case WM_APP + 7:   /* (the Insert menu's row) */
         refresh_monitors();
         set_fullscreen(w, (int)wp);
@@ -1367,6 +1370,12 @@ static LRESULT CALLBACK pop_wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         ReleaseSRWLockExclusive(&pop_lock);
         return 0;
     }
+    case WM_SYSCHAR:   /* (as the game window's: every Alt character but space is taken, so Windows does not beep at it) */
+        if (wp == ' ') break;
+        return 0;
+    case WM_SYSCOMMAND:   /* (as the game window's: an Alt tap's keyboard menu mode would beep at the next key; Alt+Space's lParam is the space) */
+        if ((wp & 0xFFF0) == SC_KEYMENU && lp == 0) return 0;
+        break;
     case WM_CHAR: {   /* (a Unicode window: UTF-16, a pair of halves as one code point) */
         static uint32_t high;
         const uint32_t u = (uint32_t)wp;
