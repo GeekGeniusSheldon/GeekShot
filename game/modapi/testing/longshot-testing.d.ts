@@ -995,7 +995,8 @@ declare module "longshot/testing" {
     /** What game.state() says from now: the map, age, time of day and mode given; `loading` the game's load flag alone
      *  (a save's load from the title's file list, the mode still "title"), after the mode, which sets it too. */
     setState(partial: Partial<Omit<GameState, "frame">>): this;
-    /** Link's fields (he is there from then on); null takes him away, as on the title screen. */
+    /** Link's fields (he is there from then on); null takes him away, as on the title screen. `velocity` and `airPeakY`
+     *  (the top of a jump he is in) are the fake game's only: in the real game they throw FakeOnlyError. */
     setPlayer(partial: null | (Partial<{ [K in Exclude<keyof PlayerState, "frame" | "position" | "velocity">]: number }>
       & { position?: Partial<Vec3>; velocity?: Partial<Vec3> })): this;
     /** Link in a map, in play: after setState({ mode: "loading" }) the load's end (game.mapLoaded at the next frame), else a

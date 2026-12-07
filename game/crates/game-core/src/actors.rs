@@ -774,13 +774,14 @@ pub fn fake_update(actor: u64) {
 }
 
 /// The site `actors.write` as a fake game reaches it (the feature `fake`): the frame's published writes for `actor`
-/// handed to `made`, the fake game's way of making each (`false`: dropped).
+/// (with `only`, just those of exactly those kinds) handed to `made`, the fake game's way of making each (`false`:
+/// dropped).
 #[cfg(feature = "fake")]
-pub fn fake_writes(actor: u64, made: &mut dyn FnMut(&WriteEntry) -> bool) {
+pub fn fake_writes(actor: u64, only: Option<WriteKinds>, made: &mut dyn FnMut(&WriteEntry) -> bool) {
     let Some(id) = game_sites::TableId::by_name(writes::TABLE) else { return };
     game_sites::rules::with_published::<WriteTable, _>(id, |t| {
         if let Some(t) = t {
-            writes::fake_site_writes(t, actor, made);
+            writes::fake_site_writes(t, actor, only, made);
         }
     });
 }

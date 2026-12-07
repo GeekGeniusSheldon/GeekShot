@@ -565,6 +565,7 @@ impl PlayerApi for Services {
             max_rupees: p.wallet.unwrap_or(0),
             skulltulas: p.tokens,
             heart_pieces: p.pieces,
+            air_peak_y: p.air_peak.map(f64::from),
         }))
     }
 
@@ -579,6 +580,10 @@ impl PlayerApi for Services {
 
     fn kill(&self, cx: &mut CallCx<'_>) -> ApiResult<bool> {
         self.player_kill(cx)
+    }
+
+    fn reset_air_peak(&self, cx: &mut CallCx<'_>) -> ApiResult<bool> {
+        self.player_reset_air_peak(cx)
     }
 
     fn set_age(&self, cx: &mut CallCx<'_>, age: &str, promise: Promise) -> ApiResult<()> {

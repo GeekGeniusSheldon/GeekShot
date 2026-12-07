@@ -19,11 +19,15 @@ and range, and a short deny list covers flags a mod must not write blind") and 1
 | `flags.set(name, value)` (`longshot/game`) | any flag that is a switch or a counter, by its name, except the [deny list](#flags-no-mod-writes) | a switch 0 or 1; a counter a 32-bit whole number; a flag with a [range](#ranges) within it |
 | `player.set({ life?, rupees? })` (`longshot/player`) | Link's health (`PlayerStatus.Life`, quarter hearts) and the rupees he carries (`PlayerStatus.CurrentRupee`): the fields given, all of them or none | life 0 to his heart containers (`player.state().maxLife`); rupees 0 to 999 |
 | `player.setPosition(position)` (`longshot/player`) | where Link stands in his map: his character controller is asked to go there at his next update, as the Debug tab's Mark and Return move him | metres, finite, within 1,000 km of the origin |
+| `player.resetAirPeak()` (`longshot/player`) | the highest point of Link's jump (`player.state().airPeakY`), set to his y now, as the game sets it while he stands: a jump after it peaks from here, and a fall (his fall damage too) is measured from here. For a practice tool that measures each try from the same start | none |
 | `world.travel(map)` (`longshot/world`), `player.setAge(age)` (`longshot/player`) | the map Link is in, or his age (the game's own `Sequence_IsChildhood`, then the map loaded again for that age): through the game's own map change, the event request an entrance sends, as the Debug tab's Teleport and Switch age do. [`world.destinations()`](reference.md) lists the maps | a destination's map; `"child"` or `"adult"` |
 
-The first three return a boolean: **`true`** when the write is taken, **`false`** when the game is not in play now and nothing was
+The first four return a boolean: **`true`** when the write is taken, **`false`** when the game is not in play now and nothing was
 written (see [When](#when-a-write-lands)). A rule a write breaks whenever it is asked (the deny list, a kind no mod
-writes, a value out of range) throws instead.
+writes, a value out of range) throws instead. For `player.resetAirPeak()`, `true` means the reset was accepted into the
+queue for Link's next update: one he does not take within three frames is dropped. It is a write of its own, never
+joined to the mod's other writes to him, and counts toward the writes to actors a mod may make each frame (64): past
+them, or with the game's table of waiting writes full, it throws `LimitError`.
 
 ```js
 import { flags } from "longshot/game";

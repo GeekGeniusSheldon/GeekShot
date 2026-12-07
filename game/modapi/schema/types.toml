@@ -199,6 +199,10 @@ on the game's thread every 2 s, so up to 2 s old; null before the first count.""
 containers taken are a mod's count (`provideStat("heartContainers", n)`: the system mod Heart containers reads where \
 they are in the game's own files, off the game's thread, and their flags), so null until one gives it, while none \
 does, and on a save whose numbers do not add up.""", feature = "player.state.heartPieces" },
+  { name = "airPeakY", type = "number?", doc = """The highest y Link reached since he last stood on the ground, in \
+metres, as the game keeps it for his fall damage: his own y while he stands, and the top of his jump or the ledge he \
+dropped from while he is in the air. A fall is measured from it. `resetAirPeak()` sets it to where he is now. Null \
+when it cannot be read.""", feature = "player.state.airPeakY" },
 ]
 
 [[record]]

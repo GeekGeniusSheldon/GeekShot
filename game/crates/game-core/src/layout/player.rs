@@ -27,8 +27,27 @@ pub const COMPONENTS_MOVEMENT: Field<u64> = Field::new(800);
 pub const COMPONENTS_PLAYER: Field<u64> = Field::new(0x358);
 /// In his player object: the code of the item on ZR (`crate::triggers`).
 pub const ZR_ITEM: Field<u32> = Field::new(0x7d0);
+/// In his player object: his actor (how his player object is told from another's or a freed one).
+pub const PLAYER_ACTOR: Field<u64> = Field::new(24);
+/// In his player object: the y of the point his fall is measured from (the point at +0x18d0, three floats): his
+/// position while he stands (f_8061cea0 copies it in), the top of his jump in the air. His life component's air peak
+/// ([`AIR_PEAK_Y`]) is made from it each frame, so a reset sets both. Build e0f3ccfa.
+pub const FALL_START_Y: Field<f32> = Field::new(0x18d4);
+/// In his player object: the same y again (f_8061cea0 sets it with the point), which the reset sets too.
+pub const FALL_START_Y2: Field<f32> = Field::new(0x18ec);
 /// In his movement: his actor again (how a live Link is told from a freed one).
 pub const MOVEMENT_ACTOR: Field<u64> = Field::new(24);
+/// In his components: his life component (a pointer; also `layout::actors::LIFE_COMPONENT`).
+pub const COMPONENTS_LIFE: Field<u64> = Field::new(0x2b8);
+/// In his life component: its internal damage calculator's actor (the calculator at +0x1338, its actor at +8): him
+/// again, how his air peak is told from another actor's or a freed one's.
+pub const AIR_PEAK_ACTOR: Field<u64> = Field::new(0x1340);
+/// In his life component: the highest y he reached since he last stood on the ground, metres, the game's axes (the
+/// internal damage calculator's +0x560). His update (f_804a49e0 for the life component, f_804a3ed0 for the
+/// calculator) sets it to his y while he stands and to the greater of it and his y while he is in the air, and keeps
+/// how far below it he is at +0x189c, the distance his fall damage (f_804a2740, the site rules.fall's function) is
+/// measured with. Build e0f3ccfa.
+pub const AIR_PEAK_Y: Field<f32> = Field::new(0x1898);
 /// Link's position in his actor: three floats, metres, the game's axes (hos_main.c's actor + 796).
 pub const POS_AT: u64 = 0x31c;
 

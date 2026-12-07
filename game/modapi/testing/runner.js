@@ -576,9 +576,12 @@
         setPlayer(partial) {
           if (partial === null)
             throw new FakeOnlyError("setPlayer(null)");
-          const { position, velocity, ...rest } = partial;
+          const { position, velocity, airPeakY, ...rest } = partial;
           if (velocity)
             throw new FakeOnlyError("setPlayer({ velocity })");
+          // (the top of a jump is the game's: a test makes one, a jump or a drop, and resets it with player.resetAirPeak)
+          if (airPeakY !== undefined)
+            throw new FakeOnlyError("setPlayer({ airPeakY })");
           if (position) {
             const p = playerState();
             api.player.setPosition({ x: position.x ?? p.position.x, y: position.y ?? p.position.y,
