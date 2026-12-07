@@ -825,3 +825,445 @@ fn the_abi_is_the_runtime_s_a64_config_h() {
     let o = Options { callee_saved: false, count_checks: true, ..Options::default() };
     assert!(o.abi_differs().is_empty(), "the sync and the counters are no part of the ABI");
 }
+
+/// The SSA names `line` has where `shape` has `%_`, if `line` is `shape` (each `%_` one SSA name: `%` and letters,
+/// digits, `.` or `_`).
+/// The loads of a byte of the GPU's page bitmap (`@a64_gpu_pages`) that the IR value `v` is computed from: its
+/// definition's operands followed back to such loads.
+fn bitmap_loads(lines: &[&str], v: &str) -> Vec<String> {
+    let (mut found, mut todo, mut seen) = (Vec::new(), vec![v.to_string()], Vec::new());
+    while let Some(v) = todo.pop() {
+        if seen.contains(&v) {
+            continue;
+        }
+        let Some(def) = lines.iter().find_map(|l| l.strip_prefix(&format!("{v} = "))) else {
+            seen.push(v);
+            continue;
+        };
+        if let Some(p) = shaped(def, "load i8, ptr %_, align 1").or_else(|| shaped(def, "load i8, ptr %_")) {
+            if table_index(lines, p[0], "@a64_gpu_pages").is_some() {
+                found.push(v.clone());
+            }
+        } else {
+            todo.extend(def.split([' ', ',']).filter(|w| w.starts_with('%')).map(str::to_string));
+        }
+        seen.push(v);
+    }
+    found
+}
+
+/// The index of the byte of the table `global` (a global of bytes) that the IR pointer `p` is defined as (a GEP of i8 or of
+/// the global's own array type).
+fn table_index<'a>(lines: &[&'a str], p: &str, global: &str) -> Option<&'a str> {
+    let mut def = lines.iter().find_map(|l| l.strip_prefix(&format!("{p} = getelementptr ")))?;
+    while let Some(rest) = ["inbounds ", "nuw ", "nusw "].iter().find_map(|f| def.strip_prefix(f)) {
+        def = rest;
+    }
+    let rest = def.strip_prefix(&format!("i8, ptr {global}, i64 ")).or_else(|| {
+        let (_, rest) = def.strip_prefix('[')?.split_once(" x i8], ptr ")?;
+        let (zero, rest) = rest.strip_prefix(&format!("{global}, "))?.split_once(", i64 ")?;
+        let (ty, zero) = zero.split_once(' ')?;
+        (ty.starts_with('i') && zero == "0").then_some(rest)
+    })?;
+    (!rest.contains(' ')).then_some(rest)
+}
+
+/// The stores into the dirty-page table (`@a64_dirty`) that are not a release store of a byte (a mark without its
+/// ordering).
+fn plain_marks<'a>(lines: &[&'a str]) -> Vec<&'a str> {
+    let into = |l: &str| {
+        let p =
+            l.strip_prefix("store ").and_then(|r| r.split(", ptr ").nth(1)).and_then(|r| r.split([',', ' ']).next());
+        p.is_some_and(|p| p == "@a64_dirty" || table_index(lines, p, "@a64_dirty").is_some())
+    };
+    let release = |l: &str| shaped(l, "store atomic i8 1, ptr %_ release, align 1").is_some();
+    lines.iter().copied().filter(|&l| into(l) && !release(l)).collect()
+}
+
+/// Whether a branch's condition `cond` is an `or` of two values, each computed from its own byte of the GPU's page
+/// bitmap (and none from another).
+fn either_bit(lines: &[&str], cond: &str) -> bool {
+    let Some(bits) = shaped(cond, "or i1 %_, %_") else { return false };
+    let (a, b) = (bitmap_loads(lines, bits[0]), bitmap_loads(lines, bits[1]));
+    bits[0] != bits[1] && a.len() == 1 && b.len() == 1 && a != b
+}
+
+fn shaped<'a>(line: &'a str, shape: &str) -> Option<Vec<&'a str>> {
+    let mut names = Vec::new();
+    let mut rest = line;
+    for (i, piece) in shape.split("%_").enumerate() {
+        if i > 0 {
+            let n = rest.strip_prefix('%')?.find(|c: char| !(c.is_ascii_alphanumeric() || c == '.' || c == '_'));
+            let n = 1 + n.unwrap_or(rest.len() - 1);
+            if n == 1 {
+                return None;
+            }
+            names.push(&rest[..n]);
+            rest = &rest[n..];
+        }
+        rest = rest.strip_prefix(piece)?;
+    }
+    rest.is_empty().then_some(names)
+}
+
+#[test]
+fn each_ordered_op_is_written_with_its_ordering() {
+    // (#1507: the writer's half of sem's each_memory_ordering_class_lowers_with_its_ordering: what each ordered op
+    // becomes in LLVM's IR, whose atomics and fences LLVM then compiles for the host. At each width, an ordered load or
+    // store stays atomic with its ordering, each RMW and a compare-exchange (CASP's 128 bits too) sequentially
+    // consistent; a barrier is a seq_cst fence, an exclusive a call to the runtime's monitor (declared with no
+    // attribute that would let LLVM drop it) with its size, a store's page mark release stores into the dirty-page
+    // table, where the GPU's page bitmap says the page is mapped. Each is one line of exactly its shape (no syncscope, no
+    // other ordering), in the ops' order and, but for the mark's stores, in the entry block (no branch to skip one), the
+    // op's own value its result, its pointer the guest address's; guest memory is the writer's own window, reached only
+    // at the access's address, and no other line names an atomic, a fence or the monitor, or touches guest memory)
+    use mir::{Cast, Order, Rmw};
+
+    /// What follows an op's line: a compare-exchange's value, LDXP's two halves.
+    enum After {
+        Nothing,
+        Value(String, &'static str),
+        Halves,
+    }
+    let mut f = Function::new(0x8000_1000);
+    let b = f.start;
+    let at = f.push(b, Op::Get(Loc::X(1)));
+    let v = f.push(b, Op::Get(Loc::X(2)));
+    let w = f.push(b, Op::Get(Loc::X(3)));
+    let n = |v: mir::Value| format!("%v{}", v.0);
+    let mut wants: Vec<(String, After)> = Vec::new();
+    for (ty, t) in [(Type::I8, "i8"), (Type::I16, "i16"), (Type::I32, "i32"), (Type::I64, "i64")] {
+        let narrow = |f: &mut Function, v| if ty == Type::I64 { v } else { f.push(b, Op::Cast(Cast::Trunc, ty, v)) };
+        let (x, y) = (narrow(&mut f, v), narrow(&mut f, w));
+        let align = ty.bits() / 8;
+        for (order, o) in [(Order::SeqCst, "seq_cst"), (Order::Acquire, "acquire")] {
+            let l = f.push(b, Op::Load { ty, addr: at, order: Some(order) });
+            wants.push((format!("{} = load atomic {t}, ptr %_ {o}, align {align}", n(l)), After::Nothing));
+        }
+        f.push(b, Op::Store { addr: at, value: x, space: Space::Guest, order: Some(Order::SeqCst) });
+        wants.push((format!("store atomic {t} {}, ptr %_ seq_cst, align {align}", n(x)), After::Nothing));
+        for (op, name) in [
+            (Rmw::Add, "add"),
+            (Rmw::And, "and"),
+            (Rmw::Xor, "xor"),
+            (Rmw::Or, "or"),
+            (Rmw::Max, "max"),
+            (Rmw::Min, "min"),
+            (Rmw::UMax, "umax"),
+            (Rmw::UMin, "umin"),
+            (Rmw::Xchg, "xchg"),
+        ] {
+            let r = f.push(b, Op::AtomicRmw { op, addr: at, value: x, order: Order::SeqCst });
+            let shape = format!("{} = atomicrmw {name} ptr %_, {t} {} seq_cst, align {align}", n(r), n(x));
+            wants.push((shape, After::Nothing));
+        }
+        let c = f.push(b, Op::CmpXchg { addr: at, expected: x, new: y });
+        let shape = format!("%_ = cmpxchg ptr %_, {t} {}, {t} {} seq_cst seq_cst, align {align}", n(x), n(y));
+        wants.push((shape, After::Value(n(c), t)));
+    }
+    let (wx, wy) = (f.push(b, Op::Cast(Cast::Zext, Type::I128, v)), f.push(b, Op::Cast(Cast::Zext, Type::I128, w)));
+    let c = f.push(b, Op::CmpXchg { addr: at, expected: wx, new: wy });
+    let shape = format!("%_ = cmpxchg ptr %_, i128 {}, i128 {} seq_cst seq_cst, align 16", n(wx), n(wy));
+    wants.push((shape, After::Value(n(c), "i128")));
+    f.push(b, Op::Fence);
+    wants.push(("fence seq_cst".to_string(), After::Nothing));
+    let (a, x, y) = (n(at), n(v), n(w));
+    for bytes in [1, 2, 4, 8] {
+        let l = f.push(b, Op::Ldxr { addr: at, bytes });
+        wants.push((format!("{} = call i64 @recomp_ldxr(ptr %c, i64 {a}, i32 {bytes})", n(l)), After::Nothing));
+        let s = f.push(b, Op::Stxr { addr: at, bytes, value: v });
+        let shape = format!("{} = call i32 @recomp_stxr(ptr %c, i64 {a}, i32 {bytes}, i64 {x})", n(s));
+        wants.push((shape, After::Nothing));
+    }
+    for bytes in [4, 8] {
+        f.push(b, Op::Ldxp { addr: at, bytes });
+        let shape = format!("call void @recomp_ldxp(ptr %c, i64 {a}, i32 {bytes}, ptr %x.lo, ptr %x.hi)");
+        wants.push((shape, After::Halves));
+        let s = f.push(b, Op::Stxp { addr: at, bytes, lo: v, hi: w });
+        let shape = format!("{} = call i32 @recomp_stxp(ptr %c, i64 {a}, i32 {bytes}, i64 {x}, i64 {y})", n(s));
+        wants.push((shape, After::Nothing));
+    }
+    // (last: a mark may branch, on the GPU's pages)
+    f.push(b, Op::Mark { addr: at, bytes: 8 });
+    let marks = 2;
+    f.terminate(b, Term::Return);
+    f.verify().unwrap();
+    let opts = Options::default();
+    let window = format!("%mem = inttoptr i64 {} to ptr", opts.memory_base);
+    let mut m = Module::new(opts);
+    m.add(&f, Runs::default());
+    let text = m.finish();
+    // (comments and attached metadata dropped: a line is what LLVM reads of it, its ordering and its operands)
+    let lines: Vec<&str> =
+        text.lines().map(|l| l.split(';').next().unwrap_or("").split(", !").next().unwrap_or("").trim()).collect();
+    fn words(l: &str) -> Vec<&str> {
+        l.split([' ', ',', '(', ')']).filter(|w| !w.is_empty()).collect()
+    }
+    assert_eq!(lines.iter().filter(|l| l.starts_with("%mem = ")).collect::<Vec<_>>(), [&window], "{text}");
+    // guest memory's base is used only for the access's address: its pointers
+    let mut guest = Vec::new();
+    for l in &lines {
+        if !l.starts_with("%mem = ") && words(l).contains(&"%mem") {
+            let names = shaped(l, &format!("%_ = getelementptr i8, ptr %mem, i64 {a}"));
+            guest.push(names.unwrap_or_else(|| panic!("{l:?}: guest memory not at the address:\n{text}"))[0]);
+        }
+    }
+    let touches = |l: &str| !l.contains("getelementptr i8, ptr %mem,") && words(l).iter().any(|w| guest.contains(w));
+    let named: Vec<usize> = (0..lines.len())
+        .filter(|&i| {
+            let l = lines[i];
+            !l.starts_with("declare ")
+                && (["atomic", "cmpxchg", "fence", "@recomp_"].iter().any(|w| l.contains(w)) || touches(l))
+        })
+        .collect();
+    let wanted = wants.len() + marks;
+    assert_eq!(named.len(), wanted, "{:#?}\n{text}", named.iter().map(|&i| lines[i]).collect::<Vec<_>>());
+    for (&i, (shape, after)) in named.iter().zip(&wants) {
+        let names = shaped(lines[i], shape).unwrap_or_else(|| panic!("{:?} is not {shape:?}:\n{text}", lines[i]));
+        if shape.contains("ptr %_") {
+            assert!(guest.contains(names.last().unwrap()), "{:?}: not a guest pointer:\n{text}", lines[i]);
+        }
+        match after {
+            After::Nothing => {}
+            After::Value(value, ty) => {
+                let want = format!("{value} = extractvalue {{ {ty}, i1 }} {}, 0", names[0]);
+                assert_eq!(lines[i + 1], want, "{text}");
+            }
+            After::Halves => {
+                let ok = shaped(lines[i + 1], "%_ = load i64, ptr %x.lo").is_some()
+                    && shaped(lines[i + 2], "%_ = load i64, ptr %x.hi").is_some();
+                assert!(ok, "{:?}: its halves\n{text}", lines[i]);
+            }
+        }
+    }
+    // the ops in the entry block, none skipped by a branch, and the function entered there: its prologue ends in a
+    // jump to it and branches nowhere else
+    let entry = lines.iter().position(|l| *l == "b0:").expect("the entry block");
+    let define = lines[..entry].iter().rposition(|l| l.starts_with("define ")).expect("the function");
+    assert_eq!(lines[entry - 1], "br label %b0", "{text}");
+    let body = define + 1 + usize::from(lines[define + 1] == "entry:");
+    for l in &lines[body..entry - 1] {
+        let ends = ["br ", "switch ", "indirectbr ", "ret", "unreachable", "resume ", "callbr "];
+        assert!(!l.ends_with(':') && !ends.iter().any(|e| l.starts_with(e)), "{l:?} in the prologue:\n{text}");
+    }
+    let last = named[wants.len() - 1];
+    for l in &lines[entry + 1..=last] {
+        assert!(!l.ends_with(':') && !l.starts_with("br ") && !l.starts_with("ret"), "{l:?} in the ops:\n{text}");
+    }
+    // and the mark: release stores of a byte into the dirty-page table, after the ops, in the block the bitmap's branch
+    // takes when a page is the GPU's
+    let mut pages = Vec::new();
+    for &i in &named[wants.len()..] {
+        let p = shaped(lines[i], "store atomic i8 1, ptr %_ release, align 1")
+            .unwrap_or_else(|| panic!("{:?} is not a mark:\n{text}", lines[i]))[0];
+        let page = table_index(&lines, p, "@a64_dirty");
+        pages.push(page.unwrap_or_else(|| panic!("{p}: not into the dirty-page table:\n{text}")));
+    }
+    assert_eq!(plain_marks(&lines), Vec::<&str>::new(), "{text}");
+    // (its first byte's page and its last's: two indices)
+    assert!(pages.len() == 2 && pages[0] != pages[1], "{pages:?}: one page marked twice:\n{text}");
+    assert!(Options::default().mark_bitmap, "the bitmap's branch is checked below");
+    let branch =
+        (last..named[wants.len()]).find_map(|i| shaped(lines[i], "br i1 %_, label %_, label %_").map(|n| (i, n)));
+    let (i, names) = branch.unwrap_or_else(|| panic!("no bitmap branch before the mark:\n{text}"));
+    // (taken when either end's page is the GPU's)
+    let cond = lines.iter().find_map(|l| l.strip_prefix(&format!("{} = ", names[0]))).expect("the branch's condition");
+    assert!(
+        either_bit(&lines, cond),
+        "{cond:?}: not either of two bits, each its own byte's of @a64_gpu_pages:\n{text}"
+    );
+    // (the bits the GPU's page bitmap's, not the dirty-page table's)
+    let bitmap = lines[last + 1..i].iter().filter(|l| l.contains("@a64_gpu_pages")).count();
+    let dirty = lines[last + 1..i].iter().any(|l| l.contains("@a64_dirty"));
+    assert!(bitmap == 2 && !dirty, "the bits not read from @a64_gpu_pages:\n{text}");
+    assert_eq!(lines[i + 1], format!("{}:", &names[1][1..]), "the mapped page's block after the branch:\n{text}");
+    let done = format!("{}:", &names[2][1..]);
+    let end = lines.iter().position(|l| *l == done).unwrap_or_else(|| panic!("no {done}:\n{text}"));
+    for &m in &named[wants.len()..] {
+        let between = &lines[i + 2..m];
+        assert!(
+            m < end && !between.iter().any(|l| l.ends_with(':') || l.starts_with("br ")),
+            "{:?}:\n{text}",
+            lines[m]
+        );
+    }
+    // the monitor's declarations and the lifted function: no function attribute that would let LLVM assume a call
+    // touches less memory than all of it or never synchronizes (and so drop it, or move a guest access across it), nor
+    // an attribute group that could hold one (memory(readwrite) is LLVM's default; willreturn alone drops nothing;
+    // a parameter's own attributes are about that pointer alone)
+    fn function_attrs<'a>(line: &'a str, lines: &[&'a str]) -> Vec<String> {
+        let open = line.find('(').expect("a parameter list");
+        let mut depth = 0;
+        let close = open
+            + line[open..]
+                .find(|c| {
+                    depth += match c {
+                        '(' => 1,
+                        ')' => -1,
+                        _ => 0,
+                    };
+                    depth == 0
+                })
+                .expect("its end");
+        let own = line[close + 1..].trim_end_matches('{').to_string();
+        let mut attrs = vec![own.replace("memory(readwrite)", "")];
+        for g in own.split_whitespace().filter(|w| w.starts_with('#')) {
+            let group = lines.iter().find_map(|l| l.strip_prefix(&format!("attributes {g} = ")));
+            attrs.push(group.unwrap_or_else(|| panic!("no attributes {g}")).replace("memory(readwrite)", ""));
+        }
+        attrs
+    }
+    let lax = ["memory(", "readnone", "readonly", "writeonly", "argmemonly", "inaccessible", "nosync", "speculatable"];
+    for name in ["recomp_ldxr", "recomp_stxr", "recomp_ldxp", "recomp_stxp"] {
+        let declared: Vec<&&str> =
+            lines.iter().filter(|l| l.contains(&format!("@{name}(")) && l.starts_with("declare")).collect();
+        assert_eq!(declared.len(), 1, "{name}:\n{text}");
+        let attrs = function_attrs(declared[0], &lines);
+        let ok = !attrs.iter().any(|a| lax.iter().any(|l| a.contains(l)));
+        assert!(ok, "{:?}:\n{text}", declared[0]);
+    }
+    let attrs = function_attrs(lines[define], &lines);
+    assert!(!attrs.iter().any(|a| lax.iter().any(|l| a.contains(l))), "{attrs:?}:\n{text}");
+    compiles(&text);
+    // and a mark before a barrier after it: written before the fence (one set after it could be seen after bytes
+    // another thread reads past the barrier); marks of each width an access has (a byte's, STLRB's, to STP Q's 32 and DC
+    // ZVA's 64) and some a shared mark has (to more than a page), each its own branch and release stores; in a function
+    // that ran and in a cold one, with the same attributes' check
+    for cold in [false, true] {
+        let mut f = Function::new(0x8000_2000);
+        let b = f.start;
+        let at = f.push(b, Op::Get(Loc::X(1)));
+        let widths = [1, 2, 4, 8, 16, 32, 40, 64, 4096, 8192];
+        for bytes in widths {
+            f.push(b, Op::Mark { addr: at, bytes });
+        }
+        f.push(b, Op::Fence);
+        f.terminate(b, Term::Return);
+        f.verify().unwrap();
+        let mut m = Module::new(Options::default());
+        m.add(&f, Runs { cold, ..Runs::default() });
+        let text = m.finish();
+        let lines: Vec<&str> =
+            text.lines().map(|l| l.split(';').next().unwrap_or("").split(", !").next().unwrap_or("").trim()).collect();
+        let define = lines.iter().position(|l| l.starts_with("define ")).expect("the function");
+        let attrs = function_attrs(lines[define], &lines);
+        assert!(!attrs.iter().any(|a| lax.iter().any(|l| a.contains(l))), "{attrs:?}:\n{text}");
+        let fence = lines.iter().position(|l| *l == "fence seq_cst").unwrap_or_else(|| panic!("no fence:\n{text}"));
+        assert_eq!(plain_marks(&lines), Vec::<&str>::new(), "{text}");
+        let marks: Vec<usize> = (0..lines.len()).filter(|&i| lines[i].starts_with("store atomic ")).collect();
+        let release = marks.iter().all(|&i| shaped(lines[i], "store atomic i8 1, ptr %_ release, align 1").is_some());
+        let ok = release && marks.len() > widths.len();
+        assert!(ok, "the marks not release stores of a byte, one at least each:\n{text}");
+        assert!(marks.iter().all(|&i| i < fence), "the marks after the fence:\n{text}");
+        // (each mark's branch on the GPU's page bitmap, the byte's too: taken when either of two bits read from
+        // @a64_gpu_pages is set, to the block of its marks, which jumps to where both edges meet; the fence after the
+        // last of those)
+        let entry = lines.iter().position(|l| *l == "b0:").expect("the entry block");
+        let (mut from, mut in_blocks, mut last_join, mut branches) = (entry, 0, 0, 0);
+        for k in entry..fence {
+            let Some(br) = shaped(lines[k], "br i1 %_, label %_, label %_") else { continue };
+            let cond = lines.iter().find_map(|l| l.strip_prefix(&format!("{} = ", br[0]))).expect("its condition");
+            let window = &lines[from..k];
+            let bitmap = window.iter().filter(|l| l.contains("@a64_gpu_pages")).count();
+            let ok = either_bit(&lines, cond) && bitmap == 2 && !window.iter().any(|l| l.contains("@a64_dirty"));
+            assert!(ok, "{cond:?}: not either of two bits of @a64_gpu_pages:\n{text}");
+            assert_eq!(lines[k + 1], format!("{}:", &br[1][1..]), "the mapped page's block after the branch:\n{text}");
+            let done = format!("{}:", &br[2][1..]);
+            let join = lines.iter().position(|l| *l == done).unwrap_or_else(|| panic!("no {done}:\n{text}"));
+            assert_eq!(lines[join - 1], format!("br label {}", br[2]), "{text}");
+            // (the mapped page's block: its marks, then the jump to the join, and nothing that leaves it another way)
+            let block = &lines[k + 2..join - 1];
+            let left = block
+                .iter()
+                .any(|l| l.ends_with(':') || ["br ", "ret", "unreachable", "switch "].iter().any(|e| l.starts_with(e)));
+            assert!(!left, "the mapped page's block leaves before the join:\n{text}");
+            let n = block.iter().filter(|l| l.starts_with("store atomic ")).count();
+            assert!(n >= 1, "a mapped page's block without its marks:\n{text}");
+            // (a mark wider than a byte may cross a page: its first byte's page and its last's, two indices)
+            let into: Vec<Option<&str>> = block
+                .iter()
+                .filter_map(|l| shaped(l, "store atomic i8 1, ptr %_ release, align 1"))
+                .map(|p| table_index(&lines, p[0], "@a64_dirty"))
+                .collect();
+            let ok = into.len() == n && into.iter().all(Option::is_some);
+            assert!(ok, "a mark's store not into @a64_dirty:\n{text}");
+            let mut pages: Vec<&str> = into.into_iter().flatten().collect();
+            pages.sort_unstable();
+            pages.dedup();
+            let width = widths[branches];
+            assert!(width == 1 || pages.len() >= 2, "a {width}-byte mark of one page:\n{text}");
+            (in_blocks, from, last_join, branches) = (in_blocks + n, join, join, branches + 1);
+        }
+        assert_eq!(branches, widths.len(), "a mark without its branch (and its stores):\n{text}");
+        assert_eq!(in_blocks, marks.len(), "a mark outside its mapped page's block:\n{text}");
+        assert!(last_join > 0 && last_join < fence, "the fence before the marks' join:\n{text}");
+        compiles(&text);
+    }
+    // and a mark before an ordered access of any kind (not a fence alone): its stores, and its join, before it; and a
+    // write's own mark (an ordered store's, an RMW's, a compare-exchange's, a plain store's) after it; each after an
+    // ordered load of another address, the access at its own
+    for (k, after) in (0..10).map(|k| (k, false)).chain([2, 3, 4, 10].map(|k| (k, true))) {
+        let mut f = Function::new(0x8000_3000);
+        let b = f.start;
+        let at = f.push(b, Op::Get(Loc::X(1)));
+        let v = f.push(b, Op::Get(Loc::X(2)));
+        let other = f.push(b, Op::Get(Loc::X(3)));
+        f.push(b, Op::Load { ty: Type::I64, addr: other, order: Some(Order::SeqCst) });
+        let (op, access) = match k {
+            0 => (Op::Load { ty: Type::I64, addr: at, order: Some(Order::SeqCst) }, "load atomic i64"),
+            1 => (Op::Load { ty: Type::I64, addr: at, order: Some(Order::Acquire) }, "load atomic i64"),
+            2 => {
+                (Op::Store { addr: at, value: v, space: Space::Guest, order: Some(Order::SeqCst) }, "store atomic i64")
+            }
+            3 => (Op::AtomicRmw { op: Rmw::Add, addr: at, value: v, order: Order::SeqCst }, "atomicrmw add"),
+            4 => (Op::CmpXchg { addr: at, expected: v, new: v }, "cmpxchg ptr"),
+            5 => (Op::Ldxr { addr: at, bytes: 8 }, "call i64 @recomp_ldxr("),
+            6 => (Op::Stxr { addr: at, bytes: 8, value: v }, "call i32 @recomp_stxr("),
+            7 => (Op::Ldxp { addr: at, bytes: 8 }, "call void @recomp_ldxp("),
+            8 => (Op::Stxp { addr: at, bytes: 8, lo: v, hi: v }, "call i32 @recomp_stxp("),
+            9 => (Op::Fence, "fence seq_cst"),
+            _ => (Op::Store { addr: at, value: v, space: Space::Guest, order: None }, "store i64"),
+        };
+        if after {
+            f.push(b, op);
+            f.push(b, Op::Mark { addr: at, bytes: 8 });
+        } else {
+            f.push(b, Op::Mark { addr: at, bytes: 8 });
+            f.push(b, op);
+        }
+        f.terminate(b, Term::Return);
+        f.verify().unwrap();
+        let mut m = Module::new(Options::default());
+        m.add(&f, Runs::default());
+        let text = m.finish();
+        let lines: Vec<&str> =
+            text.lines().map(|l| l.split(';').next().unwrap_or("").split(", !").next().unwrap_or("").trim()).collect();
+        let a = format!("%v{}", at.0);
+        let at = lines.iter().rposition(|l| l.contains(access)).unwrap_or_else(|| panic!("no {access}:\n{text}"));
+        // (its address: a GEP of the window at the access's own, or the monitor's argument)
+        let own = match lines[at].split_once("ptr %") {
+            _ if k == 9 => true,
+            _ if (5..9).contains(&k) => lines[at].contains(&format!("(ptr %c, i64 {a}, ")),
+            Some((_, p)) => {
+                let p = format!("%{}", &p[..p.find([' ', ',']).unwrap_or(p.len())]);
+                lines.contains(&format!("{p} = getelementptr i8, ptr %mem, i64 {a}").as_str())
+            }
+            None => false,
+        };
+        assert!(own, "the {access} not at its own address:\n{text}");
+        let marks: Vec<usize> = (0..lines.len()).filter(|&i| lines[i].starts_with("store atomic i8 1, ptr ")).collect();
+        let br =
+            marks.first().and_then(|&m| (0..m).rev().find_map(|i| shaped(lines[i], "br i1 %_, label %_, label %_")));
+        let br = br.unwrap_or_else(|| panic!("no mark under a bitmap branch:\n{text}"));
+        let done = format!("{}:", &br[2][1..]);
+        let join = lines.iter().position(|l| *l == done).unwrap_or_else(|| panic!("no {done}:\n{text}"));
+        let branch = lines.iter().position(|l| l.starts_with(&format!("br i1 {},", br[0]))).expect("the branch");
+        if after {
+            assert!(marks.iter().all(|&i| i > at) && branch > at, "the {access}'s mark before it:\n{text}");
+        } else {
+            assert!(marks.iter().all(|&i| i < at), "the mark after its {access}:\n{text}");
+            assert!(join < at, "the {access} before the mark's join:\n{text}");
+        }
+        compiles(&text);
+    }
+}
