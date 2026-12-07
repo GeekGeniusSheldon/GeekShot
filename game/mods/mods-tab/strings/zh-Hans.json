@@ -325,16 +325,5 @@
   "Prelude of Light": "光之前奏曲",
   "Stone of Agony": "苦恼之石",
   "Gerudo's Card": "格鲁德通行证",
-  "Gold Skulltula Tokens": "黄金骷髅蜘蛛徽章",
-  "Debug": "调试",
-  "Input recording": "输入录制",
-  "Record input": "录制操作",
-  "Play recording": "播放录制",
-  "Last recording": "上一次录制",
-  "No recordings yet": "尚无录制内容",
-  "Stop playback": "停止播放",
-  "Drift correction": "漂移校正",
-  "Autosave": "自动存档",
-  "Skip cinematics": "跳过过场动画",
-  "Record input, on the Debug tab, records what you do from Link's next update until you press it again (here too: A or Enter starts one). The recordings are listed here, newest first, and kept in your folder, recordings.": "在“调试”页中使用“录制操作”，即可从林克下一次更新开始记录你的操作，再次按下即可停止（也可以在此处按 A 或 Enter 开始录制）。录制内容会按时间倒序列出，并保存在 recordings 文件夹中。"
+  "Gold Skulltula Tokens": "黄金骷髅蜘蛛徽章"
 }
