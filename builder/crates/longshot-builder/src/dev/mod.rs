@@ -63,7 +63,7 @@ pub fn run(args: &[String]) -> ExitCode {
     if crate::output::json_requested(&args) {
         match crate::output::take(&mut args) {
             Ok(asked) => {
-                crate::output::set(asked);
+                crate::output::set_tool(asked);
             }
             Err(error) => return crate::usage_error(error, true),
         }

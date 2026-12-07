@@ -1,8 +1,8 @@
-//! What play shows besides the build's own output: the builder's windows under `--output user` (builder/crates/ui:
-//! the progress window, the error window, the first run's picker, the crash window), and after the game, whether it
+//! What play shows besides the build's own output: the builder's windows when a person is looking (output.rs;
+//! builder/crates/ui: the first run's setup, the progress window, the error window, the crash window), and after the game, whether it
 //! crashed (builder/crates/crash), said as the output asks:
 //!
-//! - `user`: the crash window (Report automatically, Report manually, Open the log folder, Save diagnostics, Close);
+//! - the windows (no `--output`, a person looking): the crash window (Report automatically, Report manually, Open the log folder, Save diagnostics, Close);
 //!   `send=1` in longshot_crash.ini sends with no window. No window could open: said on stderr, and the record is kept
 //!   for the next start.
 //! - `text`, `recomplauncher`: what happened and where the record is, on stderr.
@@ -11,7 +11,7 @@
 //! Not a crash: a normal exit (0), a quit. A record nobody
 //! showed is shown at play's start ([`at_start`]).
 //!
-//! A build that failed: the error window under `user` has Send report (its report shown in full first: crash's
+//! A build that failed: the error window has Send report (its report shown in full first: crash's
 //! build_report, Longshot-api's telemetry/build), Open the log folder and Save diagnostics; under `json` a
 //! `build_report` event carries the report for a launcher. With `--send-build-statistics` (a launcher passes the
 //! player's yes; never on by default) every build's end is sent on its own, with no log.
@@ -38,6 +38,10 @@ pub struct Windows;
 impl crate::progress::UserUi for Windows {
     fn step(&mut self, text: &str, fraction: f64) {
         ui().step(text, fraction);
+    }
+
+    fn show(&mut self, p: &ui::Progress) {
+        ui().progress(p);
     }
 
     fn error(&mut self, text: &str) {
@@ -147,12 +151,181 @@ pub fn watch(pid: u32) -> crash::oom::Watch {
     crash::oom::Watch::start(pid)
 }
 
-/// The first run's picker (`--output user`): the player's .nup; None without a window or when cancelled.
-pub fn pick() -> Option<PathBuf> {
+/// The first run's setup window (a person looking: output.rs): the player's copy and the optional modules this
+/// platform's builds take, each with what enabling it accepts (build_driver::runtimes); what they chose, as the profile's
+/// settings: the modules, the licences their files need, Streamline's. `version`: the version folder, the game built
+/// in its `builds/`.
+/// `fixed`: the version's own modules (a launcher's installation, play.rs's `Resolved::upscalers`), shown and not chosen.
+pub fn setup(version: &Path, fixed: Option<&[build_driver::Upscaler]>) -> crate::play::SetUp {
+    setup_from(version, None, fixed, "")
+}
+
+/// [`setup`] opened on `current`'s choices (its modules on, Streamline's): a profile set up before; `note` said under
+/// the copy.
+fn setup_from(
+    version: &Path,
+    current: Option<&build_driver::play::Profile>,
+    fixed: Option<&[build_driver::Upscaler]>,
+    note: &str,
+) -> crate::play::SetUp {
+    use crate::play::SetUp;
+    use build_driver::Upscaler;
+    use build_driver::runtimes::{self, Vendor};
     if !output().windows() {
-        return None;
+        return SetUp::NoWindow;
     }
-    ui().pick_game().ok().flatten()
+    let windows = cfg!(windows);
+    let module = |key: &str, name: &str, blurb: &str, vendor: Option<Vendor>| ui::Module {
+        key: key.into(),
+        name: name.into(),
+        blurb: blurb.into(),
+        licence: vendor.map(Vendor::notice).unwrap_or_default(),
+        url: vendor.map(Vendor::license_url).unwrap_or_default(),
+        on: false,
+    };
+    let mut modules = vec![module(
+        "dlss",
+        "NVIDIA DLSS",
+        "NVIDIA's AI upscaler and DLSS Frame Generation, for GeForce RTX cards. The build fetches NVIDIA's runtimes into \
+         the game folder.",
+        Some(Vendor::Nvidia),
+    )];
+    modules.push(if windows {
+        module(
+            "fsr4",
+            "AMD FSR 4",
+            "AMD's AI upscaler, at its best on Radeon RX 9000; FSR 4's Lite network stands in on other GPUs. The build \
+             fetches AMD's two DLLs into the game folder.",
+            Some(Vendor::Amd),
+        )
+    } else {
+        module(
+            "fsr4",
+            "AMD FSR 4",
+            "AMD's AI upscaler. AMD publishes no Linux library: put a Vulkan FSR 4 library \
+             (amd_fidelityfx_upscaler_vk.so) beside the game yourself; until then the game uses FSR 3.1.",
+            None,
+        )
+    });
+    if windows {
+        modules.push(module(
+            "xess",
+            "Intel XeSS",
+            "Intel's upscaler, for Intel Arc and Iris Xe GPUs and others whose Vulkan driver supports it. The build \
+             fetches Intel's library into the game folder.",
+            Some(Vendor::Intel),
+        ));
+    }
+    let streamline = windows.then(|| {
+        format!(
+            "The build downloads NVIDIA Streamline 2.14.16's runtime (DLSS Frame Generation, Reflex) under NVIDIA's \
+             licences, Streamline's, the NVIDIA RTX SDKs license and Reflex's \
+             (https://github.com/NVIDIA-RTX/Streamline/tree/{}). Enabling it accepts them. The files stay on this PC.",
+            runtimes::SL_PIN
+        )
+    });
+    let builds = build_driver::play::builds_dir(version);
+    let free = game_files::disk::free_bytes(&builds);
+    let on: Option<&[Upscaler]> = fixed.or(current.map(|p| p.upscalers.as_slice()));
+    if let Some(on) = on {
+        for m in &mut modules {
+            m.on = on.iter().any(|u| u.name() == m.key);
+        }
+    }
+    let ask = ui::Setup {
+        streamline_on: current.is_some_and(|p| p.streamline),
+        modules_locked: fixed.is_some(),
+        note: note.into(),
+        check: Some(check_copy),
+        goes_on: current.is_none(),
+        modules,
+        streamline,
+        folder: builds.display().to_string(),
+        free: free.map_or_else(|| "Unknown".into(), |b| format!("{:.1} GiB free", b as f64 / (1u64 << 30) as f64)),
+        free_low: free.is_some_and(|b| b < FIRST_BUILD_BYTES),
+        version: shown_version(),
+    };
+    let answer = match ui().setup(&ask) {
+        Ok(Some(a)) => a,
+        Ok(None) => return SetUp::Cancelled,
+        Err(_) => return SetUp::NoWindow,
+    };
+    SetUp::Chosen(settings_of(&answer, fixed.is_some(), windows))
+}
+
+/// A copy the setup may take: the builder's own check of it (`longshot-builder check --game`: a .nup's package read,
+/// its main module the supported build; a dump folder's romfs holding the game's files, game-files' checks), its
+/// refusal said in the player's words.
+fn check_copy(copy: &Path) -> Result<(), String> {
+    let game = build_driver::GameSource::from_path(copy).map_err(|e| e.to_string())?;
+    // (a dump folder: its romfs holding the game's files, and no link in it or its exefs, as the build reads them:
+    // build-driver's read.rs)
+    if let build_driver::GameSource::Folder { romfs, exefs } = &game {
+        use game_files::checks;
+        let said = |e: build_core::Error| e.to_string();
+        checks::check_romfs_folder(romfs).map_err(said)?;
+        checks::refuse_dump_links(romfs).map_err(said)?;
+        checks::refuse_dump_links(exefs).map_err(said)?;
+    }
+    let c = build_driver::stages::Stages::real().game.check(&game).map_err(|e| e.to_string())?;
+    if c.ok { Ok(()) } else { Err(c.text) }
+}
+
+/// The profile's settings from the setup's answer: the copy; each module the player turned on or off there, the
+/// others left as the profile has them (all left when `locked`: the version's own); the licences only of the modules
+/// the player accepted there and that need a download; Streamline only when changed there, its receipt only when
+/// accepted there.
+pub fn settings_of(answer: &ui::SetupAnswer, locked: bool, windows: bool) -> crate::play::Settings {
+    use build_driver::{Upscaler, runtimes};
+    let parse = |k: &str| Upscaler::parse_list(k).ok().and_then(|l| l.first().copied());
+    let edits: Vec<(Upscaler, bool)> =
+        if locked { Vec::new() } else { answer.edits.iter().filter_map(|(k, on)| Some((parse(k)?, *on))).collect() };
+    let accepted: Vec<Upscaler> =
+        edits.iter().filter(|(u, on)| *on && answer.accepted.iter().any(|k| k == u.name())).map(|(u, _)| *u).collect();
+    let streamline = if locked { None } else { answer.streamline_edit };
+    crate::play::Settings {
+        game: Some(answer.game.clone()),
+        licenses: (!accepted.is_empty()).then(|| runtimes::vendors(&accepted, windows, false)),
+        streamline,
+        streamline_license: streamline == Some(true) && answer.streamline_accepted,
+        upscaler_edits: edits,
+        ..crate::play::Settings::default()
+    }
+}
+
+/// The profile's copy of the game is not where it names (`game`: moved, renamed, its drive not there): said in a window
+/// that offers to choose it again (the setup, on the profile's choices), else in text. `version`: the version folder.
+pub fn game_missing(
+    version: &Path,
+    game: &Path,
+    current: &build_driver::play::Profile,
+    fixed: Option<&[build_driver::Upscaler]>,
+) -> crate::play::SetUp {
+    use crate::play::SetUp;
+    if !output().windows() {
+        return SetUp::NoWindow;
+    }
+    let text = missing_text(game);
+    let page = Page {
+        title: "Longshot: your game file is missing",
+        text: &text,
+        block: None,
+        buttons: &["Choose your game file", "Close"],
+    };
+    match ui().page(&page) {
+        Ok(Some(0)) => setup_from(version, Some(current), fixed, ""),
+        Ok(_) => SetUp::Cancelled,
+        Err(_) => SetUp::NoWindow,
+    }
+}
+
+/// What the player is told when their copy is not at `game` any more.
+pub fn missing_text(game: &Path) -> String {
+    format!(
+        "Longshot builds and runs the game from your own copy of it, and it isn't at {} any more. Move it back \
+         there, or choose where it is now (if it is on a drive that isn't connected, connect it and start Longshot again).",
+        game.display()
+    )
 }
 
 // ---- a build's report ----
@@ -337,9 +510,21 @@ static WHO_BUILT: Mutex<Option<(Option<String>, String)>> = Mutex::new(None);
 /// The release and builder stamp the reports name (play's run).
 pub fn set_builder(release: Option<&str>, builder: &str) {
     *WHO_BUILT.lock().unwrap_or_else(|e| e.into_inner()) = Some((release.map(String::from), builder.into()));
+    if output().windows() {
+        ui().set_version(&shown_version());
+    }
 }
 
-/// The error window (`--output user`): the error, and Send report (a failed build's: its report shown in full
+/// What a first build with its shaders takes on the drive (docs/user/getting-started.md: about 15 GiB).
+const FIRST_BUILD_BYTES: u64 = 15 << 30;
+
+/// The builder's version as its windows show it: the release it is, else `dev`.
+fn shown_version() -> String {
+    let who = WHO_BUILT.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    who.and_then(|(release, _)| release).unwrap_or_else(|| "dev".into())
+}
+
+/// The error window (the builder's windows): the error, and Send report (a failed build's: its report shown in full
 /// first), Open the log folder, Save diagnostics, Close. Whether a window showed it.
 pub fn error_window(text: &str) -> bool {
     if !output().windows() {
@@ -514,5 +699,43 @@ mod tests {
         assert_eq!(b, s(&["--", "--safe-start"]));
         let mut c = s(&["--send-build-statistics"]);
         assert!(take_flag_before_dashes(&mut c, "--send-build-statistics") && c.is_empty());
+    }
+
+    #[test]
+    fn the_setup_writes_only_what_the_player_did_there() {
+        use build_driver::Upscaler;
+        use build_driver::runtimes::Vendor;
+        let answer = |edits: &[(&str, bool)], accepted: &[&str]| ui::SetupAnswer {
+            game: "/g.nup".into(),
+            edits: edits.iter().map(|(k, on)| (k.to_string(), *on)).collect(),
+            accepted: accepted.iter().map(|k| k.to_string()).collect(),
+            ..ui::SetupAnswer::default()
+        };
+        // (nothing touched, say a missing copy chosen again: the profile's modules, licences and Streamline kept)
+        let s = super::settings_of(&answer(&[], &[]), false, true);
+        assert_eq!(s.game.as_deref(), Some(std::path::Path::new("/g.nup")));
+        assert_eq!((s.upscalers, s.licenses, s.streamline, s.streamline_license), (None, None, None, false));
+        assert!(s.upscaler_edits.is_empty());
+        // (DLSS turned on in its dialog, FSR 4 on already and untouched: DLSS's edit and NVIDIA's licence alone)
+        let s = super::settings_of(&answer(&[("dlss", true)], &["dlss"]), false, true);
+        assert_eq!(s.upscaler_edits, [(Upscaler::Dlss, true)]);
+        assert_eq!(s.licenses, Some(vec![Vendor::Nvidia]));
+        // (a module turned off: that edit, nothing accepted)
+        let s = super::settings_of(&answer(&[("fsr4", false)], &[]), false, true);
+        assert_eq!((s.upscaler_edits, s.licenses), (vec![(Upscaler::Fsr4, false)], None));
+        // (Streamline: written only when changed there, its receipt only when accepted there)
+        let mut a = answer(&[], &[]);
+        a.streamline = true;
+        assert_eq!(super::settings_of(&a, false, true).streamline, None, "on already, untouched");
+        a.streamline_edit = Some(true);
+        a.streamline_accepted = true;
+        let s = super::settings_of(&a, false, true);
+        assert!(s.streamline_license && s.streamline == Some(true));
+        // (a launcher's installation: its modules are its own, nothing of them written)
+        let mut a = answer(&[("dlss", true)], &["dlss"]);
+        a.streamline_edit = Some(true);
+        a.streamline_accepted = true;
+        let s = super::settings_of(&a, true, true);
+        assert_eq!((s.upscaler_edits.len(), s.licenses, s.streamline, s.streamline_license), (0, None, None, false));
     }
 }

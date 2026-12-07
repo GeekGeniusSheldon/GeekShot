@@ -285,9 +285,17 @@ impl Profile {
         }
     }
 
+    /// Streamline's licenses accepted at this builder's pin ([`Profile::streamline_accepted`]): the player accepted them
+    /// in the builder's setup window.
+    pub fn accept_streamline(&mut self) {
+        if !self.streamline_accepted() {
+            self.file.set_license("streamline", crate::runtimes::SL_PIN);
+        }
+    }
+
     /// Whether the profile accepted NVIDIA's licenses for Streamline's runtime at this builder's pin (`"licenses"`'s
-    /// `streamline`: [`crate::runtimes::SL_PIN`], written by a launcher, never by the builder). One accepted for an
-    /// earlier pin is asked again.
+    /// `streamline`: [`crate::runtimes::SL_PIN`], written by a launcher or by the builder's setup window). One accepted
+    /// for an earlier pin is asked again.
     pub fn streamline_accepted(&self) -> bool {
         self.file.licenses().get("streamline").is_some_and(|p| p == crate::runtimes::SL_PIN)
     }

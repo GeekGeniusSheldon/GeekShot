@@ -39,7 +39,7 @@ Each has a README: what it does, its main parts, what it uses, the rules it keep
 | [blobstore](crates/blobstore/README.md) | Files kept once by their content (a blob a file's bytes, by their SHA-256) |
 | [launcher-profile](crates/launcher-profile/README.md) | A launcher profile's folder (`profile.json`, `settings.ini`, `saves/`, `mods/`), given to the builder and the game |
 | [crash](crates/crash/README.md) | After the game ends: whether it crashed, the crash window's decisions, the crash and build reports, the diagnostics bundle |
-| [ui](crates/ui/README.md) | The builder's windows under `--output user` (Slint, software rendering) |
+| [ui](crates/ui/README.md) | The builder's windows: the first run's setup, a build's progress, errors, the crash window (Slint, software rendering, the launcher's look) |
 | [net-broker](crates/net-broker/README.md) | Mods' network engine, run in the builder as the game's broker |
 | [release](crates/release/README.md) | Longshot's releases as a player's builder installs them: `fetch` |
 | [longshot-builder](crates/longshot-builder/README.md) | The command the launcher runs, and `dev`: the lifter's own commands, for developers |
