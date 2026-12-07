@@ -731,6 +731,64 @@ static int switch_poll(int i, int64_t now, int strength) {
     return 1;
 }
 
+static void pad_log_disconnect(const char *name, int32_t id, uint32_t serial, int wireless,
+                               int64_t opened_ns, int64_t now, int remote) {
+    const int64_t dur_ns = now > opened_ns ? now - opened_ns : 0;
+    hos_log("hid: controller \"%.128s\" disconnected (%s); id=%d; serial=%u; transport=%s; connected=%.1fs",
+            name ? name : "?", remote ? "SDL in the builder" : "SDL",
+            (int)id, (unsigned)serial, hos_sdl_pad_transport(wireless), (double)dur_ns / 1e9);
+}
+
+/* Rate-limited open-failure log per SDL joystick id: logs immediately on first failure, then at most once per 30 s. */
+#define PAD_OPEN_FAIL_CAP 8
+#define PAD_OPEN_FAIL_COOLDOWN_NS 30000000000LL
+static struct { int32_t id; int64_t next_ns; uint32_t suppressed; } pad_open_fail[PAD_OPEN_FAIL_CAP];
+static int64_t pad_open_fail_overflow_next_ns;
+static uint32_t pad_open_fail_overflow_suppressed;
+static void pad_log_open_failure(int32_t id, int open_what, int64_t now, int remote, const char *err) {
+    int slot = -1, oldest = 0;
+    for (int i = 0; i < PAD_OPEN_FAIL_CAP; i++) {
+        if (pad_open_fail[i].next_ns && pad_open_fail[i].id == id) { slot = i; break; }
+        if (!pad_open_fail[i].next_ns && slot < 0) slot = i;
+        if (pad_open_fail[i].next_ns < pad_open_fail[oldest].next_ns) oldest = i;
+    }
+    const char *why = err && *err ? err : "unknown";
+    if (slot < 0) {
+        if (now < pad_open_fail[oldest].next_ns) {
+            if (pad_open_fail_overflow_next_ns && now < pad_open_fail_overflow_next_ns) {
+                pad_open_fail_overflow_suppressed++;
+                return;
+            }
+            const uint32_t suppressed = pad_open_fail_overflow_suppressed;
+            pad_open_fail_overflow_next_ns = now + PAD_OPEN_FAIL_COOLDOWN_NS;
+            pad_open_fail_overflow_suppressed = 0;
+            if (suppressed)
+                hos_log("hid: failed to open controller id=%d (open=%d, %s): %.256s (%u overflow suppressed)",
+                        (int)id, open_what, remote ? "SDL in the builder" : "SDL", why, (unsigned)suppressed);
+            else
+                hos_log("hid: failed to open controller id=%d (open=%d, %s): %.256s (open-failure table full)",
+                        (int)id, open_what, remote ? "SDL in the builder" : "SDL", why);
+            return;
+        }
+        slot = oldest;
+    }
+    if (pad_open_fail[slot].next_ns && pad_open_fail[slot].id == id && now < pad_open_fail[slot].next_ns) {
+        pad_open_fail[slot].suppressed++;
+        return;
+    }
+    const uint32_t suppressed =
+        (pad_open_fail[slot].next_ns && pad_open_fail[slot].id == id) ? pad_open_fail[slot].suppressed : 0;
+    pad_open_fail[slot].id = id;
+    pad_open_fail[slot].next_ns = now + PAD_OPEN_FAIL_COOLDOWN_NS;
+    pad_open_fail[slot].suppressed = 0;
+    if (suppressed)
+        hos_log("hid: failed to open controller id=%d (open=%d, %s): %.256s (%u suppressed)",
+                (int)id, open_what, remote ? "SDL in the builder" : "SDL", why, (unsigned)suppressed);
+    else
+        hos_log("hid: failed to open controller id=%d (open=%d, %s): %.256s",
+                (int)id, open_what, remote ? "SDL in the builder" : "SDL", why);
+}
+
 /* (longshot) Pad i's trigger t (0 left, 1 right) at its reading a (SDL's 0 to 32767): what it gives the game, a, or 0
    until it counts. It counts once it has read let go (8000 or below) for a second without a break since the pad was
    opened, as a stick steers once seen at rest. A device whose trigger reads held for good held ZL and ZR from every pad
@@ -791,7 +849,8 @@ static void pads_poll(void) {
             next_scan = now + 1000000000LL;
             for (int i = 0; i < MAX_PADS; i++)
                 if (pads[i].gc && !hos_sdl_pad_connected(pads[i].gc)) {
-                    hos_log("hid: controller \"%s\" disconnected (SDL)", hos_sdl_pad_name(pads[i].gc));
+                    pad_log_disconnect(hos_sdl_pad_name(pads[i].gc), pads[i].id, pads[i].serial,
+                                       pads[i].wireless, pads[i].opened_ns, now, game_builder_pads_remote());
                     hos_pad_speaker_forget(pads[i].gc);
                     vib_leave(i, now);   /* (longshot) what played its vibration lets go of it first */
                     hos_sdl_pad_close(pads[i].gc);
@@ -812,7 +871,13 @@ static void pads_poll(void) {
                 }
                 if (have || slot < 0) continue;
                 void *gc = hos_sdl_pad_open(opens[j]);
-                if (!gc) continue;
+                if (!gc) {
+                    const int remote = game_builder_pads_remote();
+                    pad_log_open_failure(id, opens[j], now, remote, remote ? "builder open failed" : hos_sdl_error());
+                    continue;
+                }
+                for (int i = 0; i < PAD_OPEN_FAIL_CAP; i++)
+                    if (pad_open_fail[i].next_ns && pad_open_fail[i].id == id) pad_open_fail[i].next_ns = 0;
                 pads[slot].gc = gc;
                 pads[slot].id = hos_sdl_pad_id(gc);
                 pads[slot].virtual_pad = hos_sdl_pad_virtual(id, opens[j]);
@@ -845,7 +910,11 @@ static void pads_poll(void) {
                 pads[slot].product = hos_sdl_pad_product(gc);
                 pads[slot].steam = hos_sdl_pad_steam_handle(gc);
                 pads[slot].motion_only = 0;   /* (the poll below decides, and says so) */
-                hos_sdl_pad_log_connection(gc, pads[slot].motion, pads[slot].steam != 0);
+                hos_sdl_pad_log_connection(gc, &(HosSdlPadDiag){
+                    pads[slot].id, pads[slot].serial, pads[slot].vendor, pads[slot].product,
+                    pads[slot].wireless, pads[slot].virtual_pad, hos_sdl_pad_type(gc), pads[slot].vib_kind,
+                    hos_sdl_pad_battery(gc), pads[slot].motion, pads[slot].steam != 0,
+                });
             }
             {   /* (longshot) the controller speaker follows the DualSense that is open (host/pad_speaker.c) */
                 void *dualsense = NULL;

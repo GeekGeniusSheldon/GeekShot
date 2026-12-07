@@ -1418,9 +1418,17 @@ const char *hos_sdl_pad_name(void *pad) {
 }
 /* SDL_GUID / SDL_JoystickGUID: the same 16-byte hardware identifier in both ABIs, not the device's serial number. */
 typedef struct { uint8_t data[16]; } HosSdlGuid;
-void hos_sdl_pad_log_connection(void *pad, int motion, int steam) {
-    PAD_REMOTE_VOID(hos_log("hid: controller \"%.128s\" connected (SDL in the builder)%s%s", hos_sdl_pad_name(pad),
-                           motion ? ", with a gyroscope" : "", steam ? ", Steam Input's" : ""));
+void hos_sdl_pad_log_connection(void *pad, const HosSdlPadDiag *diag) {
+    const HosSdlPadDiag d = diag ? *diag : (HosSdlPadDiag){ .wireless = -1, .battery = -1 };
+    char meta[192];
+    int m = snprintf(meta, sizeof meta,
+                     "id=%d; serial=%u; vid:pid=%04x:%04x; transport=%s; virtual=%d; type=%d; vib_kind=%d",
+                     (int)d.id, (unsigned)d.serial, (unsigned)d.vendor, (unsigned)d.product,
+                     hos_sdl_pad_transport(d.wireless), d.virtual_pad != 0, d.type, d.vib_kind);
+    if (d.battery >= 0 && m > 0 && (size_t)m < sizeof meta)
+        snprintf(meta + m, sizeof meta - (size_t)m, "; battery=%d%%", d.battery);
+    PAD_REMOTE_VOID(hos_log("hid: controller \"%.128s\" connected (SDL in the builder)%s%s; %s", hos_sdl_pad_name(pad),
+                            d.motion ? ", with a gyroscope" : "", d.steam ? ", Steam Input's" : "", meta));
     char guid[33] = "unavailable";
     if (f.GetJoystick && f.JoystickGUID) {
         void *joystick = CALL(void *(*)(void *), GetJoystick)(pad);
@@ -1450,9 +1458,9 @@ void hos_sdl_pad_log_connection(void *pad, int motion, int steam) {
     int mapping_len = 0;
     if (mapping)
         while (mapping_len < 1024 && mapping[mapping_len]) mapping_len++;
-    hos_log("hid: controller \"%.128s\" connected (SDL)%s%s; guid=%s; mapping=%s; mapping-name=\"%.*s\"",
-            hos_sdl_pad_name(pad), motion ? ", with a gyroscope" : "", steam ? ", Steam Input's" : "",
-            guid, status, name_len, name);
+    hos_log("hid: controller \"%.128s\" connected (SDL)%s%s; %s; guid=%s; mapping=%s; mapping-name=\"%.*s\"",
+            hos_sdl_pad_name(pad), d.motion ? ", with a gyroscope" : "", d.steam ? ", Steam Input's" : "",
+            meta, guid, status, name_len, name);
     /* hos_log has a 1024-byte message buffer: keep the capped mapping intact in labelled 512-byte parts. */
     for (int at = 0; at < mapping_len; at += 512) {
         const int n = mapping_len - at < 512 ? mapping_len - at : 512;

@@ -513,6 +513,58 @@ pub trait Devices {
 /// The one session at a time (`occupied`).
 static OCCUPIED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// Bound repeated discovery failures, including when more IDs fail than fit in the table.
+#[derive(Default)]
+struct OpenFailures {
+    entries: [Option<(u32, u64, u32)>; 8],
+    overflow: Option<(u64, u32)>,
+}
+
+impl OpenFailures {
+    fn opened(&mut self, id: u32) {
+        if let Some(entry) = self.entries.iter_mut().find(|e| e.is_some_and(|(i, _, _)| i == id)) {
+            *entry = None;
+        }
+    }
+
+    fn failed(&mut self, id: u32, now: u64) {
+        let slot = self
+            .entries
+            .iter()
+            .position(|e| e.is_some_and(|(i, _, _)| i == id))
+            .or_else(|| self.entries.iter().position(Option::is_none))
+            .or_else(|| {
+                self.entries.iter().enumerate().min_by_key(|(_, e)| e.unwrap().1)
+                    .and_then(|(i, e)| (now >= e.unwrap().1).then_some(i))
+            });
+        let (suppressed, overflow) = if let Some(slot) = slot {
+            let entry = &mut self.entries[slot];
+            if let Some((i, next, count)) = entry.as_mut()
+                && *i == id
+                && now < *next
+            {
+                *count = count.saturating_add(1);
+                return;
+            }
+            let count = entry.filter(|(i, _, _)| *i == id).map_or(0, |(_, _, count)| count);
+            *entry = Some((id, now.saturating_add(30_000), 0));
+            (count, false)
+        } else {
+            if let Some((next, count)) = self.overflow.as_mut()
+                && now < *next
+            {
+                *count = count.saturating_add(1);
+                return;
+            }
+            let count = self.overflow.map_or(0, |(_, count)| count);
+            self.overflow = Some((now.saturating_add(30_000), 0));
+            (count, true)
+        };
+        tracing::warn!(target: TARGET, "pads: failed to open controller id={id} (SDL instance id, SDL in the builder; {suppressed} {}suppressed)",
+            if overflow { "overflow " } else { "" });
+    }
+}
+
 /// One connection's session: the pads it opened, closed when it ends (`PadSession`).
 pub struct Session<'a, D: Devices> {
     dev: &'a D,
@@ -521,6 +573,7 @@ pub struct Session<'a, D: Devices> {
     enabled: [u32; PADS_MAX],
     virtual_pad: [bool; PADS_MAX],
     scan: Option<u64>,
+    open_failures: OpenFailures,
     holds: bool,
     /// Whether this session said if the gamepads started (once: each run's log, [`greeted`]).
     said: bool,
@@ -541,6 +594,7 @@ impl<'a, D: Devices> Session<'a, D> {
             enabled: [0; PADS_MAX],
             virtual_pad: [false; PADS_MAX],
             scan: None,
+            open_failures: OpenFailures::default(),
             holds: false,
             said: false,
             said_node: None,
@@ -594,10 +648,13 @@ impl<'a, D: Devices> Session<'a, D> {
                     continue;
                 }
                 if let Some(p) = dev.open(id) {
+                    self.open_failures.opened(id);
                     self.pads[slot] = Some(p);
                     self.virtual_pad[slot] = dev.is_virtual(id);
                     let info = dev.info(p);
                     self.kinds[slot] = Kind { ty: info.ty, vendor: info.vendor, product: info.product };
+                } else {
+                    self.open_failures.failed(id, now_ms);
                 }
             }
         }
@@ -1670,6 +1727,7 @@ mod tests {
     struct Fake {
         present: RefCell<Vec<u32>>,
         opened: RefCell<Vec<u32>>,
+        fail_open: RefCell<Vec<u32>>,
         closes: RefCell<usize>,
         rumbles: RefCell<Vec<(u16, u16, u32)>>,
         sensors_on: RefCell<u32>,
@@ -1750,7 +1808,7 @@ mod tests {
         }
         fn open(&self, id: u32) -> Option<usize> {
             self.opened.borrow_mut().push(id);
-            Some(id as usize + 100)
+            (!self.fail_open.borrow().contains(&id)).then_some(id as usize + 100)
         }
         fn close(&self, _: usize) {
             *self.closes.borrow_mut() += 1;
@@ -2307,6 +2365,38 @@ mod tests {
         });
         tracing::subscriber::with_default(tracing_subscriber::registry().with(sink), run);
         lines.lock().unwrap().clone()
+    }
+
+    #[test]
+    fn discovery_logs_failed_opens_with_a_bounded_cooldown() {
+        let _one = serial();
+        let fake = Fake::default();
+        *fake.present.borrow_mut() = (1..=9).collect();
+        *fake.fail_open.borrow_mut() = (1..=9).collect();
+        let request = Request::default().put();
+        let mut session = Session::new(&fake);
+        let lines = pads_lines(|| {
+            for now in [0, 1000, 2000, 30_000] {
+                let (result, snapshot) = session.serve(&request, now);
+                assert_eq!(result, OK);
+                assert_eq!(count(&snapshot), 0);
+            }
+            // A successful open clears the ID's cooldown, even if it fails again soon after.
+            *fake.present.borrow_mut() = vec![1];
+            fake.fail_open.borrow_mut().retain(|&id| id != 1);
+            session.serve(&request, 31_000);
+            fake.present.borrow_mut().retain(|&id| id != 1);
+            session.serve(&request, 32_000);
+            fake.present.borrow_mut().push(1);
+            fake.fail_open.borrow_mut().push(1);
+            session.serve(&request, 33_000);
+        });
+        let failures: Vec<_> = lines.iter().filter(|l| l.contains("failed to open controller")).collect();
+        assert_eq!(failures.len(), 19, "{failures:?}");
+        assert!(failures.iter().any(|l| l.contains("id=1 ") && l.contains("2 suppressed")));
+        assert!(failures.iter().any(|l| l.contains("id=9 ") && l.contains("2 overflow suppressed")));
+        assert_eq!(failures.iter().filter(|l| l.contains("id=1 ")).count(), 3);
+        assert_eq!(fake.opened.borrow().iter().filter(|&&id| id == 1).count(), 6);
     }
 
     /// Every game run's log says whether the builder serves its pads, not only the first run of a builder's life: a
