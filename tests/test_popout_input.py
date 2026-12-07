@@ -275,8 +275,10 @@ def source(path):
 
 
 def host_parts(host):
+    # (a host's Pop holds its popOutOnTop state, PopTop (#3478, the SDL host), where it has one: cut with it)
+    top = block(host, "typedef struct PopTop {") + " PopTop;\n" if "typedef struct PopTop {" in host else ""
     return {
-        "/* POP */": block(host, "typedef struct Pop {") + " Pop;",
+        "/* POP */": top + block(host, "typedef struct Pop {") + " Pop;",
         "/* DRAIN */": between(host, "g->nkeys = p->nkeys", "\n    }"),
     }
 
