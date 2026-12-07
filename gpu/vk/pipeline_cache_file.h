@@ -87,7 +87,7 @@ class PipelineCacheFile {
         const auto digits = [](const std::string& s) {
             return !s.empty() && s.find_first_not_of("0123456789") == std::string::npos;
         };
-        if (stem != "longshot_vk_pipelines" && stem != "longshot_fsr4_pipelines") {   // (vk_fsr4.cpp's own cache too)
+        if (stem != "longshot_vk_pipelines" && stem != "longshot_fsr4_pipelines" && stem != "longshot_xess_pipelines") {   // (vk_fsr4.cpp's and vk_xess.cpp's own caches too)
             if (stem.compare(0, play.size(), play)) return false;
             const std::string number = stem.substr(play.size());
             if (number.size() > 9 || !digits(number)) return false;
@@ -164,6 +164,21 @@ class PipelineCacheFile {
 #endif
     }
 public:
+#if defined(_WIN32)
+    // Same sidecar and byte-range convention as the program cache and the builder's dev runtime transfers.
+    // The caller owns the returned handle and keeps it open from before the read through the last save.
+    static HANDLE try_lock(const std::string& path) {
+        const auto name = wide(path + ".lock");
+        if (name.empty()) return INVALID_HANDLE_VALUE;
+        HANDLE lock = CreateFileW(name.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                  nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (lock == INVALID_HANDLE_VALUE) return lock;
+        OVERLAPPED ov{};
+        if (LockFileEx(lock, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &ov)) return lock;
+        CloseHandle(lock);
+        return INVALID_HANDLE_VALUE;
+    }
+#endif
     PipelineCacheFile() = default;
     PipelineCacheFile(const PipelineCacheFile&) = delete;
     PipelineCacheFile& operator=(const PipelineCacheFile&) = delete;

@@ -2438,6 +2438,7 @@ void mkwvk_close_asked(void) {
             logf("vk: renderer close finished in %lld ms", (long long)ms);
         }
     } close_timer{close_t0};
+    logf("vk: renderer close started");
     programs_census_log("close");
     perf_report_final(-1);    // (the performance summary's last: ExitProcess is _exit on Linux, so no atexit runs there)
     descriptor_arrays_log("close");   // (the indexed descriptor arrays of the programs translated or read: vk_programs.cpp)
@@ -2452,6 +2453,9 @@ void mkwvk_close_asked(void) {
     import_stats_log("close");        // (guest-memory imports made, refused by the driver, held after a refusal: vk_memory.cpp)
     fsr4_close();             // (AMD FSR 4's tuned layers: their background builds stopped first, what they made then saved below)
     xess_close();             // (XeSS's pipeline cache, after its context initializations)
+    const auto close_xess_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - close_t0).count();
+    logf("vk: renderer close continuing after XeSS at %lld ms", (long long)close_xess_ms);
     pipeline_cache_close();   // (in play: the pipelines made since the last save, kept for the next start)
     if (prep_running.load() && !prepare_stopped()) {
         logf("vk: the window was closed while the shaders were prepared: stopping, what is done is kept");

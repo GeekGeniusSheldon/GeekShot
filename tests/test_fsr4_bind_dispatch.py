@@ -233,8 +233,8 @@ PFN_vkDestroyPipeline real_dp = rec_dp_real;
 
 size_t own_cache_saved = 0;
 static VkPipelineCache own_cache() { return handle<VkPipelineCache>(0x88); }
-static bool own_pipeline_cache_save(VkPipelineCache, const char*, size_t*) { return true; }
-static bool save_own_cache() { return own_pipeline_cache_save(own_cache(), kOwnCacheFile, &own_cache_saved); }
+static bool own_pipeline_cache_save(VkPipelineCache, const char*, size_t*, int, const char**) { return true; }
+static bool save_own_cache() { return own_pipeline_cache_save(own_cache(), kOwnCacheFile, &own_cache_saved, -1, nullptr); }
 static VkResult own_cache_sdk_pipelines(PFN_vkCreateComputePipelines create, VkDevice device, VkPipelineCache cache, uint32_t count,
                                         const VkComputePipelineCreateInfo* infos, const VkAllocationCallbacks* allocator, VkPipeline* pipelines) {
     return create(device, cache, count, infos, allocator, pipelines);

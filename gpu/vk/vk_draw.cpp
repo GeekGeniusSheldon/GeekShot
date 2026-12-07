@@ -1229,17 +1229,26 @@ std::string play_path(uint32_t n) {
 }
 /// A cache's data written whole to path, through a .tmp moved over it: its size, 0 when it is not in place (also when the
 /// fetch lock was not had within wait_ms, PcacheFetch: the file's write is outside it)
-size_t play_file_write(VkPipelineCache cache, const std::string& path, int wait_ms = -1, bool queue = true) {
+size_t play_file_write(VkPipelineCache cache, const std::string& path, int wait_ms = -1, bool queue = true,
+                       const char** fetch_timeout = nullptr) {
     size_t n = 0;
     {
         PcacheFetch fetch(wait_ms, queue);
-        if (!fetch.held() || vkGetPipelineCacheData(dev.device, cache, &n, nullptr) != VK_SUCCESS || !n) return 0;
+        if (!fetch.held()) {
+            if (fetch_timeout) *fetch_timeout = "file size query";
+            return 0;
+        }
+        if (vkGetPipelineCacheData(dev.device, cache, &n, nullptr) != VK_SUCCESS || !n) return 0;
     }
     auto data = PipelineCacheFile::writable(path, n);
     if (data.empty()) return 0;
     {   // (a cache grown since its size was asked does not fit: not written, tried again at the next save)
         PcacheFetch fetch(wait_ms, queue);
-        if (!fetch.held() || vkGetPipelineCacheData(dev.device, cache, &n, data.data()) != VK_SUCCESS) return 0;
+        if (!fetch.held()) {
+            if (fetch_timeout) *fetch_timeout = "file data fetch";
+            return 0;
+        }
+        if (vkGetPipelineCacheData(dev.device, cache, &n, data.data()) != VK_SUCCESS) return 0;
     }
     return data.publish(n) ? n : 0;
 }
@@ -6475,18 +6484,26 @@ VkPipelineCache own_pipeline_cache(const char* name, size_t* read, bool* refused
     ci.initialDataSize = 0, ci.pInitialData = nullptr;
     return vkCreatePipelineCache(dev.device, &ci, nullptr, &cache) == VK_SUCCESS ? cache : VK_NULL_HANDLE;
 }
+bool own_pipeline_cache_disk_enabled() { return !pcache_load_off(); }
+int pipeline_cache_close_wait_ms() { return kFetchQueueMs; }
+
 /// (longshot) That cache written whole to its file (through a .tmp moved over it, as the play files are) when its data is not the
 /// size last read or written (*saved, updated): a pipeline the driver put in it since, whether it compiled it or took it from its
-/// own disk cache, which an update's folder (another path) does not share. false: it could not be written
-bool own_pipeline_cache_save(VkPipelineCache cache, const char* name, size_t* saved) {
+/// own disk cache, which an update's folder (another path) does not share. false: it could not be written. Each fetch
+/// uses the caller's wait policy: XeSS supplies the close's bound, FSR 4's ordinary saves wait for builds to finish.
+bool own_pipeline_cache_save(VkPipelineCache cache, const char* name, size_t* saved, int wait_ms, const char** fetch_timeout) {
     if (!cache || pcache_load_off()) return true;
     size_t n = 0;
     {
-        PcacheFetch fetch(-1, true);
-        if (!fetch.held() || vkGetPipelineCacheData(dev.device, cache, &n, nullptr) != VK_SUCCESS) return false;
+        PcacheFetch fetch(wait_ms, true);
+        if (!fetch.held()) {
+            if (fetch_timeout) *fetch_timeout = "initial size query";
+            return false;
+        }
+        if (vkGetPipelineCacheData(dev.device, cache, &n, nullptr) != VK_SUCCESS) return false;
     }
     if (!n || n == *saved) return true;
-    const size_t wrote = play_file_write(cache, cache_path(name));
+    const size_t wrote = play_file_write(cache, cache_path(name), wait_ms, true, fetch_timeout);
     if (wrote) *saved = wrote;
     return wrote != 0;
 }

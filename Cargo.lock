@@ -632,6 +632,7 @@ dependencies = [
  "sha1_smol",
  "sha2",
  "sites",
+ "toml 1.2.2+spec-1.1.0",
  "tracing",
  "windows-sys 0.59.0",
 ]

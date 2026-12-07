@@ -46,6 +46,7 @@
 #include <string>
 #include <vector>
 
+#include "pipeline_cache_file.h"
 #include "vk_gprof.h"
 #include "vk_paths.h"
 #include "vk_texture.h"
@@ -61,7 +62,9 @@ namespace mkwvk {
 extern std::atomic<bool> present_native_pq;   // (vk_replay.cpp do_present: the game presents its own HDR10 picture, Native)
 // (vk_draw.cpp: a pipeline cache of XeSS's own in cache/, as FSR 4's, apart from the translator's files)
 VkPipelineCache own_pipeline_cache(const char* name, size_t* read, bool* refused);
-bool own_pipeline_cache_save(VkPipelineCache cache, const char* name, size_t* saved);
+bool own_pipeline_cache_save(VkPipelineCache cache, const char* name, size_t* saved, int wait_ms, const char** fetch_timeout);
+bool own_pipeline_cache_disk_enabled();
+int pipeline_cache_close_wait_ms();
 
 namespace {
 // (what is known of XeSS on this device: -1 not yet, else an XessWhy. Set when Intel's library has been asked)
@@ -272,10 +275,18 @@ size_t own_cache_saved = 0;   // (the bytes last read or written)
 std::mutex own_cache_mu;   // (init and close: no cache fetch alongside XeSS's pipeline creates)
 VkPipelineCache own_cache_handle = VK_NULL_HANDLE;
 bool own_cache_closed = false;
+HANDLE own_cache_lock = INVALID_HANDLE_VALUE;   // (held through process exit, from before the read through the close's save)
+
 VkPipelineCache own_cache() {
     static VkPipelineCache cache = [] {
         size_t read = 0;
         bool refused = false;
+        if (own_pipeline_cache_disk_enabled()) {
+            own_cache_lock = PipelineCacheFile::try_lock(cache_path(kOwnCacheFile));
+            if (own_cache_lock == INVALID_HANDLE_VALUE)
+                logf("vk: Intel XeSS: could not lock its pipeline cache file, saving is disabled");
+        }
+        // Writers replace the file atomically, so a compatible snapshot can be read without the sidecar.
         const VkPipelineCache made = own_pipeline_cache(kOwnCacheFile, &read, &refused);
         own_cache_saved = read;
         logf("vk: Intel XeSS: its pipeline cache: %s", read ? "read" : refused ? "made by another driver or GPU: starts empty" : "starts empty");
@@ -465,11 +476,27 @@ const TemporalEngine kEngine{"Intel XeSS", "XeSS", start, prepare, evaluate, rel
 }  // namespace
 
 void xess_close() {
+    using Clock = std::chrono::steady_clock;
+    const auto started = Clock::now();
+    logf("vk: Intel XeSS: close waiting for context initialization");
     std::lock_guard lk(own_cache_mu);
+    const auto initialized = Clock::now();
+    logf("vk: Intel XeSS: close waited %lld ms for context initialization",
+         (long long)std::chrono::duration_cast<std::chrono::milliseconds>(initialized - started).count());
     if (own_cache_closed) return;
     own_cache_closed = true;
-    if (own_cache_handle && !own_pipeline_cache_save(own_cache_handle, kOwnCacheFile, &own_cache_saved))
-        logf("vk: Intel XeSS: its pipeline cache was not written");
+    if (!own_cache_handle || own_cache_lock == INVALID_HANDLE_VALUE) return;
+    const char* fetch_timeout = nullptr;
+    logf("vk: Intel XeSS: close saving its pipeline cache");
+    const bool saved = own_pipeline_cache_save(own_cache_handle, kOwnCacheFile, &own_cache_saved,
+                                               pipeline_cache_close_wait_ms(), &fetch_timeout);
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - initialized).count();
+    if (fetch_timeout)
+        logf("vk: Intel XeSS: its pipeline cache was not written (%lld ms, global fetch lock timed out at %s)",
+             (long long)ms, fetch_timeout);
+    else
+        logf("vk: Intel XeSS: close cache save finished in %lld ms%s", (long long)ms,
+             saved ? "" : ", its pipeline cache was not written");
 }
 
 bool xess_built() { return true; }

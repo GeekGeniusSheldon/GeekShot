@@ -1371,6 +1371,21 @@ fn game_channel(cmd: &mut std::process::Command) -> Result<play::GameChannel, St
 }
 
 fn main() -> ExitCode {
+    #[cfg(windows)]
+    {
+        let mut args = std::env::args_os().skip(1);
+        if args.next().as_deref() == Some(std::ffi::OsStr::new(build_driver::shaders::PIPELINE_CACHE_PROBE_ARG)) {
+            let validation = args.next().as_deref() == Some(std::ffi::OsStr::new("1"));
+            let devices = build_core::vulkan::pipeline_cache_devices(validation);
+            return match serde_json::to_string(&devices) {
+                Ok(json) => {
+                    println!("{json}");
+                    ExitCode::SUCCESS
+                }
+                Err(_) => ExitCode::FAILURE,
+            };
+        }
+    }
     let code = main_inner();
     // (the windows closed and their thread ended before the process does: ui's close)
     after::ui().close();

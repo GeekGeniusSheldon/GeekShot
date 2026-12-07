@@ -41,6 +41,7 @@ schema.workspace = true
 memmap2.workspace = true
 sha1_smol.workspace = true
 sites.workspace = true
+toml.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true

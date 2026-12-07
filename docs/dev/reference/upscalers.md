@@ -37,6 +37,11 @@ is left rolled on every configuration. They are built into a pipeline cache of t
 (`own_cache` in `vk_fsr4.cpp`), apart from the translator's, whose files a new translator drops: an update keeps it.
 `RX_VK_PCACHE_LOAD=0` neither reads nor saves it.
 
+XeSS's context initializations build their pipelines into a cache of their own too, `cache/longshot_xess_pipelines.bin`
+(`own_cache` in `vk_xess.cpp`): read once, written by the window's close (`xess_close`). With the cache's fetch lock on
+(Intel's Windows driver) that save waits for a build under way 10 s a fetch at most (`kFetchQueueMs`), then leaves the file
+as it was. `RX_VK_PCACHE_LOAD=0` neither reads nor saves it either.
+
 DLSS, FSR 4, XeSS, FSR 3.1 and GSR 2 are engines of one **temporal chain** (`vk_temporal.h`). The chain finds the scene, makes
 the inputs, keeps the history and writes the result into the network's output. An engine only turns the inputs into a
 picture (`TemporalEngine`: `start`, `prepare`, `evaluate`, `release`, `memory`, `hdr`). With `RX_VK_FSR3_CHAIN=0`, FSR 3.1

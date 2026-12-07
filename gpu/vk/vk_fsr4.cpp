@@ -60,7 +60,7 @@ namespace mkwvk {
 extern std::atomic<bool> present_native_pq;   // (vk_replay.cpp do_present: the game presents its own HDR10 picture, Native)
 // (vk_draw.cpp: a pipeline cache of FSR 4's own in cache/, apart from the translator's files; a pipeline built through it)
 VkPipelineCache own_pipeline_cache(const char* name, size_t* read, bool* refused);
-bool own_pipeline_cache_save(VkPipelineCache cache, const char* name, size_t* saved);
+bool own_pipeline_cache_save(VkPipelineCache cache, const char* name, size_t* saved, int wait_ms, const char** fetch_timeout);
 VkResult own_cache_compute_pipeline(VkPipelineCache cache, const VkComputePipelineCreateInfo* ci, VkPipeline* out);
 VkResult own_cache_sdk_pipelines(PFN_vkCreateComputePipelines create, VkDevice device, VkPipelineCache cache, uint32_t count,
                                  const VkComputePipelineCreateInfo* infos, const VkAllocationCallbacks* allocator, VkPipeline* pipelines);
@@ -732,7 +732,7 @@ VkPipelineCache own_cache() {
 }
 bool save_own_cache() {
     std::lock_guard lk(own_cache_save_mu);
-    return own_pipeline_cache_save(own_cache(), kOwnCacheFile, &own_cache_saved);
+    return own_pipeline_cache_save(own_cache(), kOwnCacheFile, &own_cache_saved, -1, nullptr);
 }
 /// The subgroup lane count an unrolled pipeline asks for: 64 for wave64 network layers, else whatever the library asked for
 uint32_t unrolled_lanes(uint8_t kind, uint32_t orig_lanes) { return (kind & 1) ? 64u : orig_lanes; }
