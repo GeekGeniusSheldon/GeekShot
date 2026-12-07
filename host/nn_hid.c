@@ -855,6 +855,43 @@ static void xinput_read(int64_t now, uint64_t *raw, int32_t s[4], int *pads) {
 #endif
 }
 
+/* (longshot) Whether Windows' Xbox mode (its gaming full screen experience) is on, asked of Windows at most once a
+   second. In it a controller's input goes only to the process in front: the builder reads the pads from the background,
+   and its SDL3 opens them but reads them at rest whichever way it asks (XInput, Windows.Gaming.Input, GameInput), so
+   nothing pressed reached the game (#3399: an MSI Claw 8 EX; an Xbox pad the same). The game, in front, gets XInput's
+   presses, so pads_read reads XInput beside SDL while it is on. Through its API set, loaded once: a Windows without it is
+   never in Xbox mode. On pads_read's thread, as its own statics. tests/test_xinput_xbox_mode.py */
+typedef int(WINAPI *XboxModeFn)(void);
+#define XBOX_MODE_ASK_NS 1000000000LL
+static int xbox_mode_on(int64_t now) {
+#ifdef __EMSCRIPTEN__
+    (void)now;
+    return 0;
+#else
+    static XboxModeFn active;
+    static int looked, on;
+    static int64_t asked;
+    if (asked && now - asked < XBOX_MODE_ASK_NS) return on;
+    asked = now;
+    if (!looked) {
+        looked = 1;
+#ifdef _WIN32   /* (System32's) */
+        HMODULE m = LoadLibraryExA("api-ms-win-gaming-experience-l1-1-0.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+#else
+        HMODULE m = LoadLibraryA("api-ms-win-gaming-experience-l1-1-0.dll");
+#endif
+        if (m) active = (XboxModeFn)GetProcAddress(m, "IsGamingFullScreenExperienceActive");
+    }
+    const int was = on;
+    on = active && active();
+    if (on != was)
+        hos_log(on ? "hid: Windows' Xbox mode is on: XInput's controllers are read in the game too (Windows gives their "
+                     "input only to the window in front, not to the builder's SDL)"
+                   : "hid: Windows' Xbox mode is off: XInput's controllers are left to SDL again");
+    return on;
+#endif
+}
+
 /* (longshot) The right stick pushed past half way, by its main axis, as an input of its own (HOS_PAD_RS_*), the way the
    player holds it: the Invert camera rows undone, so up is up. Only the Ocarina controls row's N64 / GameCube plays them
    (oc_notes); no control binds them */
@@ -915,11 +952,12 @@ static void pads_read(uint64_t *buttons, int32_t stick[4], int *deck_builtin_inp
     }
     /* Polling XInput alongside SDL causes double-reads and conflicting button mappings when Steam Input
        or controller wrappers emulate an XInput controller for a pad SDL is already reading.
-       Only poll XInput when SDL has no open controllers, unless HOS_XINPUT=1 is explicitly requested. */
+       Only poll XInput when SDL has no open controllers, unless HOS_XINPUT=1 is explicitly requested, or in Windows'
+       Xbox mode, where SDL's read at rest and only the game, in front, gets XInput's presses (xbox_mode_on, #3399). */
     static int poll_xinput_env = -1;
     if (poll_xinput_env < 0) poll_xinput_env = env_on("HOS_XINPUT");
     int xinput_pads = 0;
-    if (!sdl_pads || poll_xinput_env) xinput_read(now, &raw, s, &xinput_pads);
+    if (!sdl_pads || poll_xinput_env || xbox_mode_on(now)) xinput_read(now, &raw, s, &xinput_pads);
     if (!sdl_pads && xinput_pads > 0) controlled = xinput_pads;   /* (XInput-only: no SDL pad to count it) */
     raw |= pad_right_stick_way(s);
     raw |= pad_left_stick_way(s[0], s[1], (uint64_t)(uint32_t)pad_raw_now & HOS_PAD_LS_MASK);
