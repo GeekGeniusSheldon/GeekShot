@@ -295,7 +295,7 @@
   "Headphone volume": "耳机音量",
   "Controller headphones": "手柄耳机",
   "Heart protection": "红心保护",
-  "Helps remove first-load stutter for everyone: saves the pipelines your play built (shader hashes and draw state, no game data) with a filled-in report as a zip in Downloads, copies the report and opens the \"Submit your pipelines\" issue. Attach the zip there and paste the report. Nothing is uploaded for you.": "帮助为所有人消除首次加载时的卡顿：将你游玩时构建的管线（着色器哈希和绘制状态，不含游戏数据）连同已填写的报告，以zip形式保存到下载文件夹，复制报告并打开\"Submit your pipelines\" issue。请在那里附加zip并粘贴报告。不会替你上传任何内容。",
+  "Helps remove first-load stutter for everyone: saves the pipelines your play built (shader hashes and draw state, no game data) with a filled-in report as a zip in Downloads, copies the report and opens the \"Submit your pipelines\" issue. Attach the zip there and paste the report. Nothing is uploaded for you.": "帮助所有玩家减少首次加载时的卡顿：将你游玩过程中生成的管线（着色器哈希和绘制状态，不包含游戏数据）与已填写的报告打包为 ZIP，保存到 Downloads 文件夹；同时复制报告并打开“Submit your pipelines”问题页面。请将 ZIP 附加到该页面并粘贴报告。程序不会替你上传任何内容。",
   "High": "高",
   "High (12GB)": "高 (12GB)",
   "Highest": "最高",
