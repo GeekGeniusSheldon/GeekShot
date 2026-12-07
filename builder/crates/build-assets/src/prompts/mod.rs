@@ -76,7 +76,7 @@ pub fn wrap(key: u32, otf: &[u8]) -> Vec<u8> {
 /// The recipes' versions: raised when the same inputs would make another output ([`crate::cache`]).
 const FONT_RECIPE: &str = "prompts font 1";
 const TEXTURES_RECIPE: &str = "prompts textures 2"; // (2: each entry's flags, the N64 / GameCube notes)
-const LAYOUT_RECIPE: &str = "prompts layouts 3";
+const LAYOUT_RECIPE: &str = "prompts layouts 4"; // (4: a moved ring label hangs as its place's)
 
 /// Where the prompts' own inputs are (the repository's, not the game's).
 #[derive(Clone, Debug)]

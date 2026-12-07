@@ -80,6 +80,17 @@ const RING_GROUPS: [RingGroup; 4] = [
 ];
 /// The group whose big button is at each place gives the base's look and the button's banner.
 const RING_AT: [&str; 4] = ["a", "b", "x", "y"];
+/// The label among a big button's five children (`T_Guide?_00`, the fourth).
+const LABEL: usize = 4;
+/// In a pane's record: the byte of its anchor (where it hangs from its parent, and its own origin).
+const ANCHOR: usize = 0x39;
+/// In a pane's record: its index in its kind's table (u16).
+const KIND_INDEX: usize = 0x42;
+/// In the layout's header: its text panes' entries (a table of their offsets).
+const TEXTS: usize = 0x180;
+/// In a text pane's entry: its text's alignment (the horizontal first: 0 left, 2 right) and two more words.
+const TEXT_ALIGN: usize = 0x70;
+const TEXT_ALIGN_LEN: usize = 12;
 
 /// `ring.bin`'s entries (`DoCommand_00`, four copies): one group per Switch button an action can be on, each its base,
 /// its big button and the three others' letters, put where each pad input is. `None` when the layout is not the one
@@ -87,9 +98,18 @@ const RING_AT: [&str; 4] = ["a", "b", "x", "y"];
 pub fn ring_entries(blarc: &[u8]) -> Option<Vec<RingEntry>> {
     // (a pane's record: its transform (rotation, scale, translation) first, then parent, size, material)
     let pane = |k: usize| 0x968 + k * 0x44 - 0x28;
-    let copies: Vec<usize> = layout_copies(blarc, "DoCommand_00").into_iter().map(|c| c.0).collect();
-    let first = *copies.first()?;
-    let lay = blarc.get(first..first.checked_add(0x2000)?)?;
+    let found = layout_copies(blarc, "DoCommand_00");
+    let &(first, end) = found.first()?;
+    let copies: Vec<usize> = found.iter().map(|c| c.0).collect();
+    let lay = blarc.get(first..end)?;
+    // (`len` bytes of the layout from `at`: `None` for a range past its end, so a short or damaged copy is no layout
+    // known rather than a panic)
+    let bytes = |at: usize, len: usize| lay.get(at..at.checked_add(len)?);
+    // (a text pane's entry in the layout's table of its text panes: the pane's index in it is its record's +0x42)
+    let text_entry = |k: usize| -> Option<usize> {
+        let i = usize::from(u16::from_le_bytes(bytes(pane(k) + KIND_INDEX, 2)?.try_into().ok()?));
+        u64_at(lay, u64_at(lay, TEXTS)?.checked_add(8 * i)?)
+    };
     for (_, base, _, _) in RING_GROUPS {
         if (f32_at(lay, pane(base) + 0x2c)?, f32_at(lay, pane(base) + 0x30)?) != (320.0, 320.0) {
             return None;
@@ -101,13 +121,22 @@ pub fn ring_entries(blarc: &[u8]) -> Option<Vec<RingEntry>> {
         for (place, xy) in RING_PLACES.iter().enumerate() {
             let &(_, tb, _, tbtn) = group_of(RING_AT[place]);
             let mut parts: Vec<(usize, &[u8])> = vec![
-                (pane(base) + 0x10, &lay[pane(tb) + 0x10..pane(tb) + 0x18]), // (the base's scale, its material)
-                (pane(base) + 0x3c, &lay[pane(tb) + 0x3c..pane(tb) + 0x40]),
-                (pane(btn) + 0x1c, &lay[pane(tbtn) + 0x1c..pane(tbtn) + 0x24]), // (the button, its banner and text)
+                (pane(base) + 0x10, bytes(pane(tb) + 0x10, 8)?), // (the base's scale, its material)
+                (pane(base) + 0x3c, bytes(pane(tb) + 0x3c, 4)?),
+                (pane(btn) + 0x1c, bytes(pane(tbtn) + 0x1c, 8)?), // (the button, its banner and text)
             ];
             for c in 1..6 {
-                parts.push((pane(btn + c), &lay[pane(tbtn + c)..pane(tbtn + c) + 0x24]));
+                parts.push((pane(btn + c), bytes(pane(tbtn + c), 0x24)?));
+                // (and how it hangs, as the place's own: the Switch's west button hangs its label to the left of the
+                // button, its text right-aligned to end beside it; the others to the right, left-aligned. A label
+                // moved from or to the west keeping its own lands on the button's icon (Ganon's "Finish" on Y at
+                // the top), or away from its bar)
+                parts.push((pane(btn + c) + ANCHOR, bytes(pane(tbtn + c) + ANCHOR, 1)?));
             }
+            let (label, its) = (text_entry(btn + LABEL)?, text_entry(tbtn + LABEL)?);
+            let label_align = label.checked_add(TEXT_ALIGN)?;
+            bytes(label_align, TEXT_ALIGN_LEN)?; // (the label's own entry within the layout too)
+            parts.push((label_align, bytes(its.checked_add(TEXT_ALIGN)?, TEXT_ALIGN_LEN)?));
             let runs = copies.iter().flat_map(|&c| parts.iter().map(move |(o, v)| (c + o, v.to_vec()))).collect();
             out.push(RingEntry { group: sw(group) as u8, placed: sw(group) as u8, place: place as u8, runs });
             for &(other, k) in &small {
@@ -242,6 +271,87 @@ mod tests {
         assert_eq!(f32::from_le_bytes(b[8..12].try_into().unwrap()), 0.0);
         assert_eq!(f32::from_le_bytes(b[12..16].try_into().unwrap()), 18.0);
         assert_eq!(b.len(), 16 + 4 + 12);
+    }
+
+    /// How a label hangs in the made-up layout: (its anchor byte, its text's alignment words), as the game's: the
+    /// Switch's west button (Y) hangs its label to the left, right-aligned; the others to the right, left-aligned.
+    fn hangs(group: &str) -> (u8, [u32; 3]) {
+        if group == "y" { (0x59, [2, 1, 2]) } else { (0x49, [0, 1, 0]) }
+    }
+
+    /// The made-up layout's text panes' table, and each label's entry (its index in that table at its record's +0x42).
+    const TEXT_TABLE: usize = 0x2800;
+    const TEXT_ENTRIES: usize = 0x2900;
+    const TEXT_ENTRY: usize = 0x100;
+
+    /// A made-up `DoCommand_00` as `ring_entries` reads it: the four groups' bases 320 by 320, and each big button's
+    /// label (`T_Guide?_00`, its fourth child) hanging as the game's ([`hangs`]): its anchor byte in its record and its
+    /// alignment in its text entry.
+    fn do_command() -> Vec<u8> {
+        let pane = |k: usize| 0x968 + k * 0x44 - 0x28;
+        let mut b = b"BFFH\0DoCommand_00\0RootPane\0".to_vec();
+        b.resize(0x3000, 0);
+        b[TEXTS..TEXTS + 8].copy_from_slice(&(TEXT_TABLE as u64).to_le_bytes());
+        for (i, &(group, base, _, btn)) in RING_GROUPS.iter().enumerate() {
+            for at in [pane(base) + 0x2c, pane(base) + 0x30] {
+                b[at..at + 4].copy_from_slice(&320.0f32.to_le_bytes());
+            }
+            let (anchor, align) = hangs(group);
+            let label = pane(btn + LABEL);
+            b[label + ANCHOR] = anchor;
+            b[label + KIND_INDEX..label + KIND_INDEX + 2].copy_from_slice(&(i as u16).to_le_bytes());
+            let entry = TEXT_ENTRIES + i * TEXT_ENTRY;
+            b[TEXT_TABLE + 8 * i..TEXT_TABLE + 8 * i + 8].copy_from_slice(&(entry as u64).to_le_bytes());
+            for (w, v) in align.iter().enumerate() {
+                b[entry + TEXT_ALIGN + 4 * w..entry + TEXT_ALIGN + 4 * w + 4].copy_from_slice(&v.to_le_bytes());
+            }
+        }
+        b
+    }
+
+    /// Every Switch button's label at every place on the ring (every Layout preset's, and any controls of a player's
+    /// own) hangs as that place's own label does: the side and the alignment the game draws there.
+    #[test]
+    fn a_label_moved_to_any_place_hangs_as_that_place_s() {
+        let pane = |k: usize| 0x968 + k * 0x44 - 0x28;
+        let base = do_command();
+        let entries = ring_entries(&base).expect("the layout known");
+        for (gi, &(group, _, _, btn)) in RING_GROUPS.iter().enumerate() {
+            for place in 0..4u8 {
+                let mut lay = base.clone();
+                for e in
+                    entries.iter().filter(|e| e.group == sw(group) as u8 && e.placed == e.group && e.place == place)
+                {
+                    for (o, v) in &e.runs {
+                        lay[*o..*o + v.len()].copy_from_slice(v);
+                    }
+                }
+                let entry = TEXT_ENTRIES + gi * TEXT_ENTRY;
+                let align: Vec<u32> = (0..3)
+                    .map(|w| u32::from_le_bytes(lay[entry + TEXT_ALIGN + 4 * w..][..4].try_into().unwrap()))
+                    .collect();
+                let (anchor, want) = hangs(RING_AT[place as usize]);
+                assert_eq!(
+                    (lay[pane(btn + LABEL) + ANCHOR], align.as_slice()),
+                    (anchor, want.as_slice()),
+                    "Switch {group}'s label at place {place} hangs as that place's (Ganon's \"Finish\" on Y at the top: \
+                     not over the icon, not away from its bar)"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_short_or_damaged_layout_is_no_layout_known() {
+        let pane = |k: usize| 0x968 + k * 0x44 - 0x28;
+        // (cut after the bases, before the last button's children: the bases' sizes read as the game's)
+        let mut short = do_command();
+        short.truncate(pane(42 + LABEL));
+        assert!(ring_entries(&short).is_none(), "a copy that ends inside the panes");
+        // (a label's text entry far past the layout, near the end of the address space)
+        let mut far = do_command();
+        far[TEXT_TABLE..TEXT_TABLE + 8].copy_from_slice(&(usize::MAX as u64 - 4).to_le_bytes());
+        assert!(ring_entries(&far).is_none(), "a text entry past the layout");
     }
 
     #[test]
