@@ -294,6 +294,9 @@ or use `--container`: `scripts/linux/checks.sh` builds an image with the tools a
 With `--container`, a `--junit` report must be inside the checkout; relative paths are resolved from the directory
 where you invoked the command. Other destinations are rejected before the image is built.
 
+`tests/test_lifter.py` runs the Rust tests under
+`cargo-nextest` where it is installed (`LONGSHOT_NEXTEST=0`: `cargo test`, as CI does).
+
 `tests/run_all.py` runs every `tests/test_*.py` in its own process, the C++ unit tests under
 `gpu/vk/tests` and a byte-compile of every tracked Python file. It keeps going after a failure and ends with a table and
 every failure's output. `mise run test-changed` (`dev.py test-changed [--base REV] [--dry-run]`) runs, as one build job
