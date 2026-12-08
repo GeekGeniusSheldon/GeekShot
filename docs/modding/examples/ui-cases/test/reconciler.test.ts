@@ -60,7 +60,7 @@ export default {
     await start(game, "hang");
     assert.equal(game.ui.text(), "waiting Hang");
     game.ui.activate("Hang");
-    await assert.rejects(game.frames(1), /interrupted: it ran past the 5 ms of CPU/);   // (cut in the middle of a render: nothing committed)
+    await assert.rejects(game.frames(1), /(?:interrupted: it ran past the 50 ms of CPU|its script ran .* in one frame, over 50 ms of CPU)/);   // (cut in the middle of a render: nothing committed)
     assert.equal(game.ui.text(), "waiting Hang");
     game.ui.activate("Hang");   // (the next request: the trees made again from their elements, the host reset)
     await game.frames(1);

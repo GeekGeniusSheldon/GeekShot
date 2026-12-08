@@ -361,8 +361,9 @@ export function drawFrames(d: Draw, size: Size, history: readonly number[], budg
     d.rect({ x: LEFT + (FRAMES - n + k) * slot, y: TOP + p.plotH - bh, w: bw, h: bh,
       fill: v > budget.callbackMs ? "$danger" : v > budget.frameWarnMs ? "$warn" : "$accent" });
   }
-  budgetLines(p, top, [[budget.frameWarnMs, "warning", WARN_LINE], [budget.callbackMs, "callback", "#ff7a59"],
-    [budget.frameFaultMs, "fault", "#ff4d4d"]]);
+  budgetLines(p, top, budget.callbackMs === budget.frameFaultMs
+    ? [[budget.frameWarnMs, "warning", WARN_LINE], [budget.frameFaultMs, "callback / fault", "#ff4d4d"]]
+    : [[budget.frameWarnMs, "warning", WARN_LINE], [budget.callbackMs, "callback", "#ff7a59"], [budget.frameFaultMs, "fault", "#ff4d4d"]]);
   const valueAgo = (ago: number): number => history[history.length - 1 - ago] ?? 0;
   if (n && cursor >= 0 && cursor < n)
     mark(p, cursor, hover >= 0 && hover < n ? null : ms(valueAgo(cursor)), "#ffffff");

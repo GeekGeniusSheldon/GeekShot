@@ -266,7 +266,7 @@ export default {
     await choose(game, 1);
     assert.equal(game.ui.find(TABLE).props?.selected, 1);
     const text = windowText(game);
-    for (const s of ["mooki/heart-hud", "3.00 ms", "2.50 ms", "6.00 ms", "38% of 8 ms", "2.0 MB", "of 64.0 MB", "0.50 ms", "7 runs",
+    for (const s of ["mooki/heart-hud", "3.00 ms", "2.50 ms", "6.00 ms", "6% of 50 ms", "2.0 MB", "of 64.0 MB", "0.50 ms", "7 runs",
       "12 nodes", "40 ops", "camera", "Slow frames", "over 2 ms", "the slowest of the last 3: 9.00 ms, the newest"])
       assert.ok(text.includes(s), `${s} in: ${text}`);
   },
@@ -304,7 +304,7 @@ export default {
 
   "the graph: a bar a frame, the budget lines, the frame marked; within its commands' cap": async (game, assert) => {
     game.fakeMod("mooki/heart-hud", {});
-    game.modStats("mooki/heart-hud", { frameMs: 1, history: ramp(120, (i) => (i === 100 ? 12 : 0.5 + (i % 7) * 0.5)) });
+    game.modStats("mooki/heart-hud", { frameMs: 1, history: ramp(120, (i) => (i === 100 ? 55 : i === 90 ? 12 : 0.5 + (i % 7) * 0.5)) });
     await open(game);
     await choose(game, 1);
     let draw = game.ui.canvas();
@@ -312,14 +312,17 @@ export default {
     assert.equal(rects.length, 121, "the plot and 120 bars");
     assert.ok(draw.length <= 120 + 18, `${draw.length} commands`);
     const danger = JSON.stringify(game.ui.color("$danger"));
-    assert.equal(rects.filter((r) => JSON.stringify(r.fill) === danger).length, 1, "the 12 ms frame, past a callback's budget");
-    for (const label of ["warning 2 ms", "callback 5 ms", "fault 8 ms"])
+    const warn = JSON.stringify(game.ui.color("$warn"));
+    assert.equal(rects.filter((r) => JSON.stringify(r.fill) === danger).length, 1, "the 55 ms frame, past a callback's budget");
+    assert.ok(rects.filter((r) => JSON.stringify(r.fill) === warn).length >= 1, "the 12 ms frame, past warning");
+    for (const label of ["warning 2 ms", "callback / fault 50 ms"])
       assert.ok(texts(draw).includes(label), label);
-    assert.equal(lines.length, 5, "the middle, three budget lines and the cursor");
+    assert.ok(!texts(draw).includes("callback 50 ms") && !texts(draw).includes("fault 50 ms"), "combined equal budget line");
+    assert.equal(lines.length, 4, "the middle, two budget lines and the cursor");
     await pressButton(game, "Slowest");
-    assert.ok(windowText(game).includes("19 frames ago: 12.0 ms"), windowText(game));
+    assert.ok(windowText(game).includes("19 frames ago: 55.0 ms"), windowText(game));
     draw = game.ui.canvas();
-    assert.ok(texts(draw).includes("12.0 ms"), "the marked frame's value");
+    assert.ok(texts(draw).includes("55.0 ms"), "the marked frame's value");
     await set(game, { kind: "Slider", label: "Frames ago" }, 3);
     assert.ok(windowText(game).includes("3 frames ago: "), windowText(game));
   },
