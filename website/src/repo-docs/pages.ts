@@ -4,7 +4,7 @@ import { existsSync, readdirSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { createMarkdownProcessor } from '@astrojs/markdown-remark';
-import { contentPages, pageForSource } from '../content-pages.ts';
+import { contentPages, pageDescriptions, pageForSource } from '../content-pages.ts';
 import { editUrl, siteUrl, sourceUrl } from '../site.ts';
 import { repositoryAssets } from './assets.ts';
 import { formatInstallHub } from './format-install.ts';
@@ -49,7 +49,7 @@ export function rewriteRepoLinks(text: string, source: string): string {
   ).join('');
 }
 
-export interface RepoPage { title: string; markdown: string; editUrl: string; tableOfContents?: false }
+export interface RepoPage { title: string; description?: string; markdown: string; editUrl: string; tableOfContents?: false }
 
 export async function renderPage(slug: string): Promise<RepoPage> {
   const source = contentPages[slug];
@@ -64,7 +64,7 @@ export async function renderPage(slug: string): Promise<RepoPage> {
     const manifests = readManifests(await Promise.all(gameMenu.map(file => readFile(repoFile(file), 'utf8'))));
     text = await formatGraphicsSettings(text, manifests, await createMarkdownProcessor());
   }
-  return { title, markdown: text, editUrl: editUrl(source),
+  return { title, description: pageDescriptions[slug], markdown: text, editUrl: editUrl(source),
     // (pages read top to bottom, or with their own way round: no table of contents)
     ...(['docs/user/common-issues.md', 'docs/user/getting-started.md'].includes(source) ? { tableOfContents: false as const } : {}) };
 }
