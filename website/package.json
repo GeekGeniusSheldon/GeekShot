@@ -7,6 +7,7 @@
     "dev": "astro dev --host 127.0.0.1",
     "build": "astro build",
     "preview": "astro preview --host 127.0.0.1",
+    "precheck": "node scripts/install-check-browser.ts",
     "check": "node scripts/check-site.ts && node --test tests/*.test.ts",
     "deploy": "astro build && npm run check && wrangler deploy"
   },
@@ -21,6 +22,7 @@
   },
   "devDependencies": {
     "@astrojs/cloudflare": "^14.4.10",
+    "playwright": "1.62.1",
     "wrangler": "4.160.1"
   }
 }
