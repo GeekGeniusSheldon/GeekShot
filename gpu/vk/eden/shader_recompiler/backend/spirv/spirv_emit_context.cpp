@@ -1852,6 +1852,8 @@ void EmitContext::DefineRescalingInputPushConstant() {
             members.push_back(U64);
             mesh_fallback_indirect_input_member_index = member_index++;
         }
+        members.push_back(U32[1]);
+        mesh_fallback_fit_shift_member_index = member_index++;
     }
     const Id push_constant_struct{TypeStruct(std::span(members.data(), members.size()))};
     Decorate(push_constant_struct, spv::Decoration::Block);
@@ -1890,6 +1892,9 @@ void EmitContext::DefineRescalingInputPushConstant() {
             MemberDecorate(push_constant_struct, mesh_fallback_indirect_input_member_index, spv::Decoration::Offset,
                            MESH_FALLBACK_INDIRECT_INPUT_PUSH_OFFSET);
         }
+        MemberDecorate(push_constant_struct, mesh_fallback_fit_shift_member_index, spv::Decoration::Offset,
+                       MESH_FALLBACK_FIT_SHIFT_PUSH_OFFSET);
+        MemberName(push_constant_struct, mesh_fallback_fit_shift_member_index, "mesh_fallback_fit_shift");
     }
     const Id pointer_type{TypePointer(spv::StorageClass::PushConstant, push_constant_struct)};
     rescaling_push_constants = AddGlobalVariable(pointer_type, spv::StorageClass::PushConstant);

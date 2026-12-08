@@ -99,7 +99,8 @@ constexpr uint32_t MESH_FIRST_PUSH_OFFSET = 32;
 constexpr uint32_t MESH_FALLBACK_PAYLOAD_PUSH_OFFSET = 40;
 constexpr uint32_t MESH_FALLBACK_RECORDS_PUSH_OFFSET = 48;
 constexpr uint32_t MESH_FALLBACK_INDIRECT_INPUT_PUSH_OFFSET = 56;
-constexpr uint32_t MESH_FALLBACK_PUSH_END = 64;
+constexpr uint32_t MESH_FALLBACK_FIT_SHIFT_PUSH_OFFSET = 64;
+constexpr uint32_t MESH_FALLBACK_PUSH_END = 72;
 }
 
 constexpr uint32_t kPushSize = Shader::Backend::SPIRV::MESH_FALLBACK_PUSH_END;
@@ -224,6 +225,7 @@ static uint64_t memory_guest_pages() { return 0x1122334455667788ull; }
 static bool mesh_args_ready() { return false; }
 static uint64_t mesh_args_address = 0;
 static thread_local uint64_t fallback_payload_address = 0, fallback_records_address = 0, fallback_indirect_input = 0;
+static thread_local uint32_t fallback_fit_shift = 0;
 
 static int g_begin_calls = 0, g_end_calls = 0;
 static void end_pass(VkCommandBuffer) { if (g_pass.open) { g_pass.open = false; g_end_calls++; } }

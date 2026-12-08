@@ -86,7 +86,7 @@ def main():
     draw = src.index("void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {")
     # (writes_memory to fallback_list_held's end: draw() comes after other helpers since, scene_takers_no_engine among them)
     held = src.index("static bool fallback_list_held(")
-    helpers = src[src.index("static bool writes_memory"):src.index("\n}\n", held) + 3]
+    helpers = src[src.index("static bool writes_memory(const Program& p) {"):src.index("\n}\n", held) + 3]
     if held > draw:
         raise SystemExit("FAIL: the fallback's hold is not before draw() in vk_draw.cpp")
     at = draw

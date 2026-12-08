@@ -13,7 +13,7 @@ CASES = ("initial_allocation_failure", "payload_allocation_failure", "records_ad
          "records_address_crooked", "aligned_base_shared_on_growth",
          "records_only_address_zero", "payload_address_zero", "records_only_success", "task_success", "pool_records",
          "warp_counters", "warp_counters_pool", "invalid_program", "program_isolation", "payload_growth_keeps_records",
-         "shared_records_payload_failure")
+         "shared_records_payload_failure", "slot_growth_retires", "slot_thread_exit_retires")
 
 
 def block(source, signature, semicolon=False):
@@ -50,6 +50,13 @@ def main():
     actual = "\n\n".join((source[tls_start:tls_end], block(source, "struct FallbackBuffers {", True),
         next(line for line in source.splitlines() if line.startswith("TLS_OBJECT(fallback_buffers,")),
         block(source, "uint64_t fallback_buffer_address("), block(source, "bool fallback_buffers_of(")))
+    # (RX_VK_FALLBACK_OVERLAP's slot payloads: their retirement, the thread's slots and their growth; a source from before
+    # their retirement has none, and its slot cases fail)
+    if "struct FallbackSlots {" in source:
+        retire = source.index("struct FallbackRetired {")
+        slots_tls = source.index("TLS_OBJECT(fallback_slot_buffers, FallbackSlots)", retire)
+        actual += "\n\n#define FALLBACK_SLOTS 1\n" + source[retire:source.index("\n", slots_tls)] + "\n\n" + \
+            block(source, "bool fallback_slot_buffers_of(")
     flags = subprocess.CREATE_NO_WINDOW | subprocess.BELOW_NORMAL_PRIORITY_CLASS if os.name == "nt" else 0
     env = dict(os.environ)
     env["PATH"] = str(Path(cxx).parent) + os.pathsep + env.get("PATH", "")
@@ -57,7 +64,8 @@ def main():
         tmp = Path(folder)
         (tmp / "fallback_actual.inc").write_text(actual + "\n", encoding="utf-8")
         exe = tmp / ("fallback.exe" if os.name == "nt" else "fallback")
-        command = [cxx, "-std=c++20", "-O0", "-Wall", "-Wextra", "-Werror", "-I" + str(tmp),
+        command = [cxx, "-std=c++20", "-O0", "-Wall", "-Wextra", "-Werror", "-pthread", "-I" + str(tmp),
+                   "-I" + str(ROOT / "gpu/vk"),
                    str(ROOT / "tests/fallback_buffer_cleanup_test.cpp"), "-o", str(exe)]
         result = subprocess.run(command, cwd=tmp, env=env, capture_output=True, text=True, timeout=60,
                                 creationflags=flags)
