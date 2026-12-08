@@ -10,7 +10,7 @@ The mod API: what a mod, a script or a native system mod, can do to the game, an
 
 ## Used by / uses
 
-Used by `longshot-game`, `script`, `effect-compiler`, `modtool` and the native system mods (`game/mods/*`). Uses `content`, `game-sites`, `game-ui`, `guest`, `host-sys`, `mod-store`, `mods-stamp`, `game-core`, `profile-mods`, `site-table`, and `gen-shaders` and `schema` at build time.
+Used by `longshot-game`, `script`, `effect-compiler`, `modtool` and the native system mods (`game/mods/*`). Uses `content`, `game-sites`, `game-ui`, `guest`, `host-sys`, `launcher-profile`, `mod-store`, `mods-stamp`, `game-core`, `profile-mods`, `site-table`, and `gen-shaders` and `schema` at build time.
 
 ## Tests
 

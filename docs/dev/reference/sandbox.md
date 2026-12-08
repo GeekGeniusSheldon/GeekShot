@@ -541,7 +541,10 @@ sockets will live in the builder too. The updater is the launcher's, which is no
 
 The profile's `trust.json` (beside its `profile.json`; the only trust file, and none without a profile) keeps the unsafe tier's grants and the code a player accepted
 ([unsafe mods](../../modding/unsafe.md)). The confined game can read it and never write it, so a game taken
-over cannot grant itself the unsafe tier for a later start. When the loader's write of it fails, it asks the builder
+over cannot grant itself the unsafe tier for a later start. An unconfined game's Mods tab Accept, and the start's grant of `exefs` to code accepted
+before the Accept granted it, change it under the profile's edit lock (`.longshot-edit.lock`, the launcher's and the
+builder's: `api::disk::Disk::edit_lock`), from the file as it is then. When the loader's write
+of it fails, it asks the builder
 (`game_host.h` `hos_trust_set`, `game/game.h` `game_builder_trust`: the channel's `trust` op), and the builder keeps only
 what narrows the file: a grant taken back (`api::loader::trust::record`, `build_driver::game_ops`). Code accepted and an
 unsafe grant added are refused: a confined game's yes to those lasts its run, and the Mods tab asks again at the next

@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use mod_store::{ModFiles as _, PinState, RecordFiles, Store};
 
-use crate::disk::{Disk, DiskError, Entry, EntryKind, rel_ok};
+use crate::disk::{Disk, DiskError, EditLock, Entry, EntryKind, rel_ok};
 
 /// The environment switch naming the store's folder (`<cache>/mods`), set by the builder that starts the game.
 pub const SWITCH: &str = code_mods::STORE_SWITCH;
@@ -214,6 +214,14 @@ impl Disk for StoreDisk {
 
     fn make_dirs(&self, path: &Path) -> bool {
         self.at(path).is_none() && self.inner.make_dirs(path)
+    }
+
+    fn edit_lock(&self, profile: &Path) -> Option<EditLock> {
+        self.inner.edit_lock(profile)
+    }
+
+    fn writes(&self) -> bool {
+        self.inner.writes()
     }
 }
 

@@ -10,7 +10,8 @@ A launcher profile's folder: what one player's profile plays with (`profile.json
 
 ## Used by / uses
 
-Used by `profile-mods`, `build-driver` and `modtool`. Uses no other crate of ours.
+Used by `profile-mods`, `api` (the game's changes of a profile's trust file take its edit lock), `build-driver` and
+`modtool`. Uses no other crate of ours.
 
 ## Tests
 

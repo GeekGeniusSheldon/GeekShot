@@ -629,6 +629,18 @@ impl Perms {
         Some(json)
     }
 
+    /// The player accepted a mod's code in the Mods tab: `required`, what that yes grants (the loader's `code_grants`),
+    /// granted now, in the game's view (the loader keeps it in the trust file itself, never in `profile.json`). (A mod
+    /// whose code waits for the yes is held, so none runs with these grants before the next start.)
+    pub fn accepted(&mut self, id: &str, required: &[ManifestPermission]) {
+        let mut inner = self.lock();
+        let Some(g) = inner.grants_of(id) else { return };
+        for p in required {
+            g.granted.insert(p.clone());
+            g.declined.remove(p);
+        }
+    }
+
     /// The menu's answer to the prompt (the menu's thread may call it through [`PermsMenu::answer`]).
     pub fn answer(&self, serial: u32, allow: bool) {
         self.menu().answer(serial, allow);

@@ -21,6 +21,8 @@ code-mods = { workspace = true, optional = true }
 # (a profile's mods from sources, read through the store's records: store_disk.rs)
 mod-store = { workspace = true, optional = true }
 profile-mods = { workspace = true, optional = true }
+# (the profile's edit lock, the launcher's and the builder's too: a change of its trust file made whole under it)
+launcher-profile = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
 lewton = { workspace = true, optional = true }
 # (UI's checks, styles and text measure on the main thread: game/DESIGN.md, "The mods' UI in Rust")
@@ -50,6 +52,7 @@ runtime = [
     "dep:code-mods",
     "dep:mod-store",
     "dep:profile-mods",
+    "dep:launcher-profile",
     "dep:serde",
     "dep:lewton",
     "dep:game-ui",
