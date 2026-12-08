@@ -118,7 +118,7 @@ kept in the build record; [the game folder](builder.md#the-game-folder)). `save_
 
 The builder makes the profile's folders before it starts the game (`build_driver::play::prepare_profile`: the profile
 itself, `mods/`, `saves/save`, `saves/save-work`) and tries each for writing. One it can't use is the builder's to say:
-the `profile_unwritable` error (an event with `--output json`, a message box with `--output user`, exit status 121) names
+the `profile_unwritable` error (an event with `--output json`, a message box in the builder's windows, exit status 121) names
 the folder and why, and the game is not started. A saves folder the game still can't use is a plain fatal error of the
 game's, never a fall back to another profile's saves.
 

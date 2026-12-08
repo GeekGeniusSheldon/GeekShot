@@ -70,6 +70,7 @@ typedef struct {
     float x, y;             /* (mouse motion, down and up: the cursor in the window, hos_sdl_window_size's units) */
     int button;             /* (mouse down and up: 1 left, 2 middle, 3 right, as SDL numbers them) */
     float wheel;            /* (mouse wheel: notches, up or away from the player positive) */
+    int at;                 /* (mouse wheel: x and y are the cursor's as it turned; SDL3, SDL2 2.26 and later; else 0) */
     char text[32];          /* (text: what was typed, UTF-8, cut at a character's end to fit; edit: the composition) */
     int edit_start;         /* (edit: the composition's caret, characters in; -1 not given) */
     uint32_t window;        /* (longshot: the window's id, hos_sdl_window_id, of a window's, key's, text's or mouse's event; 0 none) */

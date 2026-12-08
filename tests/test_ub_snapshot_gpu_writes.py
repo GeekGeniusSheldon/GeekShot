@@ -63,7 +63,7 @@ FIXTURE = r"""
 #include <utility>
 #include <vector>
 bool uniform_snapshot_on() { return SNAPSHOT_ON; }
-uint64_t mem_rec_value = 0, mem_completed = 0;
+uint64_t mem_rec_value = 0, mem_rec_high = 0, mem_completed = 0;
 @@GUARD@@
 // (the GPU's progress, and the submissions as vk_replay.cpp records them: each part's start (begin_recording) gives
 // memory_recording_value the submission's timeline value and what the GPU has done; a submission's start (run_submit, the

@@ -101,6 +101,19 @@ A write not taken within 3 frames (`WRITE_FRAMES`: the actor frozen or gone) is 
 ticket, `(epoch << 2) | state`, taken by compare-and-swap, so a site holding an older table never takes a write the main
 thread has handed on or dropped, and two sites never take one.
 
+A later setter on the same actor joins its pending entry, one setter entry an actor (`WriteQueue::queue`). One a
+published table holds is taken back first: its waiting ticket compare-and-swapped to dropped, as a site takes one, so
+no site makes that table's entry without the new field; it is armed again in the next table. One a site took first is
+that update's, and the later setter gets an entry and ticket of its own. A joining setter starts the 3 frames again
+for the whole entry, the fields already in it too, so a setter never expires before a hit of its frame. Hits and Link's
+air peak reset are never joined. In each table an actor's setter comes before its hits; a site that cannot take a
+setter writing the life (taken back, handed on, or made already) leaves the actor's hits of that table, so a hit is
+made at or after the update that takes the life it was queued after, never before it. It can come at a later update:
+when the main thread hands the hit's ticket on to the next table after a site took the setter but before it reached
+the hit, the hit goes on in that table. Each hit keeps its own age, so it is made within its three frames or dropped.
+A missed setter of other fields holds back no hit, and an air peak reset is made at the update it reaches
+(`take_writes`).
+
 ## Bombs
 
 Writing a bomb's Shootable component froze its logic. `light(bomb)` instead answers its behaviour tree's

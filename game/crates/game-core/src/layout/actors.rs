@@ -68,6 +68,10 @@ pub const PHYSICS: Field<u64> = Field::new(0x50);
 pub const PHYSICS_BODIES: Field<u64> = Field::new(0x20);
 /// Of the rigid bodies: the main one.
 pub const BODIES_MAIN: Field<u64> = Field::new(0x190);
+/// Of a rigid body: its transform, a 3x4 by rows (the rotation's rows, each followed by the position's part: x at
+/// +0x8c, y at +0x9c, z at +0xac, as layout::fixes' BODY_POS). One its setter is handed is here by the actor's next
+/// update (the physics step between), an update before the actor's own copy (POS, ROT) has it.
+pub const BODY_TRANSFORM: Field<[f32; 12]> = Field::new(0x80);
 /// Of a rigid body: its linear velocity, three floats, metres a second (its angular velocity follows, at +0xec).
 pub const BODY_LINEAR_VELOCITY: Field<[f32; 3]> = Field::new(0xe0);
 /// From the actor's components to its character controller (host/hos_main.c's controller chain): the physics, then

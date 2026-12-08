@@ -2,7 +2,8 @@
 
 The game's own limiter, its nominal rate and the frame's step are the game side's (game/game.h game_presented, which
 realtime_step calls with the cap it paces at: game/crates/game-core's video.rs, whose tests check the limiter, the rate and
-the step); here a spy checks the host hands it the cap of each row.
+the step); here a spy checks the cap delivered by the native present when a movie expires before or after scheduling,
+including when another refresh publishes the new cap before the game gets the old frame.
 
 Run with python -I -B tests/test_pacing_policy.py [--cxx clang++].
 The Windows and non-Windows selection branches run against the same fake
@@ -47,12 +48,17 @@ using DWORD = uint32_t;
 int64_t clock_ns = 1000000000LL, slept_ns;
 int64_t hos_now_ns() { return clock_ns; }
 int64_t hos_thread_cpu_ns() { return clock_ns; }   // (host/hos_thread.c: the acquire phase's CPU time, the frame trace's)
-void hos_log(const char*, ...) {}
+void hos_log(const char*, ...);
 void game_phase_run(GamePhase, uint64_t) {}   // (game/phases.h, through vk_api.h's game/game.h: nothing added here)
 void hos_background_pause_point() {}   // (host/background_pause.c: Pause in background, never held here)
 void hos_sleep_ns(int64_t ns) { slept_ns = ns; }
-int hos_ab_value(const char*, int normal) { return normal; }   // (host/hos.h: no HOS_AB run here)
-static void realtime_step(int64_t now, int cap);   // (nn_vi.c's, cut in below: the display queue's step calls it)
+int hos_ab_value(const char*, int normal);
+void scan_dt(long long) {}
+void present_trace(int64_t, int64_t, const int64_t[4]) {}
+uint64_t hos_ticks() { return 0; }
+int64_t InterlockedIncrement64(volatile LONG64* n) { return __atomic_add_fetch(n, 1, __ATOMIC_RELAXED); }
+static int present_interval = 1;
+static int fps_refreshes;
 bool per_frame = false;
 int setting_value(const char* field, int fallback) {
     if (!std::strcmp(field, "frame_rate_cap")) return opts.fps_cap;
@@ -65,6 +71,9 @@ const LsRendererStatus* rx_status() { return nullptr; }   // (no renderer status
 // (guest memory: the VRR query writes its answer there; the resolution log reads it)
 alignas(8) unsigned char guest[0x4000];
 #define GP(address) (guest + (address))
+uint32_t guest32;
+#define G32(address) guest32
+#define G64(address) ((uint64_t)0)
 volatile uint64_t hos_res_module;
 volatile int hos_fixed_resolution, hos_dynres_runs, hos_scene_rgba16f, hos_scene_rgba16f_wanted;
 volatile uint32_t hos_fixed_scale_bits;
@@ -139,10 +148,9 @@ const LsSettings& settings_now() {
 '''
 
 CHECKS = r'''
-// (a present's refresh and game step alone, without its schedule: the present path's first and last part)
-void present_step(int64_t now) {
-    fps_refresh();
-    realtime_step(now, fps_max());
+void present() {
+    const int64_t phases[4] = {};
+    hos_vi_native_presented(phases);
 }
 
 void expect(bool ok, const char* row, const char* field) {
@@ -162,14 +170,15 @@ void host_row(char** args) {
     const int host_cap = atoi(args[5]), overlay_cap = atoi(args[6]), interval = atoi(args[7]);
     const bool no_pacing = atoi(args[8]) != 0;
 
-    present_step(clock_ns);
-    expect(fps_max() == host_cap && presented_cap == (uint32_t)host_cap, name, "host cap, handed to the game");
     const int64_t tick = 1000000000LL / host_cap;
     try { vsync_main(nullptr); } catch (TickerStop) {}
     expect(slept_ns == tick, name, "first ticker period");
     expect(hos_vi_native_interval(nullptr, 2) == 2 && present_interval == interval, name, "requested and effective VI interval");
     slept_ns = 0;
-    schedule_show(clock_ns);
+    fps_refreshes = 0;
+    present();
+    expect(fps_refreshes == 1, name, "the cap read once per present");
+    expect(fps_max() == host_cap && presented_cap == (uint32_t)host_cap, name, "host cap, handed to the game");
     hos_vi_native_acquire(1);
     // (a movie raises the game's limiter and ticker to 240 whatever the cap; its presents are 60 a second)
     const bool movie_raised = host_cap == 240 && movie_age_ns >= 0 && movie_age_ns < 250000000;
@@ -189,7 +198,7 @@ void host_row(char** args) {
         // (a loading screen is presented at 60 a second at most; a cap under 60 stays)
         loading_now = 1;
         clock_ns += 1000000000LL;
-        schedule_show(clock_ns);
+        present();
         slept_ns = 0;
         hos_vi_native_acquire(1);
         const int64_t most = 1000000000LL / 60, loads = tick * interval < most ? most : tick * interval;
@@ -219,7 +228,7 @@ void host_row(char** args) {
                 const int hz = (menu_mhz + 500) / 1000;
                 const int limit = title ? (movie_raised ? 240 : 60)
                                   : !menu_mhz ? host_cap : movie_raised && hz < 240 ? 240 : hz;
-                schedule_show(clock_ns);   // (the first present with the menu up: its refresh, schedule and game step)
+                present();   // (the first present with the menu up: its refresh, schedule and game step)
                 expect(fps_max() == limit && presented_cap == (uint32_t)limit, name, "the game's rate in a menu");
                 slept_ns = 0;
                 hos_vi_native_acquire(1);
@@ -232,8 +241,7 @@ void host_row(char** args) {
         if (!movie_raised) {
             loading_now = 1;
             clock_ns += 1000000000LL;
-            present_step(clock_ns);
-            schedule_show(clock_ns);
+            present();
             slept_ns = 0;
             hos_vi_native_acquire(1);
             const int64_t most = 1000000000LL / 60, loads = tick * cap_period_rows < most ? most : tick * cap_period_rows;
@@ -243,7 +251,7 @@ void host_row(char** args) {
         menu_up_now = insert_menu_now = title_up_now = refresh_mhz_now = 0;
         clock_ns += 1000000000LL;
         if (movie_raised) movie_seen_ns = clock_ns;
-        present_step(clock_ns);
+        present();
         expect(fps_max() == host_cap, name, "the menu closed: the rate before it");
     }
 
@@ -252,28 +260,88 @@ void host_row(char** args) {
         {
             const int64_t period = 1000000000LL / 60;
             movie_seen_ns = clock_ns;
-            present_step(clock_ns);
-            for (int i = 0; i < 4; ++i) { clock_ns += period; movie_seen_ns = clock_ns; schedule_show(clock_ns); }
+            for (int i = 0; i < 4; ++i) { clock_ns += period; movie_seen_ns = clock_ns; present(); }
             clock_ns += 3 * period;   // one frame three periods long
             movie_seen_ns = clock_ns;
-            schedule_show(clock_ns);
+            present();
             slept_ns = 0;
             hos_vi_native_acquire(1);
             expect(slept_ns == 0, name, "a movie's late frame is not waited after");
         }
         clock_ns = movie_seen_ns + 249999999LL;
-        present_step(clock_ns);
+        present();
         expect(fps_max() == 240 && presented_cap == 240, name, "last ns of movie override");
         ++clock_ns;
-        present_step(clock_ns);
+        present();
         expect(fps_max() == overlay_cap && presented_cap == (uint32_t)overlay_cap, name, "movie expiry gives the game its cap back");
         // (an interval the game asked for during the movie does not divide a cap under 60 after it)
         clock_ns += 1000000000LL;
-        schedule_show(clock_ns);
+        present();
         slept_ns = 0;
         hos_vi_native_acquire(1);
         expect(slept_ns == 1000000000LL / overlay_cap * (overlay_cap < 60 ? 1 : interval), name, "the cap's own presents after the movie");
     }
+}
+
+// The movie-start log runs after fps_refresh publishes 240 and before the present schedules the frame.
+bool expire_movie_in_log;
+int cap_at_movie_log;
+void hos_log(const char* format, ...) {
+    constexpr char movie_log[] = "vi: a movie is playing:";
+    if (expire_movie_in_log && std::strncmp(format, movie_log, sizeof movie_log - 1) == 0) {
+        expire_movie_in_log = false;
+        cap_at_movie_log = fps_max();
+        ++clock_ns;
+        fps_refresh();   // Publish the expired movie's cap before the first refresh returns.
+    }
+}
+
+void transition_before_scheduling(const char* name) {
+    opts.fps_cap = -1;   // 30 after the movie
+    movie_seen_ns = clock_ns - MOVIE_STALE_NS + 1;
+    const int64_t started_at = clock_ns;
+    expire_movie_in_log = true;
+    present();
+    expect(cap_at_movie_log == 240 && fps_max() == 30, name, "movie log sees 240 before another refresh publishes 30");
+    expect(next_frame_at - started_at == 1000000000LL / 60, name, "first refresh's 60 Hz movie period is scheduled");
+    expect(presented_cap == 240, name, "first refresh's movie cap is delivered");
+    expect(fps_refreshes == 2, name, "only the present and the refresh during its movie log");
+}
+
+// The production HOS_STEP_SHOWN lookup runs after the schedule and before realtime_step.
+bool expire_movie, publish_cap;
+int published_cap;
+int64_t movie_deadline;
+int hos_ab_value(const char*, int normal) {
+    if (expire_movie) {
+        expire_movie = false;
+        movie_deadline = next_frame_at;
+        ++clock_ns;
+        if (publish_cap) {
+            hos_vi_native_interval(nullptr, 2);
+            published_cap = fps_max();
+        }
+    }
+    return normal;
+}
+
+void transition_row(const char* name, bool publish) {
+    opts.fps_cap = -1;   // 30 after the movie
+    movie_seen_ns = clock_ns - MOVIE_STALE_NS + 1;
+    const int64_t scheduled_at = clock_ns;
+    expire_movie = true;
+    publish_cap = publish;
+    present();
+    expect(clock_ns == movie_seen_ns + MOVIE_STALE_NS, name, "movie expires between scheduling and handoff");
+    expect(movie_deadline - scheduled_at == 1000000000LL / 60 && next_frame_at == movie_deadline,
+           name, "movie period already scheduled");
+    expect(published_cap == (publish ? 30 : 0), name, "interval update publishes the 30 cap during the present");
+    expect(presented_cap == 240, name, "scheduled movie frame delivers the movie cap");
+    expect(fps_refreshes == (publish ? 2 : 1), name, "only the present and optional interval update refresh");
+
+    present();
+    expect(next_frame_at - movie_deadline == 1000000000LL / 30, name, "next frame schedules the 30 cap");
+    expect(presented_cap == 30, name, "next frame delivers the 30 cap");
 }
 
 void mode_rows() {
@@ -369,6 +437,9 @@ void fg_rows(bool timeline_off) {
 int main(int argc, char** argv) {
     if (argc == 9) host_row(argv);
     else if (!std::strcmp(argv[1], "modes")) mode_rows();
+    else if (!std::strcmp(argv[1], "expiry-before-scheduling")) transition_before_scheduling(argv[1]);
+    else if (!std::strcmp(argv[1], "expiry")) transition_row(argv[1], false);
+    else if (!std::strcmp(argv[1], "expiry-with-publication")) transition_row(argv[1], true);
     else fg_rows(!std::strcmp(argv[1], "legacy"));
 }
 '''
@@ -386,17 +457,15 @@ def source_cuts():
     selection = between(main, "    VkPresentModeKHR mode = VK_PRESENT_MODE_FIFO_KHR;",
                         "    ci.imageFormat = fmt.format;").replace("#ifdef _WIN32", "#if TEST_WINDOWS")
     return "\n".join([
-        between(host, "enum { FPS_UNCAPPED", "static int64_t next_frame_at"),
+        between(host, "enum { FPS_UNCAPPED", "static int64_t next_frame_at").replace(
+            "fps_refresh(void) {", "fps_refresh(void) {\n    ++fps_refreshes;"),
         block(host, "static DWORD WINAPI vsync_main("),
-        between(host, "static volatile int present_interval", "/* (longshot) The frame rate cap"),
-        "[[maybe_unused]] " + between(host, "static int64_t next_frame_at", "static volatile LONG64 presents;"),
+        between(host, "static int64_t next_frame_at", "int hos_vi_native_interval("),
         block(host, "int hos_vi_native_interval("),
         between(host, "static int64_t shown_at", "/* (mkw-recomp) MKW's frame pacer"),
-        "void schedule_show(int64_t now) {",
-        between(host, "    fps_refresh();   /* (the menu's cap, in play: this present",
-                "    const int64_t n = InterlockedIncrement64(&presents);"),
-        "}",
-        block(host, "static void realtime_step("),
+        "volatile uint64_t hos_mkw_pacer;",
+        block(host, "/* (cap: the rate this present was paced at"),
+        block(host, "void hos_vi_native_presented("),
         block(host, "HLE(_ZN2nn2vi24QueryDisplayVrrSupported"),
         block(menu, "int vsync_row() {"),
         block(menu, "int fps_cap_now() {"),
@@ -458,10 +527,12 @@ def main():
             subprocess.run([exe, "modes"], env=env, check=True)
         subprocess.run([exe, "timeline"], env=env, check=True)
         subprocess.run([exe, "legacy"], env=dict(env, RX_VK_FG_TIMELINE="0"), check=True)
+        for transition in ("expiry-before-scheduling", "expiry", "expiry-with-publication"):
+            subprocess.run([exe, transition], env=env, check=True)
         for *row, switches in HOST_ROWS:
             cmd = [exe, *map(str, row), str(int("HOS_NO_PACING" in switches))]
             subprocess.run(cmd, env=dict(env, **switches), check=True)
-    print(f"PASS: {len(HOST_ROWS)} host/overlay rows, 192 mode cases, and 16 FG allocation cases")
+    print(f"PASS: {len(HOST_ROWS)} host/overlay rows, 3 cap transitions, 192 mode cases, and 16 FG allocation cases")
 
 
 if __name__ == "__main__":

@@ -124,6 +124,8 @@ static HosRomfsFile *hos_romfs_open(const char *rel) {
 static void hos_romfs_file_close(HosRomfsFile *f) { (void)f; }
 typedef struct { HANDLE h; HosRomfsFile *rom; int writable; char path[HOS_FS_PATH]; Save *save; char relative[HOS_FS_PATH]; } Handle;
 static uint64_t new_handle(Handle *h) { free(h); return 7; }
+/* (which files are a save slot's: tests/test_fs_save_commit.py's) */
+static void slot_opened(Handle *h, const char *path) { (void)h; (void)path; }
 static int writes_open;
 
 @OPEN@

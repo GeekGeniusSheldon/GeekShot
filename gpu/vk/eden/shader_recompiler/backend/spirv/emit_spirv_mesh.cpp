@@ -51,6 +51,11 @@ Id PushU32(EmitContext& ctx, u32 member) {
     const Id pointer{ctx.TypePointer(spv::StorageClass::PushConstant, ctx.U32[1])};
     return ctx.OpLoad(ctx.U32[1], ctx.OpAccessChain(pointer, ctx.rescaling_push_constants, ctx.Const(member)));
 }
+/// (longshot) A Soa or Aos program's records a line (fit) as this draw has them: shifted right by the pushed
+/// mesh_fallback_fit_shift (MESH_FALLBACK_FIT_SHIFT_PUSH_OFFSET), 0 unless the draw is one of a batch's slices
+Id FallbackFitShifted(EmitContext& ctx, u32 fit) {
+    return ctx.OpShiftRightLogical(ctx.U32[1], ctx.Const(fit), PushU32(ctx, ctx.mesh_fallback_fit_shift_member_index));
+}
 Id WorkgroupId(EmitContext& ctx);
 Id FallbackSlot(EmitContext& ctx);
 Id BufferWordAt(EmitContext& ctx, Id base, Id word);
@@ -288,6 +293,7 @@ void WriteFallbackLines(EmitContext& ctx, Id base, Id taken) {
     const u32 vertex_lines{static_cast<u32>(mesh.vertex_lines.size())};
     const u32 primitive_lines{static_cast<u32>(mesh.primitive_lines.size())};
     const Id records{PushU64(ctx, ctx.mesh_fallback_records_member_index)};
+    const Id fit_now{FallbackFitShifted(ctx, fit)};
     const Id first{ctx.OpIAdd(ctx.U32[1], ctx.Const(MESH_FALLBACK_HEADER_WORDS), base)};   // (line 0 of record base)
     Loop(ctx, ctx.mesh_fallback_epilogue_word, LocalInvocation(ctx), taken, ctx.mesh_threads, [&](Id k) {
         // (an index byte the program left unwritten is held to the vertex count)
@@ -307,7 +313,7 @@ void WriteFallbackLines(EmitContext& ctx, Id base, Id taken) {
                                    ctx.mesh_attribute_words)};
             const Id line_value{LoadAttribute(ctx, index)};
             const Id value{ctx.OpSelect(ctx.U32[1], ctx.OpIEqual(ctx.U1, word, ctx.u32_zero_value), ctx.Const(1U), line_value)};
-            StoreWord(ctx, BufferWordAt(ctx, records, ctx.OpIAdd(ctx.U32[1], at, ctx.OpIMul(ctx.U32[1], word, ctx.Const(fit)))),
+            StoreWord(ctx, BufferWordAt(ctx, records, ctx.OpIAdd(ctx.U32[1], at, ctx.OpIMul(ctx.U32[1], word, fit_now))),
                       value);
         });
     });
@@ -418,9 +424,10 @@ void MeshFallbackEpilogue(EmitContext& ctx) {
         ctx.OpStore(ctx.mesh_primitive_count, none);
         If(ctx, ctx.OpINotEqual(ctx.U1, taken, ctx.u32_zero_value), [&] {
             const Id base{atomic_add(MESH_FALLBACK_ALLOC_WORD, taken)};
-            const Id fits{ctx.OpLogicalAnd(ctx.U1, ctx.OpULessThanEqual(ctx.U1, base, ctx.Const(fit)),
+            const Id fit_now{packed ? ctx.Const(fit) : FallbackFitShifted(ctx, fit)};
+            const Id fits{ctx.OpLogicalAnd(ctx.U1, ctx.OpULessThanEqual(ctx.U1, base, fit_now),
                                            ctx.OpULessThanEqual(ctx.U1, taken,
-                                                                ctx.OpISub(ctx.U32[1], ctx.Const(fit), base)))};
+                                                                ctx.OpISub(ctx.U32[1], fit_now, base)))};
             If(ctx, fits, [&] {
                 atomic_add(MESH_FALLBACK_DRAW_WORD, taken);
                 ctx.OpStore(ctx.mesh_primitive_count, base);
@@ -759,12 +766,14 @@ void EmitMeshFallbackVertexBody(EmitContext& ctx) {
     const Id first{lines ? ctx.OpIAdd(ctx.U32[1], ctx.Const(MESH_FALLBACK_HEADER_WORDS), vertex)
                          : ctx.OpIAdd(ctx.U32[1], ctx.Const(MESH_FALLBACK_HEADER_WORDS),
                                       ctx.OpIMul(ctx.U32[1], vertex, ctx.Const(words)))};
+    const Id stride_now{lines ? FallbackFitShifted(ctx, stride) : ctx.Const(stride)};
     const Id valid{LoadWord(ctx, BufferWord(ctx, ctx.mesh_fallback_records_member_index, first))};
     const auto read = [&](u32 word) {
         return ctx.OpBitcast(
             ctx.F32[1],
             LoadWord(ctx, BufferWord(ctx, ctx.mesh_fallback_records_member_index,
-                                              ctx.OpIAdd(ctx.U32[1], first, ctx.Const(word * stride)))));
+                                              ctx.OpIAdd(ctx.U32[1], first, lines ? ctx.OpIMul(ctx.U32[1], ctx.Const(word), stride_now)
+                                                                                  : ctx.Const(word * stride)))));
     };
     std::array<Id, 4> position{};
     for (u32 line = 0; line < vertex_lines; ++line) {

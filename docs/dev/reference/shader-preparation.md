@@ -31,7 +31,9 @@ the build says `the shaders were not prepared now (<why>)` and the game prepares
 
 For a profile's game folder, play's fast check (`shaders::would_prepare`) asks for the shaders again when their key
 (the driver, the renderer, the shader and pipeline lists, the level, and the scene-format mode) is not the prepared one's; that reason ("shaders only") runs
-the preparation alone (`BuildOptions::shaders_only`), not a build. A preparation that got to its end leaves its record
+the preparation alone (`BuildOptions::shaders_only`), not a build: for a launcher's play (`--output json`), whose
+progress page shows it. A play started by a person (no launcher) starts the game at once instead, which prepares them
+behind its own loading screen (`longshot-builder/src/play.rs`, `update`). A preparation that got to its end leaves its record
 in the shared cache, `longshot_preparations/<key>.grown` (`shader_receipt.rs`), for every installation that shares it.
 The record holds while the cache holds at least what that preparation left: the same `longshot_prepared.bin`, and a
 program cache and a pipeline cache no shorter than they were. The game grows both in play (each program it translates,

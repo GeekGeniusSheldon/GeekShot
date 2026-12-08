@@ -140,6 +140,105 @@ changed.on("try", () => log.info(`reset: ${player.resetAirPeak()}`));
     assert_eq!(cutscene.status, Status::Passed, "{r:#?}");
 }
 
+/// `player.setSpeedRate` through the script API: held in play only, 0.25 to 4, one mod's at once (the other's call
+/// is ArgumentError naming the holder), changed by its holder, let go by `clearSpeedRate` and by the holder's stop.
+#[test]
+fn links_speed_rate_is_held_by_one_mod_until_it_clears_or_stops() {
+    let s = Scratch::new("speed-rate");
+    let manifest = |id: &str| {
+        crate::testing::toml_of(&format!(
+            r#"{{ "id": "{id}", "name": "Speed", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "multiplayer": "all", "permissions": ["state.read", "state.write"],
+  "settings": [{{ "id": "rate", "type": "slider", "label": "Rate", "min": 0, "max": 500, "step": 5, "default": 100 }}] }}"#
+        ))
+    };
+    // (the tested mod: its Rate setting in percent, 100 a clear, 0 a stop of the other mod's test step)
+    s.write("fast/mod.toml", manifest("local/fast"));
+    s.write(
+        "fast/src/main.js",
+        r#"import player from "longshot/player";
+import settings, { changed } from "longshot/settings";
+import log from "longshot/log";
+changed.on(() => {
+  const rate = settings.get("rate") / 100;
+  try {
+    log.info(rate === 1 ? `clear: ${player.clearSpeedRate()}` : `hold ${rate}: ${player.setSpeedRate(rate)}`);
+  } catch (e) {
+    log.info(`${e.name}: ${e.message}`);
+  }
+});
+"#,
+    );
+    // (a mod beside it: half speed at its third update in play, after the tested mod's hold, its answer logged)
+    s.write("slow/mod.toml", manifest("local/slow"));
+    s.write(
+        "slow/src/main.js",
+        r#"import player from "longshot/player";
+import { update, state } from "longshot/game";
+import log from "longshot/log";
+let n = 0;
+update.on(() => {
+  if (state().mode !== "play" || ++n !== 3)
+    return;
+  try { log.info(`slow: ${player.setSpeedRate(0.5)}`); } catch (e) { log.info(`slow: ${e.name}: ${e.message}`); }
+});
+"#,
+    );
+    s.write(
+        "fast/test/t.test.js",
+        r#"const said = (game) => game.logs.map((l) => l.text);
+export default {
+  "held, changed, cleared": async (game, assert) => {
+    await game.frames(1);
+    game.setSetting("rate", 200);
+    await game.frames(2);
+    assert.deepEqual(said(game), ["hold 2: false"], "outside play: false");
+    assert.equal(game.speedRate, 1);
+    game.enterMap("test-field").setPlayer({ position: { x: 0, y: 0, z: 0 } });
+    game.setSetting("rate", 250);
+    await game.frames(2);
+    assert.equal(game.speedRate, 2.5);
+    game.setSetting("rate", 25);
+    await game.frames(2);
+    assert.equal(game.speedRate, 0.25, "the holder changes its rate; below 1 slows him");
+    for (const bad of [20, 405]) {
+      game.setSetting("rate", bad);
+      await game.frames(2);
+    }
+    assert.equal(game.speedRate, 0.25, "out of bounds changes nothing");
+    game.setSetting("rate", 100);
+    await game.frames(2);
+    assert.equal(game.speedRate, 1, "cleared");
+    game.setSetting("rate", 150);
+    await game.frames(1);
+    game.setSetting("rate", 100);
+    await game.frames(2);
+    assert.deepEqual(said(game), [
+      "hold 2: false", "hold 2.5: true", "hold 0.25: true",
+      "ArgumentError: longshot/player setSpeedRate(): the speed rate is from 0.25 to 4, given 0.2",
+      "ArgumentError: longshot/player setSpeedRate(): the speed rate is from 0.25 to 4, given 4.05",
+      "clear: true", "hold 1.5: true", "clear: true",
+    ]);
+  },
+  "one mod at once, let go when it stops": async (game, assert) => {
+    const slow = game.addMod("../slow");
+    await game.frames(1);
+    game.enterMap("test-field").setPlayer({ position: { x: 0, y: 0, z: 0 } });
+    game.setSetting("rate", 300);
+    await game.frames(4);
+    assert.deepEqual(said(game), ["hold 3: true"]);
+    assert.deepEqual(slow.logs.map((l) => l.text),
+      ["slow: ArgumentError: longshot/player setSpeedRate(): Link's speed rate is held by another mod (local/fast): it stays as that mod set it"]);
+    assert.equal(game.speedRate, 3, "the other mod's call changed nothing");
+    game.stop();
+    await game.frames(1);
+    assert.equal(game.speedRate, 1, "the holder's stop lets go");
+  },
+};"#,
+    );
+    passes(&s, "fast");
+}
+
 /// `game.time` is the game's seconds, each frame's dt added: not the wall clock.
 #[test]
 fn the_fake_games_time_is_its_frames_dt() {

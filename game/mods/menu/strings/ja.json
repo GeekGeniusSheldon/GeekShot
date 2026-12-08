@@ -1040,5 +1040,14 @@
  "Ray tracing settings": "レイトレーシング設定",
  "[EXPERIMENTAL] Opens the Ray tracing settings page: ambient occlusion, sun and lamp shadows, global illumination, lantern lights and reflections, each set on its own.": "[実験的] レイトレーシング設定ページを開きます：環境光遮蔽、太陽とランプの影、グローバルイルミネーション、ランタンの光、反射をそれぞれ個別に設定します。",
  "Plays the chosen game sounds on a DualSense's speaker. Turn off to play all of them on the TV without losing your per-sound choices.": "選んだゲーム音をDualSenseのスピーカーで再生します。オフにすると、音ごとの設定を保ったまますべてテレビで再生します。",
- "Frame generation keeps Reflex on: Off is On here.": "フレーム生成中はReflexがオンのままです。ここでは「オフ」も「オン」になります。"
+ "Frame generation keeps Reflex on: Off is On here.": "フレーム生成中はReflexがオンのままです。ここでは「オフ」も「オン」になります。",
+ "Save and Quit": "セーブして終了",
+ "Save and Restart": "セーブして再起動",
+ "Quit without saving": "セーブせずに終了",
+ "Restart without saving": "セーブせずに再起動",
+ "Saving…": "セーブ中…",
+ "Game saved.": "ゲームをセーブしました。",
+ "The game couldn't be saved now.": "今はセーブできません。",
+ "OK": "OK",
+ "Saves your progress now, as an autosave.": "今の進行状況をオートセーブとして保存します。"
 }

@@ -906,8 +906,9 @@ pub fn can_write(main: &MainThread, handle: Handle, what: WriteKinds) -> bool {
 }
 
 /// The frame's writes (`game_actors_writes`; the acquire phase, after the mods' update): each resolved to its actor
-/// now, merged with the writes still pending (a later write of the same actor's field wins), and published for the
-/// actors' next updates. None given and nothing pending: nothing is done (the site stays one load). How many were
+/// now, merged with that actor's write still pending (a later write of the same actor's field wins; one a published
+/// table holds is taken back from it first, and one an actor's update took is left to it, the later write getting a
+/// ticket of its own), and published for the actors' next updates. None given and nothing pending: nothing is done (the site stays one load). How many were
 /// queued.
 pub fn writes(main: &MainThread, w: &[ActorWrite]) -> usize {
     let features = features();

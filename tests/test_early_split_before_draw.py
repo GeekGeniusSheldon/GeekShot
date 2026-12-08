@@ -80,6 +80,8 @@ static Recording& begin_recording(uint64_t) {
     return recs[i];
 }
 static void end_pass(VkCommandBuffer&) {}
+static bool fallback_batch_pending() { return false; }   // (RX_VK_FALLBACK_OVERLAP: no batch here)
+static void fallback_batch_flush(VkCommandBuffer&) {}
 static void flush_ub_updates(VkCommandBuffer&) {}
 static void memory_end_submission(VkCommandBuffer&, uint64_t) {}
 static void memory_begin_submission() {}

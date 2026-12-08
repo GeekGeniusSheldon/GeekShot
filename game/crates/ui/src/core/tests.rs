@@ -632,6 +632,104 @@ fn down_on_a_scrolling_page_reaches_the_controls_past_its_view_and_reveals_them(
     }
 }
 
+/// The wheel scrolls what it turned over: a press on a button elsewhere in the same present (a notch, a move and a
+/// click before the renderer read) leaves the list it turned over scrolling, and the button pressed.
+#[test]
+fn the_wheel_scrolls_the_list_it_turned_over_though_the_pointer_pressed_elsewhere_since() {
+    let build = || {
+        let mut u = Ui::new();
+        let mut b = vec![
+            json!(["create", 1, "Window", {"title": "W"}]),
+            json!(["style", 1, {"size": {"height": 60}, "flexShrink": 0}]),
+            json!(["style", 2, {"size": {"height": 130}}]),
+            json!(["create", 2, "Scroll", {"style": 2}]),
+            json!(["insert", 1, 2, 0]),
+            json!(["create", 40, "Pressable", {"onPress": true, "style": 1}]),
+            json!(["insert", 1, 40, 0]),
+        ];
+        for i in 0..6 {
+            b.push(json!(["create", 10 + i, "Pressable", {"style": 1}]));
+            b.push(json!(["insert", 2, 10 + i, 0]));
+        }
+        b.push(json!(["mount", 1, "window", null]));
+        u.commit(Value::Array(b));
+        u.tick(&Input::default());
+        u
+    };
+    let mut u = build();
+    let list = middle(u.core.hit((1, 2)).unwrap().rect);
+    let button = middle(u.core.hit((1, 40)).unwrap().rect);
+    assert!(list != button);
+    u.core.take_events();
+    let read = Input {
+        pointer: button,
+        pressed: button::LEFT,
+        buttons: button::LEFT,
+        wheel: [0.0, -1.0],
+        flags: flag::POINTER_IN,
+        ..Input::default()
+    };
+    u.tick(&Input { wheel_at: Some(list), ..read.clone() });
+    u.tick(&Input { pointer: button, released: button::LEFT, flags: flag::POINTER_IN, ..Input::default() });
+    assert!(u.core.scroll_of((1, 2)).1 > 0.0, "the list scrolls: {:?}", u.core.scroll_of((1, 2)));
+    assert!(u.core.take_events().iter().any(|e| e.node == 40 && e.kind == Ev::Press), "the button pressed");
+    // (the same with no point of its own: at the pointer, over the button, which does not scroll)
+    let mut v = build();
+    v.tick(&read);
+    assert!(v.core.scroll_of((1, 2)).1 <= 0.0, "at the button: {:?}", v.core.scroll_of((1, 2)));
+}
+
+/// Two windows overlapping: the wheel turned over the front one's list, then, in the same present, a click on the part
+/// of the rear one that shows raises it over the list. The notch scrolls the list it turned over, looked up before the
+/// click.
+#[test]
+fn the_wheel_scrolls_the_front_windows_list_though_a_click_raises_the_rear_one_in_the_same_present() {
+    let mut u = Ui::new();
+    let mut b = vec![
+        json!(["create", 1, "Window", {"title": "Rear", "x": 100, "y": 100, "width": 600, "height": 400}]),
+        json!(["mount", 1, "window", null]),
+        json!(["create", 50, "Window", {"title": "Front", "x": 150, "y": 150, "width": 300}]),
+        json!(["style", 1, {"size": {"height": 60}, "flexShrink": 0}]),
+        json!(["style", 2, {"size": {"height": 130}}]),
+        json!(["create", 2, "Scroll", {"style": 2}]),
+        json!(["insert", 50, 2, 0]),
+    ];
+    for i in 0..6 {
+        b.push(json!(["create", 10 + i, "Pressable", {"style": 1}]));
+        b.push(json!(["insert", 2, 10 + i, 0]));
+    }
+    b.push(json!(["mount", 50, "window", null]));
+    u.commit(Value::Array(b));
+    u.tick(&Input::default());
+    let list = middle(u.core.hit((1, 2)).unwrap().rect);
+    let rear = u.core.window_frame((1, 1)).unwrap();
+    assert_eq!(u.core.window_at(list), Some((1, 50)), "the front window over the list");
+    let shown = [rear[2] - 10.0, rear[3] - 10.0]; // (the rear window's foot, past the front one)
+    assert_eq!(u.core.window_at(shown), Some((1, 1)));
+    u.tick(&Input {
+        pointer: shown,
+        pressed: button::LEFT,
+        buttons: button::LEFT,
+        wheel: [0.0, -1.0],
+        wheel_at: Some(list),
+        flags: flag::POINTER_IN,
+        ..Input::default()
+    });
+    assert_eq!(u.core.window_at(list), Some((1, 1)), "the click raised the rear window over the list");
+    assert!(u.core.scroll_of((1, 2)).1 > 0.0, "the list scrolled: {:?}", u.core.scroll_of((1, 2)));
+}
+
+/// The output names the newest input it answers: the renderer knows a press it handed in was ticked.
+#[test]
+fn the_output_says_the_newest_input_it_answers() {
+    let mut u = Ui::new();
+    window(&mut u);
+    u.tick(&Input { serial: 7, ..Input::default() });
+    assert_eq!(u.core.output().seen, 7);
+    u.tick(&Input { serial: 9, pressed: button::LEFT, flags: flag::POINTER_IN, ..Input::default() });
+    assert_eq!(u.core.output().seen, 9);
+}
+
 #[test]
 fn a_canvas_is_told_the_pointers_moves_over_it_and_its_leaving() {
     let mut u = Ui::new();
@@ -1503,6 +1601,100 @@ fn a_long_dropdowns_list_has_the_shared_scrollbar_dragged_one_to_one() {
         let now = u.core.widgets.popup.unwrap().scroll;
         assert!((now - dy / travel * (all - view)).abs() < 0.5, "{dy}: {now}");
     }
+}
+
+#[test]
+fn the_output_tells_where_a_click_is_the_uis_its_windows_and_an_open_dropdown_not_a_popped_out_window() {
+    let mut u = Ui::new();
+    u.commit(json!([["create", 1, "Window", {"title": "W", "x": 100, "y": 100, "passInput": true}],
+        ["style", 90, {"size": {"width": 300, "height": 40}}],
+        ["create", 2, "Choice", {"style": 90, "options": ["A", "B", "C", "D", "E", "F", "G", "H"], "value": 0, "onChange": true}],
+        ["insert", 1, 2, 0], ["mount", 1, "window", {"focus": true}],
+        ["create", 10, "Window", {"title": "Out", "x": 900, "y": 100}], ["mount", 10, "window", null],
+        ["create", 20, "Box", {"style": 90}], ["mount", 20, "hud", {"region": "top-left"}]]));
+    let can = Input { flags: flag::POPOUTS, ..Input::default() };
+    u.tick(&can);
+    let (w, out_w) = (u.core.window_frame((1, 1)).unwrap(), u.core.window_frame((1, 10)).unwrap());
+    let hits = u.core.output().hits;
+    assert!(hits.contains(&w) && hits.contains(&out_w), "both windows: {hits:?}");
+    assert_eq!(hits.len(), 2, "no HUD root (it never takes a click): {hits:?}");
+    // (the second window popped out: its clicks are its own system window's, not the picture's)
+    let p = middle(u.core.pop_box((1, 10)).expect("its box"));
+    click(&mut u, &can, p);
+    let shown = Input { popouts: vec![Popout { key: 1 << 32 | 10, scale: 1.0, close: false }], ..can.clone() };
+    u.tick(&shown);
+    assert!(u.core.popped_out((1, 10)), "popped out");
+    assert_eq!(u.core.output().hits, vec![w], "only the window still in the picture");
+    // (a dropdown opened at the window's foot: its list, which may hang past the window, is the UI's too)
+    let r = u.core.hit((1, 2)).unwrap().rect;
+    let mid = [(r[0] + r[2]) * 0.5, (r[1] + r[3]) * 0.5];
+    let at = |pressed: u32, released: u32| Input {
+        pointer: mid,
+        pressed,
+        buttons: pressed,
+        released,
+        flags: flag::POINTER_IN | flag::POPOUTS,
+        ..shown.clone()
+    };
+    u.tick(&at(button::LEFT, 0));
+    u.tick(&at(0, button::LEFT));
+    let (_, list, _) = u.core.dropdown().expect("open");
+    let hits = u.core.output().hits;
+    assert!(hits.contains(&list), "its list's box: {list:?} in {hits:?}");
+    assert!(list[3] > w[3], "the list hangs past its window's foot, for this case: {list:?} {w:?}");
+    assert_eq!(hits.len(), 2, "the window and its list: {hits:?}");
+}
+
+#[test]
+fn a_window_holding_the_input_makes_every_click_the_uis_until_a_click_elsewhere_takes_its_focus_away() {
+    let mut u = Ui::new();
+    u.commit(json!([["create", 1, "Window", {"title": "W", "x": 100, "y": 100}],
+        ["style", 90, {"size": {"width": 300, "height": 40}}], ["create", 2, "Box", {"style": 90}],
+        ["insert", 1, 2, 0], ["mount", 1, "window", {"focus": true}]]));
+    u.tick(&Input::default());
+    let all = [f32::MIN, f32::MIN, f32::MAX, f32::MAX];
+    let w = u.core.window_frame((1, 1)).unwrap();
+    assert_eq!(u.core.output().hits, vec![w, all], "its frame and the whole picture while it has the input");
+    // (a click on the scene, away from it: the UI's, which takes the focus away; then only its frame)
+    let away = [w[2] + 200.0, w[3] + 200.0];
+    let at = |pressed: u32, released: u32| Input {
+        pointer: away,
+        pressed,
+        buttons: pressed,
+        released,
+        flags: flag::POINTER_IN,
+        ..Input::default()
+    };
+    u.tick(&at(button::LEFT, 0));
+    u.tick(&at(0, button::LEFT));
+    assert_eq!(u.core.output().hits, vec![w], "the focus gone: the camera's again outside the window");
+    // (a passInput window with the focus leaves the rest of the picture to the game)
+    let mut p = Ui::new();
+    p.commit(
+        json!([["create", 1, "Window", {"title": "P", "passInput": true}], ["mount", 1, "window", {"focus": true}]]),
+    );
+    p.tick(&Input::default());
+    assert_eq!(p.core.output().hits, vec![p.core.window_frame((1, 1)).unwrap()], "passInput: its frame alone");
+}
+
+#[test]
+fn a_tap_whose_press_and_release_come_in_one_tick_presses_a_button_once() {
+    let mut u = Ui::new();
+    window(&mut u);
+    u.tick(&Input::default());
+    let r = u.core.hit((1, 2)).unwrap().rect;
+    let mid = [(r[0] + r[2]) * 0.5, (r[1] + r[3]) * 0.5];
+    u.core.take_events();
+    // (a touch tap, or a click between two frames: both edges, no button held)
+    u.tick(&Input {
+        pointer: mid,
+        pressed: button::LEFT,
+        released: button::LEFT,
+        flags: flag::POINTER_IN,
+        ..Input::default()
+    });
+    let presses = u.core.take_events().iter().filter(|e| e.node == 2 && e.kind == Ev::Press).count();
+    assert_eq!(presses, 1);
 }
 
 #[test]
@@ -2768,11 +2960,8 @@ fn popped_out_list() -> (Ui, Input) {
     let can = Input { flags: flag::POPOUTS, ..Input::default() };
     u.tick(&can);
     pop_box_pressed(&mut u, &can);
-    let shown = Input {
-        popouts: vec![Popout { key: POPPED, scale: u.core.scale, close: false }],
-        focus_in: POPPED,
-        ..can
-    };
+    let shown =
+        Input { popouts: vec![Popout { key: POPPED, scale: u.core.scale, close: false }], focus_in: POPPED, ..can };
     u.tick(&shown);
     assert_eq!(u.core.focused(), (Some((1, 1)), Some((1, 2))));
     (u, shown)

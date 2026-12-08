@@ -715,7 +715,7 @@ declare module "longshot/ui/kit" {
     headings?: readonly { readonly label: string; readonly first: number }[]; value?: number;
     onPick?: (value: number) => void; focusKey?: string; help?: string; disabled?: boolean }): UiNode;
   /** One row of a Checklist, by its key (its focus key too): a thing had or not, a count along a Slider (set as a drag
-   *  ends), or one of its levels by index. */
+   *  ends), one of its levels by index, or disabled text. */
   export type ChecklistItem =
     & { readonly key: string; readonly label: string; readonly help?: string; readonly disabled?: boolean;
       readonly autoFocus?: boolean }
@@ -724,6 +724,7 @@ declare module "longshot/ui/kit" {
       | { readonly kind: "count"; readonly value: number; readonly min?: number; readonly max: number;
         readonly step?: number }
       | { readonly kind: "level"; readonly value: number; readonly levels: readonly string[] }
+      | { readonly kind: "text"; readonly text: string }
     );
   /** What a player has, a row each, under headings. onChange(key, value): a check's 1 or 0, a count, a level's index. */
   export function Checklist(props: {

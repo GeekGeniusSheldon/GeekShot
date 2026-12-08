@@ -116,8 +116,8 @@ Texture step columns `create_ms`, `reuse_ms`, `astc_stage_ms`, `astc_record_ms`,
   a frame. A low value does not prove the GPU is idle; read it with GPU timestamps, present intervals and CPU profiles.
 - The pass-timing block's `by kind` lines group spans by their label's first word. Where task and mesh programs run as
   compute shaders (`vk: mesh shaders:` says the compute path), the work before each fallback draw is kind `fallback`
-  (`fallback prog <key>` among the labels), and an indirect mesh draw's argument conversion is kind `meshconv`: neither
-  is counted in `dispatch` or `barrier`.
+  (`fallback prog <key>` among the labels; a batch's, `RX_VK_FALLBACK_OVERLAP`, is one span, `fallback batch`), and an
+  indirect mesh draw's argument conversion is kind `meshconv`: neither is counted in `dispatch` or `barrier`.
 
 ## The start-up timeline
 

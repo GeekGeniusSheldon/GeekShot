@@ -1,5 +1,5 @@
 //! `longshot-builder fetch <tag | stable | nightly> --out <version folder> [--from <installed version folder> ...]
-//! [--output json|text|user]`: a release's builder installed into a version folder (docs/dev/reference/build.md,
+//! [--output json|text]`: a release's builder installed into a version folder (docs/dev/reference/build.md,
 //! "fetch"; the release crate does it). The launcher calls it instead of its own release and delta code; a portable or
 //! standalone copy is replaced by its launcher, or by hand.
 //!
@@ -74,7 +74,7 @@ impl crate::progress::UserUi for Quiet {
     fn done(&mut self) {}
 }
 
-/// Fetches `a`, said to `r` (and, with `show`, a person's progress under `--output user`), its intermediate files in
+/// Fetches `a`, said to `r` (and, with `show`, a person's progress in the builder's windows), its intermediate files in
 /// `a.out`'s staging.
 pub fn fetch(a: &FetchArgs, r: &Reporter, cancel: &Cancel, show: bool) -> Result<Fetched, Error> {
     let curl = release::curl::Curl::new(cancel.clone()).map_err(|t| Error::player("release_unreachable", t))?;
@@ -158,7 +158,7 @@ pub fn run(args: &[String]) -> ExitCode {
         Ok(a) => a,
         Err(why) => return crate::usage_error(why, json),
     };
-    let o = crate::output::set(asked);
+    let o = crate::output::set_tool(asked);
     let r = Reporter::stdout(o.format());
     let cancel = Cancel::default();
     let c = cancel.clone();

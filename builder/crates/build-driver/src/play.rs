@@ -285,9 +285,17 @@ impl Profile {
         }
     }
 
+    /// Streamline's licenses accepted at this builder's pin ([`Profile::streamline_accepted`]): the player accepted them
+    /// in the builder's setup window.
+    pub fn accept_streamline(&mut self) {
+        if !self.streamline_accepted() {
+            self.file.set_license("streamline", crate::runtimes::SL_PIN);
+        }
+    }
+
     /// Whether the profile accepted NVIDIA's licenses for Streamline's runtime at this builder's pin (`"licenses"`'s
-    /// `streamline`: [`crate::runtimes::SL_PIN`], written by a launcher, never by the builder). One accepted for an
-    /// earlier pin is asked again.
+    /// `streamline`: [`crate::runtimes::SL_PIN`], written by a launcher or by the builder's setup window). One accepted
+    /// for an earlier pin is asked again.
     pub fn streamline_accepted(&self) -> bool {
         self.file.licenses().get("streamline").is_some_and(|p| p == crate::runtimes::SL_PIN)
     }
@@ -700,6 +708,9 @@ pub enum RebuildReason {
     /// NVIDIA Streamline's runtime, wanted, was left out of the last build (offline, a download that failed: the
     /// record's `streamline` is `skipped`): tried again, when crate::runtimes::sl_retry_due says it is time.
     Streamline,
+    /// An upscaler the last build left out (its files could not be downloaded: the record's `left_out`) has its files on
+    /// this PC now ([`crate::runtimes::files_cached`]).
+    Upscaler,
 }
 
 impl RebuildReason {
@@ -716,6 +727,7 @@ impl RebuildReason {
             RebuildReason::GameRequested => "the game asked for a build",
             RebuildReason::Repair => "damaged files to put back",
             RebuildReason::Streamline => "NVIDIA Streamline's files were left out of the last build",
+            RebuildReason::Upscaler => "an upscaler left out of the last build has its files now",
         }
     }
 }
@@ -801,6 +813,16 @@ fn rebuild_reason(
     if streamline && !own_sl_sdk && rec.streamline.as_deref() == Some(crate::runtimes::SL_SKIPPED) {
         return Some(RebuildReason::Streamline);
     }
+    // (an upscaler the last build left out for its files: built in once they are on this PC, put there by `runtimes
+    // import` or downloaded by another build; no download is tried at a play, which goes on without it)
+    // (only once every upscaler the profile asks for has its files here, so the rebuild needs no download and can't
+    // leave out one that works: a play never waits on the network for it)
+    let cache = crate::layout::cache_root(|k| get(k));
+    if !rec.left_out.is_empty()
+        && rec.left_out.iter().chain(&rec.upscalers).all(|u| crate::runtimes::files_valid(*u, windows, &cache))
+    {
+        return Some(RebuildReason::Upscaler);
+    }
     let level = crate::folder::folder_compile_shaders(folder).unwrap_or(crate::CompileShaders::Most);
     let shaders_dir = program.parent().unwrap_or(folder);
     if prepare && crate::shaders::would_prepare(shaders_dir, Some(profile), windows, level, get) {
@@ -819,6 +841,16 @@ pub fn options(version: &Path, profile: &Path, p: &Profile, builder: &str) -> Re
     let stamp = stamp(profile, p, builder);
     let folder = game_folder(version, stamp.mods.as_deref());
     options_for(profile, p, stamp, folder)
+}
+
+/// Whether profile `p`'s game folder in the version folder at `version` was built with an upscaler left out (its
+/// record's `left_out`), or Streamline's runtime deferred by a play's recovery: a launcher's Rebuild (`build --profile`) builds again then, to try its download whatever the
+/// cache holds, where a play waits for the files ([`RebuildReason::Upscaler`]).
+pub fn left_out_pending(version: &Path, profile: &Path, p: &Profile, builder: &str) -> bool {
+    let mods = mods_of(profile);
+    let now = stamp_of(profile, p, builder, &mods);
+    Record::read(&game_folder(version, now.mods.as_deref()))
+        .is_ok_and(|r| !r.left_out.is_empty() || r.streamline.as_deref() == Some(crate::runtimes::SL_DEFERRED))
 }
 
 /// [`ensure_built`]'s routine, shared by `longshot-builder build` and `play`: profile `p` (at `profile`, absolute) in
@@ -859,6 +891,9 @@ pub fn ensure_built(
     if let Some(why) = stale {
         let mut o = options_for(profile, p, current, folder).map_err(|e| e.to_string())?;
         o.shaders_only = why == RebuildReason::Shaders;
+        // (a play's recovery of an upscaler left out: from the cache alone, as the check found it there; a Rebuild's,
+        // forced, may download)
+        o.cache_only = why == RebuildReason::Upscaler && force.is_none();
         build(&o, why)?;
     }
     Ok(stale)

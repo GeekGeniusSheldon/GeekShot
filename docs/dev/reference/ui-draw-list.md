@@ -23,7 +23,7 @@ overlays' own. A coverage page is an R8 texture seen as white with its coverage 
 RGBA8 one (sRGB for an sRGB target). It is an approximation of this contract on purpose: an SDF drawer with the formulas
 below may replace the tessellation later, against the same frames.
 
-`MKW_UI_VERSION` is 15 (15: the pop-out ask's `flags`, `MKW_UI_POPOUT_ON_TOP`, where its padding was; 14: separate pop-out navigation repeats in the input; 13: no `host_rect`, `host_mod`, `host_surface`, `bar_rect` or `menu_*` in the input: what is hosted is the game's; 2: a border's width a side; 3: the output's copy, label, help, Back and close, the root groups, the hosted page's input; 4: the input's `bar_rect`, the hosted page's banner group; 5: the input's `taken`; 6: the output's `focus`; 7: the input's `menu_unit` and `menu_safe`; 8: the GRADIENT quad; 9: the input's `now_ns`; 10: the output's `cursor`; 11: the input's `menu_share`; 12: the windows popped out, the input's `popouts`, `pointer_in` and `focus_in` and the output's `popouts`). It changes with any struct or rule below; a renderer draws nothing of a frame whose `version` is
+`MKW_UI_VERSION` is 16 (16: the output's `hits` and `seen`, the input's `wheel_at` and `serial`; 15: the pop-out ask's `flags`, `MKW_UI_POPOUT_ON_TOP`, where its padding was; 14: separate pop-out navigation repeats in the input; 13: no `host_rect`, `host_mod`, `host_surface`, `bar_rect` or `menu_*` in the input: what is hosted is the game's; 2: a border's width a side; 3: the output's copy, label, help, Back and close, the root groups, the hosted page's input; 4: the input's `bar_rect`, the hosted page's banner group; 5: the input's `taken`; 6: the output's `focus`; 7: the input's `menu_unit` and `menu_safe`; 8: the GRADIENT quad; 9: the input's `now_ns`; 10: the output's `cursor`; 11: the input's `menu_share`; 12: the windows popped out, the input's `popouts`, `pointer_in` and `focus_in` and the output's `popouts`). It changes with any struct or rule below; a renderer draws nothing of a frame whose `version` is
 not its own.
 
 ## Getting a frame
@@ -258,7 +258,7 @@ drawn with a white texel or skipped; say so in the log once.
 
 ## Input, and what the UI asks
 
-`MkwUiInput` (144 bytes, `gpu/vk/ui_draw.h`) is the renderer's input of one present: `flags` (`MKW_UI_IN_*`: the
+`MkwUiInput` (160 bytes, `gpu/vk/ui_draw.h`) is the renderer's input of one present: `flags` (`MKW_UI_IN_*`: the
 pointer in the window, the last input the controller's, Shift, Ctrl, `taken`, pop-outs), `pointer` (the target's
 pixels), `buttons`, `pressed`, `released` (`MKW_UI_BUTTON_*`), `nav` (the arrows and the D-pad, the left stick too while the Insert menu is open, confirm and back as the
 player's A and B are bound, the shoulders, Delete; the keyboard's tab and page keys are `keys`: `Core::menu_keys`,
@@ -266,7 +266,9 @@ player's A and B are bound, the shoulders, Delete; the keyboard's tab and page k
 codes pressed), `text` (typed UTF-8), `compose` and `compose_caret` (an input method's composition, UTF-8, its caret in
 bytes: the Vulkan renderer's from `MkwVkHost.text_compose`, version 66, which the window's thread fills from SDL's text
 editing events or Windows' `WM_IME_COMPOSITION`), `taken` (with `MKW_UI_IN_TAKEN`: the `serial` of the last frame whose
-texture changes the renderer took), `now_ns` and the pop-out windows.
+texture changes the renderer took), `now_ns`, the pop-out windows, `wheel_at` (with `MKW_UI_IN_WHEEL_AT`: where the
+wheel turned, which it scrolls wherever the pointer went since) and `serial` (the present's number, rising: the
+output's `seen` names the newest one it answers).
 
 - `repeat_keys` and `nrepeat_keys` carry the focused pop-out's navigation repeats. The UI applies them after
   pointer dispatch, so a click that starts a Keybind listening leaves it waiting for a fresh press.
@@ -279,9 +281,21 @@ texture changes the renderer took), `now_ns` and the pop-out windows.
   menu's). While `MKW_UI_OUT_TEXT`, they come from the window's text input (characters into `text`, editing keys into
   `keys`, Ctrl+A, Ctrl+C and Ctrl+X among them; Ctrl+V pastes) and its text input is on; the input method's windows
   are placed by `ime_rect` (`MkwVkHost.text_area`), and the field draws the composition itself.
-- The pointer is given whenever it is over the window; `MKW_UI_OUT_POINTER_OVER` says a click there is the UI's.
+- The pointer is given whenever it is over the window; `MKW_UI_OUT_POINTER_OVER` says it is over a UI window now. Where
+  a click is the UI's is the output's `hits` (the windows open in the picture, as drawn, and an open dropdown's list,
+  which may hang past its window; not the hosted page, nor a window popped out): the renderer hands them to the host
+  when they change (`MkwVkHost.ui_hits`, version 100, `tell_hits`), and the host tests each press and the wheel at
+  their own point, once, as they come, so a click before the next frame is still the window's by where it is. There
+  they go to the UI's pointer alone, never the game menu's (`game_pointer`) nor the camera's capture, while the mouse
+  is free (`host/display.c` `ui_owns`, `host/posix/display_sdl.c` the same); a press's release goes where the press
+  went, latched (`MkwVkPointer.released`), so a press and its release between two reads are both seen. The wheel
+  keeps its own point beside the pointer's (`MkwVkPointer.wheel_x` and `wheel_y`, the input's `wheel_at`), and the UI's
+  thread never takes two presents that turned it at two points as one. While the UI has not answered a press it was
+  given (`seen` below the press's `serial`: the frame with the rectangles that press changes, a window's focus, has not
+  come), `ui_hits`' `waiting` keeps a left click that misses the rectangles the UI's, not the camera's, for a quarter
+  of a second at most. The side buttons stay the game's controls outside the Insert menu, on both hosts.
 
-`MkwUiOutput { flags, ncopy, ime_rect, copy, label, help, nlabel, nhelp, focus, nfocus, cursor }` (72 bytes): `MKW_UI_OUT_FOCUS` (the game
+`MkwUiOutput { flags, ncopy, ime_rect, copy, label, help, nlabel, nhelp, focus, nfocus, cursor, popouts, npopouts, nhits, hits, seen }` (104 bytes): `MKW_UI_OUT_FOCUS` (the game
 gets no input: `ui_captures_input` says so), `TEXT` (a field is typed into; `ime_rect` its caret), `PASS_INPUT`
 (the focused window leaves the game its keys and controller), `POINTER_OVER`, `ANIMATING` (tick again even with no
 input), `COPY` (the player copied or cut a field's selection: put `copy`, `ncopy` bytes of UTF-8, on the system's

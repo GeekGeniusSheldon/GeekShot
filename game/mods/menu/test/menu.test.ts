@@ -128,7 +128,7 @@ function wantKeys(page: string): string[] {
   for (const e of panelOf(bind ? "controls_page" : page).entries) {
     if (page === "controls_page" && isBind(e))
       continue;
-    if (e === "restart" || e === "quit")
+    if (e === "save" || e === "restart" || e === "quit")
       continue;   // (the banner's power menu's)
     if (bind && (!isBind(e) || typeof e !== "string")) {
       continue;
@@ -353,8 +353,8 @@ const STEADY_FRAMES = 60;
 //  page, in the layout's order; the Debug tab's lines end it, unchecked here but for Damage taken)
 const TABLE_PAGES = ["graphics", "graphics_hdr", "graphics_post", "graphics_detail", "graphics_accessibility",
   "graphics_gpu", "audio", "gameplay", "controls", "controls_page", "nfc"];
-// (Restart and Quit are actions with no choice to list; the menu's own lines by their labels)
-const ACTIONS = new Set(["Restart", "Quit"]);
+// (Save, Restart and Quit are actions with no choice to list; the menu's own lines by their labels)
+const ACTIONS = new Set(["Save", "Restart", "Quit"]);
 const OWN_LABELS: Record<string, string> = { microphone_level: "Microphone level" };
 // (the lines with no default: actions and the meter)
 const NO_DEFAULT = new Set(["Motion", "Controller speaker", "Controls", "Keyboard", "Controller", "Discord status", "Bug report", "Tap tag", "Remove tag",
@@ -425,7 +425,7 @@ const PLACED: Record<string, readonly string[]> = {
   gameplay: [
     "game_speed", "fast_forward_trigger", "fast_forward_speed",
     "pause_in_background", "field_of_view", "text_speed", "text_size", "skip_title_screen", "save_autosaves",
-    "area_name_banner", "skip_opening", "> discord_settings", "bug_report", "restart", "quit", "# interface",
+    "area_name_banner", "skip_opening", "> discord_settings", "bug_report", "save", "restart", "quit", "# interface",
     "menu_size", "compact_menu", "menu_theme", "game_language", "menu_language",
   ],
   controls: [
@@ -590,8 +590,8 @@ export default {
       for (const e of panelOf(tab.key).entries) {
         const d = typeof e === "string" ? declOf(e) : undefined;
         if (!d || !INPUT[d.kind] || isPicked(d.key) || d.key === "dlss5" || d.key === "dlss_fg_through" || d.key === "drs_min_scale"
-          || d.key === "restart" || d.key === "quit")
-          continue;   // (Restart and Quit: the banner's power menu's)
+          || d.key === "save" || d.key === "restart" || d.key === "quit")
+          continue;   // (Save, Restart and Quit: the banner's power menu's)
         const n = input(game, d.key);
         assert.equal(n.kind, INPUT[d.kind], `${d.key}'s input`);
         // (every input names its row: a button with a word of its own (Test microphone: Start test) shows the word, its
@@ -1772,6 +1772,7 @@ export default {
     await started(game, [
       { page: "", kind: "tab", key: "gameplay", label: "Gameplay", opens: "" },
       { page: "gameplay", kind: "toggle", key: "skip_title_screen", label: "Skip title screen", opens: "" },
+      { page: "gameplay", kind: "button", key: "save", label: "Save", opens: "" },
       { page: "gameplay", kind: "button", key: "restart", label: "Restart", opens: "", confirm: "Restart the game?" },
       { page: "gameplay", kind: "button", key: "quit", label: "Quit", opens: "", confirm: "Quit the game?" },
     ]);
@@ -1800,16 +1801,59 @@ export default {
     game.ui.nav("confirm");
     await game.frames(2);
     assert.equal(game.ui.dropdown()?.control, power.id, "Enter opens its menu");
-    game.ui.pick(1);
+    game.ui.pick(2);
     await game.frames(3);
     assert.ok(shows(game, "Quit the game?"), "Quit asked first");
     await press(game, "@yes");
     game.ui.click(game.ui.find({ focusKey: "@power" }));
     await game.frames(2);
-    game.ui.pick(0);
+    game.ui.pick(1);
     await game.frames(3);
     await press(game, "@yes");
     assert.deepEqual(game.menu.asked, ["press quit", "press restart"]);
+  },
+
+  "the power menu's Save and Quit quits only once the save is written, and not when it fails": async (game: Game,
+    assert: Assert) => {
+    await started(game, [
+      { page: "", kind: "tab", key: "gameplay", label: "Gameplay", opens: "" },
+      { page: "gameplay", kind: "button", key: "save", label: "Save", opens: "" },
+      { page: "gameplay", kind: "button", key: "restart", label: "Restart", opens: "", confirm: "Restart the game?" },
+      { page: "gameplay", kind: "button", key: "quit", label: "Quit", opens: "", confirm: "Quit the game?" },
+    ]);
+    const quit = async () => {
+      game.ui.click(game.ui.find({ focusKey: "@power" }));
+      await game.frames(2);
+      game.ui.pick(2);
+      await game.frames(3);
+      await press(game, "@save");
+    };
+    await quit();
+    assert.deepEqual(game.menu.asked, ["press save"], "not quit before the save");
+    game.menu.status({ save: { run: 1, state: "failed" } });
+    await game.frames(3);
+    assert.ok(shows(game, "The game couldn't be saved now."));
+    await press(game, "@no");
+    // (the menu closed in the update that brings the save: nothing quits)
+    await quit();
+    game.menu.status({ save: { run: 1, state: "saved" } });
+    game.menu.open(false);
+    await game.frames(3);
+    game.menu.open(true);
+    await game.frames(3);
+    assert.deepEqual(game.menu.asked, ["press save", "press save"]);
+    // (cancelled, then asked again while the first save goes: the first one's end is not the second's)
+    game.menu.status({ save: { run: 2, state: "saving" } });
+    await quit();
+    await press(game, "@no");
+    game.menu.status({ save: { run: 3, state: "saving" } });
+    await quit();
+    game.menu.status({ save: { run: 3, state: "saved" } });
+    await game.frames(3);
+    assert.ok(!game.menu.asked.includes("press quit"), `quit on an earlier request: ${JSON.stringify(game.menu.asked)}`);
+    game.menu.status({ save: { run: 4, state: "saved" } });
+    await game.frames(3);
+    assert.equal(game.menu.asked.at(-1), "press quit");
   },
 
   "every tab and page: the keys light a labelled row whole, the pointer only its control": async (game: Game,

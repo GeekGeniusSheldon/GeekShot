@@ -121,6 +121,8 @@ fn answer(
                                                                           "game": s.game, "mods": s.mods})),
         "game": rec.as_ref().map(|r| serde_json::to_value(&r.game).unwrap_or(Value::Null)),
         "upscalers": rec.as_ref().map(|r| r.upscalers.iter().map(|u| u.name()).collect::<Vec<_>>()),
+        // (asked for, left out of the last build for files that could not be downloaded: runtimes import adds them)
+        "left_out": rec.as_ref().map(|r| r.left_out.iter().map(|u| u.name()).collect::<Vec<_>>()),
         "streamline": rec.as_ref().and_then(|r| r.streamline.clone()),
     });
     let game = p.as_ref().and_then(|p| p.game_in(profile));

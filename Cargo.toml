@@ -203,9 +203,9 @@ zune-jpeg = "=0.5.15"
 # (the builder's windows, builder/crates/ui: Slint with only its winit back end and software renderer (compat-1-18 is
 # Slint's required marker, no code); rfd's file chooser
 # with no GTK: Windows' own, the XDG desktop portal on Linux)
-slint = { version = "=1.18.1", default-features = false, features = ["compat-1-18", "backend-winit", "renderer-software"] }
-slint-build = { version = "=1.18.1", default-features = false, features = ["compat-1-18", "renderer-software"] }
-fontique = { version = "=0.11.1", default-features = false, features = ["fontconfig-dlopen"] }
+slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-18", "backend-winit", "renderer-software"] }
+slint-build = { version = "=1.19.1", default-features = false, features = ["compat-1-18", "renderer-software"] }
+fontique = { version = "=0.12.0", default-features = false, features = ["std", "fontconfig-dlopen"] }
 rfd = { version = "=0.17.2", default-features = false, features = ["xdg-portal"] }
 # (the game's TypeScript compiler: the release and the features the C build linked, game/DESIGN.md "Libraries")
 oxc_allocator = { version = "=0.157.0", default-features = false }

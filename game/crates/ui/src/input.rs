@@ -48,6 +48,8 @@ pub mod flag {
     /// The host can pop a window out of the game's picture into a window of the system's own ([`super::Input::popouts`]):
     /// each window's title bar has a pop-out box.
     pub const POPOUTS: u32 = 256;
+    /// (version 16) [`super::InputC::wheel_at`] is where the wheel turned (else at the pointer).
+    pub const WHEEL_AT: u32 = 512;
 }
 
 /// A window the host shows popped out, in a window of the system's own, this present.
@@ -225,6 +227,10 @@ pub struct InputC {
     pub focus_in: u64,
     /// (version 14) The focused pop-out's navigation repeats, Windows virtual-key codes.
     pub repeat_keys: *const u16,
+    /// (version 16) [`flag::WHEEL_AT`]: where the wheel turned, pixels of the target.
+    pub wheel_at: [f32; 2],
+    /// (version 16) this present's number, rising ([`OutputC::seen`]).
+    pub serial: u64,
 }
 
 /// `MkwUiPopoutIn`: a window the host shows popped out ([`Popout`]).
@@ -305,8 +311,12 @@ pub struct OutputC {
     pub popouts: *const PopoutAskC,
     /// How many.
     pub npopouts: u32,
-    /// (padding)
-    pub pad: u32,
+    /// (version 16) `hits`' rectangles.
+    pub nhits: u32,
+    /// (version 16) where a click in the game's picture is the UI's ([`Output::hits`]): `nhits` rectangles, pixels.
+    pub hits: *const [f32; 4],
+    /// (version 16) the newest input this answers ([`InputC::serial`]).
+    pub seen: u64,
 }
 
 impl Default for OutputC {
@@ -325,7 +335,9 @@ impl Default for OutputC {
             cursor: cursor::DEFAULT,
             popouts: std::ptr::null(),
             npopouts: 0,
-            pad: 0,
+            nhits: 0,
+            hits: std::ptr::null(),
+            seen: 0,
         }
     }
 }
@@ -362,6 +374,13 @@ pub struct Output {
     /// How many times the player asked for Modern dark back from a mod's theme (F10 in the Insert menu, or the compact
     /// key or button five times), since the start: its host sets the Menu theme to 0 once for each more.
     pub theme_resets: u32,
+    /// Where a click in the game's picture is the UI's, as drawn this tick, target px (left, top, right, bottom): the
+    /// windows open there and an open dropdown's options. Its host tests each click at its own point against them, so a
+    /// click never goes to the game as well (not the hosted page, whose host has the mouse while it shows; not a window
+    /// popped out, which takes the clicks of its own system window).
+    pub hits: Vec<[f32; 4]>,
+    /// The serial of the newest input ticked ([`Input::serial`]): a press given before it is answered here.
+    pub seen: u64,
 }
 
 impl Output {
@@ -390,7 +409,9 @@ impl Output {
             cursor: self.cursor,
             popouts: std::ptr::null(),
             npopouts: 0,
-            pad: 0,
+            nhits: u32::try_from(self.hits.len()).unwrap_or(0),
+            hits: if self.hits.is_empty() { std::ptr::null() } else { self.hits.as_ptr() },
+            seen: self.seen,
         }
     }
 }
@@ -446,6 +467,10 @@ pub struct Input {
     /// Typing of presents merged into this one ([`Input::absorb`]) that came before this present's own press: the UI
     /// takes it first, so it reaches the field being typed into, not one this present's click moves the editing to.
     pub early: Typed,
+    /// Where the wheel turned (`None`: at `pointer`): what it scrolls, wherever the pointer went since.
+    pub wheel_at: Option<[f32; 2]>,
+    /// The present's number ([`Output::seen`] says the newest one ticked).
+    pub serial: u64,
 }
 
 /// Keys, text and navigation typed while one system window had the focus (`focus_in`).
@@ -492,6 +517,11 @@ impl Input {
         //  carried into this one: its own typing came after it and stays after it)
         let pressed_here = self.pressed;
         let pressed_earlier = earlier.pointer_in == self.pointer_in && earlier.pressed != 0;
+        // (the wheel's point: the earlier one's when only it turned the wheel, over the same pointer target;
+        //  wheels at two points are never taken as one: [`Self::wheels_apart`])
+        if self.wheel == [0.0, 0.0] && earlier.wheel != [0.0, 0.0] && earlier.pointer_in == self.pointer_in {
+            self.wheel_at = Some(earlier.wheel_point());
+        }
         // (a release is kept wherever it was: a press held must still end)
         self.released |= earlier.released;
         if earlier.pointer_in == self.pointer_in {
@@ -552,6 +582,19 @@ impl Input {
         g.repeat_keys.append(&mut self.repeat_keys);
         self.repeat_keys = g.repeat_keys;
         self.text.insert_str(0, &g.text);
+    }
+
+    /// Where the wheel turned: [`Self::wheel_at`], else the pointer.
+    #[must_use]
+    pub fn wheel_point(&self) -> [f32; 2] {
+        self.wheel_at.unwrap_or(self.pointer)
+    }
+
+    /// This one and `earlier` both turned the wheel, at two points: each scrolls what it turned over, so they are not
+    /// taken as one ([`Self::absorb`]).
+    #[must_use]
+    pub fn wheels_apart(&self, earlier: &Input) -> bool {
+        self.wheel != [0.0, 0.0] && earlier.wheel != [0.0, 0.0] && self.wheel_point() != earlier.wheel_point()
     }
 
     /// Nothing at all happened: no tick is needed for it.

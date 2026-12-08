@@ -397,6 +397,8 @@ export function ChecklistRows({ decls, page, target }: { decls: readonly Setting
     byKey.set(d.key, d);
     if (d.kind === "toggle")
       items.push({ ...common, kind: "check", value: s.value !== 0 });
+    else if (d.kind === "slider" && d.mod === "system/cheats" && d.key === "inv_rupees" && s.locked !== "")
+      items.push({ ...common, kind: "text", text: t("Unavailable") });
     else if (d.kind === "slider")
       items.push({ ...common, kind: "count", value: s.value, min: d.lo, max: d.hi, step: Math.max(d.step, 1) });
     else if (d.kind === "choice") {
@@ -410,8 +412,8 @@ export function ChecklistRows({ decls, page, target }: { decls: readonly Setting
   );
 }
 
-/** The rows the banner's power menu presses, in its order (Restart, Quit): on no page. */
-export const POWER_KEYS: readonly string[] = ["restart", "quit"];
+/** The rows the banner's power menu presses, in its order (Save, Restart, Quit): on no page. */
+export const POWER_KEYS: readonly string[] = ["save", "restart", "quit"];
 
 /** The Controls page's Reset to defaults (every binding's): on the Keyboard and Controller pages, at their end. */
 const BINDINGS_RESET = "bindings_reset";
@@ -492,7 +494,7 @@ function PageRowsOf({ decls, page, go, bind, target }: { decls: readonly Setting
       continue;   // (the meter only while the test runs)
     // (the bindings and their Reset to defaults on the Keyboard and Controller pages alone; those pages show nothing else)
     if (POWER_KEYS.includes(key))
-      continue;   // (Restart and Quit: the banner's power menu's, main.tsx)
+      continue;   // (Save, Restart and Quit: the banner's power menu's, main.tsx)
     const binds = l.row.kind === "binding" || key === BINDINGS_RESET;
     if (binds !== (bind !== undefined))
       continue;

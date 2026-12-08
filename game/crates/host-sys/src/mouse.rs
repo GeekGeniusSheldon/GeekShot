@@ -178,9 +178,10 @@ pub mod camera {
     }
 }
 
-/// One of the game's menus is open this frame: the free mouse is its.
+/// One of the game's menus is open this frame: the free mouse is its (Windows: its pointer; Linux: a mod window's clicks,
+/// the mouse's buttons the game's controls).
 pub fn game_menu() {
-    #[cfg(all(windows, not(feature = "fake")))]
+    #[cfg(not(feature = "fake"))]
     // SAFETY: a value call.
     unsafe {
         crate::ffi::hos_mouse_game_menu();
@@ -211,7 +212,7 @@ pub fn item_wheel(notches: i32) {
 
 /// The frames go on with none of the game's menus open: the mouse goes back.
 pub fn game_menu_gone() {
-    #[cfg(all(windows, not(feature = "fake")))]
+    #[cfg(not(feature = "fake"))]
     // SAFETY: a value call.
     unsafe {
         crate::ffi::hos_mouse_game_menu_gone();

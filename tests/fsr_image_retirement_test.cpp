@@ -81,6 +81,7 @@ void gpu_time_end(Recording&) {}
 void end_pass(VkCommandBuffer) {}
 void flush_ub_updates(VkCommandBuffer) {}
 void memory_end_submission(VkCommandBuffer, uint64_t) {}
+void memory_replayed_through(uint64_t) {}
 void full_barrier(VkCommandBuffer, const char*) {}
 void host_read_barrier(VkCommandBuffer) {}
 void logf(const char*, ...) {}

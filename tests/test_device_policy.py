@@ -49,7 +49,7 @@ pcache_fetch_lock split_before_draw astc_on_cpu inline_deku_web_loads networks_l
 maxwell_bc4_pass_split
 allowance_at_count_rule
 mirrors ub_snapshot split_ub_flush native_float_add warp64 mesh_shared_warp batch_submits mma_unroll_try mma_stage_b_try global_table_loop occ_copy
-intel_side_by_side_auto fsr4_tune fsr4_arrays_to_buffer fsr4_postpass_wave64 fsr4_compact_builds gpu_clock_peak readback_late_newest acquire_ahead present_gate vsync_auto_fifo pcache_small_pc bc_small_runs small_vram_textures astc_bc_all
+intel_side_by_side_auto fsr4_tune fsr4_arrays_to_buffer fsr4_postpass_wave64 fsr4_compact_builds gpu_clock_adapt readback_late_newest acquire_ahead present_gate vsync_auto_fifo pcache_small_pc bc_small_runs small_vram_textures astc_bc_all
 room_in_blocks_rule squeeze_damped linux_hold_caps_budget dlss_cnn auto_render_third rtx rdna4 threaded_auto_render
 threaded_auto_recorder drop_modules_small_ram native_zstd_keep_core""".split()
 # The numbers: the field and how the fixture prints it (sizes in whole MB; -1: no limit)
@@ -202,7 +202,7 @@ PCS = [
          facts=(0x1002, 0x163F, "MESA_RADV", 0, "INTEGRATED_GPU", "Mesa 25.1.0", "AMD Custom GPU 0405 (RADV VANGOGH)", 0, 1,
                 7168, 6800, 14800, 8, 8, 4, 1, 1, 1, 0, 0, 1, 1, 64, 64, 0xFF),
          on="bc_small_runs acquire_ahead fetch_bounds networks_left_out gather_offset position_invariant dma_buf_imports allowance_at_count_rule "
-            "split_ub_flush warp64 batch_submits mma_unroll_try mma_stage_b_try fsr4_tune gpu_clock_peak readback_late_newest small_vram_textures astc_bc_all "
+            "split_ub_flush warp64 batch_submits mma_unroll_try mma_stage_b_try fsr4_tune gpu_clock_adapt readback_late_newest small_vram_textures astc_bc_all "
             "squeeze_damped linux_hold_caps_budget dlss_cnn threaded_auto_render threaded_auto_recorder drop_modules_small_ram",
          num=(0, 2, 0, 1, 85, 16, 2560, 1792, 566, 106, 512, -1, 256, 0, 32, 16, 90, 1, 2, 2, 4, 4, 2, 0)),
     # (corrected, twice: mesh_mode is Automatic (0), so its own mesh shaders, as the deadlock of issue 2245 is RADV's and
@@ -616,6 +616,13 @@ RULES = [
     ("(long long)[] { DeviceFacts f{}; f.vendor_id = 0x1002; f.device_id = 0x731F; f.driver_id = VK_DRIVER_ID_AMD_PROPRIETARY; f.windows = true; return f.rdna1(); }()", 1),
     ("(long long)[] { DeviceFacts f{}; f.vendor_id = 0x1002; f.device_id = 0x1114; f.driver_id = VK_DRIVER_ID_AMD_PROPRIETARY; f.windows = true; return f.rdna3(); }()", 1),
     ("(long long)[] { DeviceFacts f{}; f.vendor_id = 0x1002; f.device_id = 0x130F; f.driver_id = VK_DRIVER_ID_MESA_RADV; f.storage_io16 = false; return f.radv_gcn() && f.arch() == GpuArch::AmdGcn; }()", 1),
+    # (GPU clock Auto as Adapt's rule: the Steam Deck's own APU (LCD, OLED) on Linux; not on Windows, where no clock is
+    # asked, nor on another APU Steam runs as a Deck (SteamDeck=1). vk_gpu_clock.cpp reads it, below)
+    ("(long long)[] { DeviceFacts f{}; f.vendor_id = 0x1002; f.device_type = VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU; f.driver_id = VK_DRIVER_ID_MESA_RADV; f.device_name = \"AMD Custom GPU 0932 (RADV VANGOGH)\"; return device_policy(f).gpu_clock_adapt; }()", 1),
+    ("(long long)[] { DeviceFacts f{}; f.vendor_id = 0x1002; f.device_type = VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU; f.driver_id = VK_DRIVER_ID_MESA_RADV; f.device_name = \"AMD Custom GPU 0405 (RADV VANGOGH)\"; return device_policy(f).gpu_clock_adapt; }()", 1),
+    ("(long long)[] { DeviceFacts f{}; f.vendor_id = 0x1002; f.device_type = VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU; f.driver_id = VK_DRIVER_ID_AMD_PROPRIETARY; f.device_name = \"AMD Custom GPU 0932\"; f.windows = true; return device_policy(f).gpu_clock_adapt; }()", 0),
+    ("(long long)[] { DeviceFacts f{}; f.vendor_id = 0x1002; f.device_type = VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU; f.driver_id = VK_DRIVER_ID_AMD_PROPRIETARY; f.device_name = \"AMD Custom GPU 0405\"; f.windows = true; return device_policy(f).gpu_clock_adapt; }()", 0),
+    ("(long long)[] { DeviceFacts f{}; f.vendor_id = 0x1002; f.device_type = VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU; f.driver_id = VK_DRIVER_ID_MESA_RADV; f.device_name = \"AMD Radeon 780M (RADV PHOENIX)\"; f.steam_deck_env = true; return device_policy(f).gpu_clock_adapt; }()", 0),
     # (frame generation at the start: the menu's multiplier, RX_VK_FRAMEGEN=0 keeping it off for the run, and so does a run
     # with no window (the last argument, HOS_HEADLESS); 1 does not turn it on)
     ('(long long)policy_rule::framegen_at_start(3, nullptr, false)', 3),
@@ -1025,11 +1032,14 @@ def check_source():
         ("vk_draw.cpp", "bool prepare_run(", ("std::min(dev.policy.program_workers_in_play, cpus)",)),
         ("vk_coopmat.cpp", "void coopmat_init() {", ("Shader::Backend::SPIRV::position_invariant = dev.policy.position_invariant;",)),
         ("vk_jobs.cpp", "void start() {", ("const unsigned n = dev.policy.workers;",)),
+        ("vk_gpu_clock.cpp", "void gpu_clock_device_created(bool drm) {", ("f.auto_adapt = dev.policy.gpu_clock_adapt;",)),
     ):
         text = sources.setdefault(path, (VK / path).read_text(encoding="utf-8"))
-        body = block(text, marker)
+        # (line splices joined first, as the compiler reads, then the function's body taken; then comments and spaces out)
+        body = block(re.sub(r"\\[ \t\v\f]*\r?\n", "", text), marker)
+        code = "".join(re.sub(r"/\*.*?\*/|//[^\n]*", " ", body, flags=re.S).split())
         for need in needs:
-            if need not in body:
+            if "".join(need.split()) not in code:   # (as code: a row commented out is not there)
                 raise SystemExit("FAIL: %s: %s no longer has %s" % (path, marker.split("(")[0].split()[-1], need))
     for path, need in (("vk_fsr4.cpp", "static const bool v = dev.policy.fsr4_tune;"),
                        ("vk_fsr4.cpp", "dev.policy.fsr4_arrays_to_buffer"),

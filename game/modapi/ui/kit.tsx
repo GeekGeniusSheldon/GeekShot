@@ -840,7 +840,7 @@ export function PickList(p: {
 }
 
 /** One row of a Checklist, by its `key` (its focus key too): a thing had or not (`check`), a count along a Slider
- *  (`count`, set as a drag ends), or one of its `levels` (`level`, by index) */
+ *  (`count`, set as a drag ends), one of its `levels` (`level`, by index), or disabled `text` */
 type ChecklistItem =
   & { readonly key: string; readonly label: string; readonly help?: string; readonly disabled?: boolean;
     readonly autoFocus?: boolean }
@@ -849,6 +849,7 @@ type ChecklistItem =
     | { readonly kind: "count"; readonly value: number; readonly min?: number; readonly max: number;
       readonly step?: number }
     | { readonly kind: "level"; readonly value: number; readonly levels: readonly string[] }
+    | { readonly kind: "text"; readonly text: string }
   );
 
 interface ChecklistRowProps {
@@ -873,6 +874,12 @@ const ChecklistRow = memo(function ChecklistRow({ item, onChange }: ChecklistRow
     autoFocus: item.autoFocus };
   if (item.kind === "check")
     return <Checkbox {...common} value={item.value} onChange={(on) => onChange(item.key, on ? 1 : 0)} />;
+  if (item.kind === "text")
+    return (
+      <Field label={item.label}>
+        <Button {...common} variant="secondary" disabled>{item.text}</Button>
+      </Field>
+    );
   return (
     <Field label={item.label}>
       {item.kind === "count" ? (

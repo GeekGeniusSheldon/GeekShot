@@ -1,7 +1,7 @@
 //! The passes on functions lowered from assembled instructions (none from the game).
 
 use super::*;
-use mir::{BinOp, Function, Loc, Op, Term, Type};
+use mir::{BinOp, Dest, Edge, Function, Loc, Op, Space, Term, Type};
 
 const PC: u64 = 0x8000_0000;
 const STR_X1_X0: u32 = 0xf900_0001; // str x1, [x0]
@@ -465,4 +465,234 @@ fn polled_self_loop_keeps_its_mark_in_loop_body() {
     f.verify().unwrap();
     assert_eq!(marks(&f), [8], "polled loop must keep its mark before the back-edge poll: {f}");
     assert_eq!(f.block_count(), 2, "polled loop should not create an exit trampoline: {f}");
+}
+
+#[test]
+fn the_passes_keep_every_ordered_access_and_barrier_in_order() {
+    // (#1507: what an ordered access lowers to (sem's each_memory_ordering_class_lowers_with_its_ordering) must reach
+    // the writer: the passes the lift runs (share_marks, then simplify) drop a dead plain load, as the control below
+    // shows, but never an ordered one, even one whose value goes nowhere (into XZR) or at SP, nor an atomic, an
+    // exclusive or a barrier, nor weaken or reorder one)
+    // (an ordered access, atomic, exclusive or barrier, as text; empty for any other op)
+    fn ordered_one(op: &Op) -> String {
+        match op {
+            Op::Load { ty, order: Some(o), .. } => format!("load {ty:?} {o:?}"),
+            Op::Store { order: Some(o), .. } => format!("store {o:?}"),
+            Op::AtomicRmw { op, order, .. } => format!("rmw {op:?} {order:?}"),
+            Op::CmpXchg { .. } => "cmpxchg".to_string(),
+            Op::Fence => "fence".to_string(),
+            Op::Ldxr { bytes, .. } => format!("ldxr {bytes}"),
+            Op::Stxr { bytes, .. } => format!("stxr {bytes}"),
+            Op::Ldxp { bytes, .. } => format!("ldxp {bytes}"),
+            Op::Stxp { bytes, .. } => format!("stxp {bytes}"),
+            _ => String::new(),
+        }
+    }
+    fn ordered(f: &Function) -> Vec<String> {
+        f.blocks()
+            .flat_map(|(_, b)| b.insts.iter().map(|&v| ordered_one(&f.inst(v).op)))
+            .filter(|s| !s.is_empty())
+            .collect()
+    }
+    let words = [
+        (0xc8df_fc3f, "ldar xzr, [x1]"),
+        (0x88df_fc3f, "ldar wzr, [x1]"),
+        (0x08df_7c3f, "ldlarb wzr, [x1]"),
+        (0xc8df_ffe0, "ldar x0, [sp]"),
+        (0xf8bf_c03f, "ldapr xzr, [x1]"),
+        (0xc89f_fc3f, "stlr xzr, [x1]"),
+        (0xc89f_ffe0, "stlr x0, [sp]"),
+        (0xf8e2_003f, "ldaddal x2, xzr, [x1]"),
+        (0xb822_103f, "ldclr w2, wzr, [x1]"),
+        (0xf8e2_803f, "swpal x2, xzr, [x1]"),
+        (0xc8e2_fc3f, "casal x2, xzr, [x1]"),
+        (0xc8ff_fc23, "casal xzr, x3, [x1]"),
+        (0xc85f_fc3f, "ldaxr xzr, [x1]"),
+        (0xc85f_7c3f, "ldxr xzr, [x1]"),
+        (0xc803_fc3f, "stlxr w3, xzr, [x1]"),
+        (0xc81f_fc22, "stlxr wzr, x2, [x1]"),
+        (0xc823_1424, "stxp w3, x4, x5, [x1]"),
+        (0xc83f_1424, "stxp wzr, x4, x5, [x1]"),
+        (0xc87f_883f, "ldaxp xzr, x2, [x1]"),
+        (0xd503_39bf, "dmb ishld"),
+        (0xd503_3bbf, "dmb ish"),
+        (0xd503_3f9f, "dsb sy"),
+        (0xd503_3fdf, "isb sy"),
+    ];
+    for (w, name) in words {
+        assert_eq!(a64::decode(w).expect("a word that decodes").to_string(), name);
+    }
+    // each on its own, and all in one function (their order kept)
+    let all: Vec<Option<u32>> = words.iter().map(|&(w, _)| Some(w)).collect();
+    for (name, words) in words.iter().map(|&(w, name)| (name, vec![Some(w)])).chain([("all", all)]) {
+        let mut f = lowered(&words);
+        let before = ordered(&f);
+        assert!(!before.is_empty(), "{name}");
+        share_marks(&mut f);
+        simplify(&mut f);
+        f.verify().unwrap();
+        assert_eq!(ordered(&f), before, "{name}:\n{f}");
+    }
+    // an ordered access kept when its result is overwritten after it (dead as a value, not as an access)
+    for (words, name) in [
+        ([0xc87f_883f, 0xd280_0002], "ldaxp xzr, x2, [x1]; mov x2, #0"),
+        ([0xc85f_fc22, 0xd280_0002], "ldaxr x2, [x1]; mov x2, #0"),
+        ([0xc8df_fc22, 0xd280_0002], "ldar x2, [x1]; mov x2, #0"),
+        ([0xf8e2_0023, 0xd280_0003], "ldaddal x2, x3, [x1]; mov x3, #0"),
+        ([0xf8ff_0023, 0xd280_0003], "ldaddal xzr, x3, [x1]; mov x3, #0"),
+    ] {
+        let printed: Vec<String> = words.iter().map(|w| a64::decode(*w).expect("a word").to_string()).collect();
+        assert_eq!(printed.join("; "), name);
+        let mut f = lowered(&words.map(Some));
+        let before = ordered(&f);
+        share_marks(&mut f);
+        simplify(&mut f);
+        f.verify().unwrap();
+        assert_eq!(ordered(&f), before, "{name}:\n{f}");
+    }
+    // a plain store's mark before the next barrier or ordered access (the pass shares marks only up to one)
+    let words = [
+        0xf900_0001,
+        0xf900_1004,
+        0xd503_3fbf,
+        0xf900_0402,
+        0xc89f_fc23,
+        0xf900_0805,
+        0xc8df_fc26,
+        0xf900_0c07,
+        0xf8bf_c026,
+        0xf900_1408,
+        0xc85f_fc22,
+        0xf900_1809,
+        0xf8e2_003f,
+        0xf900_1c0a,
+        0xc8e2_fc23,
+        0xf900_200b,
+        0xc823_9424,
+        0xf900_240c,
+        0xc803_fc22,
+        0xf900_280d,
+        0xc87f_9424,
+        0xf900_2c0e,
+    ];
+    let names = [
+        "str x1, [x0, #0]",
+        "str x4, [x0, #32]",
+        "dmb sy",
+        "str x2, [x0, #8]",
+        "stlr x3, [x1]",
+        "str x5, [x0, #16]",
+        "ldar x6, [x1]",
+        "str x7, [x0, #24]",
+        "ldapr x6, [x1]",
+        "str x8, [x0, #40]",
+        "ldaxr x2, [x1]",
+        "str x9, [x0, #48]",
+        "ldaddal x2, xzr, [x1]",
+        "str x10, [x0, #56]",
+        "casal x2, x3, [x1]",
+        "str x11, [x0, #64]",
+        "stlxp w3, x4, x5, [x1]",
+        "str x12, [x0, #72]",
+        "stlxr w3, x2, [x1]",
+        "str x13, [x0, #80]",
+        "ldaxp x4, x5, [x1]",
+        "str x14, [x0, #88]",
+    ];
+    for (w, name) in words.iter().zip(names) {
+        assert_eq!(a64::decode(*w).expect("a word that decodes").to_string(), name);
+    }
+    let mut f = lowered(&words.map(Some));
+    share_marks(&mut f);
+    simplify(&mut f);
+    f.verify().unwrap();
+    let mut unmarked = 0;
+    for &v in &f.block(f.start).insts {
+        match f.inst(v).op {
+            Op::Store { order: None, .. } => unmarked += 1,
+            Op::Mark { .. } => unmarked = 0,
+            ref op if !ordered_one(op).is_empty() => assert_eq!(unmarked, 0, "a mark past {op:?}:\n{f}"),
+            _ => {}
+        }
+    }
+    // (the first two stores' shared one, then each plain store's own, as a barrier or an ordered access parts each from
+    // the next, and STLR's)
+    assert_eq!(marks(&f).len(), 14, "{f}");
+    // (and two stores, whose marks the pass shares, before each of those barriers and ordered accesses: the shared mark
+    // before it, whichever it is)
+    for &w in words[2..].iter().step_by(2) {
+        let mut f = lowered(&[Some(0xf900_0001), Some(0xf900_1004), Some(w)]);
+        share_marks(&mut f);
+        simplify(&mut f);
+        f.verify().unwrap();
+        let (mut unmarked, mut barriers) = (0, 0);
+        for &v in &f.block(f.start).insts {
+            match f.inst(v).op {
+                Op::Store { order: None, .. } => unmarked += 1,
+                Op::Mark { .. } => unmarked = 0,
+                ref op if !ordered_one(op).is_empty() => {
+                    assert_eq!(unmarked, 0, "two stores' mark past {op:?}:\n{f}");
+                    barriers += 1
+                }
+                _ => {}
+            }
+        }
+        assert!(barriers > 0, "{f}");
+    }
+    // and in a single-block loop, whose invariant marks the pass may move to its exit: not past a barrier in the loop,
+    // whichever ordered op it is
+    for barrier in 0..10 {
+        let mut f = Function::new(PC);
+        let (b, l, exit) = (f.start, f.add_block(PC + 4), f.add_block(PC + 8));
+        f.terminate(b, Term::Jump(Edge::new(Dest::Block(l), false)));
+        let at = f.push(l, Op::Get(Loc::X(0)));
+        let v = f.push(l, Op::Get(Loc::X(1)));
+        f.push(l, Op::Store { addr: at, value: v, space: Space::Guest, order: None });
+        f.push(l, Op::Mark { addr: at, bytes: 8 });
+        let flag = f.push(l, Op::Get(Loc::X(2)));
+        let (seq, i64) = (mir::Order::SeqCst, Type::I64);
+        let (op, writes) = match barrier {
+            0 => (Op::Fence, false),
+            1 => (Op::Store { addr: flag, value: v, space: Space::Guest, order: Some(seq) }, true),
+            2 => (Op::Load { ty: i64, addr: flag, order: Some(seq) }, false),
+            3 => (Op::AtomicRmw { op: mir::Rmw::Add, addr: flag, value: v, order: seq }, true),
+            4 => (Op::CmpXchg { addr: flag, expected: v, new: v }, true),
+            5 => (Op::Ldxr { addr: flag, bytes: 8 }, false),
+            6 => (Op::Stxr { addr: flag, bytes: 8, value: v }, true),
+            7 => (Op::Ldxp { addr: flag, bytes: 8 }, false),
+            8 => (Op::Load { ty: i64, addr: flag, order: Some(mir::Order::Acquire) }, false),
+            _ => (Op::Stxp { addr: flag, bytes: 8, lo: v, hi: v }, true),
+        };
+        f.push(l, op);
+        if writes {
+            f.push(l, Op::Mark { addr: flag, bytes: 8 });
+        }
+        let c = f.push(l, Op::Const { ty: Type::I1, value: 1 });
+        let (back, out) = (Edge::new(Dest::Block(l), false), Edge::new(Dest::Block(exit), false));
+        f.terminate(l, Term::Branch { cond: c, then: back, otherwise: out });
+        f.terminate(exit, Term::Return);
+        f.verify().unwrap();
+        share_marks(&mut f);
+        simplify(&mut f);
+        f.verify().unwrap();
+        let (mut unmarked, mut barriers) = (0, 0);
+        for &v in &f.block(l).insts {
+            match f.inst(v).op {
+                Op::Store { order: None, .. } => unmarked += 1,
+                Op::Mark { .. } => unmarked = 0,
+                ref op if !ordered_one(op).is_empty() => {
+                    assert_eq!(unmarked, 0, "the loop's mark past its {op:?}:\n{f}");
+                    barriers += 1
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(barriers, 1, "{f}");
+    }
+    // (the control, alone: a plain load into XZR is dead, and simplify drops it)
+    let mut f = lowered(&[Some(0xf940_003f)]);
+    let plain = |f: &Function| f.block(f.start).insts.iter().any(|&v| matches!(f.inst(v).op, Op::Load { .. }));
+    assert!(plain(&f), "ldr xzr, [x1] lowers to a load\n{f}");
+    simplify(&mut f);
+    assert!(!plain(&f), "the passes drop a dead plain load\n{f}");
 }

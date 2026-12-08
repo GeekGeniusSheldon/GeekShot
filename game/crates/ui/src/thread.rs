@@ -16,8 +16,11 @@ use crate::input::{Input, Output};
 
 #[derive(Default)]
 struct Shared {
+    /// The main thread's messages ([`UiThread::send`]), applied at the next tick.
     msgs: Vec<Msg>,
-    input: Option<(Input, u32, u32)>,
+    /// The presents not ticked yet, each with its own messages: one as a rule (a later one absorbs it, its messages
+    /// after the earlier one's), two where both turned the wheel at two points.
+    input: std::collections::VecDeque<Present>,
     /// The newest finished frame, not yet taken.
     done: Option<Frame>,
     events: Vec<Event>,
@@ -112,20 +115,37 @@ impl Drop for UiThread {
     }
 }
 
-/// A present's messages and input given to the thread, under one lock: a present the thread has not taken yet keeps
-/// its presses and moves in this one, not dropped.
-fn hand_in(g: &mut Shared, msgs: Vec<Msg>, input: Input, width: u32, height: u32) {
-    g.msgs.extend(msgs);
-    let mut input = input;
-    if let Some((earlier, _, _)) = g.input.take() {
-        input.absorb(earlier);
-    }
-    g.input = Some((input, width, height));
+/// One present not ticked yet: its input, the picture's size, and its own messages (the menu's frame made from it).
+struct Present {
+    input: Input,
+    width: u32,
+    height: u32,
+    msgs: Vec<Msg>,
 }
 
-/// What the thread ticks next: the messages so far and the newest input, taken together.
+/// A present's messages and input given to the thread, under one lock: a present the thread has not taken yet keeps
+/// its presses and moves in this one, not dropped, and its messages before this one's.
+fn hand_in(g: &mut Shared, msgs: Vec<Msg>, input: Input, width: u32, height: u32) {
+    let mut p = Present { input, width, height, msgs };
+    // (wheels at two points are two ticks, each with its own present's messages: each scrolls what it turned over)
+    if g.input.back().is_some_and(|earlier| !p.input.wheels_apart(&earlier.input))
+        && let Some(earlier) = g.input.pop_back()
+    {
+        p.input.absorb(earlier.input);
+        let mut all = earlier.msgs;
+        all.append(&mut p.msgs);
+        p.msgs = all;
+    }
+    g.input.push_back(p);
+}
+
+/// What the thread ticks next: the main thread's messages so far, then the oldest present's own and its input, taken
+/// together (a present's messages never go with another present's input).
 fn take_work(g: &mut Shared) -> (Vec<Msg>, Option<(Input, u32, u32)>) {
-    (std::mem::take(&mut g.msgs), g.input.take())
+    let mut msgs = std::mem::take(&mut g.msgs);
+    let Some(p) = g.input.pop_front() else { return (msgs, None) };
+    msgs.extend(p.msgs);
+    (msgs, Some((p.input, p.width, p.height)))
 }
 
 fn run(shared: &Arc<(Mutex<Shared>, Condvar)>) {
@@ -134,7 +154,7 @@ fn run(shared: &Arc<(Mutex<Shared>, Condvar)>) {
     loop {
         let (msgs, input) = {
             let mut g = lock(mx);
-            while !g.stop && g.msgs.is_empty() && g.input.is_none() {
+            while !g.stop && g.msgs.is_empty() && g.input.is_empty() {
                 g = cv.wait(g).unwrap_or_else(PoisonError::into_inner);
             }
             if g.stop {
@@ -365,6 +385,38 @@ mod tests {
         assert_eq!((later.wheel, later.dt, later.pointer), ([0.0, 1.0], 0.75, [5.0, 6.0]), "the pointer the newest");
     }
 
+    /// Two presents not taken yet that both turned the wheel at two points are two ticks, each scrolling what it turned
+    /// over; one that turned it with a later one that only moved is one, the wheel at its own point.
+    #[test]
+    fn wheels_at_two_points_are_never_taken_as_one() {
+        use crate::input::Input;
+        let mut g = Shared::default();
+        let wheel = |at: [f32; 2], serial: u64| Input {
+            wheel: [0.0, 1.0],
+            wheel_at: Some(at),
+            pointer: at,
+            serial,
+            ..Input::default()
+        };
+        hand_in(&mut g, Vec::new(), wheel([10.0, 10.0], 1), 1920, 1080);
+        hand_in(&mut g, Vec::new(), wheel([500.0, 10.0], 2), 1920, 1080);
+        assert_eq!(g.input.len(), 2, "two points: two ticks");
+        let (_, first) = take_work(&mut g);
+        assert_eq!(first.map(|(i, _, _)| (i.wheel_point(), i.serial)), Some(([10.0, 10.0], 1)));
+        let (_, second) = take_work(&mut g);
+        assert_eq!(second.map(|(i, _, _)| (i.wheel_point(), i.serial)), Some(([500.0, 10.0], 2)));
+        // (a wheel, then a move elsewhere: one tick, the wheel where it turned, the pointer the newest)
+        hand_in(&mut g, Vec::new(), wheel([10.0, 10.0], 3), 1920, 1080);
+        hand_in(&mut g, Vec::new(), Input { pointer: [800.0, 600.0], serial: 4, ..Input::default() }, 1920, 1080);
+        let (_, one) = take_work(&mut g);
+        let one = one.expect("one").0;
+        assert_eq!(
+            (one.wheel, one.wheel_point(), one.pointer, one.serial),
+            ([0.0, 1.0], [10.0, 10.0], [800.0, 600.0], 4)
+        );
+        assert!(take_work(&mut g).1.is_none());
+    }
+
     /// The menu closed while the thread is behind: the frame's Gone, sent with the present that closes it, is applied
     /// with that present's input (no page hosted), never with the earlier one that still hosts the page (which drew the
     /// page alone, without its card, banner and help).
@@ -385,5 +437,22 @@ mod tests {
         assert!(matches!(msgs[..], [Msg::Gone(7)]));
         assert!(input.is_some_and(|i| i.0.host.is_none()), "the Gone with the input that hosts no page");
         assert!(take_work(&mut g).1.is_none() && g.msgs.is_empty(), "taken together, once");
+        // (the same with each present's wheel at its own point, so the two stay queued apart: the Gone goes with the
+        //  closing present's input, never with the hosting one's before it)
+        let wheel = |at: [f32; 2], input: Input| Input { wheel: [0.0, 1.0], wheel_at: Some(at), ..input };
+        let hosting = Input {
+            host: Some(Host { surface: 1, mod_id: "system/menu".into(), ..Host::default() }),
+            ..Input::default()
+        };
+        hand_in(&mut g, Vec::new(), wheel([10.0, 10.0], hosting), 1920, 1080);
+        hand_in(&mut g, vec![Msg::Gone(7)], wheel([500.0, 10.0], Input::default()), 1920, 1080);
+        let (msgs, input) = take_work(&mut g);
+        assert!(msgs.is_empty() && input.is_some_and(|i| i.0.host.is_some()), "the hosting present alone, no Gone");
+        let (msgs, input) = take_work(&mut g);
+        assert!(
+            matches!(msgs[..], [Msg::Gone(7)]) && input.is_some_and(|i| i.0.host.is_none()),
+            "then the Gone with its own"
+        );
+        assert!(take_work(&mut g).1.is_none());
     }
 }

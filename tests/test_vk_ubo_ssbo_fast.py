@@ -581,7 +581,7 @@ def check_source_wiring():
         "void retire_pool(std::map<uint64_t, Pool>::iterator it) {",
         "void retired_imports_give_back() {",
         "void mirror_free(Pool& p) {",
-        "void imports_give_back() {",
+        "void imports_table_changed() {",   # (after imports_give_back's and the dead imports' give-back)
         "void memory_begin_submission() {",
         "bool mirror_make(Pool& pool) {",
         "void sparse_grow_all(const std::vector<Pool*>& pools) {",
@@ -590,6 +590,9 @@ def check_source_wiring():
     ):
         if "update_bind_stamp_fast();" not in block(mem, fn_sig):
             raise SystemExit(f"FAIL: {fn_sig} missing update_bind_stamp_fast()")
+    for fn_sig in ("void imports_give_back() {", "void imports_dead_give_back() {"):
+        if "imports_table_changed();" not in block(mem, fn_sig):
+            raise SystemExit(f"FAIL: {fn_sig} gives imports back without imports_table_changed()")
 
     # vk_replay.cpp wiring: g_ub_active updated on push, prune, and bench_frame
     if "g_ub_active.push(" not in replay:

@@ -917,6 +917,9 @@ declare module "longshot/testing" {
     readonly rules: { side: string; rule: { [field: string]: unknown } }[];
     /** How many times the game was given a table of rules. */
     readonly rulesPublished: number;
+    /** Link's speed rate as his next update takes it (1: his own): the Cheats mod's Movement speed times the rate a
+     *  mod holds (player.setSpeedRate), 0.25 to 4. */
+    readonly speedRate: number;
     /** What a placement drops when the game sets it up: the reward for its location (map/id, or the id), else `item`. */
     dropFor(location: string, item: string): string;
     /** The rewards the game applies now, by placement id. */

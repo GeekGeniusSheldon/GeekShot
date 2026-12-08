@@ -7,7 +7,7 @@ into a cache file of their own now, and a layer found in the caches is taken wit
 wants. This check:
 - finds the file vk_fsr4.cpp builds and saves them through (kOwnCacheFile, own_cache_compute_pipeline, own_pipeline_cache_save),
   and that build_unrolled asks the caches (no compile) before it asks for kBuildHeadroom;
-- runs pipeline_cache_file.h's sweep of cut-short saves on a leftover .tmp of that file: it goes;
+- runs pipeline_cache_file.h's sweep of cut-short saves on a leftover .tmp of that file, and of XeSS's (vk_xess.cpp): they go;
 - compiles pcache_stamp.h and runs its drop against a folder holding the translator's files and that file, made for another
   translator and past what another translator carries (its base): the translator's files go, FSR 4's stays.
 
@@ -64,7 +64,15 @@ int main(int, char** argv) {
         std::fprintf(stderr, "%s was not swept\n", (own + ".tmp-123-4").c_str());
         return 3;
     }
-    std::puts("PASS: FSR 4's unrolled layers are kept when the translator changes, and their cut-short saves are swept");
+    // (XeSS's own cache is the other upscaler's: its cut-short save leaves its .tmp the same way)
+    const std::string xess_tmp = dir + argv[3] + ".tmp-123-4";
+    put(xess_tmp);
+    mkwvk::PipelineCacheFile::cleanup_temporaries(dir, 0);
+    if (there(xess_tmp)) {
+        std::fprintf(stderr, "%s was not swept\n", (std::string(argv[3]) + ".tmp-123-4").c_str());
+        return 4;
+    }
+    std::puts("PASS: FSR 4's unrolled layers are kept when the translator changes, and the upscalers' cut-short saves are swept");
     return 0;
 }
 '''
@@ -104,14 +112,18 @@ def own_file():
     prepare = body(fsr4, "void fsr4_prepare_shaders()")
     if not prepare.index("prepare_frame(") < prepare.index("jobs.cv.wait(") < prepare.index("tune::save_own_cache()"):
         raise SystemExit("FSR 4 preparation must record the frame and wait for optimized jobs before saving")
-    return m.group(1)
+    xess = re.search(r'constexpr const char\* kOwnCacheFile = "([^"]+)";',
+                     (ROOT / "gpu/vk/vk_xess.cpp").read_text(encoding="utf-8"))
+    if not xess:
+        raise SystemExit("vk_xess.cpp: no kOwnCacheFile, XeSS's own pipeline cache file")
+    return m.group(1), xess.group(1)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cxx", default="g++")
     args = parser.parse_args()
-    name = own_file()
+    name, xess_name = own_file()
     with tempfile.TemporaryDirectory(prefix="fsr4-own-cache-") as folder:
         source, exe = Path(folder) / "fixture.cpp", Path(folder) / "fixture.exe"
         cache = Path(folder) / "cache"
@@ -119,7 +131,7 @@ def main():
         source.write_text(FIXTURE, encoding="utf-8")
         subprocess.run([args.cxx, "-std=c++20", "-Wall", "-Wextra", "-Werror", "-I" + str(ROOT), str(source), "-o", str(exe)],
                        check=True, timeout=60)
-        raise SystemExit(subprocess.run([str(exe), str(cache), name], timeout=30).returncode)
+        raise SystemExit(subprocess.run([str(exe), str(cache), name, xess_name], timeout=30).returncode)
 
 
 if __name__ == "__main__":

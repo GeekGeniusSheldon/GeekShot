@@ -253,6 +253,7 @@ impl Devices {
                 host_sys::movies::record(!recording);
             }
             // (asked after the options file is written and the pipeline cache saved: settings-host's restart_now)
+            "save" => game_core::save_now::ask(),
             "restart" => host::window_restart(),
             "quit" => host::window_quit(),
             _ => return false,

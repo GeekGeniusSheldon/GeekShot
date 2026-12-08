@@ -29,8 +29,8 @@ import type { ModsPlace } from "./mods.ts";
 import { TABS } from "./layout.ts";
 import { lay, st } from "./shared.ts";
 import type { Act, Go } from "./shared.ts";
-import { ChecklistRows, POWER_KEYS, PageRows, PickRows, press } from "./rows.tsx";
-import { Asked, gameQuestion } from "./questions.tsx";
+import { ChecklistRows, POWER_KEYS, PageRows, PickRows } from "./rows.tsx";
+import { Asked, PowerQuestion, askSave, gameQuestion } from "./questions.tsx";
 import { ABOUT, AboutPage } from "./about.tsx";
 import { TabSearch, searchQuery, setSearch, useSearching } from "./search.tsx";
 
@@ -41,6 +41,7 @@ function step(v: View, a: Act): View {
     case "back": return { ...v, page: v.page?.parent ?? null, target: undefined };
     case "ask": return { ...v, asking: a.asking };
     case "answered": return { ...v, asking: null };
+    case "power": return { ...v, asking: null, power: a.power };
     // (what is typed is search.tsx's: the same view, unless a search's result or a question was in it)
     case "search": return v.target || v.asking ? { ...v, target: undefined, asking: null } : v;
     // (the Mods tab's control is system/mods-tab's to focus)
@@ -81,20 +82,25 @@ const own = styles({
   searched: { padding: { top: "$space.2" } },
 });
 
-/** The banner's power menu: Restart and Quit (the Gameplay tab's rows were), each as its row presses it, its question
- *  asked first; its declaration read when picked. */
+/** The banner's power menu: Save, Restart and Quit; its declaration read when picked. Save saves at once; Restart and
+ *  Quit ask first, with or without a save (questions.tsx PowerQuestion). */
 function PowerMenu({ go }: { go: Go }) {
   const pick = (i: number) => {
     const key = POWER_KEYS[i];
     if (!key)
       return;
     const d = host.decls([key], []).decls[0];
-    if (d)
-      press(d, go);
+    if (!d)
+      return;
+    if (key === "restart" || key === "quit")
+      go({ kind: "power", power: { then: key, question: d.confirm, run: null } });
+    else
+      go({ kind: "power", power: { then: null, question: "", run: askSave() } });
   };
+  const options = [t("Save"), t("Restart"), t("Quit")];
   return (
-    <ChoiceBase banner name="power" style={own.banner} focusKey="@power" label={`${t("Restart")} / ${t("Quit")}`}
-      options={[t("Restart"), t("Quit")]} value={-1} onChange={pick} />
+    <ChoiceBase banner name="power" style={own.banner} focusKey="@power" label={options.join(" / ")}
+      options={options} value={-1} onChange={pick} />
   );
 }
 
@@ -232,7 +238,15 @@ function Menu() {
   if (whole.includes(chosen))
     last.current = chosen;
   const next = menuOpen && whole.includes(chosen) ? TABS.find((tab) => !whole.includes(tab.key))?.key : undefined;
-  const q = gameQuestion(status) ?? (view.asking ? <Asked a={view.asking} go={go} /> : null);
+  const q = gameQuestion(status)
+    // (never while the menu is closed: its effect, which quits or restarts, must not run then)
+    ?? (view.power && menuOpen ? <PowerQuestion p={view.power} save={status.save} go={go} /> : null)
+    ?? (view.asking ? <Asked a={view.asking} go={go} /> : null);
+  // (the menu closed: the power menu's dialog is over, and nothing follows its save)
+  useEffect(() => {
+    if (!menuOpen && view.power)
+      go({ kind: "power", power: null });
+  }, [menuOpen]);
   // (the menu closed: the search and where it led are over)
   useEffect(() => {
     if (!menuOpen && (searchQuery() || view.target))

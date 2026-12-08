@@ -1566,10 +1566,12 @@ void EmitContext::DefineGlobalMemoryFunctions(const Info& info) {
         // load(file + (n + 9 + e) * 4) went to file + (code + 9 + e) * 4, the second call's result in place of the first's,
         // though the SPIR-V names the first. That load, the cell's end in the placement file's prefix sums, read 0 outside
         // every buffer, and min(end - start, 256) made every visible cell 256 trees, the next cells' trees drawn in its place:
-        // the wall of trees in the sky. The culling's compute programs, with hundreds of global loads, keep the helper
-        // (NVIDIA took 41 s on one inlined, above)
+        // the wall of trees in the sky. Compute stages reading through the guest page table alone (`table_alone`) also inline
+        // their branchless `page_load` helper (~18 ops), avoiding call overhead and enabling table-lookup CSE without the
+        // legacy multi-buffer search compile blowup; vertex and fragment stages keep `DontInline` to avoid register pressure.
         static const bool gm_inline{!getenv("EDEN_NX2_GM_INLINE") || getenv("EDEN_NX2_GM_INLINE")[0] != '0'};
         const bool inline_here{gm_inline && (stage == Stage::Task || stage == Stage::Mesh ||
+                                            (stage == Stage::Compute && table_alone) ||
                                             (shift == 4 && runtime_info.inline_global_128_loads))};
         const Id func_id{OpFunction(type, inline_here ? spv::FunctionControlMask::Inline : spv::FunctionControlMask::DontInline,
                                     function_type)};
@@ -1852,6 +1854,8 @@ void EmitContext::DefineRescalingInputPushConstant() {
             members.push_back(U64);
             mesh_fallback_indirect_input_member_index = member_index++;
         }
+        members.push_back(U32[1]);
+        mesh_fallback_fit_shift_member_index = member_index++;
     }
     const Id push_constant_struct{TypeStruct(std::span(members.data(), members.size()))};
     Decorate(push_constant_struct, spv::Decoration::Block);
@@ -1890,6 +1894,9 @@ void EmitContext::DefineRescalingInputPushConstant() {
             MemberDecorate(push_constant_struct, mesh_fallback_indirect_input_member_index, spv::Decoration::Offset,
                            MESH_FALLBACK_INDIRECT_INPUT_PUSH_OFFSET);
         }
+        MemberDecorate(push_constant_struct, mesh_fallback_fit_shift_member_index, spv::Decoration::Offset,
+                       MESH_FALLBACK_FIT_SHIFT_PUSH_OFFSET);
+        MemberName(push_constant_struct, mesh_fallback_fit_shift_member_index, "mesh_fallback_fit_shift");
     }
     const Id pointer_type{TypePointer(spv::StorageClass::PushConstant, push_constant_struct)};
     rescaling_push_constants = AddGlobalVariable(pointer_type, spv::StorageClass::PushConstant);

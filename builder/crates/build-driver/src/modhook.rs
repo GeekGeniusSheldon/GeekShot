@@ -28,7 +28,8 @@ pub enum Output {
     Json,
     /// Text, never a window.
     Text,
-    /// Text, a progress window and error boxes.
+    /// Text, and the builder's windows (the setup, a build's progress, errors): what a run with no `--output` gets when
+    /// a person is there to see it (`--output user`, which launchers name for a shortcut's play, asks for it too).
     User,
     /// RecompLauncher's progress and error lines.
     RecompLauncher,
@@ -40,9 +41,11 @@ impl Output {
         match text {
             "json" => Ok(Output::Json),
             "text" => Ok(Output::Text),
-            "user" => Ok(Output::User),
             "recomplauncher" => Ok(Output::RecompLauncher),
-            other => Err(format!("--output: {other:?} is not json, text, user or recomplauncher")),
+            // (what no `--output` gives a person now, still taken from the Longshot Launchers that name it for a
+            // shortcut's play: an older launcher's shortcuts keep working)
+            "user" => Ok(Output::User),
+            other => Err(format!("--output: {other:?} is not json, text or recomplauncher")),
         }
     }
 

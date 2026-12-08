@@ -97,10 +97,17 @@ built (the `gen-shaders` crate), and the system mods' trust hash covers them ([s
 - Effects of one point run in the mods' load order, then the order they were made in; `beforeUpscale` ones first.
 - They run only where the game draws its 3D scene through the gameplay upscale: not over menus, movies or loading
   screens (`info().state` is `waiting` there).
-- **`beforeUpscale` is not reached everywhere**: where the scene is kept in a format the renderer cannot write back (the
-  Render resolution row's 67%, 58%, 50% and 33% networks read it as RGB9E5 bits), and on a GPU whose upscale network
-  does not translate (the renderer's own stand-in then draws it). `info()` says `unsupported` with the reason, and the
-  effect runs when the path changes. `afterUpscale` has no such limit.
+- **`beforeUpscale` at every Render resolution.** With the game's own tone map the game keeps the scene as RGB9E5 bits
+  in its image, and its upscale reads them so (seen in runs with the game's own upscaler at Auto, 100%, 75%, 67% and 50%,
+  DLSS and FSR 3.1 at 67%, and Off at 75%): the renderer reads those bits for your shader and packs them again after it,
+  so you see the same linear colour, and an effect that returns what it samples leaves the picture as it was. Your
+  shader's picture there is in full floats (RGBA32F). Where the renderer cannot keep them so, or cannot write that input
+  back (a GPU that lacks the formats), it does not draw on that input, since half floats would lose its darkest values:
+  `info()` says `unsupported` with the reason.
+- **Where `beforeUpscale` is not reached at all**: on a GPU whose upscale network does not translate (the renderer's
+  own stand-in then draws the upscale), and with Native HDR's PsychoV35 scene and the game's own upscaler. The effect
+  is never offered the picture there, so `info()` says `waiting`, with no reason, as on a menu; it runs when the path
+  changes. `afterUpscale` has no such limit.
 
 ## The scene's depth
 
@@ -387,8 +394,9 @@ a 75% and a 50% Render resolution), with [sepia-photo](examples/sepia-photo) and
    interpolation, made frames carry the effect and the HUD stays still.
 3. **The cost on each upscaler**: `info().gpuMs` and the frame time with and without the effect, at 1080p and 4K output,
    and that the copies add well under a millisecond; with no effect, a frame time inside the 2% band against `main`.
-4. **`beforeUpscale` where it is refused** (50%) says `unsupported` and draws nothing wrong; with the RGBA16F scene (Native HDR with PsychoV35),
-   both points on the RGBA16F picture.
+4. **`beforeUpscale` on the RGB9E5 scene** (the game's own tone map, every share): drawn, with no `not drawn` line in
+   the log, and an effect that returns its input changes nothing in the picture; with the RGBA16F scene (Native HDR with
+   PsychoV35), both points on the RGBA16F picture.
 5. **The scene's depth**: an effect with `inputs: ["depth"]` that shows `linearDepth` as grey bands every 10 m. The bands
    sit on the scene's surfaces (walls, the ground) on every upscaler, a band 10 m from Link where an object 10 m away is
    (move the camera), the sky white, no doubled edge; the log has no `is not drawn now` line for it in play, and has one

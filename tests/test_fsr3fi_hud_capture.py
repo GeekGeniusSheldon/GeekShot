@@ -60,6 +60,10 @@ bool sharpen_on() { return sharpen_now; }
 struct nvn_tex { int format; };
 struct nvn_view {};
 constexpr int NVN_SCENE = 7;
+// (and whether its sampled view moves the colour channels, which upscale_picture reports for the effects: vk_texture.cpp's,
+// tests/test_fx_rgb9e5.py checks it; here the scene's texture with red and blue swapped or not)
+bool swap_rb = false;
+bool texture_sampled_moves_rgb(const Texture* tex, const nvn_tex* t, const nvn_view*) { return tex && t && swap_rb; }
 bool texture_of(int id, nvn_tex* t, nvn_view*, bool* has_view) {
     *t = {id == 1 ? NVN_SCENE : 0};
     *has_view = false;
@@ -153,7 +157,17 @@ int main() {
         std::fprintf(stderr, "The scene before the upscale, or its format, was not given\n");
         std::exit(1);
     }
-    world_on = false;
+    bool swizzled = true;
+    if (upscale_picture(NvnState{}, full, &level, &scene, &scene_format, &sharpen_only, &swizzled) != &out_tex || swizzled) {
+        std::fprintf(stderr, "The scene's view with its own channels was said to move them\n");
+        std::exit(1);
+    }
+    swap_rb = true;
+    if (upscale_picture(NvnState{}, full, &level, &scene, &scene_format, &sharpen_only, &swizzled) != &out_tex || !swizzled) {
+        std::fprintf(stderr, "The scene's view with red and blue swapped was not said to move its channels\n");
+        std::exit(1);
+    }
+    swap_rb = world_on = false;
     std::puts("PASS: FSR 3.1 HUD capture selects the native gameplay picture and keeps its other guards");
 }
 '''

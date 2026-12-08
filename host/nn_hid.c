@@ -1118,14 +1118,54 @@ static int mouse_vk_slot(int vk) {
     return vk == VK_LBUTTON ? 0 : vk == VK_RBUTTON ? 1 : vk == VK_MBUTTON ? 2 : vk == VK_XBUTTON1 ? 3 : vk == VK_XBUTTON2 ? 4 : -1;
 }
 static int mouse_armed[5], mouse_counts[5];   /* (counts: down, from a press the game got) */
-static void mouse_buttons_arm(int captured, int menu) {   /* (once a read) */
+static uint32_t mouse_carried;   /* (the presses that counted on a Linux game screen as it closed: mouse_buttons_arm_screen) */
+/* screen: one of the game's screens on Linux has the mouse let go, with no pointing of its own (host/posix/display_sdl.c
+   hos_mouse_screen_buttons). There the window's own events alone say which presses are the game's (screen_down,
+   HOS_MOUSE_* bits, each from its down to its up): a press it names counts from the first read that sees it, a button
+   down it does not name (a click the UI took) never does, and the system's button state is not asked. A press held
+   from play as the screen opens is named too, so it goes on counting till let go (the ocarina's song sheet, ZL held).
+   held: the game's input is held (the Insert menu, a mod window with the focus): nothing counts, and a press made
+   meanwhile never does, till let go and pressed again (screen_ok: the presses named since a read with the input free).
+   Nothing is armed for the capture after: a button still down as the screen closes counts on only if it counted, and
+   only while the window still names that same press (screen_down stays told for it after the screen, till its up), so
+   one let go and pressed again on a mod window before the screen closed is never its control (mouse_carried).
+   told: those names in its low bits, and shifted by 8 the buttons whose press the UI took, till the window's up: never
+   armed nor counting meanwhile, as the system's state, read apart and later, may still show the press before (Linux) */
+static void mouse_buttons_arm_screen(int captured, int menu, int screen, uint32_t told, int held) {   /* (once a read) */
     static const int vks[5] = {VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2};
+    const uint32_t screen_down = told & 0x1Fu, ui_down = told >> 8 & 0x1Fu;
+    static uint32_t screen_was, screen_ok;
+    uint32_t counted = 0;
     for (int i = 0; i < 5; i++) {
+        const uint32_t bit = 1u << i;
+        if (screen) {
+            if (!(screen_down & bit)) screen_ok &= ~bit;
+            else if (!(screen_was & bit) && !held) screen_ok |= bit;   /* (named first with the input free: the game's) */
+            mouse_counts[i] = !held && (screen_ok & bit) != 0;
+            mouse_armed[i] = 0;
+            if (mouse_counts[i]) counted |= bit;
+            continue;
+        }
         const int down = key(vks[i]), game = captured || (menu && i >= 3);   /* (game: the mouse's press is the game's) */
+        if (ui_down & bit) {   /* (the UI's press: nobody's control, armed only once the window says it is let go) */
+            mouse_carried &= ~bit, mouse_counts[i] = mouse_armed[i] = 0;
+            continue;
+        }
+        if (mouse_carried & bit) {   /* (the screen's press, carried past it while the window names it: on till its up) */
+            if (screen_down & bit) {
+                mouse_counts[i] = down, mouse_armed[i] = 0;
+                continue;
+            }
+            mouse_carried &= ~bit, mouse_counts[i] = 0;   /* (its up came: a button down now is a later press) */
+        }
         mouse_armed[i] = game && (mouse_armed[i] || !down || mouse_counts[i]);   /* (a press that counts: still armed) */
         mouse_counts[i] = down && (game ? mouse_armed[i] : mouse_counts[i]);
     }
+    screen_was = screen ? screen_down : 0;
+    if (!screen) screen_ok = 0;
+    else mouse_carried = counted;
 }
+static void mouse_buttons_arm(int captured, int menu) { mouse_buttons_arm_screen(captured, menu, 0, 0, 0); }
 /* whether a control's key is down: a key always (kmap_down: not Enter with Alt), a mouse button only with mouse (after
    mouse_buttons_arm, when it counts) */
 static int bound_down(int i, int mouse) {
@@ -1380,6 +1420,7 @@ static void read_input(uint64_t *buttons, uint64_t *taps, int32_t stick[4]) {
         hud_shortcut(0, 0);
         memset(mouse_counts, 0, sizeof mouse_counts);   /* (the player's mouse is not read in this one: no press counts, and the click that brings it back is nobody's) */
         memset(mouse_armed, 0, sizeof mouse_armed);
+        mouse_carried = 0;
         goto done;
     }
     oc_notes();   /* (marks the note rows' inputs consumed before the pads and keys below are read) */
@@ -1396,6 +1437,7 @@ static void read_input(uint64_t *buttons, uint64_t *taps, int32_t stick[4]) {
         hud_shortcut(0, 0);
         memset(mouse_counts, 0, sizeof mouse_counts);
         memset(mouse_armed, 0, sizeof mouse_armed);
+        mouse_carried = 0;
         goto done;
     }
     /* (longshot) A scripted press (HOS_INPUT_SCRIPT, HOS_INPUT_LIVE) and the control bridge's are the test's
@@ -1434,6 +1476,7 @@ static void read_input(uint64_t *buttons, uint64_t *taps, int32_t stick[4]) {
         hud_shortcut(0, 0);
         memset(mouse_counts, 0, sizeof mouse_counts);   /* (behind: a held press stops counting; the click that brings the window back is nobody's) */
         memset(mouse_armed, 0, sizeof mouse_armed);
+        mouse_carried = 0;
         game_walk_read(0, 0);   /* (behind: a toggled walk is kept) */
         goto done;
     }
@@ -1519,7 +1562,15 @@ static void read_input(uint64_t *buttons, uint64_t *taps, int32_t stick[4]) {
        must not fire them too. Menus keep their pointer and clicks. Arm every read, so a button held while this
        applies is let go before counting again: a press that counted is forgotten too, which a key never has to be.) */
     if (deck_builtin_input) memset(mouse_counts, 0, sizeof mouse_counts);
-    mouse_buttons_arm(captured && !deck_builtin_input, menu_mouse);
+    /* (a game screen on Linux with the mouse let go: its buttons its controls outside the UI's windows; not with Mouse
+       camera Off, nor the Deck's built-in controls, as above) */
+    int hos_mouse_screen_buttons(uint32_t *down);   /* display.c, host/posix/display_sdl.c */
+    uint32_t screen_down = 0;   /* (asked after the screen too: a press carried past it, mouse_carried; the UI's presses) */
+    const int screen = hos_mouse_screen_buttons(&screen_down) && mode != 2 && !deck_builtin_input;
+    if (mode == 2 || deck_builtin_input) screen_down = 0;
+    if (screen || screen_down || mouse_carried)
+        mouse_buttons_arm_screen(captured && !deck_builtin_input, menu_mouse, screen, screen_down, hos_input_held());
+    else mouse_buttons_arm(captured && !deck_builtin_input, menu_mouse);
     hud_shortcut(!hos_input_held(), 1);   /* (as for the other controls: the held presses decide, mouse_counts) */
     for (int i = 0; i < HOS_SW_N; i++)   /* (captured or not: a press held as the capture ended still counts) */
         if (bound_down(i, 1)) *buttons |= 1ULL << i;

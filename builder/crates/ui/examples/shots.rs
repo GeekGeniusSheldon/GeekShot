@@ -1,5 +1,5 @@
 //! Each window once, with made-up content, for a look or a screenshot (no game, no build):
-//! `cargo run -p ui --example shots -- progress|error|confirm|crash|send|ready|pick`. A page waits for its button; the progress
+//! `cargo run -p ui --example shots -- progress|error|confirm|crash|send|ready|setup`. A page waits for its button; the progress
 //! window stays 30 s.
 
 use crash::flow::Page;
@@ -27,10 +27,43 @@ fn main() {
                 "progress-100" => 1.0,
                 _ => 0.564,
             };
-            ui.step("Compiling the game (412 of 730 files)", f);
+            ui.set_version("v4.1.0");
+            let row = |m: &str, t: &str, d: &str| ui::StageRow { marker: m.into(), title: t.into(), detail: d.into() };
+            ui.progress(&ui::Progress {
+                full: true,
+                step: "Compiling the game (412 of 730 files)".into(),
+                fraction: f,
+                rows: vec![
+                    row("✓", "Read your game files", "done in 41s"),
+                    row("✓", "Translate the game to PC code", "done in 1m 05s"),
+                    row("●", "Compiling", "56%"),
+                    row("○", "Put the game together", ""),
+                    row("○", "Prepare the shaders", ""),
+                ],
+                rings: vec![1.0, 1.0, 0.56, 0.0, 0.0],
+                eta: "About 6m 20s remaining".into(),
+                done: false,
+                launching: true,
+            });
             std::thread::sleep(std::time::Duration::from_secs(30));
             None
         }
+        "rebuild" => {
+            ui.step("Compiling the game (12 of 40 files)", 0.42);
+            std::thread::sleep(std::time::Duration::from_secs(30));
+            None
+        }
+        "missing" => ui
+            .page(&Page {
+                title: "Longshot: your game file is missing",
+                text: "Longshot builds and runs the game from your own copy of it, and it isn't at \
+                       /home/ann/Downloads/Game.nup any more. Move it back there, or choose where it is now (if it is on \
+                       a drive that isn't connected, connect it and start Longshot again).",
+                block: None,
+                buttons: &["Choose your game file", "Close"],
+            })
+            .ok()
+            .flatten(),
         "error" => ui
             .page(&Page {
                 title: "Longshot: the game could not be built",
@@ -90,8 +123,38 @@ fn main() {
             })
             .ok()
             .flatten(),
-        "pick" => {
-            println!("{:?}", ui.pick_game());
+        "setup" => {
+            let m = |key: &str, name: &str, licence: &str| ui::Module {
+                key: key.into(),
+                name: name.into(),
+                blurb: format!("{name}: what it is, in a sentence or two, and what the build fetches."),
+                licence: licence.into(),
+                url: if licence.is_empty() { String::new() } else { "https://example.com/licence".into() },
+                on: false,
+            };
+            let ask = ui::Setup {
+                modules: vec![
+                    m("dlss", "NVIDIA DLSS", "NVIDIA DLSS needs NVIDIA's DLSS SDK, under the NVIDIA RTX SDKs license."),
+                    m("fsr4", "AMD FSR 4", "AMD FSR 4 needs AMD's FSR runtime for Vulkan, under AMD's FSR SDK license."),
+                    m("xess", "Intel XeSS", ""),
+                ],
+                streamline: Some("NVIDIA Streamline's runtime, under its licence and NVIDIA's.".into()),
+                folder: "/home/ann/Games/Longshot/builds".into(),
+                free: "212.4 GiB free".into(),
+                free_low: false,
+                version: "v4.1.0".into(),
+                streamline_on: false,
+                ..ui::Setup::default()
+            };
+            println!("{:?}", ui.setup(&ask));
+            if std::env::var_os("SHOTS_FLOW").is_some() {
+                // (the setup's answer, then a build: the progress window shows as in play)
+                ui.set_version("v4.1.0");
+                for i in 0..200 {
+                    ui.step("Compiling the game", i as f64 / 200.0);
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+            }
             None
         }
         other => {

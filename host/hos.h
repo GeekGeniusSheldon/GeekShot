@@ -246,6 +246,11 @@ uint64_t hos_thread_mask(HosThread *t);
 int hos_thread_priority(HosThread *t, int set, int value);
 int hos_thread_core(HosThread *t);
 int hos_cores(void);
+/* a guest nn::os mutex (its guest address) locked and unlocked by host code as the game's LockMutex and UnlockMutex do
+   (nn_os_sync.c; recursive for the calling guest thread; lr the guest return address, for HOS_MUTEX_WATCH): the lock
+   answers 1 when its first attempt found the mutex owned by another thread */
+int hos_guest_mutex_lock(uint64_t guest, uint64_t lr);
+void hos_guest_mutex_unlock(uint64_t guest, uint64_t lr);
 /* virtual cores (hos_thread.c, HOS_VCORES=1): a guest thread gives its core up for a block (hos_vcore_away: 1 if it
    held one, or ran without one since an escape) and takes one again after it (hos_vcore_back); checkpoints hand it to a
    better waiter that asked */

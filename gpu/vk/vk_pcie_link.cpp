@@ -3,11 +3,14 @@
 // The probe: a 32 MB buffer in system memory (host-cached where the device has such memory, as the captures' buffers the
 // mirrors' syncs read are) and one in VRAM, copied into each other kRounds times in one command buffer, each copy between
 // two timestamps with a barrier before the second, and the fastest round kept each way: a GPU at rest has its link at its
-// lowest speed and raises it once it has work, so the first rounds can be slow. About 30 ms on a PCIe 3.0 x4 link, a few on
-// x16. Raw Vulkan, as the allocator is made later (replay_start), and everything freed after. Then the OS's link, by the
+// lowest speed and raises it once it has work, so the first rounds can be slow. It moves 384 MB in all, at every start: 19 ms
+// measured on PCIe 4.0 x16 and 75 ms on 3.0 x8, so about 130 ms on 3.0 x4 and 170 ms on a Thunderbolt 3 eGPU, the line's
+// "ms" saying how long it took. It does not stop once two rounds agree: two slow rounds of a GPU still at rest agree too.
+// Raw Vulkan, as the allocator is made later (replay_start), and everything freed after. Then the OS's link, by the
 // device's PCI address (VK_EXT_pci_bus_info): Linux's sysfs (current_ and max_link_speed and _width of each PCI device
 // from the GPU's up to its root port), or on Windows the PCI bus driver's DEVPKEY_PciDevice_ properties of the GPU's device
-// node and its parents (cfgmgr32, loaded here: the renderer's DLL does not link it).
+// node, the only one on the path that had them on the PCs checked, so the other end is not queried (cfgmgr32, loaded here:
+// the renderer's DLL does not link it).
 #include "pcie_link.h"
 
 #include <algorithm>
@@ -217,8 +220,7 @@ pcie_link::Negotiated os_link(const VkPhysicalDevicePCIBusInfoPropertiesEXT& pci
     const auto list = cfg ? (decltype(&CM_Get_Device_ID_ListW))(void*)GetProcAddress(cfg, "CM_Get_Device_ID_ListW") : nullptr;
     const auto locate = cfg ? (decltype(&CM_Locate_DevNodeW))(void*)GetProcAddress(cfg, "CM_Locate_DevNodeW") : nullptr;
     const auto prop = cfg ? (decltype(&CM_Get_DevNode_PropertyW))(void*)GetProcAddress(cfg, "CM_Get_DevNode_PropertyW") : nullptr;
-    const auto parent = cfg ? (decltype(&CM_Get_Parent))(void*)GetProcAddress(cfg, "CM_Get_Parent") : nullptr;
-    if (!list_size || !list || !locate || !prop || !parent) {
+    if (!list_size || !list || !locate || !prop) {
         n.why = "cfgmgr32 was not loaded";
         return n;
     }
@@ -254,22 +256,13 @@ pcie_link::Negotiated os_link(const VkPhysicalDevicePCIBusInfoPropertiesEXT& pci
         n.why = "no display device at the GPU's PCI address";
         return n;
     }
-    // (from the GPU up: each node with a link speed of its own, the bridges and the root port; the walk ends at the first
-    // without, the PCI bus's root)
-    DEVINST node = gpu;
-    for (int up = 0; up < 16; up++) {
-        uint32_t sn = 0, wn = 0, sm = 0, wm = 0;
-        const bool now = u32(node, speed_now, sn) && u32(node, width_now, wn);
-        const bool most = u32(node, speed_most, sm) && u32(node, width_most, wm);
-        if (!now && !most) break;
-        char where[24];
-        if (up) snprintf(where, sizeof where, "%d up from the GPU", up);
-        else snprintf(where, sizeof where, "the GPU");
-        n.add(pcie_link::code_gts(sn), wn, pcie_link::code_gts(sm), wm, where);
-        DEVINST next = 0;
-        if (parent(&next, node, 0) != CR_SUCCESS) break;
-        node = next;
-    }
+    // (the GPU's end of its link only: on the PCs checked Windows gave these to endpoints, not to the root port or a switch's
+    // ports, so the other end, and a narrower link further up, are not known: pcie_link.h's os_text says one end was read)
+    const auto get = [&](const DEVPROPKEY& key) {
+        uint32_t v = 0;
+        return u32(gpu, key, v) ? v : 0u;
+    };
+    n.add(pcie_link::code_gts(get(speed_now)), get(width_now), pcie_link::code_gts(get(speed_most)), get(width_most), "the GPU");
     if (!n.hops) n.why = "Windows gives no link speed for the GPU";
     return n;
 }
@@ -280,11 +273,6 @@ pcie_link::Negotiated os_link(const VkPhysicalDevicePCIBusInfoPropertiesEXT&) {
     return n;
 }
 #endif
-
-void hop_text(char* out, size_t size, const pcie_link::Hop& h) {
-    if (h.gbps() > 0) snprintf(out, size, "%g GT/s x%u (%.1f GB/s, %s)", h.gts, h.width, h.gbps(), h.where);
-    else snprintf(out, size, "not known");
-}
 
 } // namespace
 
@@ -307,21 +295,13 @@ void pcie_link_probe(bool pci_bus_info) {
     } else {
         n.why = "the driver has no VK_EXT_pci_bus_info";
     }
-    char measured[160], os[400];
+    char measured[160], os[512];
     if (m.up > 0 || m.down > 0)
         snprintf(measured, sizeof measured, "measured %.1f GB/s host to device, %.1f device to host (%u MB, best of %u rounds, %.0f ms)",
                  m.up, m.down, (unsigned)(kProbeBytes >> 20), kRounds, ms);
     else
         snprintf(measured, sizeof measured, "not measured (%s)", m.why);
-    if (n.hops) {
-        char now[96], most[96], own_now[96], own_most[96];
-        hop_text(now, sizeof now, n.now), hop_text(most, sizeof most, n.most);
-        hop_text(own_now, sizeof own_now, n.own_now), hop_text(own_most, sizeof own_most, n.own_most);
-        snprintf(os, sizeof os, "the OS's link over %d hops: narrowest now %s, at most %s; the GPU's own now %s, at most %s", n.hops,
-                 now, most, own_now, own_most);
-    } else {
-        snprintf(os, sizeof os, "the OS's link not read (%s)", n.why);
-    }
+    pcie_link::os_text(os, sizeof os, n);
     logf("vk: pcie link: %s; %s", measured, os);
 }
 

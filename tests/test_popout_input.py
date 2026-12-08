@@ -136,6 +136,9 @@ static void pop_text_utf8(Pop *p, const char *utf8, int first_line) { (void)p; (
 /* SCANCODE_VK */
 /* UI_KEY_VK */
 static int version;
+/* (hos_sdl.c's table, as the decoder reads it: no SDL2 version to ask here, so a wheel event's point is its SDL3 one) */
+static struct { void *GetVersion; } f;
+#define CALL(type, fn) ((type)f.fn)
 /* DECODER */
 /* POPOUT_EVENT */
 static void key(int vk, int repeat) {
@@ -275,8 +278,10 @@ def source(path):
 
 
 def host_parts(host):
+    # (a host's Pop holds its popOutOnTop state, PopTop (#3478, the SDL host), where it has one: cut with it)
+    top = block(host, "typedef struct PopTop {") + " PopTop;\n" if "typedef struct PopTop {" in host else ""
     return {
-        "/* POP */": block(host, "typedef struct Pop {") + " Pop;",
+        "/* POP */": top + block(host, "typedef struct Pop {") + " Pop;",
         "/* DRAIN */": between(host, "g->nkeys = p->nkeys", "\n    }"),
     }
 

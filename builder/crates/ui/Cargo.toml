@@ -1,6 +1,6 @@
 [package]
 name = "ui"
-description = "The builder's windows under --output user: a build's progress, an error, the crash window, the first run's .nup picker (Slint: winit and the software renderer only)"
+description = "The builder's windows, for a person: the first run's setup (the .nup and the optional modules), a build's progress, an error, the crash window (Slint: winit and the software renderer only)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -15,7 +15,8 @@ slint = { workspace = true }
 rfd = { workspace = true }
 
 # (Slint's fonts (fontique) ask fontconfig for the system's fonts: opened at run time, not linked, so the builder loads
-# glibc's libraries only; without fontconfig the windows draw with their own embedded Inter and Noto Sans Black)
+# glibc's libraries only; without fontconfig the windows draw with their own embedded fonts, the launcher's: Longshot Display and Atkinson
+# Hyperlegible Next)
 [target.'cfg(target_os = "linux")'.dependencies]
 fontique = { workspace = true }
 

@@ -289,6 +289,8 @@ fn the_output_sites_are_where_the_builders_patches_were() {
         ("output.afterGraphicsHeap", Form::Before, 0x80b7_2340, 0x68, Some(BL)),
         // (the gameplay HUD's wrapper around f_802f1380)
         ("hud.screenUpdate", Form::Wrap, 0x802f_1380, 0, None),
+        // (the sound stop queue's adder under the queue's mutex)
+        ("sound.stopQueueAdd", Form::Wrap, 0x8333_16a0, 0, None),
     ];
     let tables = Tables::new(game());
     let host = tables.host().unwrap().expect("game/sites/sites.toml");
@@ -298,7 +300,9 @@ fn the_output_sites_are_where_the_builders_patches_were() {
         let c = s.code().unwrap();
         assert_eq!((c.form, c.function, c.offset), (form, function, Some(offset)), "{name}");
         if form == Form::Wrap {
-            assert_eq!(c.wrapper.as_deref(), Some("hos_gameplay_hud_screen"), "{name}");
+            let wrapper =
+                if name == "sound.stopQueueAdd" { "hos_sound_stop_queue_add" } else { "hos_gameplay_hud_screen" };
+            assert_eq!(c.wrapper.as_deref(), Some(wrapper), "{name}");
             assert!(!host.engine.contains(name), "{name}: a wrap site has no engine callback");
             continue;
         }
