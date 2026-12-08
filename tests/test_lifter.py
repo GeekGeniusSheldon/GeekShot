@@ -16,6 +16,7 @@ import subprocess
 import sys
 
 RUN_ALL_ARGS = ["--cargo", "{cargo}", "--llvm-mc", "{llvm_mc}"]
+RUN_ALL_ALONE = True   # (the workspace's tests hold frames to a CPU budget, which fails beside the other checks)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LIFTER = os.path.join(ROOT, "builder")

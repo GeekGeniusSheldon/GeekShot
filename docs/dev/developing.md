@@ -791,7 +791,7 @@ discrete GPUs, where a lookup takes another path (`RX_VK_MIRROR_SPARSE=0` on bot
 A/B of such a change); an integrated GPU mirrors none, and its lookups read the imported pools.
 `--keep-logs DIR` keeps each run's renderer log (`A-1.log`, `census-B.log`, ...), where a switch's check mode counts.
 
-The bench's environment is the shell's without its `RX_`, `HOS_`, `LONGSHOT_` and `OOT_` variables (it names those
+The bench's environment is the shell's without its `RX_`, `HOS_`, `LONGSHOT_` and `GAME_` variables (it names those
 it left out): a switch reaches a side only through `--env-a` or `--env-b`.
 The renderer's switches come from the environment, as in the game (not `switches.def`'s `SETTING` rows or
 `LONGSHOT_SET`: the bench's host has no settings, and refuses them); the bench sets `RX_VK_ASYNC=0` (the replay runs on the submitting thread, so the

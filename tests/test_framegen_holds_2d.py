@@ -283,6 +283,8 @@ struct Inputs {
     int camera = 0;
     float frame_time_ms = 16.667f;
     bool reset = false;
+    VkImageView output{};
+    VkFormat output_format = VK_FORMAT_UNDEFINED;
 };
 static int upscale_calls = 0;
 static bool upscale(VkCommandBuffer, const Inputs&) { ++upscale_calls; return true; }
@@ -416,6 +418,7 @@ static int framegen_now() { return opts.framegen; }
 static int multiplier() { return opts.framegen == 1 ? 2 : std::max(1, opts.framegen); }
 static bool ensure_size(VkCommandBuffer, uint32_t w, uint32_t h, VkFormat format) {
     fg.w = w; fg.h = h; fg.mult = multiplier(); fg.color_format = format;
+    fg.frame_ring = State::kFrameRing; fg.auto_slots = framegen_now() == 1;   // (every ring image made)
     return true;
 }
 static void display_main() { std::abort(); }
@@ -473,6 +476,7 @@ static void reset_all(int upscaler, bool fsr3_chain, int fg_mode, int maker_kind
     new (&fg) State;
     fg.thread_started = true;
     fg.have_prev = true;
+    fg.prev_ring = 0;   // (the game's frame before, in the ring)
     fg.last_at = g_now_ns - 33333333LL; // 30 FPS steady game pacing -> blend=true, gap=false
     fg.game_ns = 33333333LL;
     fg_auto.auto_guard = {};
@@ -873,6 +877,7 @@ def main():
         block(fg_src, "ClockPlace fixed_clock("),
         block(fg_src, "int64_t pace_lead("),
         block(fg_src, "int64_t fixed_hand_due("),
+        block(fg_src, "int pick_frame_ring("),
     ]
     if "bool fg_holds()" in fg_src:
         fg_parts.append(block(fg_src, "bool fg_holds()"))

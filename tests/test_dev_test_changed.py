@@ -1,12 +1,15 @@
 """`dev.py test-changed` (scripts/devtools/testchanged.py), its choice with no cargo, queue or test run: the crates a
 change lies in and the workspace crates that depend on them (from a cargo metadata stand-in), the whole workspace for
-Cargo.toml or Cargo.lock, modtool in a cargo of its own, and the Python checks run_all.py --changed picks.
+Cargo.toml or Cargo.lock, modtool in a cargo of its own, each crate named so that cargo takes it (a dependency may have a
+workspace crate's name), and the Python checks run_all.py --changed picks.
 
     python -I -B tests/test_dev_test_changed.py
 """
+import argparse
 import os
 import sys
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
@@ -54,6 +57,17 @@ class Rust(unittest.TestCase):
         self.assertEqual(testchanged.rust_commands(sorted(WS), True)[0],
                          ["cargo", "test", "--workspace", "--locked", "--exclude", "modtool"])
         self.assertEqual(testchanged.rust_commands([], False), [])
+
+    def test_a_name_a_dependency_also_has(self):
+        # (builder/crates/image and crates.io's image: `cargo test -p image` is "ambiguous" and runs nothing)
+        meta = {"workspace_members": ["image 0.1.0"],
+                "packages": [{"id": "image 0.1.0", "name": "image", "version": "0.1.0", "dependencies": [],
+                              "manifest_path": os.path.join(testchanged.ROOT, "builder", "crates", "image", "Cargo.toml")}]}
+        with mock.patch.object(testchanged, "metadata", return_value=meta), mock.patch.object(testchanged, "say"), \
+                mock.patch.object(testchanged.vcs, "resolve", return_value="0" * 40), \
+                mock.patch.object(testchanged.vcs, "changed_files", return_value=["builder/crates/image/src/lib.rs"]):
+            cmds = testchanged.plan(argparse.Namespace(base="x", no_rust=False, no_python=True))
+        self.assertEqual(cmds, [["cargo", "test", "--locked", "-p", "image@0.1.0"]])
 
 
 class Python(unittest.TestCase):

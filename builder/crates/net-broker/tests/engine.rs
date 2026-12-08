@@ -992,11 +992,33 @@ mod local {
     use super::*;
     use std::os::unix::net::UnixListener;
 
-    fn dir(name: &str) -> std::path::PathBuf {
-        let d = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("nb-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        d
+    /// A test's own folder for its sockets, removed with it. In /tmp whatever TMPDIR and the target folder are: a socket's
+    /// path holds `UNIX_PATH_MAX` bytes, and a folder the job queue's builds give is longer than that.
+    struct Dir(std::path::PathBuf);
+
+    impl std::ops::Deref for Dir {
+        type Target = std::path::Path;
+        fn deref(&self) -> &std::path::Path {
+            &self.0
+        }
+    }
+
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn dir(name: &str) -> Dir {
+        use std::os::unix::fs::DirBuilderExt;
+        // (made anew, never one already there: what is removed after the test is its own)
+        let d = (0..1000)
+            .map(|i| std::path::PathBuf::from(format!("/tmp/nb-{}-{name}-{i}", std::process::id())))
+            .find(|d| std::fs::DirBuilder::new().mode(0o700).create(d).is_ok())
+            .expect("a folder of the test's own in /tmp");
+        let longest = d.join("s-0").as_os_str().len();
+        assert!(longest <= net_broker::ipc::UNIX_PATH_MAX, "a socket path of {longest} bytes: {}", d.display());
+        Dir(d)
     }
 
     fn h(d: &std::path::Path) -> H {

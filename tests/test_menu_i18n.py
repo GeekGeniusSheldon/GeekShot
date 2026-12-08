@@ -127,8 +127,8 @@ class MenuI18nTests(unittest.TestCase):
         # Whole-string lookup needs the complete hint. Dropping a stale entry and lowering its count is not a fix.
         hints = {
             "automatic button prompts": (
-                "Those of the first controller, from its type and name (SDL's). With none, the keyboard's (the Switch's with XInput "
-                "alone)."
+                "Those of the first controller, from its type and name. XInput alone uses Xbox icons. With no controller, it "
+                "shows the keyboard's."
             ),
         }
         for name, hint in hints.items():
