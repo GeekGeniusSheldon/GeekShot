@@ -178,7 +178,7 @@ preset.
 | | Sprint | Off, On (a press of <kbd>Shift</kbd> or the left stick pressed in makes your character run, without rolling, until they stop or do something else; the Keyboard and Controller pages' Sprint: Toggle checkbox, on by default, turns off to sprint only while you hold it; turning Sprint on moves Shift and the left stick's press to Sprint) | Off |
 | | Controller in background | Off, On; off, and locked, while Pause in background (Gameplay) is on | Off |
 | | Stick dead zone | Default (24%), 5%, 10%, 15%, 20%, 30% | Default (24%) |
-| | Stick range | 70% to 100%, in steps of 5 | 100% |
+| | Stick range | 70% to 100%, in steps of 5 | 95% |
 | | Invert camera X | Off, On | Off |
 | | Invert camera Y | Off, On | Off |
 | | Invert aiming X | Same as camera, Off, On (the right stick's left and right while you aim with ZR held: the slingshot, bow, hookshot and longshot) | Same as camera |
@@ -466,7 +466,7 @@ holds workarounds to try when a helper asks you to, and its **FPS counter** rows
 - **Stick range:** how far a stick is pushed before the game counts it as fully tilted. Some controllers report a
   little less than the whole way on a full push, and your character rolls only from a full tilt, so they keep running
   instead.
-  If that happens, lower it to 90%. 100%, the default, passes the stick on as the controller reports it.
+  The default, 95%, counts a push that close as a full tilt; if your character still runs, lower it to 90%. 100% passes the stick on as the controller reports it.
 - **Vibration:** Auto plays the best each controller can (a DualSense its voice coils, on a cable or over Bluetooth;
   an Xbox One or Series controller all four motors; a Switch Pro Controller its HD rumble; a Steam Controller (2026) its
   grips, still experimental; any other its two motors); Basic plays the two motors on every controller.
