@@ -72,7 +72,7 @@ fn ui_mark(src: &Path, dst: &Path, side: u32) {
         std::fs::write(dst, read).unwrap_or_else(|e| panic!("{}: {e}", dst.display()));
         return;
     }
-    let fit = |n| ((n * side + longest / 2) / longest).max(1);
+    let fit = |n: u32| ((n * side + longest / 2) / longest).max(1);
     let (w, h) = (fit(img.width), fit(img.height));
     let mut rgba = Vec::with_capacity((w * h * 4) as usize);
     // (box filter: pixel overlap in units of 1/w by 1/h of a source pixel)
