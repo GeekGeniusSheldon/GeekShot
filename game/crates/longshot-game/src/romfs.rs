@@ -86,6 +86,21 @@ pub unsafe extern "C" fn hos_mods_file(rel: *const c_char, out: *mut c_char, cap
     }
 }
 
+/// Whether the same published mod layer table replaces any of the supplied files.
+///
+/// # Safety
+///
+/// `paths` is null or points to `n` valid path arguments, as in [`arg`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hos_mods_replaces_any(paths: *const *const c_char, n: usize) -> c_int {
+    if paths.is_null() {
+        return 0;
+    }
+    // SAFETY: the caller provides n pointers, each null or NUL-terminated for the duration of this call.
+    let paths = unsafe { core::slice::from_raw_parts(paths, n) };
+    c_int::from(LAYERS.replaces_any(paths.iter().filter_map(|&path| unsafe { arg(path) })))
+}
+
 /// What the host's folder listing calls for each entry the mods add: `fn(arg, name, is_dir, size)`.
 pub type GameDirVisit = Option<unsafe extern "C" fn(arg: *mut c_void, name: *const c_char, is_dir: c_int, size: u64)>;
 

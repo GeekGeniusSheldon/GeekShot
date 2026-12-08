@@ -60,7 +60,7 @@ fn bar_x(bar: usize) -> i64 {
 }
 
 /// A part (picture pixels: x, y, r) in the lines' pixels.
-fn guide_at(p: (f64, f64, f64)) -> (f64, f64, f64) {
+pub(super) fn guide_at(p: (f64, f64, f64)) -> (f64, f64, f64) {
     (p.0 * GUIDE_SCALE + GUIDE_AT.0, p.1 * GUIDE_SCALE + GUIDE_AT.1, p.2 * GUIDE_SCALE)
 }
 

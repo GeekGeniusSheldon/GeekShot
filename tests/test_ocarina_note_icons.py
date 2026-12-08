@@ -101,7 +101,7 @@ def main():
     if "out.extend_from_slice(&flags.to_le_bytes());" not in block(rs, "pub fn textures_bin("):
         raise SystemExit("FAIL: textures_bin writes no flags")
     # (the start's file and the live writes follow the row)
-    build = block(src, "static int build_textures(")
+    build = block(src, "static int build_textures_for(")
     live = block(src, "void hos_prompts_live(void) {")
     if "const int n64 = ocarina_n64();" not in build or "&n64, sizeof n64" not in build:
         raise SystemExit("FAIL: the start's textures do not follow the Ocarina controls row (their runs and their file's key)")

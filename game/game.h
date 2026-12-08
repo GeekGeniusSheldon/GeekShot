@@ -1373,6 +1373,14 @@ int game_prompts_base_at(const void *b, uint64_t off, void *dst, uint64_t n);
 // `rel` and `out` NUL-terminated; `base` as [`game_prompts_base_size`]'s; the runs as [`runs`]' contract says.
 int game_prompts_patch(const char *rel, const void *base, const struct GamePromptsRun *rs, size_t n, const char *out);
 
+/* The built-in prompts mod's startup Guide. The pair's runs remain owned until game_prompts_guide_free. */
+const void *game_prompts_guide_prepare(const void *layout, const void *textures, const uint8_t *metadata,
+    size_t metadata_size, const uint8_t *geometry, size_t geometry_size, const int32_t *bind, const char *lock_path);
+size_t game_prompts_guide_runs(const void *guide, int layout, struct GamePromptsRun *out, size_t cap, uint32_t first);
+int game_prompts_guide_intersects(const void *guide, int layout, uint32_t off, uint32_t len);
+void game_prompts_guide_free(const void *guide);
+int game_prompts_guide_texts(const char *key, const char *out, int face, const int *bind);
+
 // The textures as served: their base and the runs written over it. 1 when they are a texture file known, and their
 // pool is looked for from now on.
 //
@@ -1504,6 +1512,7 @@ int hos_mods_romfs(const char *rel, char *out, size_t cap);
 //
 // As `hos_mods_romfs`.
 int hos_mods_file(const char *rel, char *out, size_t cap);
+int hos_mods_replaces_any(const char *const *paths, size_t n);
 
 // Each entry the mods' layers have directly in the RomFS folder `rel`, given to `visit` by the name its mod spells it:
 // every one (`all` 1, a folder only mods have), or only those the game's own folder does not list (`all` 0). How

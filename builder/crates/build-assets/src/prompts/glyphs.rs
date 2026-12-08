@@ -215,7 +215,12 @@ pub fn faces_font(fonts: &Fonts<'_>, names: &[&str]) -> Result<Made> {
     };
     assert!(BIND_BASE + (names.len() * SWITCH.len() * PADS.len()) as u32 <= PAD_BASE);
     assert!(PAD_BASE + FACE_CODES * names.len() as u32 <= keys::KEY_BASE);
-    let mut placed: BTreeMap<u32, u16> = BTreeMap::new();
+    // The Guide uses the stock stick artwork even in a pack built without the keyboard face.
+    let mut placed: BTreeMap<u32, u16> = keys::STICKS
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &(code, _, _))| cmap.get(&code).map(|&glyph| (keys::STICK_GAME + i as u32, glyph)))
+        .collect();
     let mut widths = Vec::new();
     for (n, &name) in names.iter().enumerate() {
         let base = PAD_BASE + FACE_CODES * n as u32;
@@ -309,7 +314,6 @@ fn keyboard_glyphs(
     let mut made: BTreeMap<String, u16> = BTreeMap::new();
     for (i, &(code, stick, ways)) in keys::STICKS.iter().enumerate() {
         let own = *cmap.get(&code).ok_or_else(|| Error::format("the game's icon font", format!("no U+{code:04X}")))?;
-        placed.insert(keys::STICK_GAME + i as u32, own);
         let g = if stick == Stick::Cam {
             // (the mouse moving, those ways; the arrows round it take room: a little larger than a key)
             let kn = if ways.len() == 4 {

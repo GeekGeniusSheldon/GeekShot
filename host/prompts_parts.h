@@ -46,6 +46,8 @@ int hos_prompts_auto_face(const char *name, int sdl, int type, int keyboard_buil
 /* ---- prompts_binds.c */
 /* the controls now (BINDS of them, game_binding's) */
 void hos_prompts_current_binds(int *bind);
+/* The ordinary controls and the Guide's first assigned pad input per button, from one published table. */
+void hos_prompts_guide_binds(int *bind, int *guide_pads);
 
 /* ---- prompts_sizes.c */
 /* a mod's size table (a, an bytes) with ours (b) merged in, each file the larger entry (malloc, *n bytes; *raised: how many

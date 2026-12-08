@@ -15,15 +15,15 @@ use super::faces::sw;
 /// The layout archive, under the romfs.
 pub const LAYOUTS: &str = "UI/Layout2Archive/Common.Product.100.Nin_Ounce_NVN2.blarc.zs";
 
-fn f32_at(d: &[u8], at: usize) -> Option<f32> {
+pub(super) fn f32_at(d: &[u8], at: usize) -> Option<f32> {
     Some(f32::from_le_bytes(d.get(at..at.checked_add(4)?)?.try_into().ok()?))
 }
 
-fn u32_at(d: &[u8], at: usize) -> Option<u32> {
+pub(super) fn u32_at(d: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_le_bytes(d.get(at..at.checked_add(4)?)?.try_into().ok()?))
 }
 
-fn u64_at(d: &[u8], at: usize) -> Option<usize> {
+pub(super) fn u64_at(d: &[u8], at: usize) -> Option<usize> {
     Some(u64::from_le_bytes(d.get(at..at.checked_add(8)?)?.try_into().ok()?) as usize)
 }
 
@@ -186,7 +186,7 @@ const HINT_SCALE: f64 = 0.1;
 
 /// A BFFH layout's panes: (name, its record's offset); the header gives the names' table (+0x118), the records' table
 /// (+0x120) and the count (+0x130).
-fn layout_panes(lay: &[u8]) -> Option<Vec<(String, usize)>> {
+pub(super) fn layout_panes(lay: &[u8]) -> Option<Vec<(String, usize)>> {
     let (names, recs, n) = (u64_at(lay, 0x118)?, u64_at(lay, 0x120)?, u32_at(lay, 0x130)? as usize);
     // (each pane is 8 bytes of each table: no more of them than the layout holds)
     let n = n.min(lay.len() / 8);

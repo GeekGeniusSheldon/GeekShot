@@ -22,6 +22,7 @@ pub mod guides;
 pub mod icons;
 pub mod keys;
 pub mod layout;
+mod system;
 pub mod textures;
 
 use crate::cache::Cache;
@@ -74,10 +75,10 @@ pub fn wrap(key: u32, otf: &[u8]) -> Vec<u8> {
 }
 
 /// The recipes' versions: raised when the same inputs would make another output ([`crate::cache`]).
-const FONT_RECIPE: &str = "prompts font 1";
+const FONT_RECIPE: &str = "prompts font 2"; // The Guide's stock stick aliases are available in every pack.
 const PS5_MARK_RECIPE: &str = "larger face marks 1";
 const TEXTURES_RECIPE: &str = "prompts textures 2"; // (2: each entry's flags, the N64 / GameCube notes)
-const LAYOUT_RECIPE: &str = "prompts layouts 4"; // (4: a moved ring label hangs as its place's)
+const LAYOUT_RECIPE: &str = "prompts layouts 5"; // (5: the System Guide outputs)
 
 /// Where the prompts' own inputs are (the repository's, not the game's).
 #[derive(Clone, Debug)]
@@ -229,7 +230,18 @@ pub fn make(
     lay_key.text("recipe", LAYOUT_RECIPE);
     romfs_key(&mut lay_key, layout::LAYOUTS)?;
     let mut hint_key = lay_key.clone();
-    hint_key.text("font", &font_inputs.hex());
+    hint_key.text("font", &font_inputs.hex()).text("guide textures", if o.textures { "yes" } else { "no" });
+    let bntx = OnceCell::new();
+    let read_bntx = || -> Result<&[u8]> {
+        if bntx.get().is_none() {
+            let _ = bntx.set(dicts()?.read(romfs, textures::TEXTURES)?);
+        }
+        Ok(bntx.get().expect("just set"))
+    };
+    if o.textures {
+        romfs_key(&mut hint_key, textures::TEXTURES)?;
+    }
+    let guide_path = out.join("guides.bin");
     let blarc_path = out.join("Common.blarc.base");
     // (an earlier layout's copies of the game's files: the host reads them from the romfs now)
     fsx::remove_file(&out.join("Common.blarc"))?;
@@ -242,8 +254,27 @@ pub fn make(
         let hint = layout::hint_panes(&blarc);
         let ring = layout::ring_entries(&blarc);
         let mut outputs = Vec::new();
-        if ring.is_some() || hint.is_some() {
-            // (the header finds a candidate; the tail distinguishes a fully unpacked copy)
+        let mut guide = None;
+        if o.textures
+            && let Some(page) = system::guide(&blarc)
+        {
+            let archive = read_bntx()?;
+            if let Ok(textures) = texture::bntx_textures(archive) {
+                let textures = textures.into_iter().collect();
+                if textures::unknown(&textures).is_none()
+                    && let Some(textures) = system::GuideTextures::read(&textures, archive.len())
+                {
+                    fsx::write_atomic(&guide_path, &page.bin(&textures))?;
+                    outputs.push(guide_path.clone());
+                    guide = Some(page);
+                }
+            }
+        }
+        if guide.is_none() {
+            fsx::remove_file(&guide_path)?;
+        }
+        if ring.is_some() || hint.is_some() || guide.is_some() {
+            // The header finds a candidate, and the tail distinguishes a fully unpacked copy.
             let mut ranges = vec![(0, 32)];
             if let Some(tail) = blarc.len().checked_sub(base::SAMPLE) {
                 ranges.push((tail, base::SAMPLE));
@@ -252,6 +283,7 @@ pub fn make(
                 ranges.extend(e.runs.iter().map(|(o, d)| (*o, d.len())));
             }
             ranges.extend(hint.iter().flatten().map(|(at, _, _)| (*at, 4)));
+            ranges.extend(guide.iter().flat_map(system::Guide::ranges));
             fsx::write_atomic(&blarc_path, &base::base(&blarc, &ranges, &[]))?;
             outputs.push(blarc_path.clone());
         } else {
@@ -280,6 +312,18 @@ pub fn make(
         if hint.is_none() {
             report
                 .warn("prompts_hint", "The ocarina's hint keeps the game's spacing: its layout is not the one known.");
+        }
+        for face in faces::all_faces() {
+            let path = out.join(face).join("guide.bin");
+            if guide.is_some()
+                && names.contains(&face)
+                && let Some(bin) = system::face_bin(face)
+            {
+                fsx::write_atomic(&path, &bin)?;
+                outputs.push(path);
+            } else {
+                fsx::remove_file(&path)?;
+            }
         }
         cache.record("prompts.layouts", &hint_key, &outputs)?;
         done.made.push("prompts.layouts".into());
@@ -311,11 +355,10 @@ pub fn make(
             todo.push((face, key, stamp));
         }
     }
-    let mut bntx: Option<Vec<u8>> = None;
     if !todo.is_empty() {
-        let b = dicts()?.read(romfs, textures::TEXTURES)?;
+        let b = read_bntx()?;
         // (an archive this does not read, or whose textures are not the known ones: the game's own icons stay)
-        let read = texture::bntx_textures(&b).map(|t| t.into_iter().collect::<HashMap<String, Texture>>());
+        let read = texture::bntx_textures(b).map(|t| t.into_iter().collect::<HashMap<String, Texture>>());
         let why = match &read {
             Err(e) => Some(e.to_string()),
             Ok(t) => textures::unknown(t),
@@ -348,7 +391,7 @@ pub fn make(
                         let i = next.fetch_add(1, Ordering::SeqCst);
                         let Some((face, _, _)) = todo.get(i) else { break };
                         let font = if *face == "keyboard" { &keyboard_font } else { &game_font.1 };
-                        let r = face_file(face, &b, &textures, font, &kenney, sources, out, o.dump.as_deref(), report);
+                        let r = face_file(face, b, &textures, font, &kenney, sources, out, o.dump.as_deref(), report);
                         *results[i].lock().unwrap_or_else(|p| p.into_inner()) = Some(r);
                     }
                 });
@@ -359,28 +402,33 @@ pub fn make(
             cache.record(stamp, key, &[out.join(face).join("textures.bin")])?;
             done.made.push(stamp.clone());
         }
-        bntx = Some(b);
     }
     // (the game's bytes under every face's runs: kept while the faces' textures and the game's file are the same)
     let bins: Vec<PathBuf> = names.iter().map(|f| out.join(f).join("textures.bin")).collect();
     let mut base_key = bntx_key.clone();
+    cache.key_maybe_file(&mut base_key, "system-guide", &guide_path)?;
     for p in &bins {
         cache.key_maybe_file(&mut base_key, &p.to_string_lossy(), p)?;
     }
     let base_path = out.join("Common.bntx.base");
     if !fresh("prompts.bntx", &base_key, &mut done) {
         cache.forget("prompts.bntx")?;
-        let b = match bntx {
-            Some(b) => b,
-            None => dicts()?.read(romfs, textures::TEXTURES)?,
-        };
+        let b = read_bntx()?;
         let mut ranges = Vec::new();
         for p in &bins {
             if let Ok(bin) = std::fs::read(p) {
                 ranges.extend(base::run_ranges(&bin));
             }
         }
-        fsx::write_atomic(&base_path, &base::textures_base(&b, &ranges))?;
+        if guide_path.is_file()
+            && let Ok(textures) = texture::bntx_textures(b)
+        {
+            let textures = textures.into_iter().collect();
+            if let Some(guide) = system::GuideTextures::read(&textures, b.len()) {
+                ranges.extend(guide.ranges());
+            }
+        }
+        fsx::write_atomic(&base_path, &base::textures_base(b, &ranges))?;
         cache.record("prompts.bntx", &base_key, std::slice::from_ref(&base_path))?;
         done.made.push("prompts.bntx".into());
     }

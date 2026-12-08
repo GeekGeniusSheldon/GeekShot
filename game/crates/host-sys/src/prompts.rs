@@ -1,5 +1,32 @@
 use std::path::{Path, PathBuf};
 
+/// One of the launch's accepted Guide resources, kept together until restart.
+#[must_use]
+pub fn startup_file(key: &str) -> Option<PathBuf> {
+    #[cfg(not(feature = "fake"))]
+    {
+        if !(key.starts_with("mals/")
+            || key.starts_with("ui/layout2archive/common.")
+            || key.starts_with("font2/scalable/external."))
+        {
+            return None;
+        }
+        let key = crate::c_string(key);
+        let mut out = [0 as core::ffi::c_char; 1024];
+        // SAFETY: the key is NUL-terminated, and the output holds the supplied capacity.
+        if unsafe { crate::ffi::hos_prompts_startup_file(key.as_ptr(), out.as_mut_ptr(), out.len()) } == 0 {
+            return None;
+        }
+        // SAFETY: the host returns a NUL-terminated path on success.
+        Some(PathBuf::from(unsafe { core::ffi::CStr::from_ptr(out.as_ptr()) }.to_string_lossy().into_owned()))
+    }
+    #[cfg(feature = "fake")]
+    {
+        let _ = key;
+        None
+    }
+}
+
 /// The entry the prompts' font needs in a size table whose entry for the game's font is `entry`: `entry` when
 /// that fits, 0 when no prompts' font is served. The stand-in host's: `entry`.
 #[must_use]
