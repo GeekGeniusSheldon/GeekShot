@@ -206,6 +206,7 @@ def check_popouts(c, cxx, tmp):
            and "r->at = presents, r->w = p.w, r->h = p.h, r->fence = pop_fence;" in paint
            and "if (r.fence && vkWaitForFences(dev.device, 1, &r.fence, VK_TRUE, 0) == VK_SUCCESS) r.fence = VK_NULL_HANDLE;"
            in collect and "if (!r.fence && (!newest || r.at > newest->at)) newest = &r;" in collect
+           and "if (newest->at > p.shown_at) {" in collect
            and "if (r.at >= 0 && r.fence == fence) r.fence = VK_NULL_HANDLE;" in block(paint, "void popouts_fence_done(VkFence fence) {"))
     present = (VK / "vk_replay.cpp").read_text(encoding="utf-8")
     done, reset = present.find("    ui::popouts_fence_done(f.done);"), present.find("vkResetFences(dev.device, 1, &f.done)")
@@ -226,11 +227,30 @@ def check_popouts(c, cxx, tmp):
            and "hos_posix_window[4]" in block(sdl, "static void pop_focus_publish(void) {")
            and "window_state()[0]" in w32 and "window_state()[4]" in w32)
     turn = block(sdl, "static void popouts_turn(void) {")
-    shown = turn[turn.find("if (p->fresh && p->pix) {"):turn.find("ReleaseSRWLockExclusive(&pop_lock);", turn.find("if (p->fresh && p->pix) {"))]
-    c.true("host/posix/display_sdl.c: a picture is marked shown only once its copy was made (no copy: still fresh)",
-           0 <= shown.find("if (pix) {") < shown.find("p->fresh = 0;") and shown.find("if (pix) {") < shown.find("p->shown = 1;"))
+    # (what the swaps do is tests/test_popout_handoff.py's; here, that the turn uses them)
+    taken = turn[turn.find("pop_take(p, &pw, &ph)"):turn.find("ReleaseSRWLockExclusive(&pop_lock);", turn.find("pop_take(p, &pw, &ph)"))]
+    c.true("host/posix/display_sdl.c: a picture is taken by swapping buffers, no allocation or copy per picture",
+           "pop_take(p, &pw, &ph)" in turn and "p->shown = 1;" in taken
+           and "malloc" not in taken and "memcpy" not in taken)
+    c.true("host/posix/display_sdl.c: a closed pop-out frees both its buffers", "free(p->pix), free(p->spare);" in turn)
+    exposed = ev[ev.find("case HOS_SDL_EV_EXPOSED:"):ev.find("break;", ev.find("case HOS_SDL_EV_EXPOSED:"))]
+    c.true("host/posix/display_sdl.c: an uncovered or restored pop-out shows its newest picture again (pop_expose)",
+           "pop_expose(p);" in exposed and "if (p->pix) p->fresh = 1;" not in exposed)
     win =(ROOT / "host/display.c").read_text(encoding="utf-8")
     proc = block(win, "static LRESULT CALLBACK pop_wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {")
+    show = block(win, "void hos_display_popout_show(uint64_t key, const void *bgra, uint32_t w, uint32_t h, uint32_t stride) {")
+    c.true("host/display.c: a paint message that could not be posted clears fresh, so the next picture posts again",
+           "if (to && !PostMessageW(to, WM_APP + 18, 0, 0)) {" in show
+           and 0 <= show.find("if (to && !PostMessageW(") < show.find("if (p) p->fresh = 0;"))
+    paint = block(win, "static void pop_paint(HWND w) {")
+    held = paint[paint.find("AcquireSRWLockExclusive(&pop_lock);"):paint.find("ReleaseSRWLockExclusive(&pop_lock);")]
+    c.true("host/display.c: a pop-out's picture is swapped out under the lock and premultiplied after it is let go "
+           "(a present handing the next picture never waits for the per-pixel loop)",
+           "pic = pop_take(p, &pw, &ph);" in held and "for (size_t i = 0" not in held
+           and "const uint8_t *s = pic;" in paint and "pop_dib(p, mem, pw, ph)" in paint)
+    sync = block(win, "static void popouts_sync(void) {")
+    c.true("host/display.c: a closed pop-out frees both its buffers and deletes its DIB",
+           "free(p->pix), free(p->spare);" in sync and "if (p->dib) DeleteObject(p->dib);" in sync)
     c.true("host/display.c: a pop-out window's close hides it and tells UI, never ends the game",
            "p->close = 1" in proc and "hos_window_closed_exit" not in proc)
     # (a text field in a pop-out takes Ctrl+V and Shift+Insert as the game window's does: the clipboard's first line)

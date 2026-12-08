@@ -850,8 +850,33 @@ typedef struct Pop {
     uint8_t *pix;
     uint32_t pw, ph, pcap;
     int fresh;
+    uint8_t *spare;   /* (this thread's: the picture it blits, swapped with pix when a newer one came) */
+    uint32_t scap;
 } Pop;
 static Pop pops[POP_MAX];
+
+/* (pop_lock held) the newest picture swapped out of pix into spare, no copy, and returned with its size; NULL when none is
+   waiting */
+static const uint8_t *pop_take(Pop *p, uint32_t *pw, uint32_t *ph) {
+    if (!p->fresh || !p->pix) return NULL;
+    uint8_t *const t = p->spare;
+    const uint32_t tcap = p->scap;
+    p->spare = p->pix, p->scap = p->pcap, p->pix = t, p->pcap = tcap;
+    *pw = p->pw, *ph = p->ph;
+    p->fresh = 0;
+    return p->spare;
+}
+
+/* (pop_lock held) uncovered or restored: with nothing newer waiting, the picture on screen is the spare, pop_take's last
+   swap; it goes back in pix to be blitted again. pw/ph still describe it while fresh is clear, and popouts_turn runs on
+   this thread, so no blit reads the spare now */
+static void pop_expose(Pop *p) {
+    if (p->fresh || !p->spare) return;
+    uint8_t *const t = p->pix;
+    const uint32_t tcap = p->pcap;
+    p->pix = p->spare, p->pcap = p->scap, p->spare = t, p->scap = tcap;
+    p->fresh = 1;
+}
 static SRWLOCK pop_lock = SRWLOCK_INIT;
 static volatile int pop_sync_asked;
 static struct { uint64_t key; int x, y; } pop_places[POP_PLACES];
@@ -1029,7 +1054,9 @@ static int popout_event(const HosSdlEvent *e) {
             break;
         }
         case HOS_SDL_EV_TEXT: pop_text_utf8(p, e->text, 0); break;
-        case HOS_SDL_EV_EXPOSED: if (p->pix) p->fresh = 1; break;
+        case HOS_SDL_EV_EXPOSED:
+            pop_expose(p);
+            break;
         default: break;
         }
     }
@@ -1063,7 +1090,7 @@ static void popouts_turn(void) {
         int make = sync && p->made && !p->w && !p->failed;
         if (sync && !p->made && p->w) {
             gone = p->w;
-            free(p->pix);
+            free(p->pix), free(p->spare);
             memset(p, 0, sizeof *p);
             pop_focus_publish();
         }
@@ -1109,7 +1136,7 @@ static void popouts_turn(void) {
         ReleaseSRWLockExclusive(&pop_lock);
         if (!w) continue;
         const float scale = hos_sdl_window_scale(w), density = hos_sdl_window_density(w);
-        uint8_t *pix = NULL;
+        const uint8_t *pix = NULL;
         uint32_t pw = 0, ph = 0;
         int resize = 0, retitle = 0, first = 0, uw = 0, uh = 0, retop = 0, top = 0, top_was = 0;
         uint32_t top_gen = 0;
@@ -1120,14 +1147,8 @@ static void popouts_turn(void) {
         if (uw > 0 && uh > 0 && (uw != p->units_w || uh != p->units_h)) p->units_w = uw, p->units_h = uh, resize = 1;
         if (!p->titled) strcpy(title, p->title), p->titled = 1, retitle = 1;
         retop = pop_top_take(&p->top, &top, &top_gen, &top_was);
-        if (p->fresh && p->pix) {   /* (copied out: the blit runs without the lock; no copy: still fresh, tried next turn) */
-            pix = (uint8_t *)malloc((size_t)p->pw * p->ph * 4);
-            if (pix) {
-                memcpy(pix, p->pix, (size_t)p->pw * p->ph * 4), pw = p->pw, ph = p->ph;
-                p->fresh = 0;
-                first = !p->shown, p->shown = 1;
-            }
-        }
+        /* (swapped out, no copy: the blit runs without the lock on this thread's buffer) */
+        if ((pix = pop_take(p, &pw, &ph))) first = !p->shown, p->shown = 1;
         ReleaseSRWLockExclusive(&pop_lock);
         if (resize) hos_sdl_set_window_size(w, uw, uh);
         if (retitle) hos_sdl_set_window_title(w, title);
@@ -1153,7 +1174,6 @@ static void popouts_turn(void) {
         if (pix) {
             if (first) hos_sdl_show_window(w);
             hos_sdl_window_blit(w, pix, (int)pw, (int)ph, (int)pw * 4, POP_BACKGROUND);
-            free(pix);
         }
     }
 }
