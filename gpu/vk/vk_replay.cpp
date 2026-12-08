@@ -78,6 +78,7 @@
 #include "part_adaptive_fast.h"
 #include "submit_retry.h"    // (longshot, #1879: a submit refused for want of memory made again)
 #include "rt_pin.h"   // (longshot: where the render thread may run, RX_VK_RT_HOME: rt_place)
+#include "vk_gpu_clock.h"   // (longshot: RX_VK_GPU_CLOCK=adaptive's count of the game's waits: game_wait)
 #if defined(_WIN32) && (defined(__x86_64__) || defined(__i386__) || defined(_M_X64) || defined(_M_IX86))
 #include <intrin.h>   // (__rdtsc: RX_VK_RT_HOME's guard)
 #define RT_HOME_CLOCK 1   // (the guard's clocks: QueryThreadCycleTime and the idle counts are in the TSC's units on x86, measured 20-21 Nov)
@@ -10129,6 +10130,15 @@ int jitter_option(int id) {
     return (int)(d ? d : fsr3_inputs::jitter_size(axis));
 }
 
+// (longshot, Auto on the Deck and RX_VK_GPU_CLOCK=adaptive: vk_gpu_clock.h gpu_clock_timed) The game's waits for the GPU as
+// the host makes them (nvnSyncWait, the frame limiter's), timed while the GPU clock follows them, whatever they answer
+int game_wait(uint64_t f, uint64_t timeout_ns) {
+    return gpu_clock_timed(timeout_ns, [&] { return wait(f, timeout_ns); });
+}
+int game_skip_tail_wait(uint64_t f, uint64_t timeout_ns) {
+    return gpu_clock_timed(timeout_ns, [&] { return skip_tail_wait(f, timeout_ns); });
+}
+
 void fill_replay_table(MkwVkRenderer& t) {
     t.stats = stats;
     t.nvn_submit = submit;
@@ -10137,8 +10147,8 @@ void fill_replay_table(MkwVkRenderer& t) {
     t.nvn_fence = fence;
     t.nvn_pushed = get_pushed;
     t.nvn_replayed = get_replayed;
-    t.nvn_wait = wait;
-    t.nvn_skip_tail_wait = skip_tail_wait;
+    t.nvn_wait = game_wait;
+    t.nvn_skip_tail_wait = game_skip_tail_wait;
     t.wait_writebacks_reading = wait_writebacks_reading;
     t.nvn_finish = finish;
     t.nvn_present = [](const nvn_tex* tex, const int crop[4]) { present_tagged(tex, crop, 0); };

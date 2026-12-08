@@ -18,6 +18,7 @@ The rules are compiled and run (tests/frame_overlap_test.cpp). And the source:
 python -I -B tests/test_frame_overlap.py [--cxx g++]
 """
 import argparse
+import re
 import subprocess
 import sys
 import tempfile
@@ -45,7 +46,15 @@ def check_source():
     need('#include "frame_overlap.h"' in replay, "vk_replay.cpp no longer includes frame_overlap.h")
 
     # (the early wait is gone: measured, nothing to gain)
-    need("t.nvn_wait = wait;" in replay and '"RX_VK_FRAME_WAIT_EARLY"' not in replay and "RX_VK_FRAME_WAIT_EARLY" not in table,
+    # (game_wait: wait() itself, through vk_gpu_clock.h gpu_clock_timed, which times it only while the GPU clock adapts;
+    # tests/test_gpu_clock.py)
+    # (read as the compiler does: line splices joined first (a backslash, any spaces after it, the line's end), then
+    # game_wait cut, then its comments out)
+    game_wait = block(re.sub(r"\\[ \t\v\f]*\r?\n", "", replay), "int game_wait(uint64_t f, uint64_t timeout_ns) {")
+    game_wait_code = "".join(re.sub(r"/\*.*?\*/|//[^\n]*", " ", game_wait, flags=re.S).split())
+    need("t.nvn_wait = game_wait;" in replay and game_wait_code.count("wait(f,timeout_ns)") == 1
+         and "returngpu_clock_timed(timeout_ns,[&]{returnwait(f,timeout_ns);});" in game_wait_code
+         and '"RX_VK_FRAME_WAIT_EARLY"' not in replay and "RX_VK_FRAME_WAIT_EARLY" not in table,
          "the game's waits are not wait(), or the removed early wait is back")
     need("\n## The frame pipeline\n" in page and "vk: frame overlap (600 presents)" in page and "Answering the frame wait early" in page,
          "docs/dev/reference/architecture.md lost the frame pipeline's section, its log line or the record of the early wait")

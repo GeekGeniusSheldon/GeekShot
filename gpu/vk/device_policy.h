@@ -626,9 +626,12 @@ struct DevicePolicy {
     // < 60 MB peak compile RAM measured on RX 6700 XT and Radeon 860M) may build with 256 MiB of commit memory to spare,
     // not 8 GiB; other compilers keep 8 GiB until measured there. Read (vk_fsr4.cpp build_want)
     bool fsr4_compact_builds = false;
-    // The Steam Deck's own APU: its peak clock state while its power level is auto, which the site reads later (+8% to
-    // +46% for about 4 W). RX_VK_GPU_CLOCK. Site (gpu_clock.h, vk_gpu_clock.cpp), step 2
-    bool gpu_clock_peak = false;
+    // The Steam Deck's own APU, on Linux (the clock is asked through amdgpu's context ioctl there; on Windows nothing is
+    // asked: vk_gpu_clock.cpp): GPU clock Auto is Adapt's rule, the standard state and the peak while the game waits for the
+    // GPU (the peak +8% to +46% for about 4 W against automatic clocks; Adapt against the peak held, the OLED uncapped:
+    // 1% lows +5.1%, CPU time -2.7%). Read (vk_gpu_clock.cpp gpu_clock_device_created, as gpu_clock::Facts auto_adapt; the
+    // power level and the render thread still decide there, at the start: gpu_clock.h choose). RX_VK_GPU_CLOCK over it
+    bool gpu_clock_adapt = false;
     // The Steam Deck and the handhelds Steam runs as one (auto_profile's hw.handheld): a CPU read of GPU results whose writer
     // is the newest submission handed out is read without its wait, a frame late (readback_late.h `newest`), on top of the
     // culling camera block every PC reads late: on a Steam Deck OLED 24.3 -> 30.1 fps on a heavy view, 21.9 -> 26.4 in the
@@ -850,7 +853,7 @@ inline DevicePolicy device_policy(const DeviceFacts& f) {
     p.fsr4_arrays_to_buffer = amd_prop_compiler;
     p.fsr4_postpass_wave64 = amd_win_llpc;
     p.fsr4_compact_builds = amd_prop_compiler || amd_win_llpc;
-    p.gpu_clock_peak = f.amd() && f.deck_apu();
+    p.gpu_clock_adapt = !f.windows && f.amd() && f.deck_apu();
     p.readback_late_newest = f.handheld();
     p.acquire_ahead = true;   // (every driver; not under frame generation or FIFO: vk_replay.cpp acquire_ahead_wanted)
     p.present_gate = !f.windows && f.driver_id == VK_DRIVER_ID_NVIDIA_PROPRIETARY;
@@ -1110,7 +1113,7 @@ template <class Line> void device_policy_log(const DevicePolicy& p, const Device
         l.flag("fsr4_arrays_to_buffer", p.fsr4_arrays_to_buffer);
         l.flag("fsr4_postpass_wave64", p.fsr4_postpass_wave64);
         l.flag("fsr4_compact_builds", p.fsr4_compact_builds);
-        l.flag("gpu_clock_peak", p.gpu_clock_peak);
+        l.flag("gpu_clock_adapt", p.gpu_clock_adapt);
         l.flag("readback_late_newest", p.readback_late_newest);
         l.flag("acquire_ahead", p.acquire_ahead, p.set(Sw::acquire_ahead));
         l.flag("present_gate", p.present_gate, p.set(Sw::present_gate));
