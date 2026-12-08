@@ -22,7 +22,7 @@ label = "CRT filter"
 help = "Filters the finished picture, including the game's HUD, after window effects. Longshot's menu and overlays stay clean. Changes at once; quality presets leave it alone."
 options = ["Off", "Lottes aperture grille", "Lottes consumer TV", "Hyllian Fast", "zfast CRT"]
 default = 0
-place = { tab = "graphics", section = "screen", after = "fullscreen_monitor", order = 30 }
+place = { tab = "display", section = "crt", order = 10 }
 store = "options"
 presetExempt = true
 hints = [
@@ -40,7 +40,7 @@ label = "CRT lines"
 help = "Virtual CRT raster, not Render resolution. Capped at half the destination height (at least one line); width follows its aspect. Non-integer scaling can cause moire."
 options = ["240", "480", "720"]
 default = 0
-place = { tab = "graphics", section = "screen", after = "fullscreen_monitor", order = 40 }
+place = { tab = "display", section = "crt", order = 20 }
 store = "options"
 presetExempt = true
 shownIf = "crt_filter"

@@ -28,6 +28,10 @@ pub fn dp(unit: f32) -> f32 {
     unit.max(0.1) / 1.35
 }
 
+/// The room a banner action's word may take before its icon, design px: a word of about ten letters at its 20 px (the
+/// power menu's "Exit" in every language the menu has: "Afsluiten" the longest).
+const ACTION_WORD: f32 = 112.0;
+
 /// The controller bar's height when it shows, pixels (vk_paint.h `prompt_bar_top`).
 #[must_use]
 pub fn bar_h(unit: f32) -> f32 {
@@ -137,22 +141,34 @@ impl Screen {
         [self.w * 0.25, 0.0, self.w * 0.75, self.banner_h()]
     }
 
-    /// The banner's action's place (left, top, right, bottom): a square 70% of the banner's height, in its middle at its
-    /// right end inside the safe margin. A hosted page's `banner` Choice is drawn there (`Host::action`: the Insert
-    /// menu's power menu).
+    /// The banner's action's place (left, top, right, bottom): 70% of the banner's height high, in its middle at its
+    /// right end inside the safe margin; its icon's square at the right, a word's room (`ACTION_WORD` design px) before
+    /// it. A hosted page's `banner` Choice is drawn there (`Host::action`: the Insert menu's power menu, its word "Exit"),
+    /// the build's name left of the whole place.
     #[must_use]
     pub fn action(&self) -> [f32; 4] {
         let hh = self.banner_h();
         let side = (hh * 0.7).round();
+        let word = (ACTION_WORD * dp(self.unit) * self.density()).round();
         let x1 = self.w.max(1.0) - self.safe.max(0.0);
         let y0 = ((hh - side) * 0.5).round();
-        [x1 - side, y0, x1, y0 + side]
+        [x1 - side - word, y0, x1, y0 + side]
     }
 
     /// The room between the build's name and the banner's action.
     #[must_use]
     pub fn action_gap(&self) -> f32 {
         20.0 * dp(self.unit)
+    }
+
+    /// The banner's room for the build's name while a page is hosted, pixels wide: from the tabs' right end ([`tabs`])
+    /// to the action's place less [`action_gap`], so that it is over neither (0 when there is none).
+    ///
+    /// [`tabs`]: Self::tabs
+    /// [`action_gap`]: Self::action_gap
+    #[must_use]
+    pub fn name_room(&self) -> f32 {
+        (self.action()[0] - self.action_gap() - self.tabs()[2]).max(0.0)
     }
 }
 

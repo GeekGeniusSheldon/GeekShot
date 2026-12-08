@@ -455,6 +455,9 @@ fn options_lines(
                     .ok()
                     .and_then(|i| caps.sizes().get(i).copied())
                     .ok_or("not one of this PC's output sizes")?;
+                if z.w == 0 {
+                    return Err("Custom has no size yet: type one in Custom output size".into());
+                }
                 format!("{}x{}", z.w, z.h)
             };
             vec![(s.id.clone(), text)]

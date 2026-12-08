@@ -4362,3 +4362,41 @@ fn a_hold_ends_when_the_list_changes_and_a_list_without_on_reorder_has_none() {
     u.tick(&Input { flags: flag::POINTER_IN, pointer: [p[0] - 200.0, p[1]], ..Input::default() });
     assert!(u.core.widgets.reorder.is_none());
 }
+
+/// The Insert menu's power button (its hosted page's `banner` Choice named "power"), drawn in the host's banner: its
+/// word ("Exit", its label) before its icon, red in every theme (POWER_RED, sRGB #e0403a; the themes' danger is a coral,
+/// its green over a quarter of its red), on a red fill with a red edge round both, a red glow round it.
+#[test]
+fn the_power_button_is_red_on_a_red_fill_with_a_red_glow_and_says_exit() {
+    let mut u = Ui::new();
+    u.commit(json!([["create", 1, "Box", null],
+        ["create", 2, "Choice", {"options": ["Save", "Restart", "Quit"], "value": -1, "banner": true, "name": "power",
+            "label": "Exit", "onChange": true}],
+        ["insert", 1, 2, 0], ["mount", 1, "settings", null]]));
+    let mut frame = None;
+    for _ in 0..3 {
+        frame = u.tick(&menu_input(false, 0)).or(frame);
+    }
+    let f = frame.expect("a frame");
+    // (linear and premultiplied: red when its green and blue are each under a quarter of its red)
+    let red = |c: [f32; 4]| c[0] > 0.0 && c[1] * 4.0 < c[0] && c[2] * 4.0 < c[0];
+    let action = menu_of(false).action.expect("the banner's action place");
+    let near = |r: [f32; 4]| r[0] < action[2] && r[2] > action[0] && r[1] < action[3] && r[3] > action[1];
+    let glow = f.list.quads.iter().find(|q| q.kind == crate::draw::quad::SHADOW && near(q.rect) && red(q.color));
+    // (its box the button's grown a little; the renderer draws it 3 sigma past that)
+    assert!(glow.is_some_and(|q| q.blur >= 4.0), "a red glow round it: {glow:?}");
+    let fill = f.list.quads.iter().find(|q| q.kind == crate::draw::quad::SHAPE && near(q.rect) && red(q.color));
+    assert!(
+        fill.is_some_and(|q| q.color[3] < 0.5 && red(q.border_color) && q.border[0] > 0.0),
+        "a faint red fill, a red edge: {fill:?}"
+    );
+    // (the word's glyphs before the icon's square, in the place; the fill round them too)
+    let icon_left = action[2] - (action[3] - action[1]);
+    let glyphs: Vec<_> = f.list.quads.iter().filter(|q| q.kind == crate::draw::quad::MASK && near(q.rect)).collect();
+    assert!(
+        glyphs.len() >= 4 && glyphs.iter().all(|q| q.rect[0] >= action[0] && q.rect[2] <= icon_left + 4.0),
+        "Exit, before the icon: {glyphs:?}"
+    );
+    let left = glyphs.iter().map(|q| q.rect[0]).fold(f32::INFINITY, f32::min);
+    assert!(fill.is_some_and(|q| q.rect[0] < left), "the fill round the word too");
+}

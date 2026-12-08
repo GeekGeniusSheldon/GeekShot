@@ -145,7 +145,7 @@ Steam Deck's own motion sensors ([below](#what-the-builder-does-for-the-game)).
 **Sockets** (Landlock ABI 9; below it, the same list through [the private folders](#the-private-folders)): the Wayland,
 X11, PipeWire and PulseAudio sockets (also where `PULSE_SERVER` or `PIPEWIRE_REMOTE` names one, as in Steam's runtime),
 the system log and nvidia-persistenced. Not the session bus ([below](#the-session-bus)) or the system bus, not another program's (a mod's local IPC is the builder's), not ssh-agent's or
-gpg-agent's, not anything else in `$XDG_RUNTIME_DIR`. With the Headset row on, also the OpenXR runtime's one socket
+gpg-agent's, not anything else in `$XDG_RUNTIME_DIR`. With the VR Headset row on, also the OpenXR runtime's one socket
 ([below](#a-headset)).
 
 **The network** (seccomp, on every kernel): a socket can be made for local connections (`AF_UNIX`: the window's and the
@@ -225,7 +225,7 @@ make one inside its own), so a player's script mods run; abstract sockets are sc
   the first an out-of-memory stop ends).
 - **Under Steam, `/dev/shm`**, for the Steam overlay: the Steam client's own shared memory is there too (and JACK's, when it
   runs), and the game could change it. Started by anything else, `/dev/shm` is closed.
-- **With the Headset row on, the OpenXR runtime's service** (Monado's, WiVRn's): the game may ask it whatever any client
+- **With the VR Headset row on, the OpenXR runtime's service** (Monado's, WiVRn's): the game may ask it whatever any client
   of its socket may (the OpenXR calls, and the service's own control messages), and the service is not confined.
 - **A shader cache other programs share**: AMDVLK's `~/.cache/AMD/VkCache`, and Mesa's or NVIDIA's when you or Steam
   named one (`MESA_SHADER_CACHE_DIR`, `__GL_SHADER_DISK_CACHE_PATH`; Steam's is the game's own folder of its shader
@@ -296,7 +296,7 @@ and a test in `addons.rs`. The table is code, reviewed as code: no file a player
 
 ## A headset
 
-With the **Headset** row on (`headset=1` in the settings file, read as the renderer reads it: [headset](headset.md)), the
+With the **VR Headset** row on (`headset=1` in the settings file, read as the renderer reads it: [headset](headset.md)), the
 game reaches the active OpenXR runtime, and only it. With the row off not a rule changes. The runtime is found as the
 OpenXR loader finds it on Linux: `XR_RUNTIME_JSON` alone when it is set; else the first of `$XDG_CONFIG_HOME` (`~/.config`),
 each folder of `$XDG_CONFIG_DIRS` (`/etc/xdg`) and `/etc` (the system loader's own; a loader built for `/usr/local` may

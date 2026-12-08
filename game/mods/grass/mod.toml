@@ -17,4 +17,4 @@ label = "Grass distance"
 help = "How far away short grass blades reach, such as Kokiri Forest's tufts and the moss on its stones. The game stops them at about 20 m. Higher extends their reach for some GPU time and applies at once."
 store = "options"
 presetExempt = true
-place = { tab = "graphics", section = "detail", after = "anisotropic_filtering" }
+place = { tab = "graphics", section = "detail", after = "sun_shadow_bias" }

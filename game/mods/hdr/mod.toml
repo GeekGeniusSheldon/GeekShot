@@ -24,7 +24,7 @@ help = "HDR10 out on an HDR display (Windows: Use HDR on in the display settings
 store = "options"
 presetExempt = true
 abi = ["renderer"]
-place = { tab = "graphics", section = "hdr", order = 10 }
+place = { tab = "display", section = "screen", order = 10 }
 
 [[settings]]
 id = "hdr_paper_white"
@@ -40,7 +40,7 @@ store = "options"
 presetExempt = true
 shownIf = "hdr"
 abi = ["renderer"]
-place = { tab = "graphics", section = "hdr", order = 20 }
+place = { tab = "hdr_custom", order = 20 }
 
 [[settings]]
 id = "hdr_peak_brightness"
@@ -56,7 +56,7 @@ store = "options"
 presetExempt = true
 shownIf = "hdr"
 abi = ["renderer"]
-place = { tab = "graphics", section = "hdr", order = 30 }
+place = { tab = "hdr_custom", order = 30 }
 
 [[settings]]
 id = "hdr_contrast"
@@ -72,7 +72,7 @@ store = "options"
 presetExempt = true
 shownIf = "hdr"
 abi = ["renderer"]
-place = { tab = "graphics", section = "hdr", order = 40 }
+place = { tab = "hdr_custom", order = 40 }
 
 [[settings]]
 id = "hdr_tone_mapper"
@@ -85,4 +85,4 @@ presetExempt = true
 abi = ["renderer"]
 shownIf = "hdr"
 shownIn = [2]
-place = { tab = "graphics", section = "hdr", order = 50 }
+place = { tab = "hdr_custom", order = 50 }

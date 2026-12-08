@@ -46,7 +46,7 @@
  "Longshot's menu stopped": "Het menu van Longshot is gestopt",
  "The menu's system mod (%s) stopped after %s faults, so this is the fallback. The last: %s": "De systeemmod van het menu (%s) is na %s fouten gestopt, dus dit is het reservemenu. De laatste: %s",
  "Restart the menu": "Menu opnieuw starten",
- "%ux%u (native)": "%ux%u (native)",
+ "%ux%u (Native)": "%ux%u (Native)",
  "Compact": "Compact",
  "Full size": "Volledig formaat",
  "Type it: Enter sets it, Esc puts it back.": "Typ het: Enter zet het, Esc zet het terug.",

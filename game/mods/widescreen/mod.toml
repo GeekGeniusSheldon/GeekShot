@@ -42,7 +42,7 @@ label = "Ultrawide menus"
 help = "With the Aspect ratio at the monitor's shape: the pause, item and map menus, and what shows beside them. Loading screens and pre-rendered movies, which draw no world either, get the same sides. Changes at once."
 options = ["Full width", "Centred, blurred sides", "Centred, black bars", "Extended"]
 default = 1
-place = { tab = "graphics", section = "screen", after = "fullscreen_monitor", order = 50 }
+place = { tab = "gameplay", section = "hud", order = 20 }
 store = "options"
 legacyId = 102
 presetExempt = true
@@ -60,7 +60,7 @@ label = "HUD layout"
 help = "Where the gameplay HUD sits. Custom starts at the screen's edges and lets you place and resize its groups. Changes at once."
 options = ["Screen's edges", "Middle 16:9", "Custom"]
 default = 0
-place = { tab = "graphics", section = "screen", after = "fullscreen_monitor", order = 60 }
+place = { tab = "gameplay", section = "hud", order = 10 }
 store = "options"
 legacyId = 71
 presetExempt = true
@@ -80,7 +80,7 @@ max = 15
 step = 1
 default = 0
 unit = "%"
-place = { tab = "graphics", section = "screen", after = "fullscreen_monitor", order = 61 }
+place = { tab = "hud_custom", order = 61 }
 store = "options"
 presetExempt = true
 shownIf = "hud_layout"
@@ -95,7 +95,7 @@ max = 15
 step = 1
 default = 0
 unit = "%"
-place = { tab = "graphics", section = "screen", after = "fullscreen_monitor", order = 62 }
+place = { tab = "hud_custom", order = 62 }
 store = "options"
 presetExempt = true
 shownIf = "hud_layout"
@@ -110,7 +110,7 @@ max = 125
 step = 1
 default = 100
 unit = "%"
-place = { tab = "graphics", section = "screen", after = "fullscreen_monitor", order = 63 }
+place = { tab = "hud_custom", order = 63 }
 store = "options"
 presetExempt = true
 shownIf = "hud_layout"
@@ -125,7 +125,7 @@ max = 15
 step = 1
 default = 0
 unit = "%"
-place = { tab = "graphics", section = "screen", after = "fullscreen_monitor", order = 64 }
+place = { tab = "hud_custom", order = 64 }
 store = "options"
 presetExempt = true
 shownIf = "hud_layout"
@@ -140,7 +140,7 @@ max = 15
 step = 1
 default = 0
 unit = "%"
-place = { tab = "graphics", section = "screen", after = "fullscreen_monitor", order = 65 }
+place = { tab = "hud_custom", order = 65 }
 store = "options"
 presetExempt = true
 shownIf = "hud_layout"
@@ -155,7 +155,7 @@ max = 125
 step = 1
 default = 100
 unit = "%"
-place = { tab = "graphics", section = "screen", after = "fullscreen_monitor", order = 66 }
+place = { tab = "hud_custom", order = 66 }
 store = "options"
 presetExempt = true
 shownIf = "hud_layout"
@@ -170,7 +170,7 @@ max = 15
 step = 1
 default = 0
 unit = "%"
-place = { tab = "graphics", section = "screen", after = "fullscreen_monitor", order = 67 }
+place = { tab = "hud_custom", order = 67 }
 store = "options"
 presetExempt = true
 shownIf = "hud_layout"
@@ -185,7 +185,7 @@ max = 15
 step = 1
 default = 0
 unit = "%"
-place = { tab = "graphics", section = "screen", after = "fullscreen_monitor", order = 68 }
+place = { tab = "hud_custom", order = 68 }
 store = "options"
 presetExempt = true
 shownIf = "hud_layout"
@@ -200,7 +200,7 @@ max = 125
 step = 1
 default = 100
 unit = "%"
-place = { tab = "graphics", section = "screen", after = "fullscreen_monitor", order = 69 }
+place = { tab = "hud_custom", order = 69 }
 store = "options"
 presetExempt = true
 shownIf = "hud_layout"
@@ -210,7 +210,7 @@ id = "reset_hud_placement"
 type = "button"
 label = "Reset HUD placement"
 help = "Restore the three HUD groups to their default positions and sizes."
-place = { tab = "graphics", section = "screen", after = "fullscreen_monitor", order = 70 }
+place = { tab = "hud_custom", order = 70 }
 store = "options"
 presetExempt = true
 shownIf = "hud_layout"
@@ -221,6 +221,6 @@ type = "toggle"
 label = "Fill title screen"
 help = "With the Aspect ratio at a monitor's shape wider than 16:9: the title screen's movies (Link riding across Hyrule Field and the scenes after it) zoomed to the screen's width, a little of their top and bottom left out. Ultrawide menus at Centred still draws its sides over them. Off: in the middle 16:9, as the story movies always are. Changes at once."
 default = true
-place = { tab = "graphics", section = "screen", after = "fullscreen_monitor", order = 55 }
+place = { tab = "gameplay", section = "hud", order = 30 }
 store = "options"
 presetExempt = true

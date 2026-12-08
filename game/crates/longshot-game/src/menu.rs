@@ -556,7 +556,9 @@ mod tests {
         for (i, (w, h)) in [(1280u16, 720u16), (1920, 1080)].into_iter().enumerate() {
             caps.sizes[i] = LsSize { w, h, ..LsSize::default() };
         }
-        caps.n_sizes = 2;
+        // (and an empty Custom, the list's last: no size to set, past the row's range)
+        caps.sizes[2] = LsSize { custom: 1, ..LsSize::default() };
+        caps.n_sizes = 3;
         fake_set(Some(caps.clone()), None);
         let own: &'static [&'static str] = &["Game's (2048x1152)"];
         let mut r = row(

@@ -297,8 +297,9 @@ def main():
     # (#2434 f: the row is the graphics area mod's declaration, saved under its id; the renderer applies opts.vsync)
     row = setting("vsync")
     if not row or row.get("options") != ["Auto", "On", "Off"] or row.get("restart") or not row.get("presetExempt") \
-            or row.get("store") != "options" or (row.get("place") or {}).get("tab") != "graphics":
-        raise SystemExit("FAIL: no V-Sync row on the Graphics tab (Auto, On, Off; applied at once; saved as vsync=; leaves "
+            or row.get("store") != "options" or (row.get("place") or {}).get("tab") != "display":
+        # (the Display tab's Screen section since 2026-12-07)
+        raise SystemExit("FAIL: no V-Sync row on the Display tab (Auto, On, Off; applied at once; saved as vsync=; leaves "
                          "the Quality preset alone)")
     swap = block(main_cpp, "bool create_swapchain(")
     need(swap, r"vsync_row\(\)", "create_swapchain does not ask the V-Sync row")

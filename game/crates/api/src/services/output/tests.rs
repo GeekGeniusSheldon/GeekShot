@@ -2,12 +2,16 @@ use super::*;
 
 /// One line of what the capabilities hold, as the old renderer's output engine printed it (the golden lines below were
 /// taken from that C++ before it was removed): each size and its picture (`n` the screen's own), the player's own size
-/// (`c`), the Aspect ratio's values (`*` the monitor's, `?` Monitor's shape) and the default size.
+/// (`c`), the Aspect ratio's values (`*` the monitor's, `?` Monitor's shape) and the default size. An empty Custom (no
+/// size of the player's own) is not printed: the old engine had none.
 fn line(o: &Output) -> String {
     let mut c = LsCapabilities::default();
     o.capabilities(&mut c);
     let mut s = String::from("sizes:");
     for z in c.sizes() {
+        if z.custom == 1 && z.w == 0 {
+            continue;
+        }
         if z.custom == 1 {
             s += &format!(" {}x{}c", z.w, z.h);
         } else {
@@ -186,6 +190,80 @@ fn another_monitors_shapes_are_offered_and_the_sizes_stay() {
     o.chose((1920, 1200));
     o.capabilities(&mut after);
     assert!(after.aspects().iter().any(|a| a.0 == "16:10"));
+}
+
+/// Custom is always the list's last entry: the player's own size (the one started with, or one typed since: the one
+/// before kept for its shape), else empty; a size the list has is never Custom.
+#[test]
+fn custom_is_last_empty_or_the_players_own_size() {
+    let custom = |o: &Output| {
+        let mut c = LsCapabilities::default();
+        o.capabilities(&mut c);
+        let last = *c.sizes().last().expect("a Custom entry");
+        assert_eq!(last.custom, 1, "Custom last");
+        assert_eq!(c.sizes().iter().filter(|z| z.custom == 1).count(), 1, "one Custom");
+        (u32::from(last.w), u32::from(last.h))
+    };
+    let mut o = run("", (1920, 1080), (1920, 1080), false, true, (0, 0));
+    assert_eq!(custom(&o), (0, 0), "none of the player's own: empty");
+    o.chose((2560, 1440));
+    assert_eq!(custom(&o), (0, 0), "a listed size is not Custom");
+    o.chose((3440, 1440));
+    assert_eq!(custom(&o), (3440, 1440), "a size typed is Custom");
+    o.chose((1920, 1200));
+    assert_eq!(custom(&o), (1920, 1200), "the next one typed");
+    let mut c = LsCapabilities::default();
+    o.capabilities(&mut c);
+    assert!(c.aspects().iter().any(|a| a.0 == "21:9"), "the one before kept for its shape");
+    let started = run("", (1920, 1080), (1920, 1080), false, true, (3000, 1250));
+    assert_eq!(custom(&started), (3000, 1248), "the size started with, rounded down to 8");
+}
+
+/// The window moved to another monitor: its shapes are offered, Custom stays as it was (a size of the player's own
+/// its size, an empty one empty), whatever modes that monitor has.
+#[test]
+fn a_monitor_followed_leaves_custom_as_it_was() {
+    let custom = |o: &Output| {
+        let mut c = LsCapabilities::default();
+        o.capabilities(&mut c);
+        let last = *c.sizes().last().expect("a Custom entry");
+        (u32::from(last.w), u32::from(last.h))
+    };
+    let other = || Screens {
+        modes: parse_list("3440x1440,2560x1080,3840x1600"),
+        window: Some((3440, 1440)),
+        main: Some((1920, 1080)),
+    };
+    let mut set = run("", (1920, 1080), (1920, 1080), false, true, (3000, 1250));
+    set.follow(other());
+    assert_eq!(custom(&set), (3000, 1248), "a size of the player's own keeps its size");
+    let mut empty = run("", (1920, 1080), (1920, 1080), false, true, (0, 0));
+    empty.follow(other());
+    assert_eq!(custom(&empty), (0, 0), "an empty Custom stays empty");
+    let mut c = LsCapabilities::default();
+    empty.capabilities(&mut c);
+    assert!(c.aspects().iter().any(|a| a.0 == "21:9"), "the monitor's shape offered");
+}
+
+/// More sizes than the menu's 64 choices hold (the game's own and Custom with them): the largest LISTED kept, and a
+/// size chosen past them is Custom.
+#[test]
+fn past_the_menus_choices_the_largest_are_listed_and_a_size_past_them_is_custom() {
+    let list: Vec<String> =
+        (0..80).map(|i| format!("{}x{}", 1280 + 32 * i, (1280 + 32 * i) * 9 / 16 / 8 * 8)).collect();
+    let smallest = (1280, 720);
+    let start = Start { ultrawide: true, size: smallest, forced_modes: Some(list.join(",")), ..Start::default() };
+    let o = Output::new(start, Screens { modes: Vec::new(), window: Some((1920, 1080)), main: Some((1920, 1080)) });
+    let mut c = LsCapabilities::default();
+    o.capabilities(&mut c);
+    assert_eq!(c.sizes().len(), LISTED + 1, "the sizes listed and Custom");
+    let last = c.sizes()[LISTED];
+    assert_eq!(
+        (last.custom, u32::from(last.w), u32::from(last.h)),
+        (1, smallest.0, smallest.1),
+        "the size cut is Custom"
+    );
+    assert!(c.sizes()[..LISTED].iter().all(|z| u32::from(z.w) > 1280 + 32 * 17), "the largest kept");
 }
 
 #[test]

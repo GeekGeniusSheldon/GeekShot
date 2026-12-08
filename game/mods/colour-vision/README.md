@@ -8,7 +8,7 @@ effect.
 
 ## Settings and keys
 
-- `colour_vision` (choice: Off, Protan, Deutan, Tritan; Off; Graphics tab, Accessibility): kept in `longshot_options.ini`. The renderer reads the same row for the Insert menu's own palette.
+- `colour_vision` (choice: Off, Protan, Deutan, Tritan; Off; Display tab, Accessibility): kept in `longshot_options.ini`. The renderer reads the same row for the Insert menu's own palette.
 
 No keys.
 

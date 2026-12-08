@@ -385,13 +385,24 @@ pub fn preview(a: &J) -> Result<J, String> {
     Ok(J::Null)
 }
 
-/// `game.menu.caps({ sizes?: [[w, h], ...] })`: what this PC can run, as the renderer's capabilities say it.
+/// `game.menu.caps({ sizes?: [[w, h, pictureW?, pictureH?, "native" | "custom"?], ...] })`: what this PC can run, as
+/// the renderer's capabilities say it: each output size, the picture it makes, and whether it is the monitor's own or
+/// Custom (`[0, 0, 0, 0, "custom"]`: Custom with no size yet).
 pub fn caps(a: &J) -> Result<J, String> {
     bump();
     let mut c = host_sys::settings_link::LsCapabilities::default();
     for (i, z) in a.get("sizes").and_then(J::as_array).into_iter().flatten().enumerate().take(c.sizes.len()) {
         let n = |k: usize| z.get(k).and_then(J::as_u64).and_then(|v| u16::try_from(v).ok()).unwrap_or(0);
-        c.sizes[i] = host_sys::settings_link::LsSize { w: n(0), h: n(1), ..Default::default() };
+        let flag = z.get(4).and_then(J::as_str).unwrap_or("");
+        c.sizes[i] = host_sys::settings_link::LsSize {
+            w: n(0),
+            h: n(1),
+            picture_w: n(2),
+            picture_h: n(3),
+            native: u8::from(flag == "native"),
+            custom: u8::from(flag == "custom"),
+            ..Default::default()
+        };
         c.n_sizes = u16::try_from(i + 1).unwrap_or(u16::MAX);
     }
     host_sys::settings_link::fake_set(Some(c), host_sys::settings_link::status());

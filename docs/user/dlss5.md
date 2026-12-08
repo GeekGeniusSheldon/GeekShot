@@ -49,7 +49,8 @@ the row shows).
 
 ## The rows
 
-The **DLSS 5** rows of the Graphics tab, under the Upscaler's rows (after Sharpness), show only when all of these are true:
+The **DLSS 5** rows, the Graphics tab's **Neural Rendering** section (after the Upscaler's rows), show only when all of
+these are true (else the section is not there, its title too):
 
 - the file (NVIDIA's, or on Windows the FP16 one) is in one of the folders above;
 - the GPU is an NVIDIA GPU;

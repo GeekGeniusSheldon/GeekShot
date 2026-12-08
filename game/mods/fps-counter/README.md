@@ -26,9 +26,9 @@ Its test holds every frame, at Dev at the Large size, under 2 ms of script.
 
 The renderer's old rows, with their keys, all kept in `longshot_options.ini`:
 
-- `fps_counter` (choice: Off, FPS, Frame time, Graph, Breakdown, Dev; Off; Debug tab, after Cheats): the level.
+- `fps_counter` (choice: Off, FPS, Frame time, Graph, Breakdown, Dev; Off; Graphics tab, Global; its position and size on the Customize FPS Counter page): the level.
 - `fps_counter_position` (choice: the four corners; Top right) and `fps_counter_size` (Auto, Small, Medium, Large).
-- On the FPS counter details page: `version_and_hardware_at_every_level` (off), the Dev lines `vram_line` ...
+- On the Customize FPS Counter page: `version_and_hardware_at_every_level` (off), the Dev lines `vram_line` ...
   `write-backs_line`, `cpu_and_gpu_lines` and `render_lines` (all on).
 
 No keys.

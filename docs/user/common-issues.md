@@ -190,7 +190,7 @@ If the row can't be changed, the start sets it for the run (a `LONGSHOT_SET` lin
 
 ### Windows: HDR is on, but the game stays SDR
 
-The **HDR** row on the **Graphics** tab's **HDR** page in the menu (<kbd>F1</kbd>) says why under its help ("The picture stays
+The **HDR** row on the menu's **Display** tab (<kbd>F1</kbd>) says why under its help ("The picture stays
 SDR: ..."), and `longshot_log.txt` has the same in its `vk: HDR:` line.
 
 1. **"HDR is off for this display":** turn on **Use HDR** for the display the game is on, in Windows' **Settings >
