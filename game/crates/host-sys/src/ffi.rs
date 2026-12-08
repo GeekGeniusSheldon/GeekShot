@@ -468,15 +468,16 @@ unsafe extern "C" {
     /// The wheel's notches over the item carousel (host/nn_hid.c presses the row with them), positive away from the player.
     pub fn hos_mouse_item_wheel(notches: c_int);
 
-    // ---- the mouse in the game's own menus (host/display.c): Windows only, as the game's menus' mouse is (game-core's menus.rs has it under `_WIN32`; host/posix's display has none of it). ----
+    // ---- the mouse in the game's own menus (host/display.c; on Linux host/posix/display_sdl.c, which has no pointing in them: only a game screen up or gone). The rest is Windows only, as the game's menus' pointing is (game-core's menus.rs MOUSE_MENUS). ----
+    /// One of the game's menus is open this frame: the free mouse is its (Windows: its pointer; Linux: a mod window's clicks,
+    /// its buttons the game's controls, host/posix/display_sdl.c). Every platform.
+    pub fn hos_mouse_game_menu();
+    /// Frames go on with none of the game's menus open. Every platform.
+    pub fn hos_mouse_game_menu_gone();
 }
 
 #[cfg(windows)]
 unsafe extern "C" {
-    /// One of the game's menus is open this frame: the free mouse is its.
-    pub fn hos_mouse_game_menu();
-    /// Frames go on with none of the game's menus open.
-    pub fn hos_mouse_game_menu_gone();
     /// The wheel's notches since the last call, for a screen that takes only the wheel.
     pub fn hos_mouse_wheel_take() -> c_int;
     /// The free mouse over the game's menus: 1 shown, 2 hidden (the wheel only), 0 not the game's (and nothing).

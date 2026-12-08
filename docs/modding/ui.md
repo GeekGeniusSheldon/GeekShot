@@ -887,13 +887,14 @@ mount(
 ```
 
 A click or the mouse wheel over a window (or over its open dropdown's list) is the window's alone, never the game's as
-well, wherever the mouse is free: in the Insert menu, in play before the game takes the mouse, and on Windows on the
-game's own screens (the title, the pause and item screens), which free it. In play the game takes the mouse for its
-camera at a click anywhere else (a window with the focus first gives the input back to the game, at the first click
-outside it); while the camera has the mouse, the cursor is hidden and every click is the camera's, until the game lets
-it go: Esc (when Esc does not open the Insert menu) or the game's window losing the focus. On Linux the game's own
-screens do not free the mouse yet, so a window there takes clicks once the mouse is free. The mouse's side buttons
-(Mouse 4 and 5) stay the game's controls outside the Insert menu, over a window too.
+well, wherever the mouse is free: in the Insert menu, in play before the game takes the mouse, and on the game's own
+screens (the title, the pause and item screens), which free it and give it back to the camera as they close. In play
+the game takes the mouse for its camera at a click anywhere else (a window with the focus first gives the input back to
+the game, at the first click outside it); while the camera has the mouse, the cursor is hidden and every click is the
+camera's, until the game lets it go: Esc (when Esc does not open the Insert menu), one of its screens, or the game's
+window losing the focus. On Linux the game's screens have no pointing of their own: there a click away from a window
+is the mouse button's control, as the player bound it, never the camera's. The mouse's side buttons (Mouse 4 and 5) stay
+the game's controls outside the Insert menu, over a window too.
 
 ## World: labels over the world
 

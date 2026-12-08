@@ -55,10 +55,19 @@ def main():
     template = template.replace("/* ACTUAL_SDL_ADAPTER */", function(adapter, "void hos_sdl_mouse_position("))
     for name, source, signatures in (
         ("WINDOWS", win, ("int hos_mouse_pointer(", "static void pointer_publish_to(", "static void pointer_publish_at(", "static void pointer_update_to(", "static void pointer_update(", "static void mouse_capture(", "int hos_mouse_game_pointer(", "static uint32_t button_bit(", "static void game_menu_press(", "static void menu_press(", "static void pointer_release(", "static void menus_mouse(", "static void menu_mouse(")),
-        ("SDL", sdl, ("int hos_mouse_pointer(", "static void pointer_publish_with(", "static void pointer_publish_at(", "static void pointer_update(", "static void drawable_size(", "static uint32_t sdl_button_bit(", "void hos_posix_post_message(", "static void menu_mouse(")),
+        ("SDL", sdl, ("int hos_mouse_pointer(", "static void pointer_publish_with(", "static void pointer_publish_at(", "static void pointer_update(", "static void drawable_size(", "static uint32_t sdl_button_bit(", "void hos_posix_post_message(",
+                      # (a game screen's mouse on Linux: let go and given back, its buttons the game's controls)
+                      "int hos_mouse_screen_buttons(", "static void screen_buttons_tell(", "static void menu_mouse(", "static void game_menu_mouse(",
+                      "void hos_mouse_game_menu(void)", "void hos_mouse_game_menu_gone(void)", "static void game_menu_take(")),
     ):
         # The current baseline lacks pointer_update: retain its actual consumer for the causal comparison.
         functions = [function(source, sig) for sig in signatures if sig in source]
+        if name == "SDL" and "static void game_menu_mouse(" not in source:
+            # (a host before Linux's game screens (#3501's parent): the game's word goes nowhere and the screen names no
+            #  press, so its own handlers are what the screen cases run and fail on)
+            functions.append("void hos_mouse_game_menu(void) {}\nvoid hos_mouse_game_menu_gone(void) {}\n"
+                             "static void game_menu_take(void) {}\n"
+                             "int hos_mouse_screen_buttons(uint32_t *d) { *d = 0; return 0; }")
         # (where a click is the UI's: the host's block whole, its state and its tests, ahead of what uses it; a host
         #  before it (--source at main) has none: a stand-in that keeps nothing, so its own handlers are what is tested)
         if "/* (longshot, MkwVkHost.ui_hits" in source:
@@ -114,6 +123,14 @@ def main():
                                 + ("[[maybe_unused]] void wheel_ev_at(float notches, float x, float y) { HosSdlEvent e{};e.wheel=notches;e.x=x;e.y=y;e.at=1;wheel_ev_with(e); }"
                                  if "int at;" in sdl_h else   # (an event with no point of its own: the wheel as it comes there)
                                  "[[maybe_unused]] void wheel_ev_at(float notches, float, float) { wheel_ev(notches); }"))
+    # (the mouse's motion, its case whole: the camera's while it has the mouse, the free pointer's otherwise)
+    start = sdl.index("                case HOS_SDL_EV_MOUSE_MOTION:")
+    end = sdl.index("                case HOS_SDL_EV_", start + 40)
+    template = template.replace("/* ACTUAL_SDL_MOTION */", "void motion(float x, float y, float dx, float dy) { HosSdlEvent e{};e.x=x;e.y=y;e.dx=dx;e.dy=dy; switch((int)HOS_SDL_EV_MOUSE_MOTION) {" + sdl[start:end] + "} }")
+    # (the window losing the focus, its case whole: what a game screen's presses become then)
+    start = sdl.index("                case HOS_SDL_EV_FOCUS_LOST:")
+    end = sdl.index("                case HOS_SDL_EV_", start + 40)
+    template = template.replace("/* ACTUAL_SDL_FOCUS_LOST */", "void focus_lost() { switch((int)HOS_SDL_EV_FOCUS_LOST) {" + sdl[start:end] + "} }")
     if "static void pointer_update(" not in sdl:
         template = template[:template.index("int main() {")] + "int main() { MkwVkPointer p{}; std::thread t([&] { int w, h; sdl::hos_mouse_pointer(&p); sdl::drawable_size(sdl::window, &w, &h); }); t.join(); }"
     # (#3226: the renderer passes the pointer's buttons on to the UI page masked by MKW_UI_BUTTONS, the side buttons' bits

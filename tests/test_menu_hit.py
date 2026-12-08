@@ -39,7 +39,8 @@ def sources():
     down = loop[loop.index("case HOS_SDL_EV_MOUSE_DOWN:"):]
     down = down[:down.index("break;")]
     if ("if (menu_open || (!(bit & (HOS_MOUSE_X1 | HOS_MOUSE_X2)) && ui_owns(e.x, e.y, &due)) ||" not in down
-            or "} else if (renderer && !__atomic_load_n(&mouse_captured, __ATOMIC_RELAXED)) mouse_capture(1);" not in down):
+            or "} else {\n                        ui_held &= ~bit;" not in down
+            or "else if (renderer && !__atomic_load_n(&mouse_captured, __ATOMIC_RELAXED)) {\n                            mouse_capture(1);" not in down):
         raise SystemExit("display_sdl.c: a click with the menu open captures the mouse")
     down = win[win.index("case WM_LBUTTONDOWN:"):]
     down = down[:down.index("return 0;")]

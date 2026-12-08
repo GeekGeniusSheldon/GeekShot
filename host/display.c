@@ -86,6 +86,12 @@ static int game_menu_open;
    menu takes, stay their controls'. host/nn_hid.c mouse_buttons_arm) */
 static volatile LONG game_menu_mouse;
 int hos_mouse_in_game_menu(void) { return (int)game_menu_mouse; }
+/* (nn_hid.c) Linux's game screens with the mouse let go and no pointing of their own (host/posix/display_sdl.c): here the
+   game's menus point with it, hos_mouse_in_game_menu */
+int hos_mouse_screen_buttons(uint32_t *down) {
+    *down = 0;
+    return 0;
+}
 static volatile LONG64 game_menu_seen_ns;
 static HosPointer game_pointer = HOS_POINTER_INIT;
 /* The cursor over the game's window, in play and in the game's menus (not the Insert menu), is shown until the pads or

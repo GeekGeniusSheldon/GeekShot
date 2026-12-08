@@ -143,6 +143,79 @@ int main(void) {
     release(), mouse_buttons_arm(0, 1), held[VK_XBUTTON1] = 1, mouse_buttons_arm(1, 0), mouse_buttons_arm(0, 1);
     CHECK(bound_down(HOS_SW_B, 1));    /* from the menu into play and back, held: one press */
     release(), mouse_buttons_arm(0, 0);
+    /* a game screen on Linux, the mouse let go and no pointing of the game's: the window's own events alone say which
+       presses are its controls, each from its down to its up (host/posix/display_sdl.c hos_mouse_screen_buttons: 1 left,
+       2 right, 4 middle, 8 and 16 the side buttons) */
+    held[VK_LBUTTON] = 1, mouse_buttons_arm_screen(0, 0, 1, 1, 0);
+    CHECK(bound_down(HOS_SW_Y, 1));    /* the left button on the screen: Y, from the first read that sees it */
+    release(), mouse_buttons_arm_screen(0, 0, 1, 0, 0);
+    CHECK(!bound_down(HOS_SW_Y, 1));
+    held[VK_LBUTTON] = 1, mouse_buttons_arm_screen(0, 0, 1, 0, 0);
+    CHECK(!bound_down(HOS_SW_Y, 1));   /* down, but the UI's (a click on a mod window): not the game's */
+    release(), mouse_buttons_arm_screen(0, 0, 1, 0, 0);
+    held[VK_RBUTTON] = held[VK_MBUTTON] = held[VK_XBUTTON1] = 1, mouse_buttons_arm_screen(0, 0, 1, 2 | 4 | 8, 0);
+    CHECK(bound_down(HOS_SW_ZL, 1) && bound_down(HOS_SW_R, 1) && bound_down(HOS_SW_B, 1));
+    release(), mouse_buttons_arm_screen(0, 0, 1, 0, 0);
+    CHECK(!bound_down(HOS_SW_ZL, 1) && !bound_down(HOS_SW_R, 1) && !bound_down(HOS_SW_B, 1));
+    /* Y counted, then let go and pressed again on a mod window between two reads: the screen's word is gone, so the
+       new press, the UI's, is no Y though the button is down at both reads */
+    held[VK_LBUTTON] = 1, mouse_buttons_arm_screen(0, 0, 1, 1, 0);
+    CHECK(bound_down(HOS_SW_Y, 1));
+    mouse_buttons_arm_screen(0, 0, 1, 0, 0);
+    CHECK(!bound_down(HOS_SW_Y, 1));
+    /* that UI press still held as the screen closes and the camera takes the mouse: not Y till let go and pressed */
+    mouse_buttons_arm(1, 0);
+    CHECK(!bound_down(HOS_SW_Y, 1));
+    release(), mouse_buttons_arm(1, 0), held[VK_LBUTTON] = 1, mouse_buttons_arm(1, 0);
+    CHECK(bound_down(HOS_SW_Y, 1));
+    release(), mouse_buttons_arm(0, 0);
+    /* held in play as a screen opens (the ocarina's song sheet, ZL held, lets the capture go): the host names it for the
+       screen till its up, so it is the same press till let go */
+    mouse_buttons_arm(1, 0), held[VK_RBUTTON] = 1, mouse_buttons_arm(1, 0);
+    CHECK(bound_down(HOS_SW_ZL, 1));
+    mouse_buttons_arm_screen(0, 0, 1, 2, 0);
+    CHECK(bound_down(HOS_SW_ZL, 1));
+    release(), mouse_buttons_arm_screen(0, 0, 1, 0, 0);
+    CHECK(!bound_down(HOS_SW_ZL, 1));
+    /* the game's input held (the Insert menu, a mod window with the focus): nothing counts, and a press made meanwhile
+       never does, till let go and pressed again with the input free */
+    held[VK_XBUTTON1] = 1, mouse_buttons_arm_screen(0, 0, 1, 8, 1);
+    CHECK(!bound_down(HOS_SW_B, 1));
+    mouse_buttons_arm_screen(0, 0, 1, 8, 0);
+    CHECK(!bound_down(HOS_SW_B, 1));
+    release(), mouse_buttons_arm_screen(0, 0, 1, 0, 0), held[VK_XBUTTON1] = 1, mouse_buttons_arm_screen(0, 0, 1, 8, 0);
+    CHECK(bound_down(HOS_SW_B, 1));
+    mouse_buttons_arm_screen(0, 0, 1, 8, 1);   /* (and held again while it counts: nothing, till the input is free) */
+    CHECK(!bound_down(HOS_SW_B, 1));
+    /* Y on the screen, still held as the screens close and the camera takes the mouse: Y on while the window names that
+       same press (it does till its up), off once it does not: let go and pressed again on a mod window between two
+       reads, the button down at both, is the UI's press */
+    release(), mouse_buttons_arm_screen(0, 0, 1, 0, 0);
+    held[VK_LBUTTON] = 1, mouse_buttons_arm_screen(0, 0, 1, 1, 0);
+    CHECK(bound_down(HOS_SW_Y, 1));
+    mouse_buttons_arm_screen(1, 0, 0, 1, 0);
+    CHECK(bound_down(HOS_SW_Y, 1));
+    mouse_buttons_arm_screen(1, 0, 0, 1, 0);
+    CHECK(bound_down(HOS_SW_Y, 1));
+    mouse_buttons_arm_screen(1, 0, 0, 0, 0);
+    CHECK(!bound_down(HOS_SW_Y, 1));
+    mouse_buttons_arm_screen(1, 0, 0, 0, 0);
+    CHECK(!bound_down(HOS_SW_Y, 1));
+    release(), mouse_buttons_arm(1, 0), held[VK_LBUTTON] = 1, mouse_buttons_arm(1, 0);
+    CHECK(bound_down(HOS_SW_Y, 1));   /* (let go: a press of the camera's mouse is Y as ever) */
+    release(), mouse_buttons_arm(0, 0);
+    /* a press the UI took (told shifted by 8), the system's state read apart and still showing the up before it: never
+       armed meanwhile, so it is no Y when the system's state shows it down; let go (the window's up), Y as ever */
+    release(), mouse_buttons_arm(1, 0);
+    mouse_buttons_arm_screen(1, 0, 0, 1u << 8, 0);
+    CHECK(!bound_down(HOS_SW_Y, 1));
+    held[VK_LBUTTON] = 1, mouse_buttons_arm_screen(1, 0, 0, 1u << 8, 0);
+    CHECK(!bound_down(HOS_SW_Y, 1));
+    mouse_buttons_arm_screen(1, 0, 0, 0, 0);   /* (let go in the window; the system's state still down) */
+    CHECK(!bound_down(HOS_SW_Y, 1));
+    release(), mouse_buttons_arm(1, 0), held[VK_LBUTTON] = 1, mouse_buttons_arm(1, 0);
+    CHECK(bound_down(HOS_SW_Y, 1));
+    release(), mouse_buttons_arm(0, 0);
     /* Enter with Alt is fullscreen, not Plus */
     game_bind(HOS_BIND_KEY, HOS_SW_PLUS, 0, VK_RETURN);
     release(), held[VK_RETURN] = held[VK_MENU] = 1;
