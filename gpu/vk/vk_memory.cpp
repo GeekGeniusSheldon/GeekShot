@@ -5187,7 +5187,7 @@ bool sparse_fill(Pool& p, VkBuffer buffer, const VkMemoryRequirements& req, cons
         if (!live[i]) continue;
         VkDeviceMemory m = VK_NULL_HANDLE;
         uint64_t off = 0;
-        if (!alloc_sparse_block(req, blocks[i], m, off)) {
+        if (!alloc_sparse_block(req, blocks[i], m, off, SparseBlock::mirror)) {
             ok = false;
             break;
         }
@@ -7717,7 +7717,7 @@ void sparse_grow_all(const std::vector<Pool*>& pools) {
             VkDeviceMemory m = VK_NULL_HANDLE;
             uint64_t off = 0;
             if (short_of_memory || mirror_bytes + taking + b > mirror_budget() ||
-                !alloc_sparse_block(sparse_req_of(p), p.blocks[i], m, off)) {
+                !alloc_sparse_block(sparse_req_of(p), p.blocks[i], m, off, SparseBlock::mirror)) {
                 short_of_memory = true;   // (the rest stay in guest memory, read there, and are wanted again when bound)
                 p.blocks[i] = nullptr;
                 continue;
@@ -8089,7 +8089,7 @@ void shadow_bind(Pool& p, const std::vector<VkBufferCopy>& ranges) {
             if (p.shadow_blocks[i] || !shadow_room(b)) continue;
             VkDeviceMemory m = VK_NULL_HANDLE;
             uint64_t off = 0;
-            if (!alloc_sparse_block(p.shadow_req, p.shadow_blocks[i], m, off)) {
+            if (!alloc_sparse_block(p.shadow_req, p.shadow_blocks[i], m, off, SparseBlock::shadow)) {
                 p.shadow_blocks[i] = nullptr;
                 break;
             }

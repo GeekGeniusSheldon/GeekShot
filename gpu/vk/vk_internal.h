@@ -662,12 +662,16 @@ uint64_t cap_arena_give_back();   // (longshot: under memory pressure, the arena
 bool create_device_buffer(uint64_t size, VkBufferUsageFlags usage, VkBuffer& buffer, VmaAllocation& allocation, bool dedicated = false);
 // (vk_vma.cpp, RX_VK_MIRROR_SPARSE: a sparse-resident buffer, and its blocks' memory one at a time)
 bool create_sparse_buffer(uint64_t size, VkBufferUsageFlags usage, VkBuffer& buffer, VkMemoryRequirements& req);
-bool alloc_sparse_block(const VkMemoryRequirements& req, VmaAllocation& allocation, VkDeviceMemory& memory, uint64_t& offset);
+enum class SparseBlock { mirror, shadow };   // (a sparse mirror's page, in their pool; a write-back shadow's, in VMA's blocks)
+bool alloc_sparse_block(const VkMemoryRequirements& req, VmaAllocation& allocation, VkDeviceMemory& memory, uint64_t& offset,
+                        SparseBlock use);
 void free_sparse_block(VmaAllocation allocation);
 void destroy_sparse_buffer(VkBuffer buffer);
 /// Device-local memory this process uses and what the driver allows it now (VK_EXT_memory_budget), summed over the
 /// device-local heaps; false when unknown
 bool vram_usage(uint64_t* used, uint64_t* budget, uint64_t* block_free = nullptr);
+/// (vk_vma.cpp) vram_usage's block_free less the sparse mirrors' pool's free space, which only their pages take
+uint64_t reusable_block_free(uint64_t block_free);
 /// (vk_memory.cpp) the largest device-local heap's size: the card's video memory (0: none)
 uint64_t device_vram_bytes();
 /// (a test: RX_VK_TEST_VRAM_MB=<n> takes the card's VRAM as at most n MB wherever the renderer sizes something by it: the

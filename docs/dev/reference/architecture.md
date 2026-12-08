@@ -331,8 +331,9 @@ for memory back when the card is nearly full. `tests/test_mem_account.py` checks
 
 ### The budget line
 
-The line appears every 600 presents, after `vk: memory:`, `vk: memory heaps:`, `vk: image blocks`,
-`vk: render target images:` and `vk: VRAM:`:
+The line appears every 600 presents, after `vk: memory:`, `vk: memory heaps:`, `vk: default blocks` (what VMA's own
+blocks hold, by memory type), `vk: image blocks`, `vk: sparse mirror blocks` (their pool's 64 KB pages, and the pages
+the driver refused it a new block for), `vk: render target images:` and `vk: VRAM:`:
 
 ```
 vk: budget: VRAM <sum> of <allowed> MB (<used> MB by the driver, <unaccounted> MB unaccounted): <pool> <MB>, ...; RAM <sum> MB (the process's private memory <private> MB): <pool> <MB>, ...
