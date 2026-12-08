@@ -1,0 +1,887 @@
+﻿MSBT文件,消息键,中文,英文
+ActorMsg\Enemy.msbt,Enemy_Gohma_Larva_Caption_00,,"A newly born form of Gohma. The
+eggs these emerge from are extremely
+vulnerable to impacts and can be
+easily broken."
+ActorMsg\Enemy.msbt,Enemy_MiddleBoss_Poe_Meg_Caption_00,,"The oldest of the four sisters who
+haunted the Forest Temple. Though
+she could create copies of herself, the
+original always gave herself away."
+ActorMsg\PouchContent.msbt,Item_Bottle_BlueFire_ShopCaption,"某些地方的冰好像只有用它才能融化。
+可以装进空瓶子保存。",
+ActorMsg\PouchContent.msbt,Item_Bottle_Bug_ShopCaption,"看上去只是普通的虫。
+可以装进空瓶子保存。",
+ActorMsg\PouchContent.msbt,Item_Bottle_Fish_ShopCaption,"现抓现卖！
+可以装进空瓶子保存。",
+ActorMsg\PouchContent.msbt,Item_Bottle_Milk_Caption,,"Drink this farm-fresh milk to recover a
+few of your hearts. A full bottle has two
+servings, so you can save some for later!"
+ActorMsg\PouchContent.msbt,Item_DinFire_GetCaption,,Cast this magic to create an orb of divine fire!
+ActorMsg\PouchContent.msbt,Item_FaroreWind_GetCaption,,"Cast this magic to create a warp point within
+a dungeon and cast it again to warp there."
+ActorMsg\PouchContent.msbt,Shop_BombchuBundle_01_ShopCaption,,"Newfangled mouse-shaped bombs that move
+on their own. Bargain 10-pack."
+ActorMsg\PouchContent.msbt,Shop_BombchuBundle_02_ShopCaption,,"Newfangled mouse-shaped bombs that move
+on their own. Special 20-pack."
+ActorMsg\PouchContent.msbt,Shop_BombchuBundle_03_ShopCaption,,"Newfangled mouse-shaped bombs that move
+on their own."
+ActorMsg\PouchContent.msbt,Shop_BombchuBundle_04_ShopCaption,,"Newfangled mouse-shaped bombs that move
+on their own. Handy three-pack."
+ActorMsg\PouchContent.msbt,Shop_BombchuBundle_05_ShopCaption,,"Newfangled mouse-shaped bombs that move
+on their own. Handy five-pack."
+ActorMsg\PouchContent.msbt,Shop_BombchuBundle_06_ShopCaption,,"Newfangled mouse-shaped bombs that move
+on their own. Bargain eight-pack."
+ActorMsg\PouchContent.msbt,Shop_BombchuBundle_07_ShopCaption,,"Newfangled mouse-shaped bombs that move
+on their own. Bargain 15-pack."
+ActorMsg\PouchContent.msbt,Shop_BombchuBundle_08_ShopCaption,,"Newfangled mouse-shaped bombs that move
+on their own. Featured 30-pack."
+ChallengeMsg\Info_Defeat_Ganon.msbt,Step02,,"As Link stood frozen before Ganondorf's Castle, he heard
+the voice of Rauru: ""Hero Link—save Princess Zelda,
+imprisoned within, and defeat Ganondorf."" And with that,
+the power of the sages created a bridge to the castle."
+ChallengeMsg\Info_Defeat_Ganon.msbt,Step08_NextAction,,Save [0:3 00-00]Hyrule[0:3 FF-FF].
+ChallengeMsg\Info_Get_Epona.msbt,AfterTalkMalon_NextAction,,Is there any way to save [0:3 00-00]Epona[0:3 FF-FF]?
+ChallengeMsg\Info_Get_StoneOfWater.msbt,Step01,,"Link set out in search of a new Spiritual Stone when Impa
+appeared before him. ""The Spiritual Stone of Water is
+safeguarded by the Zora,"" she said, adding that they live
+far upstream at the source of Hyrule Field's only river."
+ChallengeMsg\Info_SageOfFire.msbt,Complete,,"Seven years after his last visit, Link traveled to Goron City
+and found it empty save for Darunia's son. He told Link that
+Darunia had gone to the Fire Temple. The evil dragon
+Volvagia waited there.
+
+Link rescued captive Gorons on his way through the
+Fire Temple. He didn't catch up with Darunia afterward,
+but he did manage to defeat Volvagia.
+
+He found Darunia, who had awakened as the Sage of Fire,
+in the Chamber of Sages. There, Darunia awarded Link the
+Fire Medallion, saying, ""We're brothers, Link! Brothers
+forever, and don't you forget it!"""
+ChallengeMsg\Info_SageOfFire.msbt,GetBossKey_NextAction,,"Save the captive Gorons in the Fire Temple.
+[0:3 00-00]Gorons[0:3 FF-FF] held captive: [0:3 00-00][2:1 13-00-4E-75-6D-62-65-72-4F-66-43-6F-75-67-68-74-47-6F-72-6F-6E-FF-FF-00]"
+ChallengeMsg\Info_SageOfForest.msbt,Complete,,"Sheik told Link he would find someone awaiting the ""time
+of awakening"" at the Forest Temple. With the Hookshot
+obtained in the Kakariko Village graveyard, Link entered
+the Forest Temple and defeated Phantom Ganon.
+
+The sage awaiting the time of awakening was Saria, and
+she became the Sage of the Forest. She will wait in the
+Chamber of Sages until she is needed.
+
+""I...can never return to the world I knew,"" she told Link. But
+she promised to always be his friend, and she entrusted him
+with the Forest Medallion."
+ChallengeMsg\Info_SageOfWater.msbt,Step05,,"Link saved King Zora from his icy state. According to Sheik,
+whom Link met in the Ice Cavern, the Serenade of Water
+would take Link ""to the Water Temple's grounds."" There,
+Link would find the cause of the ice covering Zora Domain."
+ChallengeMsg\Info_SubEvent_MaskSalesman.msbt,UntilRentMaskOfBunny,,"Link handed over the money for the Spooky Mask, and the
+shop owner told him a new item had arrived. A cute hood
+sat on the shelf."
+ChallengeMsg\Info_SubEvent_MaskSalesman.msbt,UntilRentMaskOfSkull,,"Link handed over the money for the Keaton Mask, and the
+shop owner told him that new masks had arrived. A strange
+new monster mask was on display."
+ChallengeMsg\Info_SubEvent_MaskSalesman.msbt,UntilRentMaskOfSkull_NextAction,,Borrow a [0:3 00-00]new mask[0:3 FF-FF].
+ChallengeMsg\Info_SubEvent_MaskSalesman.msbt,UntilRentMaskOfSpooky,,"Link handed over the money for the Skull Mask, and the
+shop owner told him that a new mask had arrived. An odd
+wooden mask with a sad expression sat on the shelf."
+ChallengeMsg\Info_SubEvent_MaskSalesman.msbt,UntilRentMaskOfSpooky_NextAction,,Borrow a [0:3 00-00]new mask[0:3 FF-FF].
+EventFlowMsg\AllSage.msbt,Talk_0001,,"[3:0 16-01-00][4:0 0C-00-41-74-74-65-6E-74-69-6F-6E-5F-30-31-00]We have to hurry and save Princess Zelda![0:4]I sense sinister magical power emanating from
+where Hyrule Castle used to be.[0:4][5:1]I'm sure Ganondorf is there. Which means
+Princess Zelda's there too...[0:4][3:0 16-01-00][4:0 12-00-54-61-6C-6B-45-6E-64-50-6F-73-69-74-69-76-65-5F-30-31-00]Let's head to the castle!"
+EventFlowMsg\Dm_Awake_Forest.msbt,Dm_Awake_Forest_Text_011_b,,I...can never return to the world I knew.
+EventFlowMsg\Dm_DeathMtTrail_0020.msbt,Dm_DeathMtTrail_0020_Text_004_b,,I knew what had happened right then and there.
+EventFlowMsg\Dm_DeathMtTrail_0020.msbt,Dm_DeathMtTrail_0020_Text_026_b,,"I knew I couldn't trust 'em. The whole time they
+were talkin', they had this real sneaky look."
+EventFlowMsg\Dm_FairyFountain_Courage.msbt,Dm_fairyFountain_Courage_0002_01,,"[4:0 09-00-4C-61-75-67-68-53-5F-30-30-00]Ohohoho... Thank you for your offering.[0:4]BOY, you're rich![0:4]Is it safe to assume you were just being generous,
+then?[5:1] You wouldn't be looking for a new power,
+would you?[5:0] Hm?[0:4][4:0 08-00-48-61-70-70-79-5F-30-30-00]Oh, I'm just teasing![5:1] Now hold still."
+EventFlowMsg\Dm_FairyFountain_Din.msbt,Dm_FairyFountain_0004_01,,"[4:0 0F-00-54-61-6C-6B-50-6F-73-69-74-69-76-65-5F-30-30-00]If you're here,[5:0] it must mean you want a new
+power for yourself.[0:4]And if that's the case,[5:0] might I request an [0:3 00-00]offering[0:3 FF-FF]
+in exchange?"
+EventFlowMsg\Dm_FairyFountain_Din.msbt,Dm_FairyFountain_0008_01,,"If you do,[5:0] I'll grant you a new power...[5:1] Doesn't that
+sound nice?"
+EventFlowMsg\Dm_FairyFountain_Din.msbt,Dm_FairyFountain_0302_02,,I knew you'd be back.[5:1] Ohoho...
+EventFlowMsg\Dm_FairyFountain_Din.msbt,Dm_FairyFountain_0303_01,,"You want a new power, don't you?[5:1] If so, you'll
+surely make me an offering..."
+EventFlowMsg\Dm_FairyFountain_Din.msbt,Dm_FairyFountain_0303_02,,"You need a new power, don't you?[5:1] Then I need
+an offering."
+EventFlowMsg\Dm_FairyFountain_Din.msbt,Dm_FairyFountain_0303_03,,"You want that new power, don't you?[5:1] I ask only
+for an offering."
+EventFlowMsg\Dm_FairyFountain_Din.msbt,Dm_FairyFountain_0304_03,,"Offer me [0:3 00-00][2:1 11-00-47-72-65-61-74-46-61-69-72-79-5F-50-72-69-63-65-31-FF-FF-00] rupees[0:3 FF-FF], and I shall grant you a
+new power."
+EventFlowMsg\Dm_FairyFountain_Din.msbt,Dm_FairyFountain_0305_03,,"Offer me [0:3 00-00][2:1 11-00-47-72-65-61-74-46-61-69-72-79-5F-50-72-69-63-65-32-FF-FF-00] rupees[0:3 FF-FF], and I shall grant you a
+new power."
+EventFlowMsg\Dm_FairyFountain_Din.msbt,Dm_FairyFountain_0306_03,,"Offer me [0:3 00-00][2:1 11-00-47-72-65-61-74-46-61-69-72-79-5F-50-72-69-63-65-33-FF-FF-00] rupees[0:3 FF-FF], and I shall grant you a
+new power."
+EventFlowMsg\Dm_FairyFountain_Din.msbt,Dm_FairyFountain_0307_03,,"Offer me [0:3 00-00][2:1 11-00-47-72-65-61-74-46-61-69-72-79-5F-50-72-69-63-65-34-FF-FF-00] rupees[0:3 FF-FF], and I shall grant you a
+new power."
+EventFlowMsg\Dm_FairyFountain_Din.msbt,Dm_FairyFountain_0308_03,,"Offer me [0:3 00-00][2:1 11-00-47-72-65-61-74-46-61-69-72-79-5F-50-72-69-63-65-35-FF-FF-00] rupees[0:3 FF-FF], and I shall grant you a
+new power."
+EventFlowMsg\Dm_FairyFountain_Din.msbt,Dm_FairyFountain_0309_03,,"Offer me [0:3 00-00][2:1 11-00-47-72-65-61-74-46-61-69-72-79-5F-50-72-69-63-65-36-FF-FF-00] rupees[0:3 FF-FF], and I shall grant you a
+new power."
+EventFlowMsg\Dm_FairyFountain_Din.msbt,Dm_FairyFountain_0500_01,,"[4:0 03-00-53-61-64-00]How unfortunate...[5:1] Then you don't want a
+new power?"
+EventFlowMsg\Dm_FairyFountain_Din.msbt,Dm_FairyFountain_0600_03,,"[4:0 03-00-53-61-64-00]Hm...[5:0] Sorry, but you don't have enough rupees for
+me to grant you a new power."
+EventFlowMsg\Dm_FairyFountain_Din.msbt,Dm_FairyFountain_0601,,"Come back once you've saved up [2:1 11-00-47-72-65-61-74-46-61-69-72-79-5F-50-72-69-63-65-31-FF-FF-00] rupees,
+and make your offering then, yes?"
+EventFlowMsg\Dm_FairyFountain_Din.msbt,Dm_FairyFountain_0602,,"Come back once you've saved up [2:1 11-00-47-72-65-61-74-46-61-69-72-79-5F-50-72-69-63-65-32-FF-FF-00] rupees
+and make your offering then, yes?"
+EventFlowMsg\Dm_FairyFountain_Din.msbt,Dm_FairyFountain_0603,,"Come back once you've saved up [2:1 11-00-47-72-65-61-74-46-61-69-72-79-5F-50-72-69-63-65-33-FF-FF-00] rupees
+and make your offering then, yes?"
+EventFlowMsg\Dm_FairyFountain_Din.msbt,Dm_FairyFountain_0604,,"Come back once you've saved up [2:1 11-00-47-72-65-61-74-46-61-69-72-79-5F-50-72-69-63-65-34-FF-FF-00] rupees
+and make your offering then, yes?"
+EventFlowMsg\Dm_FairyFountain_Din.msbt,Dm_FairyFountain_0605,,"Come back once you've saved up [2:1 11-00-47-72-65-61-74-46-61-69-72-79-5F-50-72-69-63-65-35-FF-FF-00] rupees
+and make your offering then, yes?"
+EventFlowMsg\Dm_FairyFountain_Din.msbt,Dm_FairyFountain_0606,,"Come back once you've saved up [2:1 11-00-47-72-65-61-74-46-61-69-72-79-5F-50-72-69-63-65-36-FF-FF-00] rupees
+and make your offering then, yes?"
+EventFlowMsg\Dm_FairyFountain_Din.msbt,Dm_FairyFountain_Din_0001_01,,"[4:0 09-00-4C-61-75-67-68-53-5F-30-30-00]Welcome to my fountain.[0:4]Hee hee...[5:1] Speechless, are you?[0:4]I, a Great Fairy of Magic, thank you for
+your offering.[0:4]As promised, I will now grant you a new power."
+EventFlowMsg\Dm_FairyFountain_Frore.msbt,Dm_FairyFountain_Frore_0002_01,,"[4:0 09-00-4C-61-75-67-68-53-5F-30-30-00]Thank you for your offering.[0:4]Now allow me to grant you the new power that
+you seek.[5:1] You just stand right there..."
+EventFlowMsg\Dm_FairyFountain_Nayru.msbt,Dm_FairyFountain_Nayru_0002_01,,"[4:0 09-00-4C-61-75-67-68-53-5F-30-30-00]Thank you for your offering.[0:4]Now allow me to grant you your new power.[0:4]You may feel a little pinch, but just be a good boy
+and hold still for me."
+EventFlowMsg\Dm_FairyFountain_Wisdom.msbt,Dm_FairyFountain_Wisdom_0002_01,,"[4:0 09-00-4C-61-75-67-68-53-5F-30-30-00]Thank you for your gracious offering.[0:4]You must want a new power, hm?[5:1] Ohoho...[5:0] It'd be
+cruel to keep you waiting, I suppose.[0:4]Now hold still."
+EventFlowMsg\Dm_Gerudo_0020.msbt,Dm_Gerudo_0020_0001,,"[3:0 0F-01-00]One of the newer guys on my crew, Shiro, was
+going on about the Gerudo and how cool they
+were,[5:0] and I got swept up in the thrill of it all."
+EventFlowMsg\Dm_Gerudo_0020.msbt,Dm_Gerudo_0020_0004,,"[3:0 10-01-00][4:0 09-00-50-72-61-69-73-65-5F-30-31-00]I never expected someone this handsome would
+show up to save me...[5:0] Thank you![5:1] Name's Jiro."
+EventFlowMsg\Dm_Gerudo_0020.msbt,Dm_Gerudo_0020_0014,,"[3:0 03-00-00][4:0 08-00-54-68-69-6E-6B-5F-30-30-00]I'm the youngest, newest guy on the crew.[5:0] It's not
+like I could disagree.[5:1] I had no choice..."
+EventFlowMsg\Dm_HrlCastle_0035.msbt,Dm_HrlCastle_0035_0003,,[4:0 1C-00-44-6D-5F-48-72-6C-43-61-73-74-6C-65-5F-30-30-33-35-5F-30-30-30-33-5F-53-70-5F-30-30-00]I knew it!
+EventFlowMsg\Dm_HrlCastle_0035.msbt,Dm_HrlCastle_0035_0008,,"[4:0 1C-00-44-6D-5F-48-72-6C-43-61-73-74-6C-65-5F-30-30-33-35-5F-30-30-30-38-5F-53-70-5F-30-30-00]So when I saw you, I knew."
+EventFlowMsg\Dm_HrlCastle_0035.msbt,Dm_HrlCastle_0035_0009,,"I knew the dream was prophetic...[5:1]and that you
+are the messenger from the forest!"
+EventFlowMsg\Dm_HrlCastle_0050.msbt,Dm_HrlCastle_0050_0043,,"[3:0 0F-01-00]The Triforce is the golden sacred triangle created
+by the three goddesses—[5:0]the creators of Hyrule.[0:4]It is said that anyone who touches it can have
+their wish granted.[0:4]Even if the wish comes from one with a
+wicked heart..."
+EventFlowMsg\Dm_InsideGanonCastle_0000.msbt,Dm_InsideGanonCastle_0000_Text_003_b,,"Hero Link—save Princess Zelda,
+imprisoned within, and defeat Ganondorf."
+EventFlowMsg\Dm_InsideGanonCastle_0075.msbt,Dm_InsideGanonCastle_0075_Text_000_b,,"The evil power in this place has been put asunder.
+Hero of Time, you must save Princess Zelda."
+EventFlowMsg\Dm_Kokiri_0000.msbt,Dm_Kokiri_0000_Text_000_b,,"Long ago, there was a land called Hyrule,
+created by beings of supreme divinity."
+EventFlowMsg\Dm_Kokiri_0060.msbt,Dm_Kokiri_0060_0000,,[3:0 01-01-00][4:0 08-00-48-61-70-70-79-5F-30-31-00]Aha! I knew it!
+EventFlowMsg\Dm_Kokiri_0110.msbt,Dm_Kokiri_0110_Text_001_b,,"With her mighty flaming arms, she cultivated
+the soil and created the red lands."
+EventFlowMsg\Dm_Kokiri_0150.msbt,Dm_Kokiri_0150_Text_002_b,,I knew it... You're going to leave...
+EventFlowMsg\Dm_Kokiri_0150.msbt,Dm_Kokiri_0150_Text_003_b,,"The thing is... I think I always knew. Knew
+that you'd leave the forest behind someday."
+EventFlowMsg\Dm_Kokiri_0162.msbt,Dm_Kokiri_0162_0003,,"[4:0 0F-00-54-61-6C-6B-50-6F-73-69-74-69-76-65-5F-30-30-00]The Deku Tree knew you were fated for
+great things."
+EventFlowMsg\Dm_Kokiri_0162.msbt,Dm_Kokiri_0162_0004,,"He knew you have the soul of a hero—that you're
+the one who will restore peace to the world."
+EventFlowMsg\Dm_LostWood_0020.msbt,Dm_LostWood_0020_Text_002_b,,I knew it... It's calling me.
+EventFlowMsg\Dm_LostWood_0025.msbt,Dm_LostWood_0025_0004,,It's because you want to save Saria.
+EventFlowMsg\Dm_LostWood_0025.msbt,Dm_LostWood_0025_0005,,So do I.[5:1] I really want to save her.
+EventFlowMsg\Dm_LostWood_0025.msbt,Dm_LostWood_0025_0009,,But you knew [5:0][201:0 00-00-FF-01]Saria's Song...
+EventFlowMsg\Dm_LostWood_0025.msbt,Dm_LostWood_0025_0011,,[4:0 1B-00-44-6D-5F-4C-6F-73-74-57-6F-6F-64-5F-30-30-32-35-5F-30-30-31-31-5F-53-70-5F-30-30-00]Swear that...[5:0]you'll save Saria!
+EventFlowMsg\Dm_MelodyGet_Shine.msbt,Dm_MelodyGet_Shine_0031,,"Go to the temples and awaken each of the
+sages. Only then will you be able to save those
+endangered by the Demon King."
+EventFlowMsg\Dm_MelodyGet_Shine.msbt,Dm_MelodyGet_Shine_0034,,"[3:0 10-01-00][4:0 0C-00-41-74-74-65-6E-74-69-6F-6E-5F-30-33-00]Sheik![5:1] We defeated the creature of darkness and
+saved Impa!"
+EventFlowMsg\Dm_MelodyGet_Shine.msbt,Dm_MelodyGet_Shine_0038,,"Now there's only one sage left...[0:4]To save the last sage,[5:1] you must become even
+stronger..."
+EventFlowMsg\Dm_SY_Ocarina.msbt,Talk_95,,"The Great Deku Tree was the only one who
+knew about things outside of the forest...[0:4][4:0 06-00-4C-61-75-67-68-53-00]It makes me happy to hear about your
+adventures out there, Link.[0:4]Tell me all about the places you visit, 'K?"
+EventFlowMsg\Dm_SageRoom_0005.msbt,Dm_SageRoom_0005_0023,,"Once they all awaken, [5:0]their power will combine
+to create the [0:3 00-00]Shackles of the Sages[0:3 FF-FF], imprisoning
+Ganondorf in a place of eternal slumber."
+EventFlowMsg\Dm_SageRoom_0020.msbt,Dm_SageRoom_0020_Text_001_b,,"O ancient goddesses who created Hyrule! 
+I call upon you now to grant us your blessing!"
+EventFlowMsg\Dm_SpiritTemple_0020.msbt,Dm_SpiritTemple_0020_Text_026_b,,"Now then... How badly do you
+want to save her, young man?"
+EventFlowMsg\Dm_TimeTemple_0087.msbt,Dm_TimeTemple_0087_Text_020_b,,"When you first set out from Kokiri Forest, you
+knew nothing of this world. You were just a boy."
+EventFlowMsg\Dm_TimeTemple_0087.msbt,Dm_TimeTemple_0087_Text_021_b,,"You've overcome countless trials and saved
+so many people on your adventure."
+EventFlowMsg\Dm_TimeTemple_0087.msbt,Dm_TimeTemple_0087_Text_024_b,,"Even if I am not here to see it, I have the utmost
+confidence that you will be the one to save Hyrule."
+EventFlowMsg\Dm_TimeTemple_0120.msbt,Dm_TimeTemple_0120_Text_001_b,,"In that moment, I knew I had to
+entrust the Ocarina of Time to you."
+EventFlowMsg\Dm_TimeTemple_0125.msbt,Dm_TimeTemple_0125_Text_005_b,,"I knew that you would someday return,
+and so I waited, hiding my true identity."
+EventFlowMsg\Dm_TimeTemple_0135.msbt,Dm_TimeTemple_0135_Text_012_b,,"I knew that if I allowed that child to wander,
+eventually you'd reveal yourself to me."
+EventFlowMsg\Dm_WaterTemple_0015.msbt,Dm_WaterTemple_0015_0009,,"I was in a very dangerous situation, and Sheik
+saved me."
+EventFlowMsg\Dm_WaterTemple_0015.msbt,Dm_WaterTemple_0015_0014,,"[4:0 1E-00-44-6D-5F-57-61-74-65-72-54-65-6D-70-6C-65-5F-30-30-31-35-5F-30-30-31-34-5F-53-70-5F-30-30-00]Link. [5:1]I need to save the Zora and restore my
+domain to its original splendor."
+EventFlowMsg\Dm_WaterTemple_0015.msbt,Dm_WaterTemple_0015_0027,,"[4:0 1E-00-44-6D-5F-57-61-74-65-72-54-65-6D-70-6C-65-5F-30-30-31-35-5F-30-30-32-37-5F-53-70-5F-30-30-00]We need to save Zora Domain—together! Link, it's
+up to us!"
+EventFlowMsg\Dm_ZoraFountain_0020.msbt,Dm_ZoraFountain_0020_Text_010_b,,"And since you saved me, I, the Zora
+princess, owe you a debt of gratitude."
+EventFlowMsg\Dm_Zora_0010.msbt,Dm_Zore_0010_0022,,"[4:0 08-00-41-6E-67-72-79-5F-30-31-00]Th-[5:0]that's it![5:1] You must do me this favor![0:4]I will open the path to [0:3 00-00]Zora Fountain[0:3 FF-FF] for you,
+and you will go forth and save my [0:3 00-00]Ruto[0:3 FF-FF]."
+EventFlowMsg\Enemy_Event.msbt,Enemy_Scrub_Business_Secret_00,,"[3:0 14-01-00]Hm...[5:0] You must be new around here.[0:4][3:0 0F-00-00]So you know, I'm the kind of [201:13]Business [201:13]Scrub who
+only sells my wares to people who know the
+password.[5:0] Squee."
+EventFlowMsg\Enemy_Event.msbt,SharpFlatSpiritTalk_112,,"[3:0 14-00-00][4:0 0E-00-51-75-65-73-74-69-6F-6E-4E-6F-72-6D-61-6C-00]A hidden tool?[5:1] I'd love to blab about it, if I knew
+anything,[5:0] but I don't.[0:4]My older brother, Sharp, might be able to help
+you though."
+EventFlowMsg\Get_StoneOfWater.msbt,StoneOfWater_Talk_07,,"[3:0 00-00-00][4:0 0B-00-47-72-65-65-74-69-6E-67-5F-30-30-00]I have opened the path to Zora Fountain, where
+you will find Lord Jabu-Jabu![0:4]Please save my dear Ruto!"
+EventFlowMsg\Get_StoneOfWater.msbt,StoneOfWater_Talk_22,,"[3:0 13-01-00][4:0 05-00-41-6E-67-72-79-00]Stop wasting my time, blub! [5:0]Hurry along and
+save Ruto![0:4]What if something were to happen to her?!"
+EventFlowMsg\GossipStone.msbt,GOSSIP_HYRULE_CASTLE_03,,"[0:3 01-00][0:2 50-00][3:0 0F-00-00]Apparently, you can make new discoveries when returning to a
+dungeon, even if you've completed it before."
+EventFlowMsg\GossipStone.msbt,GOSSIP_ZORA_RIVER_03,"[0:3 01-00][0:2 50-00][3:0 0F-00-00]据说卓拉族的身体表面
+其实覆盖着一层细小的鳞片。",
+EventFlowMsg\HrlField_Note_00.msbt,Note_23_00,,"[3:0 0F-01-00]""I sort of miss hearing that old guy sing about
+going 'round and 'round.[0:4]""But he's so far away! I wish someone around here
+knew his song so I could hear it right now."""
+EventFlowMsg\MiniGame_Diving.msbt,Talk_69,,"[3:0 10-00-00]I knew you would return![0:4]Anyone with my experience as a teacher would be
+able to see the thirst for knowledge that only I am
+able to quench.[0:4]Since you now possess a silver scale, I have
+prepared a new training regimen already!"
+EventFlowMsg\MiniGame_Fishing.msbt,Talk_130,,"[3:0 0F-00-00]Well now, you're a new face, ain't ya?[5:1] This your
+first time visiting my pond?"
+EventFlowMsg\MiniGame_Fishing.msbt,Talk_146,,"[3:0 0F-00-00]Look at that. It's a new personal record![5:1] I'll swap
+it with the one in the tank..."
+EventFlowMsg\MiniGame_Fishing.msbt,Talk_160,,"[3:0 0F-01-00][4:0 11-00-46-69-73-68-6D-61-6E-5F-52-65-61-63-74-69-6F-6E-4D-00]Great![5:1] Ya sure you're new to fishing?[5:1] OK, next
+step is getting that fish to[0:3 00-00] bite[0:3 FF-FF]![0:4]Move the lure around and get their attention.[5:1]
+Go slow and give 'em a chance to get interested.[5:1]
+Once they bite, that's when you [0:3 00-00]set the hook[0:3 FF-FF]!"
+EventFlowMsg\MiniGame_Fishing.msbt,Talk_163,,"[3:0 0F-00-00]Hey, that's a new personal record![5:1] I'll swap it with
+the one in the tank..."
+EventFlowMsg\MiniGame_Fishing.msbt,Talk_217,,"[3:0 10-01-00]Well, you're a new face. Thanks for dropping in![0:4]Anyway, this is your first time here at the fishing
+pond, yeah?[5:1] Welcome, welcome!"
+EventFlowMsg\MiniGame_Fishing.msbt,Talk_92,,"[3:0 0F-01-00][4:0 0C-00-53-75-72-70-72-69-73-65-53-5F-30-30-00]Alrighty. If you do find yourself wonderin' about
+something, come on back and ask. I'm always
+ready to help a new angler. Anyway..."
+EventFlowMsg\MiniGame_FrogTenors.msbt,Talk_07,,"[3:0 10-01-00]You already played that tune for us![5:1] Once you
+learn a new song, you should play it for us!"
+EventFlowMsg\MiniGame_FrogTenors.msbt,Talk_37,,"[3:0 0F-00-00]Hey there, young fella![5:0] Why don't you hop up on
+that stony stage and play us a new song?"
+EventFlowMsg\MiniGame_HorseRace.msbt,Talk_25,,"[3:0 10-00-00]That was amazing![5:0] Your final time was...[5:0][0:3 00-00][2:10 21-00-4D-69-6E-69-47-61-6D-65-5F-48-6F-72-73-65-52-61-63-65-5F-52-65-73-75-6C-74-5F-4D-69-6E-75-74-65-73-FF-FF-00]:[2:10 20-00-4D-69-6E-69-47-61-6D-65-5F-48-6F-72-73-65-52-61-63-65-5F-52-65-73-75-6C-74-5F-53-65-63-6F-6E-64-FF-FF-00].[2:10 24-00-4D-69-6E-69-47-61-6D-65-5F-48-6F-72-73-65-52-61-63-65-5F-52-65-73-75-6C-74-5F-4D-69-6C-69-53-65-63-6F-6E-64-FF-FF-00][0:3 FF-FF]![5:0]
+That's a new record![0:4]You and Epona are clearly in sync! I'd like to thank
+you for taking such good care of her.[5:1] Here!"
+EventFlowMsg\MiniGame_HorseRace.msbt,Talk_26,,"[3:0 10-00-00]Wow![5:1] Your time was...[5:0][0:3 00-00][2:10 21-00-4D-69-6E-69-47-61-6D-65-5F-48-6F-72-73-65-52-61-63-65-5F-52-65-73-75-6C-74-5F-4D-69-6E-75-74-65-73-FF-FF-00]:[2:10 20-00-4D-69-6E-69-47-61-6D-65-5F-48-6F-72-73-65-52-61-63-65-5F-52-65-73-75-6C-74-5F-53-65-63-6F-6E-64-FF-FF-00].[2:10 24-00-4D-69-6E-69-47-61-6D-65-5F-48-6F-72-73-65-52-61-63-65-5F-52-65-73-75-6C-74-5F-4D-69-6C-69-53-65-63-6F-6E-64-FF-FF-00][0:3 FF-FF].[5:1] Congrats! You
+set a new record![0:4]In honor of your achievement, I have a prize
+for you.[0:4][3:0 0F-01-00]It's pretty heavy, so I'll deliver it straight to
+your house.[0:4][3:0 01-01-00][4:0 09-00-4C-61-75-67-68-4C-5F-30-32-00]Hee hee![5:1] I hope you like it!"
+EventFlowMsg\NaviChat.msbt,Near_2219,,We knew this'd happen...
+EventFlowMsg\NaviChat.msbt,Near_AreaDemo_10,,Never knew this was here.
+EventFlowMsg\NaviHint.msbt,NaviHint_Gerudo_02,,"[3:0 0F-01-00][4:0 0C-00-54-61-6C-6B-50-6F-73-69-74-69-76-65-00]Weren't we in the room right under here at
+some point?[0:4]There's still an apprentice locked up down there.
+We need to save him!"
+EventFlowMsg\NaviHint_Enemy.msbt,Enemy_DungeonBoss_Dodongo_00,"[3:0 14-01-00][4:0 0C-00-45-6E-74-68-75-73-69-61-73-74-69-63-00]古代生物[0:3 00-00]多东哥王[0:3 FF-FF]……[0:4]这家伙……[5:1]听说食欲特别旺盛，
+什么都能吃得下去！ [0:4][4:0 06-00-53-61-64-5F-30-30-00]覆盖它皮肤的鳞片看着像岩石，大概很坚硬……[5:1]
+该怎么办呢……",
+EventFlowMsg\NaviHint_Enemy.msbt,Enemy_DungeonBoss_Dodongo_03,"[3:0 13-01-00][4:0 0C-00-41-74-74-65-6E-74-69-6F-6E-5F-30-30-00]所谓的古代生物
+原来就是[0:3 00-00]多东哥王[0:3 FF-FF]！[0:4]按传闻的说法，它食欲特别旺盛，
+什么都能吃得下去！[0:4][4:0 06-00-53-61-64-5F-30-30-00]覆盖它皮肤的鳞片看着像岩石，大概很坚硬……[5:1]
+该怎么办呢……",
+EventFlowMsg\NaviHint_Enemy.msbt,Enemy_DungeonBoss_Gohma_02,,"[3:0 13-01-00][4:0 0C-00-45-6E-74-68-75-73-69-61-73-74-69-63-00]Its armor is just too tough for your sword. I think
+it's time for a new strategy![0:4]If we trust the tip from the Deku Scrub about
+how Gohma hates getting things in its [0:3 00-00]eye[0:3 FF-FF]...[0:4]Ohhh! Your [0:3 00-00]Fairy Slingshot [0:3 FF-FF]might do the trick!
+Aim for that eye!"
+EventFlowMsg\NaviHint_Enemy.msbt,Enemy_DungeonBoss_PhantomGanon_01,"[3:0 14-01-00][4:0 0C-00-45-6E-74-68-75-73-69-61-73-74-69-63-00]我确实听说过会模仿样貌的怪物，
+但这也太像了吧……[0:4]覆盖[0:3 00-00]幻影加侬[0:3 FF-FF]身体的气场
+虽然棘手……[0:4]用[0:3 00-00]大师之剑[0:3 FF-FF]将[0:3 00-00]魔法弹[0:3 FF-FF]打回去，
+让[0:3 00-00]幻影加侬[0:3 FF-FF]自食其果吧！",
+EventFlowMsg\NaviHint_Enemy.msbt,Enemy_DungeonBoss_PhantomGanon_07,"[3:0 14-01-00][4:0 0C-00-45-6E-74-68-75-73-69-61-73-74-69-63-00]我确实听说过会模仿样貌的怪物，
+但这也太像了吧……[0:4]覆盖[0:3 00-00]幻影加侬[0:3 FF-FF]身体的气场
+能阻挡一切攻击！[0:4]那招[0:3 00-00]魔法弹[0:3 FF-FF]也很棘手呢……",
+EventFlowMsg\NaviHint_Enemy.msbt,Enemy_DungeonBoss_PhantomGanon_11,"[3:0 13-01-00][4:0 0C-00-41-74-74-65-6E-74-69-6F-6E-5F-30-30-00]幻影……[5:0]加侬？？[5:1]
+和真正的加侬多夫长得好像呢。[0:4]覆盖[0:3 00-00]幻影加侬[0:3 FF-FF]身体的气场
+能阻挡一切攻击！[0:4]那招[0:3 00-00]魔法弹[0:3 FF-FF]也很棘手呢……",
+EventFlowMsg\NaviHint_Enemy.msbt,Enemy_DungeonBoss_PhantomGanon_12,"[3:0 13-01-00][4:0 0C-00-41-74-74-65-6E-74-69-6F-6E-5F-30-30-00]幻影……[5:0]加侬？？[5:1]
+和真正的加侬多夫长得好像呢。[0:4]我确实听说过会模仿样貌的怪物，
+但是居然能长得这么像……[0:4]覆盖[0:3 00-00]幻影加侬[0:3 FF-FF]身体的气场
+虽然棘手……[0:4]用[0:3 00-00]大师之剑[0:3 FF-FF]将[0:3 00-00]魔法弹[0:3 FF-FF]打回去，
+让[0:3 00-00]幻影加侬[0:3 FF-FF]自食其果吧！",
+EventFlowMsg\NaviHint_Enemy.msbt,Enemy_DungeonBoss_PhantomGanon_13,"[3:0 0F-01-00][4:0 0C-00-41-74-74-65-6E-74-69-6F-6E-5F-30-30-00]我确实听说过会模仿样貌的怪物，
+没想到它和加侬多夫能这么像……[0:4]覆盖[0:3 00-00]幻影加侬[0:3 FF-FF]身体的气场虽然棘手，
+但用[0:3 00-00]大师之剑[0:3 FF-FF]，应该能把[0:3 00-00]魔法弹[0:3 FF-FF]打回去！",
+EventFlowMsg\NaviHint_Enemy.msbt,Enemy_MiddleBoss_BigOcto,,"[3:0 13-01-00][4:0 0C-00-41-74-74-65-6E-74-69-6F-6E-5F-30-30-00]Oh no! Was Ruto... Did this [0:3 00-00]Big Octo [0:3 FF-FF]eat her?![0:4]We need to save her! Fast![0:4][4:0 0B-00-44-69-73-63-6F-76-65-72-5F-30-30-00]I saw a weak spot on its rump. We can't get at it
+from the front, but it's hanging out from behind!"
+EventFlowMsg\NaviHint_Enemy.msbt,Enemy_Peahat_AircraftCarrier,,"[3:0 0F-01-00][4:0 0C-00-41-74-74-65-6E-74-69-6F-6E-5F-30-30-00]This monster is a [0:3 00-00]Peahat[0:3 FF-FF]![0:4]It releases Peahat Larvae while floating above
+the ground.[0:4]The good news is that while it floats, its roots are
+exposed. That's the best place to aim an attack!"
+EventFlowMsg\NaviHint_Enemy.msbt,Enemy_ReDead,,"[3:0 0F-01-00][4:0 0C-00-41-74-74-65-6E-74-69-6F-6E-5F-30-30-00]This monster is a [0:3 00-00]ReDead[0:3 FF-FF]! [5:1]Whatever you do,
+stay out of its line of sight![0:4]If you're caught in its glare, you'll be cursed and
+unable to move![0:4]The only good news is that it's not that strong.
+If it grabs on to you, flail around to get free!"
+EventFlowMsg\NaviHint_Enemy.msbt,Enemy_ReDead_00,,"[3:0 0F-01-00][4:0 0C-00-45-6E-74-68-75-73-69-61-73-74-69-63-00]This monster is a [0:3 00-00]ReDead[0:3 FF-FF]! [5:1]Stay out of its line of
+sight or you'll be cursed and unable to move![0:4]The only good news is that it's not that strong.
+If it grabs on to you, flail around to get free!"
+EventFlowMsg\Npc_DekuTreeChild.msbt,Talk_02,,"[3:0 0F-00-00]You are a [0:3 00-00]Hylian[0:3 FF-FF].[0:4]It was always your destiny to leave Kokiri Forest
+someday.[0:4][3:0 0F-00-00]Now that you understand your destiny, there is
+something more you have to do.[0:4]It's your duty to save Hyrule!"
+EventFlowMsg\Npc_DekuTreeChild.msbt,Talk_05,,"[3:0 0F-01-00][4:0 0C-00-53-75-72-70-72-69-73-65-53-5F-30-30-00]Hm? [5:1]Have you already gone to all of the temples
+and awoken the [0:3 00-00]sages[0:3 FF-FF]?[0:4][3:0 10-01-00]Aha, I knew I could count on you![0:4][4:0 05-00-48-61-70-70-79-00]Now, you must defeat [0:3 00-00]Ganondorf, the Demon
+King[0:3 FF-FF].[5:1] We're so close to restoring peace!"
+EventFlowMsg\Npc_DekuTreeChild.msbt,Talk_09,,"[3:0 0F-00-00]You're a [0:3 00-00]Hylian[0:3 FF-FF], so it was always your destiny to
+leave Kokiri Forest eventually.[0:4][3:0 10-01-00]And it is your duty to save Hyrule!"
+EventFlowMsg\Npc_Gerudo_001.msbt,Mask_23,,"[3:0 12-00-00][4:0 03-00-53-61-64-00]Honestly... [5:0]How were we saved by someone who
+looks so ridiculous?"
+EventFlowMsg\Npc_Gerudo_001.msbt,Mask_24,,"[3:0 12-00-00][4:0 03-00-53-61-64-00]Honestly... [5:0]How were we saved by someone who
+looks so silly?"
+EventFlowMsg\Npc_Gerudo_001.msbt,Mask_25,,"[3:0 12-00-00][4:0 03-00-53-61-64-00]Honestly... [5:0]How were we saved by someone who
+looks so strange?"
+EventFlowMsg\Npc_Gerudo_001.msbt,Talk_15,,"[3:0 0F-00-00][4:0 06-00-53-61-64-5F-30-31-00]I can't believe I had to use another [0:3 00-00]blade storm [0:3 FF-FF]to
+defeat this Hylian.[0:4]Well...[5:1] There's no need to defile my blades any
+further on the likes of him."
+EventFlowMsg\Npc_Gerudo_001.msbt,Talk_26,,[3:0 02-00-00][4:0 05-00-41-6C-65-72-74-00]Aha! I knew I heard a rat scurrying about!
+EventFlowMsg\Npc_Gerudo_001.msbt,Talk_29,,"[3:0 0F-00-00][4:0 06-00-53-61-64-5F-30-31-00]I can't believe it took another [0:3 00-00]blade storm[0:3 FF-FF] to
+defeat this boy...[0:4]I'd rather not defile my blades any further on the
+likes of him.[0:4][4:0 08-00-41-6C-65-72-74-5F-30-33-00]Someone throw this garbage out of the fortress!"
+EventFlowMsg\Npc_Gerudo_001.msbt,Talk_58,,[3:0 02-00-00][4:0 09-00-53-75-72-70-72-69-73-65-4C-00]Aha! I knew I heard a rat scurrying about!
+EventFlowMsg\Npc_Gerudo_003.msbt,Talk_09,,"[3:0 13-00-00][4:0 0C-00-53-75-72-70-72-69-73-65-4C-5F-30-31-00][0:2 7D-00]Whoa! [5:1]Who are you?![0:4]H-how...[5:0]how did you find this place?! [5:1]I thought
+no one else knew about it![5:0] Well, except for Li'l
+Miss Moo.[5:1] It is OUR special hideaway. "
+EventFlowMsg\Npc_Gerudo_005.msbt,Mask_06,,"[3:0 04-00-00][4:0 0C-00-53-75-72-70-72-69-73-65-53-5F-30-30-00]Interesting... [5:1]That thing on your head wasn't the
+prize for hitting a new record, was it?"
+EventFlowMsg\Npc_Gerudo_005.msbt,Mask_08,,"[3:0 04-00-00][4:0 0C-00-53-75-72-70-72-69-73-65-53-5F-30-30-00]Interesting... [5:1]Those goggles weren't a prize for
+hitting a new record, were they?"
+EventFlowMsg\Npc_Gerudo_005.msbt,Talk_22,,"[3:0 14-00-00]Horses command a steep asking price, and the
+cost of keeping them healthy and happy cannot
+be underestimated.[0:4]Even with all the earnings I've saved up, it would
+be almost impossible for me to afford a horse of
+my very own..."
+EventFlowMsg\Npc_Gerudo_008.msbt,Mask_17,,"[3:0 0F-01-00]We had prizes to offer, but you swooped in and
+claimed them all...[0:4]You know, we could create accessories based
+off of my beloved horses and offer them up as
+prizes here.[0:4][3:0 14-00-00]But I'm not so sure the mighty Ganondorf would
+permit such frivolity."
+EventFlowMsg\Npc_Gerudo_008.msbt,Talk_101,,[3:0 10-01-00][4:0 06-00-48-61-70-70-79-4C-00]You're not half bad! [5:1]I knew you had it in you.
+EventFlowMsg\Npc_Gerudo_010.msbt,Talk_15,,"[3:0 0F-01-00]Regardless of whatever permissions you've been
+granted, once your task is over, you'll need to
+vanish.[5:2] Quickly.[0:4]If the mighty Ganondorf ever hears that we've
+done something as foolish as seek Hylian aid...[0:4]I imagine those involved would find no place in
+the world that could save them from his wrath."
+EventFlowMsg\Npc_Gerudo_012.msbt,Talk_01,,"[3:0 0F-00-00]When I first saw you, your pointy ears were so
+new and interesting.[0:4]But now you're coming around so often that
+they've lost some of their novelty.[0:4]Anyway, once I'm relieved of my duty here,
+I intend to do some traveling.[0:4]The exalted Nabooru told me about some of
+the [0:3 00-00]folklore of the Great Fairies[0:3 FF-FF], and I'm dying
+to learn more."
+EventFlowMsg\Npc_Gerudo_015.msbt,Mask_05,,"[0:3 01-00][0:2 50-00]I learn something new whenever I talk to the more
+experienced soldiers.[5:1] They have so much wisdom...[0:4][0:2 50-00][0:3 01-00]I gotta absorb as much as I can so the next generation can
+look up to me the same way."
+EventFlowMsg\Npc_Gerudo_015.msbt,Near_03,,I KNEW you'd know!
+EventFlowMsg\Npc_Gerudo_015.msbt,Near_05,,I knew it!
+EventFlowMsg\Npc_Gerudo_015.msbt,Talk_40,,"[3:0 10-00-00]Now THAT I want to hear more about![0:4]I'm still new around here, and there's still so much
+I don't know.[0:4]Can you tell me more about the exalted
+[0:3 00-00]Nabooru[0:3 FF-FF]? [5:0]Pretty please?"
+EventFlowMsg\Npc_Gerudo_016.msbt,Mask_103,,"[3:0 11-00-00]So you'd rather play pretend with childish masks
+than play a game with me?[0:4]At least you saved me the trouble of rescinding
+my invitation to someone so immature."
+EventFlowMsg\Npc_Gerudo_016.msbt,Mask_104,,"[3:0 11-00-00]So you'd rather play pretend with childish
+disguises than play a game with me?[0:4]At least you saved me the trouble of rescinding
+my invitation to someone so immature."
+EventFlowMsg\Npc_Gerudo_017.msbt,Talk_108,,"[3:0 11-01-00]Did you do this knowing that this is the mighty
+Ganondorf's table?[0:4]Hmph. Whether or not you knew is irrelevant.[0:4][4:0 05-00-41-6C-65-72-74-00]A nasty little scoundrel like you will have to learn
+the hard way: in jail!"
+EventFlowMsg\Npc_Gerudo_017.msbt,Talk_143,,[0:2 7D-00][3:0 11-00-00][4:0 05-00-41-6C-65-72-74-00]Hey! Newbie!
+EventFlowMsg\Npc_Gerudo_Nabooru_Child.msbt,OcarinaMelodySariaSong_02,,"Save that for later, OK?"
+EventFlowMsg\Npc_Goron_001_Adult.msbt,Talk_00,,"[3:0 0F-01-00][4:0 0E-00-51-75-65-73-74-69-6F-6E-4E-6F-72-6D-61-6C-00]Whoa![5:0] Is it really you? [5:1]MY BROTHER![5:1] How long
+has it been now? Seven years at least![0:4][3:0 13-01-00][4:0 09-00-53-75-72-70-72-69-73-65-4D-00][0:2 7D-00]I mean...look how big you are![0:4][3:0 0F-01-00]Sorry. That was loud, wasn't it? [5:1]As much as I
+wanna celebrate this happy reunion, it's gonna
+have to wait, goro![0:4]'Cause right now I need you to save my friends![5:1]
+And to do that, you're gonna need to know what
+I know about this Fire Temple.[0:4][4:0 0C-00-54-61-6C-6B-50-6F-73-69-74-69-76-65-00]I noticed that if you look reeeal close,[5:0] [0:3 00-00]some of the
+walls[0:3 FF-FF] in this place [0:3 00-00]have a different texture[0:3 FF-FF]. [5:0]Know
+what I mean?[0:4]When you see a funny-lookin' wall, use one of our
+famous flowers to blow it outta the way!"
+EventFlowMsg\Npc_Goron_001_Child.msbt,Talk_13,,"[3:0 13-00-00]Huh? We can get into Dodongo Cavern again?[5:1]
+That's the best news I've heard...[5:0]EVER![0:4][3:0 03-00-00]Hmm...[5:0]but with the Dodongos lashing out the
+way they are,[5:0] now's probably not the best time
+to go looking for rock roast."
+EventFlowMsg\Npc_Goron_002_Adult.msbt,Talk_04,,"[3:0 10-00-00]Well, well, well. There you are! [5:0]I can't thank ya
+enough for saving me back at the Fire Temple.[0:4]Still can't believe that kid I met all those years ago
+grew up to be...[5:0]you![5:0] Never mind that he'd defeat
+an evil dragon![0:4]You saved Goron City, kid! You're a real hero![5:1] I'll
+never forget what you've done for us, goro.[5:0] For as
+long as I live![0:4][3:0 01-00-00][4:0 09-00-4C-61-75-67-68-53-5F-30-30-00]But in the meantime...[5:0]I've got dance moves to
+perfect if I'm gonna steal the show at Big Bro's
+homecoming party!"
+EventFlowMsg\Npc_Goron_003_Adult.msbt,Talk_10,,"[3:0 10-00-00]You saved everyone![0:4]Big Brother Darunia isn't back yet, but...[5:1]don't you
+worry about Goron City![0:4]We'll get this place hopping again to prep for Big
+Bro's return.[5:0] And I know the perfect dance moves
+for the job, goro!"
+EventFlowMsg\Npc_Goron_004_Adult.msbt,Talk_00,,[3:0 10-00-00][0:2 7D-00]Y-you SAVED me!
+EventFlowMsg\Npc_Goron_004_Child.msbt,Talk_102,,"[3:0 10-01-00][4:0 06-00-4C-61-75-67-68-53-00]I knew it![5:0] You're the one everybody's been
+talkin' about!"
+EventFlowMsg\Npc_Goron_005_Adult.msbt,Talk_03,,"[3:0 12-00-00]Sorry, I'm not much help...[0:4][3:0 00-01-00]But please help Big Brother Darunia and save my
+friends![5:0] Goro!"
+EventFlowMsg\Npc_Goron_005_Adult.msbt,Talk_04,,"[3:0 03-00-00][4:0 09-00-53-68-69-76-65-72-69-6E-67-00]Everything'll be fine...[5:1] Big Brother Darunia will save
+us soon..."
+EventFlowMsg\Npc_Goron_007_Child.msbt,Mask_06,,[3:0 13-00-00]Aaagh![5:0] Why are you me?![5:1] Someone save me!
+EventFlowMsg\Npc_Goron_007_Child.msbt,Talk_204,,"[3:0 10-00-00]Never woulda figured a kid would save us Gorons.
+[5:1]Amazing, goro!"
+EventFlowMsg\Npc_Goron_008_Adult.msbt,Talk_04,,"[3:0 10-01-00][4:0 07-00-45-61-73-65-5F-30-30-00]Ya saved me![5:1] Thanks a ton![0:4][3:0 0F-01-00]By the way, [5:0]who are you?"
+EventFlowMsg\Npc_Goron_010_Adult.msbt,Talk_08,,"[3:0 13-01-00][4:0 09-00-53-75-72-70-72-69-73-65-4D-00]Big Brother is planning to take on the evil dragon
+all by himself?[0:4][3:0 0F-01-00]That means he's the only thing standing between
+us and getting scarfed up by that dragon...[0:4][4:0 07-00-45-61-73-65-5F-30-30-00]Wow...[5:1] Sounds like he's doing everything he can to
+save us.[0:4]Yanno,[5:0] since you're strong enough to make it this
+far, [5:1]you should help Big Brother out."
+EventFlowMsg\Npc_Goron_011_Shop_Adult.msbt,Talk_00,,"[3:0 13-00-00]Whoa![5:1] Someone new? [5:1]And at a time like this?[0:4][3:0 0F-01-00]I gotta keep the business open though! It feels
+important to stay open, ya know?"
+EventFlowMsg\Npc_Goron_DaruniaJr_Adult.msbt,Talk_0026,,"[3:0 0F-00-00]Anyway,[5:1] you gotta go get the [0:3 00-00]evil dragon[0:3 FF-FF] and save
+my dad and everyone else!"
+EventFlowMsg\Npc_Goron_DaruniaJr_Adult.msbt,Talk_0104,,"[3:0 10-00-00]I'm gonna surprise Dad with my new and
+improved Turbo Gowo-Roll!"
+EventFlowMsg\Npc_Goron_Medigoron_Adult.msbt,Talk_18,,"[3:0 0F-01-00][4:0 06-00-4E-6F-74-69-63-65-00]Hey, if you've broken your knife, you can always
+buy a new one!"
+EventFlowMsg\Npc_Hylia_001_Adult.msbt,Talk_07,,"[3:0 00-00-00]That said, if I knew how to get down from here
+safely, I'd do it."
+EventFlowMsg\Npc_Hylia_004_Child.msbt,Talk_10,,"[3:0 12-00-00]I never expected such a thing could happen in a
+peaceful place like this...[0:4]I knew it was trouble when that man with the evil
+look in his eye was invited to Hyrule Castle..."
+EventFlowMsg\Npc_Hylia_006_Child.msbt,Talk_24,,"[3:0 12-00-00]I knew today would be the day I'd be able to hear
+the voices of the gods...[5:1]but I was wrong."
+EventFlowMsg\Npc_Hylia_009_Child.msbt,Talk_33,,"[3:0 01-00-00][4:0 0B-00-47-72-65-65-74-69-6E-67-5F-30-31-00]Young man, [5:1]could I trouble you to play a song
+on your [0:3 00-00]ocarina [0:3 FF-FF]that [0:3 00-00]could conjure up a storm[0:3 FF-FF]?[0:4]Together, I do believe we could create true art!
+[5:0]'Round and [5:0]'round and [5:0]'round!"
+EventFlowMsg\Npc_Hylia_010_Adult.msbt,Talk_04,,"[3:0 0F-00-00]There were rumors that people were seeing
+Dampé's ghost around,[5:0] but I haven't heard of
+any new sightings recently."
+EventFlowMsg\Npc_Hylia_012_Adult.msbt,Talk_21,,"[3:0 0F-01-00]The spirit is willing, but this old body just isn't up
+to pulling off a rescue.[0:4][3:0 0F-00-00]I'm counting on you to [0:3 00-00]sneak[0:3 FF-FF] past the Gerudo and
+save my apprentices."
+EventFlowMsg\Npc_Hylia_013_Adult.msbt,OcarinaMelodyScarecrowSong_01,,"Now, that's a new one..."
+EventFlowMsg\Npc_Hylia_014_Child.msbt,Talk_06,,[3:0 0F-01-00][4:0 0D-00-44-65-74-65-72-6D-69-6E-61-74-69-6F-6E-00]It's a new day! Keep your spirits and energy high!
+EventFlowMsg\Npc_Hylia_016_Adult.msbt,OcarinaMelodyScarecrowSong_01,,"Now, that's a new one..."
+EventFlowMsg\Npc_Hylia_016_Adult.msbt,Talk_102,,"[3:0 11-01-00]As much as I try...[5:0]I can't find it in my heart to
+forgive the Gerudo![0:4][3:0 00-00-00]If you hadn't come along, who knows what
+would've happened to me![0:4][3:0 0F-00-00]If I knew how to use a bow and arrow or how to
+ride a horse, maybe it'd be different.[5:0] The guards
+say the Gerudo really respect those skills.[0:4][3:0 10-01-00][4:0 08-00-48-61-70-70-79-5F-30-31-00]Guess if you're good at horseback archery, it's
+easier to show 'em who's boss!"
+EventFlowMsg\Npc_Hylia_017_Adult.msbt,0006,,I need a new one.
+EventFlowMsg\Npc_Hylia_017_Adult.msbt,Mask_02,,"[3:0 01-00-00][4:0 06-00-4C-61-75-67-68-53-00]You...[5:1] I knew you'd be coming sooner or later.
+[5:1]...Wait, it's just a mask?"
+EventFlowMsg\Npc_Hylia_017_Adult.msbt,Talk_05,,"[3:0 11-01-00][4:0 12-00-53-70-6F-69-6C-65-64-53-6F-6E-5F-41-6E-67-72-79-46-53-00]Fine![5:1] Beat it, then![5:1] I knew Cojiro had you
+all wrong!"
+EventFlowMsg\Npc_Hylia_018_Shop_Adult.msbt,FlavorTalk_00,,"[3:0 0F-00-00]I don't think I've got anything new to talk about,
+but I can tell you what I already told you. Again!"
+EventFlowMsg\Npc_Hylia_018_Shop_Child.msbt,FlavorTalk_99,,"[3:0 14-00-00]Hmm... I haven't really got anything new to say.[5:1]
+You don't mind if I repeat myself, do you?"
+EventFlowMsg\Npc_Hylia_018_Shop_Child.msbt,Shop_31,,"[3:0 0F-00-00]Looks like you've already got one of those! Hang
+on to your rupees for now, but come see me if
+you need a new one."
+EventFlowMsg\Npc_Hylia_019_Shop_Adult.msbt,Talk_01,,"[3:0 10-00-00]Welcome to Kakariko Village's new attraction: the
+[0:3 00-00]Shooting Gallery[0:3 FF-FF]—[5:1]a place for people who can
+appreciate a sophisticated game of skill!"
+EventFlowMsg\Npc_Hylia_019_Shop_Adult.msbt,Talk_05,,"[3:0 0F-00-00]The promise of a prize pique your interest?[5:1] Oooh,
+a new [0:3 00-00]quiver[0:3 FF-FF]..."
+EventFlowMsg\Npc_Hylia_019_Shop_Child.msbt,Talk_23,,"[3:0 0F-00-00]The promise of a prize pique your interest?[5:1]
+Oooh, a new [0:3 00-00][201:15][201:13]Deku-seed bag[0:3 FF-FF]..."
+EventFlowMsg\Npc_Hylia_019_Shop_Child.msbt,Talk_27,,"[3:0 0F-00-00]...[5:1]Well, looks like you set a new high score, at least.[5:1]
+Good work.[5:0] Keep it up."
+EventFlowMsg\Npc_Hylia_019_Shop_Child.msbt,Talk_33,,"[3:0 00-00-00]Come play again once you've saved up some
+more rupees."
+EventFlowMsg\Npc_Hylia_019_Shop_Child.msbt,Talk_48,,"[3:0 12-01-00][4:0 06-00-53-61-64-5F-30-30-00]Hm...[5:1] You're a bit light on funds, bud.[5:1] Come back
+after you've saved up some rupees, alright?"
+EventFlowMsg\Npc_Hylia_021_Shop_Child.msbt,Shop_02,,"[3:0 0F-01-00]Sorry, son—you don't have enough [201:4][0:3 00-00]rupees[0:3 FF-FF]!
+[5:1]Come back after you've saved some allowance."
+EventFlowMsg\Npc_Hylia_021_Shop_Child.msbt,Shop_47,,"[3:0 0F-00-00][4:0 08-00-48-61-70-70-79-5F-30-31-00]Right, 100 rupees it is! [5:1]That's quite a hefty sum
+ya've saved up, eh? Good goin' there![0:4]I'll send these on over to ZELDA NOTES Co. No
+goin' and makin' a complaint to customer service
+now, ya hear?"
+EventFlowMsg\Npc_Hylia_023_Shop_Child.msbt,Talk_06,,"[3:0 01-00-00][4:0 06-00-4C-61-75-67-68-4C-00]Yes,[5:0] yes...[5:1] It seems it's all here...[0:4]Now, I have something new in stock—[5:1]unless you
+want to borrow a mask you've already sold..."
+EventFlowMsg\Npc_Hylia_023_Shop_Child.msbt,Talk_44,,"[3:0 01-00-00][4:0 06-00-4C-61-75-67-68-4C-00]Yes,[5:0] yes...[5:1] It seems it's all here...[0:4]The cost is based on each [0:3 00-00]mask[0:3 FF-FF]'s posted [0:3 00-00]going
+rate[0:3 FF-FF],[5:0] regardless of how much you sell them for.[0:4]I ask for only what I am owed.[5:0] No more, no less.[5:1]
+It's important you remember that detail.[0:4][4:0 0B-00-47-72-65-65-74-69-6E-67-5F-30-31-00]Now, I have something new in stock—[5:1]unless you
+want to borrow the mask you've already sold..."
+EventFlowMsg\Npc_Hylia_024.msbt,Mask_05_02,,"[0:2 50-00][3:0 00-00-00][0:3 01-00]Now that I'm back, what should I do first? Perhaps I should
+look at buying a new house..."
+EventFlowMsg\Npc_Hylia_025.msbt,SongOfTheStorm_SensorHit_End_05,,[4:0 05-00-48-61-70-70-79-00]Bring me new clothes!
+EventFlowMsg\Npc_Hylia_025.msbt,Talk_00_1,,[3:0 01-00-00]You even saved Father too!
+EventFlowMsg\Npc_Hylia_025.msbt,Talk_09,,"[3:0 10-00-00]Please save Father too![5:1] Something tells me you're
+the only one who can!"
+EventFlowMsg\Npc_Hylia_025.msbt,Talk_10,,"[3:0 10-00-00]I knew you could gather all [0:3 00-00]100[0:3 FF-FF] tokens! [5:1]Hurry![5:2] Talk
+to my father and break the curse!"
+EventFlowMsg\Npc_Hylia_026.msbt,Talk_00,,[3:0 10-01-00][4:0 15-00-53-6B-75-6C-6C-43-75-72-73-65-64-53-6F-6E-5F-48-61-70-70-79-4C-00]Am I...[5:1] Is this...[5:1] My body![5:1] I'M SAVED!
+EventFlowMsg\Npc_Hylia_026.msbt,Talk_01,,"[3:0 10-01-00]My dad and older brother are still cursed,[5:1] but you
+can save them with more tokens![0:4][4:0 05-00-48-61-70-70-79-00]Please... Make my family whole again!"
+EventFlowMsg\Npc_Hylia_026.msbt,Talk_04,,"[3:0 10-01-00]You've already done so much for us, but please,
+help save our dad too!"
+EventFlowMsg\Npc_Hylia_026.msbt,Talk_08,,"[3:0 10-01-00]The whole family's almost saved—[5:1]all you've got to
+do is help my brother and my dad now!"
+EventFlowMsg\Npc_Hylia_027.msbt,Talk_05,,"[3:0 01-00-00][4:0 18-00-53-6B-75-6C-6C-43-75-72-73-65-64-53-6F-6E-5F-48-61-70-70-79-4C-5F-30-30-00]With that new wallet, you can carry up to
+[0:3 00-00]1,000 rupees[0:3 FF-FF]![5:1] But remember...[0:4]A heavy bag of rupees might make you feel jolly,[5:1]
+but sooner or later, it will lead to your folly![0:4][4:0 06-00-4C-61-75-67-68-4C-00]It means...[5:1]money makes the world go 'round, so
+never be afraid to spend it!"
+EventFlowMsg\Npc_Hylia_027.msbt,Talk_10,,[3:0 01-00-00]And Pop! [5:1]My brothers! [5:1]You saved us all!
+EventFlowMsg\Npc_Hylia_028.msbt,Talk_00_0,,[3:0 01-00-00]You saved me! Thank you!
+EventFlowMsg\Npc_Hylia_028.msbt,Talk_00_1,,[3:0 01-00-00]You've even saved my old man too!
+EventFlowMsg\Npc_Hylia_028.msbt,Talk_03,,"[3:0 10-01-00][4:0 08-00-48-61-70-70-79-5F-30-30-00]To save him, we'll probably need [0:3 00-00]100 [0:3 FF-FF]tokens, so
+put the [0:3 00-00]Echo Gem [0:3 FF-FF]to good use!"
+EventFlowMsg\Npc_Hylia_028.msbt,Talk_09,,"[3:0 10-01-00]With it, hopefully you can save the rest of
+my family!"
+EventFlowMsg\Npc_Hylia_028.msbt,Talk_17,,"[3:0 01-00-00][4:0 15-00-53-6B-75-6C-6C-43-75-72-73-65-64-53-6F-6E-5F-48-61-70-70-79-4C-00]Once you gather [0:3 00-00]100 [0:3 FF-FF]tokens, we'll all be counting
+on you to save our old man!"
+EventFlowMsg\Npc_Hylia_029.msbt,Talk_00_0,,[3:0 01-00-00]You saved me. THANK YOU!
+EventFlowMsg\Npc_Hylia_029.msbt,Talk_09,,"[3:0 10-01-00]With [0:3 00-00]100 [0:3 FF-FF]tokens, you'll finally be able to save Dad![5:1]"
+EventFlowMsg\Npc_Hylia_029.msbt,Talk_10,,[3:0 10-01-00]We'll still need more tokens to save everyone.
+EventFlowMsg\Npc_Hylia_029.msbt,Talk_12,,"[3:0 10-00-00]Dad gave you a new wallet, right?[5:1] Want me to
+explain how it works?"
+EventFlowMsg\Npc_Hylia_031_Child.msbt,Mask_05,,"[0:3 01-00][0:2 50-00]I'd be embarrassed if people knew how much I think about
+getting rich..."
+EventFlowMsg\Npc_Hylia_031_Child.msbt,Talk_10,,"[3:0 0F-00-00]A new store called the [0:3 00-00]Happy Mask Shop [0:3 FF-FF]opened
+up recently.[0:4]The whole place seems kinda shady though, and I
+feel uncomfortable going inside."
+EventFlowMsg\Npc_Hylia_031_Child.msbt,Talk_19,,"[3:0 0F-00-00]This shop is still getting set up, but...I heard a
+rumor that the place will sell some new type
+of bomb."
+EventFlowMsg\Npc_Hylia_031_Child.msbt,Talk_20,,"[3:0 0F-01-00]I've heard you can go bowling with Bombchus at
+the new [0:3 00-00]Bombchu Bowling Alley[0:3 FF-FF].[0:4]As a bonus, the [0:3 00-00]Bombchu Shop [0:3 FF-FF]has opened up
+too. They're even selling bombs at the Bazaar![0:4]The Gorons must have started making bombs
+again. That's the only explanation for them
+showing up everywhere..."
+EventFlowMsg\Npc_Hylia_031_Child.msbt,Talk_27,,"[3:0 0F-00-00]This is the place to buy an odd, new kind of
+bomb. [5:1]I can hardly wait for it to open."
+EventFlowMsg\Npc_Hylia_037_Child.msbt,Mask_04_02,,"[3:0 0F-01-00][4:0 05-00-54-68-69-6E-6B-00]You're a bunny, right?[5:0] When I was lost once, I met
+someone who knew a lot about bunnies..."
+EventFlowMsg\Npc_Hylia_037_Child.msbt,Talk_31,,"[3:0 0F-01-00]Save it, kid.[5:1] I'm about to take my break."
+EventFlowMsg\Npc_Hylia_038_Child.msbt,Mask_05_02,,"[0:3 01-00][0:2 50-00][3:0 00-00-00]I can't seem to shake this fear that something bad is going to
+happen, hard as I try...[5:1] Someone save me!"
+EventFlowMsg\Npc_Hylia_038_Child.msbt,Talk_203,,"[3:0 00-01-00]If only I knew where I could find such a
+powerful weapon..."
+EventFlowMsg\Npc_Hylia_038_Child.msbt,Talk_210,,"[3:0 12-01-00][0:2 50-00]For now, I guess I could stock up on [201:15][201:13]Deku sticks...[5:1] I just wish
+I knew where to find a stronger weapon."
+EventFlowMsg\Npc_Hylia_039_Child.msbt,Mask_06,,"[3:0 12-01-00][4:0 0E-00-44-72-75-6E-6B-4D-61-6E-5F-52-65-74-63-68-00]Blurf... [5:1]That mask some kinda newfangled rock
+candy?[5:1] I'm sick of seeing food..."
+EventFlowMsg\Npc_Hylia_042_Child.msbt,Talk_14,,"[3:0 0F-01-00][4:0 05-00-54-68-69-6E-6B-00]It's a weird shop, but here I am, back at it.
+I figure they might have something new today..."
+EventFlowMsg\Npc_Hylia_045_Adult.msbt,Talk_108,"[3:0 0F-00-00]我给你的[0:3 00-00]特制新鲜眼药水[0:3 FF-FF]
+没有使用任何防腐剂与添加物。[0:4]正因如此，它[0:3 00-00]保存不了太久[0:3 FF-FF]。",
+EventFlowMsg\Npc_Hylia_045_Adult.msbt,Talk_114,"[3:0 0F-00-00]我制作的[0:3 00-00]特制新鲜眼药水[0:3 FF-FF]，[5:0]
+使用的都是天然提取物，[5:0]所以[0:3 00-00]保存不了太久[0:3 FF-FF]。",
+EventFlowMsg\Npc_Hylia_046_BottleShop_Child.msbt,Talk_101,,"[3:0 10-00-00]Hey, have you heard? The [0:3 00-00]potion shopkeeper [0:3 FF-FF]got
+a new item in stock![0:4]It's this amazing [0:3 00-00]blue fire[0:3 FF-FF] that burns with a
+mystical glow! It's soothing just to look at...[0:4]If you happen to have any, I'll buy it in
+a heartbeat!"
+EventFlowMsg\Npc_Hylia_047_Child.msbt,Talk_04,,[3:0 00-01-00][4:0 18-00-42-65-61-6E-4D-65-72-63-68-61-6E-74-5F-4D-61-6D-65-54-61-6C-6B-5F-30-31-00]I've got the hottest new item:[5:0] [0:3 00-00]magic beans[0:3 FF-FF]!
+EventFlowMsg\Npc_Hylia_048_BottleShop.msbt,Mask_04,,"[3:0 0F-01-00][4:0 09-00-4E-6F-74-69-63-65-5F-30-31-00]Oh...[5:1] Is that a hood? I thought you were some
+new monster."
+EventFlowMsg\Npc_Hylia_048_BottleShop.msbt,Mask_06,,"[3:0 0F-01-00][4:0 09-00-4E-6F-74-69-63-65-5F-30-31-00]Ah...[5:1] I thought it was a strong new customer,[5:1] but
+it's only a mask."
+EventFlowMsg\Npc_Hylia_049_Child.msbt,Talk_37,,"[3:0 00-00-00]I'm pretty impressed you knew where to return my
+missing birdies.[0:4][0:3 01-00][0:2 50-00]I've never even met this kid...[5:0]or have I? [5:1]Did I tell him all about
+the cuccos and then forget?"
+EventFlowMsg\Npc_Hylia_049_Child.msbt,Talk_41,,"[3:0 10-00-00]I knew it! [5:1]I couldn't help but notice that faint
+scent of cucco on you."
+EventFlowMsg\Npc_Hylia_050_Child.msbt,Talk_08,,"[3:0 01-00-00][4:0 15-00-4C-6F-76-69-6E-67-57-6F-6D-61-6E-5F-4C-61-75-67-68-4C-6F-76-65-00]Hee hee! [5:1]We'll create...[5:1]a constellation...[5:1]of our very
+own...[5:1]my darling."
+EventFlowMsg\Npc_Hylia_052_Adult.msbt,Talk_12,,"[3:0 00-00-00]The man who was sleeping on the guest bed[5:1]
+finally left![0:4]Think he found a new job?[5:1] Ahh, who cares. I'm
+just glad he's gone."
+EventFlowMsg\Npc_Hylia_052_Adult.msbt,Talk_16,,"[3:0 13-01-00][4:0 0C-00-53-75-72-70-72-69-73-65-53-5F-30-31-00]You! [5:1]Have you seen my Richard?[0:4][3:0 12-01-00]No... [5:1]Of course you haven't...[5:1] He's been missing
+for seven years...[0:4][3:0 12-00-00]If I knew this was going to happen,[5:1] I would have
+evacuated AFTER I found him..."
+EventFlowMsg\Npc_Hylia_052_Adult.msbt,Talk_37,,"[3:0 11-00-00]How dare they try to burn down [5:0]Richard's new
+home! When this thunder stops, [3:0 11-01-00]I'm going to the
+[0:3 00-00]graveyard[0:3 FF-FF] to complain!"
+EventFlowMsg\Npc_Hylia_054_Child.msbt,Talk_02,,[3:0 0F-00-00]I've heard this new rumor going around...
+EventFlowMsg\Npc_Hylia_054_Child.msbt,Talk_11,,[3:0 00-00-00]There's a rumor that a child saved the Gorons![5:1][0:4][3:0 10-00-00]I wonder what kind of kid could do that!
+EventFlowMsg\Npc_Hylia_056_Child.msbt,Talk_111,,"[3:0 14-01-00][4:0 0B-00-43-68-61-74-74-69-6E-67-5F-30-31-00]Oh, really?[5:1] Since they're new, I wonder if
+they're expensive?"
+EventFlowMsg\Npc_Hylia_059_Child.msbt,Talk_20,,"[3:0 11-00-00]We can't shop at a time like this![5:1] We have to save
+up for our move!"
+EventFlowMsg\Npc_Hylia_060_Child.msbt,Talk_01,,[3:0 02-00-00][4:0 0A-00-43-61-6C-6C-46-61-72-5F-30-31-00]This one's dirty![5:1] Bring out a new one!
+EventFlowMsg\Npc_Hylia_061_Child.msbt,Mask_05,,"[0:3 01-00][0:2 50-00][3:0 00-00-00]That's one big eye on that mask...[5:1] I feel like it's looking into my
+mind somehow...[0:4][0:2 50-00][0:3 01-00]Will it reveal that[5:0] I spend so little money that I could afford to
+buy myself a new house with all the rupees I've saved?"
+EventFlowMsg\Npc_Hylia_061_Child.msbt,Mask_05_03,,"[0:3 01-00][0:2 50-00]I don't remember how to actually spend my money now that
+I've saved it up...[5:1] This could be a problem..."
+EventFlowMsg\Npc_Hylia_066_Child.msbt,Talk_25,,"[3:0 00-00-00]That reminds me...[5:1] Talon and his daughter were
+making deliveries today.[0:4][3:0 00-00-00]I wonder if the Potion Shop got any new stock?[5:1]
+I hope I don't have to walk to Lon Lon Ranch..."
+EventFlowMsg\Npc_Hylia_066_Child.msbt,Talk_26,,"[3:0 00-00-00]I wonder if the Potion Shop got any new stock.[5:1]
+I hope I don't have to walk to Lon Lon Ranch..."
+EventFlowMsg\Npc_Hylia_067_Shop_Child.msbt,Talk_01,,[3:0 10-00-00]I knew you could do it!
+EventFlowMsg\Npc_Hylia_067_Shop_Child.msbt,Talk_09,,"[3:0 00-00-00][4:0 0E-00-51-75-65-73-74-69-6F-6E-4E-6F-72-6D-61-6C-00]Looks like you're a bit short on rupees...[5:1] Save up
+some allowance money and come back, OK?"
+EventFlowMsg\Npc_Hylia_067_Shop_Child.msbt,Talk_64,,"[3:0 0F-01-00][4:0 0E-00-51-75-65-73-74-69-6F-6E-4E-6F-72-6D-61-6C-00]You haven't heard of [0:3 00-00][201:13]Bombchus[0:3 FF-FF]?[5:1] They're a new
+type of traveling bomb that can even climb walls![0:4]But we're out of stock right now...[5:1] We haven't
+been getting deliveries from [0:3 00-00]Goron City[0:3 FF-FF] recently."
+EventFlowMsg\Npc_Hylia_Dampe_001.msbt,Talk_37,,"[3:0 10-01-00][4:0 0C-00-54-61-6C-6B-50-6F-73-69-74-69-76-65-00]Once I'm [0:3 00-00]near the spot[0:3 FF-FF], I'll dig for ya.[0:4][0:2 7D-00]What comes out...[5:1]is a surprise![0:4][3:0 0F-01-00][4:0 09-00-4E-6F-74-69-63-65-5F-30-31-00]Ah... [5:0]Then there's the matter of money. I'll be
+takin' a fee of [0:3 00-00]10[0:3 FF-FF] [0:3 00-00]rupees[0:3 FF-FF] every time I dig in a new
+spot.[5:2] Got it?"
+EventFlowMsg\Npc_Hylia_Dampe_001.msbt,Talk_71,,"[3:0 0F-01-00][4:0 09-00-4E-6F-74-69-63-65-5F-30-31-00]I'll be takin' a 10-rupee fee every time I dig 
+somewhere new though.[5:1] Got anythin' else
+for me?"
+EventFlowMsg\Npc_Hylia_Dampe_001.msbt,Talk_74,,"[3:0 0F-01-00]OK, it's [0:3 00-00]10 rupees[0:3 FF-FF] if ya wanna dig somewhere new.
+[5:1]Or didja need somethin' else from me?"
+EventFlowMsg\Npc_Hylia_Dampe_002.msbt,OcarinaMelodySpiritRequiem_00,,Makes me feel renewed.
+EventFlowMsg\Npc_Hylia_Dampe_002.msbt,Talk_27,,"[3:0 04-00-00]Whoa! [5:0]You reached the goal [0:3 00-00]within one minute[0:3 FF-FF].[0:4][0:2 7D-00][3:0 10-00-00][4:0 0D-00-53-61-74-69-73-66-79-69-6E-67-5F-30-30-00]I knew you had it in ya, bucko![0:4]This is the most exciting thing that's happened to
+me since I became a ghost![0:4][3:0 01-00-00][4:0 06-00-4C-61-75-67-68-53-00]As promised, [5:0]you get to lay your mitts on my
+[0:3 00-00]treasure[0:3 FF-FF] now. Go on, it's all yours!"
+EventFlowMsg\Npc_Hylia_Dampe_002.msbt,Talk_28,,"[3:0 04-00-00]Whoa-ho! [5:0]This is...[0:4][0:2 7D-00][3:0 10-01-00][4:0 0D-00-53-61-74-69-73-66-79-69-6E-67-5F-30-30-00]a new record, bucko![0:4]Look at you, all young and spry.[5:1] Here ya go.[0:4]Come race again sometime!"
+EventFlowMsg\Npc_Hylia_Dampe_002.msbt,Talk_30,,"[3:0 00-00-00]Whoa-ho! [5:0]This is...[0:4][0:2 7D-00][3:0 10-01-00][4:0 06-00-4C-61-75-67-68-4C-00]a new record, bucko![0:4][3:0 00-00-00]But you didn't make it to the goal within the
+target time. [5:0]So close![0:4]You almost laid yer mitts on my special [0:3 00-00]treasure[0:3 FF-FF].
+Anyhow, don't get too down about it.[0:4]Here's a regular prize to celebrate you breaking
+your record.[0:4][4:0 11-00-54-61-6C-6B-50-6F-73-69-74-69-76-65-48-61-70-70-79-00]The target is [0:3 00-00]within one minute[0:3 FF-FF]... [5:0]I'm sure you'll
+get it next time.[5:1] Come try again, y'hear?"
+EventFlowMsg\Npc_Hylia_Dampe_002.msbt,Talk_32,,"[3:0 00-00-00]Whoa-ho! [5:0]This is...[0:4][0:2 7D-00][3:0 10-01-00][4:0 0D-00-53-61-74-69-73-66-79-69-6E-67-5F-30-30-00]a new record, bucko![0:4]Plus it's [0:3 00-00]within one minute[0:3 FF-FF]—the target time![5:1] This
+is the most exciting thing that's happened to me
+since I became a ghost![0:4][4:0 09-00-4C-61-75-67-68-53-5F-30-30-00]Here, [5:0]I've got my special [0:3 00-00]treasure [0:3 FF-FF]ready for ya, so
+take it![0:4]I'll be here, so come race again sometime."
+EventFlowMsg\Npc_Hylia_Ingo_001_Adult.msbt,Mask_13,,"[3:0 13-01-00][4:0 0C-00-53-75-72-70-72-69-73-65-4D-5F-30-30-00]Some new kind of monster?![5:0] But I cut ties with...[5:1]
+Wait a second..."
+EventFlowMsg\Npc_Hylia_Ingo_001_Adult.msbt,Talk_03,,"[3:0 12-00-00]You don't have even [0:3 00-00]20 rupees[0:3 FF-FF]? [5:0]That's barely
+pocket change...[0:4][3:0 0F-01-00]I guess you'll need to save up and come back."
+EventFlowMsg\Npc_Hylia_Malon_Child.msbt,Mask_09,,[3:0 01-00-00]The fairy child! I knew it! [5:1]Hee hee!
+EventFlowMsg\Npc_Hylia_Malon_Child.msbt,Mask_09_02,,"[3:0 10-01-00]The fairy child![5:0] I knew it! [5:1]Are you trying to keep
+me from falling asleep? [5:0]Hee hee!"
+EventFlowMsg\Npc_Hylia_RunningMan_Adult.msbt,Talk_19,,"[3:0 0F-00-00]But you...[5:1] Lean, sturdy... Seems like fate has
+brought me a new challenger![5:1] Haha!"
+EventFlowMsg\Npc_Hylia_Soldier_002.msbt,Near_01,,This is bad news...
+EventFlowMsg\Npc_Hylia_Soldier_003.msbt,Talk_07,,"[3:0 0F-00-00]Right! Have you seen the new [0:3 00-00]Happy Mask Shop[0:3 FF-FF]
+in Castle Town?[5:1] I haven't had time yet, myself...[0:4]My kid has been pestering me for this popular
+mask, so if there were someone who had time
+to go get the mask for me...[5:1] That'd be nice."
+EventFlowMsg\Npc_Hylia_Soldier_003.msbt,Talk_21,,"[3:0 0F-00-00]I hear a new place called the [0:3 00-00]Happy Mask Shop[0:3 FF-FF]
+just opened up in Castle Town.[0:4]My kid has been pestering me for this popular
+mask, but I haven't had the time to go get it...[0:4][0:2 50-00][3:0 14-00-00]If someone were to stop by,[5:0] like on the way to the Bazaar, for
+example,[5:0] I would be grateful, but...[5:1]I know it's a lot to ask."
+EventFlowMsg\Npc_Hylia_Soldier_006_Child.msbt,Talk_24,,"[3:0 0F-00-00]Ughhh...[5:0] I'm so tired...[5:1] I would've taken a proper
+nap earlier if I knew I'd be this sleepy."
+EventFlowMsg\Npc_Hylia_Soldier_007_Child.msbt,Talk_104,,"[3:0 12-01-00][4:0 11-00-42-6F-72-65-64-53-6F-6C-64-69-65-72-5F-53-69-67-68-00]With me being stuck in the storeroom,[5:0] I don't
+hear any news about the castle..."
+EventFlowMsg\Npc_Hylia_Talon_Adult.msbt,Talk_01,,"[3:0 00-00-00]Now that I'm back,[5:0] I'm turning over a new leaf.
+I'm gonna start busting my hump around here.[5:1]
+And I'm cutting naps down to just five a day!"
+EventFlowMsg\Npc_Hylia_Talon_Adult.msbt,Talk_05,,[0:2 50-00][4:0 08-00-53-6C-65-65-70-5F-30-31-00]Turning over a new leaf...[5:1] Honk![5:2] Back to work...[5:1] Shooo...
+EventFlowMsg\Npc_Hylia_Talon_Adult.msbt,Talk_06,,"[3:0 0F-00-00]Have you talked to my daughter, Malon?[5:1] She's got
+a new obstacle course she's been itchin' to try."
+EventFlowMsg\Npc_Hylia_Talon_Adult.msbt,Talk_17,,"[3:0 0F-00-00]Malon came up with a new style of horse race
+she's been itching to roll out.[0:4][3:0 00-00-00]She says she wants to spruce up the ranch too...[5:1]
+I couldn't be happier with how she's grown up."
+EventFlowMsg\Npc_Hylia_Talon_Adult_Kakariko.msbt,Talk_102,,"[3:0 13-01-00][4:0 08-00-48-61-70-70-79-5F-30-31-00]Huh?[5:1] You went to Ingo Ran—[5:1] Er,[5:0] you went to
+Lon Lon Ranch?[5:0] You talked to Ingo?[0:4][3:0 00-00-00]Phew... I'm glad Malon is safe.[5:1] I owe ya, son![0:4]I'm gonna turn over a new leaf and start busting
+my hump proper around the ranch again![0:4][3:0 13-01-00][4:0 08-00-48-61-70-70-79-5F-30-30-00]And...[5:0]that starts with gettin' outta here![5:1] I can't just
+be loafin' around here![5:1] I got ranchin' to do!"
+EventFlowMsg\Npc_Hylia_Talon_Child.msbt,Talk_17,,"[3:0 04-00-00][4:0 09-00-53-75-72-70-72-69-73-65-53-00]Wuh-oh! Looks like you're a bit light on rupees.[5:1]
+Come on back after ya save up some allowance."
+EventFlowMsg\Npc_Hylia_Zelda_Child.msbt,Talk_07,,"[3:0 0F-01-00]After the three goddesses created Hyrule, they
+left behind a sacred symbol called the Triforce.[0:4]It is said that whoever touches the Triforce will
+be granted their heart's desire.[0:4]Even if it is the wish of a wicked heart..."
+EventFlowMsg\Npc_Kaepora_DeathMountainTrail.msbt,Talk_00,,"[3:0 0F-01-00][4:0 08-00-47-72-65-65-74-69-6E-67-00]It's good to see you, Link. Tell me, are you making
+use of Threads of Time?[0:4]If ever you lose your way, simply take a look at
+Threads of Time,[5:1] and the path forward will
+reveal itself.[0:4][3:0 0F-00-00]To speak of other things...[5:1] This is the summit of
+the sacred Death Mountain.[0:4]Not far from here, a [0:3 00-00]Great Fairy[0:3 FF-FF] slumbers.[5:1] Visit
+her, and she will grant you new power."
+EventFlowMsg\Npc_Kaepora_DeathMountainTrail.msbt,Talk_09,,"[3:0 0F-00-00]Where is the [0:3 00-00]Great Fairy[0:3 FF-FF] [0:3 00-00][5:1][0:3 FF-FF]who can grant you
+new power?"
+EventFlowMsg\Npc_Kaepora_DeathMountainTrail.msbt,Talk_15,,"[3:0 10-00-00]Looks like a new path has been opened up.[5:1]
+Perhaps now you can meet with the [0:3 00-00]Great Fairy[0:3 FF-FF]."
+EventFlowMsg\Npc_Kokiri_001_Shop_Child.msbt,FlavorTalk_03,,"[3:0 0F-00-00]Mido keeps blocking that tunnel, so I can't stock
+new products.[0:4]But take a look at what we have!"
+EventFlowMsg\Npc_Kokiri_001_Shop_Child.msbt,Shop_47,,"[3:0 10-00-00]Alright, I have your 100 rupees here.[5:1] You're a bit
+of a saver, aren't you?[0:4]Now I'll send it off to ZELDA NOTES Co. It'll be
+just a moment!"
+EventFlowMsg\Npc_Kokiri_002_Child.msbt,Mask_06,,"[3:0 0F-01-00][4:0 0E-00-51-75-65-73-74-69-6F-6E-4E-6F-72-6D-61-6C-00]Hmm...[5:1] That's a Goron Mask, isn't it?[5:1] Yeah,
+I knew it."
+EventFlowMsg\Npc_Kokiri_003_Adult.msbt,Mask_05,,"[0:3 01-00][0:2 50-00]Someone can act as a decoy, then I'll save Saria![5:1] Of course,
+first we have to get to her. [5:0]Hmm..."
+EventFlowMsg\Npc_Kokiri_004_Child.msbt,Talk_100,,"[3:0 0F-01-00]Hmm...[5:1] So you defeated the monster living in the
+Great Deku Tree but still couldn't save him.[0:4]And you're destined for something greater,[5:0] so
+now you need to leave the forest?[0:4][3:0 14-00-00]Hmph.[5:0] There's so much going on right now.
+I can't keep up with any of it."
+EventFlowMsg\Npc_Kokiri_006_Child.msbt,Talk_90,,"[3:0 00-00-00]You've mastered everything! [5:0]I knew you could do
+it, Link![5:1] I have nothing more to teach you![0:4]I hope you'll swing by whenever you wanna train!"
+EventFlowMsg\Npc_Kokiri_008_Adult.msbt,Mask_05,,"[0:3 01-00][0:2 50-00]Once I save up enough rupees, I always wanna spend them all![5:1]
+But that's a waste! [5:1]I gotta break that habit..."
+EventFlowMsg\Npc_Kokiri_008_Child.msbt,Talk_55,,"[3:0 10-01-00]You're a lifesaver, Link![5:1] Here's something for
+helping me out!"
+EventFlowMsg\Npc_Kokiri_009_Child.msbt,Talk_103,,"[3:0 12-00-00]I feel so bad for the Great Deku Tree... If I knew
+this was going to happen, [5:0]I would've stayed by
+his side..."
+EventFlowMsg\Npc_Kokiri_010_Adult.msbt,Talk_104,,"[3:0 10-01-00]Guess what! Guess what![5:1] You know all those
+monsters? They're gone now![0:4]I was just thinking about buying a new shield in
+case something like that happens again.[0:4][3:0 0F-01-00][4:0 09-00-4E-6F-74-69-63-65-5F-30-31-00]Speaking of [201:13]Deku [201:13]Shields, [5:1]there's something
+I wanted to ask you about.[0:4][3:0 00-00-00]Have you ever met a boy with a [201:13]Deku [201:13]Shield
+outside of our forest?"
+EventFlowMsg\Npc_Kokiri_010_Child.msbt,Talk_105,,"[3:0 13-00-00]Hm? [5:0]The Great Deku Tree is [5:1]gone?![0:4][3:0 0F-01-00]And you're leaving the forest...[0:4]I feel sad about that, but if it's what the Great
+Deku Tree told you to do, then I guess you've
+got to...[0:4]You'd better stock up and prepare here in this
+shop.[5:1] There's some new inventory now."
+EventFlowMsg\Npc_Kokiri_011_Adult.msbt,Talk_10,,"[3:0 0F-00-00]I never knew adults could have their own fairy![5:1]
+I thought it was just us."
+EventFlowMsg\Npc_Kokiri_011_Child.msbt,GlassTruth,,[3:0 01-00-00][4:0 0B-00-47-72-65-65-74-69-6E-67-5F-30-31-00]Is that Link under there? [5:1]I like your new look!
+EventFlowMsg\Npc_Kokiri_012_Child.msbt,Talk_101,,"[3:0 12-00-00]I...[5:1]can't believe that the Great Deku Tree
+withered away.[0:4]If only I knew this was going to happen...
+I would've talked to him more."
+EventFlowMsg\Npc_Kokiri_012_Child.msbt,Talk_102,,"[3:0 12-00-00]I wish I'd spent more time speaking with the
+Great Deku Tree.[0:4]He knew so much about the outside world."
+EventFlowMsg\Npc_Kokiri_013_Child.msbt,Talk_09,,"[3:0 0F-00-00]The [0:3 00-00]training grounds [0:3 FF-FF]are right up these steps.[0:4]The kid there can teach you all kinds of new
+things now that you have a fairy."
+EventFlowMsg\Npc_Kokiri_013_Child.msbt,Talk_100,,"[3:0 03-00-00][4:0 03-00-53-61-64-00]Link...[5:1] I just heard the news...[5:0] My fairy told me.[0:4]Our dear Great Deku Tree...[5:1] I wonder what's
+going to happen to us."
+EventFlowMsg\Npc_Kokiri_Fado_Adult.msbt,Mask_102,,"[3:0 01-00-00][4:0 0B-00-47-72-65-65-74-69-6E-67-5F-30-31-00]Hey, is that supposed to be Link?[5:1] It looks just like
+the kid I knew a long time ago."
+EventFlowMsg\Npc_Kokiri_Fado_Adult.msbt,Talk_03,,"[3:0 02-00-00][4:0 0F-00-46-61-64-6F-5F-41-6E-67-72-79-46-53-5F-30-31-00]I knew it! [5:0]I knew that was made with something
+from the forest!"
+EventFlowMsg\Npc_Kokiri_Fado_Child.msbt,Talk_115,,"[3:0 03-00-00][4:0 0C-00-46-61-64-6F-5F-41-6E-67-72-79-46-53-00]Link,[5:1] you saw the Great Deku Tree wither away,
+didn't you?[0:4]Why won't you talk to us about it?[5:1] I hope you
+tried to save him.[5:1] You did, didn't you?"
+EventFlowMsg\Npc_Kokiri_Fado_Child.msbt,Talk_15,,"[3:0 10-01-00][4:0 0E-00-46-61-64-6F-5F-4C-61-75-67-68-46-5F-30-31-00]I knew it![0:4]Hee hee! [5:0]But then again, I know everything about
+this place.[0:4][3:0 0F-01-00]Well, I'd better get back to my watch over
+the forest."
+EventFlowMsg\Npc_Kokiri_Mido_Adult.msbt,Talk_12,,"[3:0 0F-00-00]I'll let you pass here, but you gotta save Saria! You
+gotta keep your word!"
+EventFlowMsg\Npc_Kokiri_Saria_Child.msbt,Talk_02,,"[3:0 14-01-00][4:0 0E-00-51-75-65-73-74-69-6F-6E-4E-6F-72-6D-61-6C-00]Huh? [5:1]I thought you knew.[5:2] Well, no problem, then."
+EventFlowMsg\Npc_Kokiri_Saria_Child_SacredForestMeadow.msbt,Talk_107,"[3:0 10-01-00][4:0 06-00-4C-61-75-67-68-53-00]呵呵……[5:0]我给你的笛子
+你还保存得很好呀。",
+EventFlowMsg\Npc_SkullDad.msbt,Talk_05,,"[3:0 0F-01-00]Perhaps you're willing to help us? Perhaps you'll
+be the one to collect all the tokens from [0:3 00-00]Gold
+Skulltulas[0:3 FF-FF] and save us?"
+EventFlowMsg\Npc_SkullDad.msbt,Talk_200,,"[3:0 10-01-00][4:0 15-00-53-6B-75-6C-6C-43-75-72-73-65-64-4D-61-6E-5F-4A-6F-79-5F-30-30-00]Thanks to your heroic efforts, each and every one
+of my children has been saved![0:4]Do not hesitate to ask them for advice on the
+gifts you have been given.[5:1] Truly, thank you for
+all you've done!"
+EventFlowMsg\Npc_SkullKid_Child.msbt,Talk_29,,"[3:0 10-00-00]♪Hehehe!♪[5:1] Gonna show off my new mask to all
+my friends!"
+EventFlowMsg\Npc_Zora_001_Adult.msbt,Talk_01,,"[3:0 13-00-00][4:0 0C-00-53-68-69-76-65-72-69-6E-67-5F-30-30-00]This cold is going to make me lose my mind.[0:4]He wants to become a ""legendary Zora,"" but...[0:4]I don't have the heart to tell him that Zora with
+[0:3 00-00]golden scales[0:3 FF-FF] are a myth...[0:4][4:0 0C-00-53-68-69-76-65-72-69-6E-67-5F-30-31-00]Maybe the ice...[5:1]addled his mind.[0:4]I mean,[5:0] if I knew how to become a legendary Zora
+myself,[5:0] I'd have the scales to prove it!"
+EventFlowMsg\Npc_Zora_002_Adult.msbt,Talk_02,"[3:0 0F-00-00]“被水神选中之人，
+其鳞片将沐浴光芒，化为黄金。”[0:4]内容大概就是这样。[0:4]这好像是说，潜水技巧登峰造极的卓拉族
+全身会被[0:3 00-00]金色鳞片[0:3 FF-FF]覆盖。[0:4]几乎所有族人都以为这只是个传说，
+我以前也是不信的。[0:4][3:0 10-00-00][4:0 0C-00-54-61-6C-6B-50-6F-73-69-74-69-76-65-00]直到我亲眼看见……[5:1]
+真正的[0:3 00-00]金色鳞片[0:3 FF-FF]！[0:4]我在[0:3 00-00]海利亚湖[0:3 FF-FF]遇到过一位大叔，他手里就有！
+虽然只有一枚！[0:4]所以为了被水神选中，
+我现在每天都像这样努力修行！",
+EventFlowMsg\Npc_Zora_002_Adult.msbt,Talk_15,"[3:0 0F-00-00]怎么怎么？[5:1]
+你这么感兴趣吗？[0:4]“被水神选中之人，
+其鳞片将沐浴光芒，化为黄金。”[0:4]这好像是说，潜水技巧登峰造极的卓拉族
+全身会被[0:3 00-00]金色鳞片[0:3 FF-FF]覆盖。[0:4][4:0 0C-00-54-61-6C-6B-50-6F-73-69-74-69-76-65-00]过去我一直以为这只是个传说……[0:4]直到我在海利亚湖遇到一位大叔，
+他给我看了真正的[0:3 00-00]金色鳞片[0:3 FF-FF]。[0:4]所以为了将来能被水神选中，
+我每天都像这样努力修行！",
+EventFlowMsg\Npc_Zora_003.msbt,Talk_12,,"[3:0 12-00-00]The other day, I was attempting a dive from the
+platform up there and slipped at the last second.[0:4]I fell headfirst into the water here...[0:4]And before I knew it, I was in [0:3 00-00]Lake Hylia[0:3 FF-FF]."
+EventFlowMsg\Npc_Zora_005_Adult.msbt,Talk_19,,"[3:0 14-00-00]The king's personal attendant told me it was
+Princess Ruto's sweetheart who saved us."
+EventFlowMsg\Npc_Zora_006.msbt,Talk_106,,"[3:0 0F-01-00][0:3 00-00]King Zora[0:3 FF-FF]—[5:1]or rather, I should say...[0:4]His Majesty King Zora De Bon XVI[5:0] presides over
+Zora Domain and serves the Zora as our king.[0:4][0:2 7D-00][3:0 10-00-00][4:0 09-00-4C-61-75-67-68-4C-5F-30-31-00]But of course you knew that already![0:4][3:0 00-00-00]His bravery was once the stuff of legend, but that
+all changed once [0:3 00-00]Princess Ruto[0:3 FF-FF] was born.[0:4]He's hung his fighting fins up to dry and has taken
+to his throne,[5:0] where he watches over both his
+daughter, [0:3 00-00]Princess Ruto[0:3 FF-FF], and our domain."
+EventFlowMsg\Npc_Zora_006.msbt,Talk_107,,"[3:0 0F-01-00][0:3 00-00]Ruto[0:3 FF-FF]—[0:3 00-00]King Zora[0:3 FF-FF]'s one and only daughter—is our
+domain's princess.[0:4][0:2 7D-00][3:0 10-00-00][4:0 09-00-4C-61-75-67-68-4C-5F-30-31-00]But of course you knew that already![0:4][3:0 00-00-00]She's always been a curious child,[5:0] but more
+recently, she's taken to wandering off alone.[0:4]And so we attendants have been forced to spend
+more time looking for [0:3 00-00]our princess [0:3 FF-FF]than enacting
+our king's wishes."
+EventFlowMsg\Npc_Zora_006_Adult.msbt,Mask_20,,"[3:0 10-00-00]I knew it![5:1] I could tell without even seeing
+your face!"
+EventFlowMsg\Npc_Zora_007.msbt,Talk_131,,"[3:0 0F-00-00][4:0 0F-00-54-61-6C-6B-50-6F-73-69-74-69-76-65-5F-30-33-00]We royal attendants are always at the mercy of
+Princess Ruto's whims, but...[0:4]I was drying out with worry this time.[0:4][3:0 12-00-00][4:0 07-00-45-61-73-65-5F-30-31-00]And all along,[5:0] she was inside Lord Jabu-Jabu...[5:1]
+No wonder we failed in our search for her![0:4][3:0 0F-01-00]But thanks to you, our domain is saved."
+EventFlowMsg\Npc_Zora_007_Adult.msbt,Talk_00,,"[3:0 10-00-00][4:0 08-00-48-61-70-70-79-5F-30-30-00]Aha, I knew it![5:0] It IS you![5:1] Do you remember me?[0:4]I guided you to the audience chamber when you
+visited as messenger seven years back!"
+EventFlowMsg\Npc_Zora_007_Adult.msbt,Talk_01,,"[3:0 10-00-00][4:0 0B-00-43-68-61-74-74-69-6E-67-5F-30-34-00]And now I hear you've saved our domain from
+disaster yet again![0:4]If the princess were to hear of your adventures,
+she would surely be delighted beyond words.[0:4][3:0 12-00-00][4:0 05-00-54-68-69-6E-6B-00]And yet, once again...[5:1]it seems she is nowhere to
+be found.[0:4]And still no word from any of the Zora stationed
+at Lake Hylia either...[5:1] Where could she have gone?"
+EventFlowMsg\Npc_Zora_007_Adult.msbt,Talk_02,,"[3:0 0F-00-00][4:0 11-00-51-75-65-73-74-69-6F-6E-4E-6F-72-6D-61-6C-5F-30-31-00]Do you still have business in our domain?[0:4][3:0 10-01-00]Could it be?[5:0] Are you searching for Princess Ruto
+as well?![0:4][3:0 0F-01-00]No, no...[5:1][4:0 06-00-53-61-64-5F-30-31-00] That is our duty as her royal attendants.[5:1]
+Leave that to us.[0:4]How could we ask any more of the messenger
+who has already saved us from disaster twice?[0:4][3:0 14-01-00]Nevertheless..."
+EventFlowMsg\Npc_Zora_007_Adult.msbt,Talk_07,,"[3:0 10-00-00][4:0 08-00-48-61-70-70-79-5F-30-30-00]Aha, I knew it![5:0] It IS you![5:1] Do you remember me?[0:4]I was beside the king in his audience chamber
+when you visited as messenger seven years back!"
+EventFlowMsg\Npc_Zora_010_Adult.msbt,Mask_104,,"[0:2 50-00][0:3 01-00]I remember the Hylian boy that saved Princess Ruto seven
+years ago. He must be about this young man's age now."
+EventFlowMsg\Npc_Zora_010_Adult.msbt,Talk_08,,"[3:0 13-00-00][4:0 0C-00-53-75-72-70-72-69-73-65-4D-5F-30-30-00]You did?! Are you certain?[0:4][0:3 01-00][0:2 50-00][3:0 14-01-00]After that Hylian boy saved the princess years ago, I vowed
+that I would protect her myself. I must carry through as her
+sole protector and not bother this fellow.[0:4][3:0 10-00-00][4:0 06-00-4C-61-75-67-68-4C-00]You know, I believe I have made a mistake. Please,
+don't mind me."
+EventFlowMsg\Npc_Zora_011_Shop_Adult.msbt,FlavorTalk_01,,"[3:0 0F-00-00]Around seven years ago, this little Hylian boy came
+to visit my shop.[0:4]I had just created a [201:13]Zora [201:13]Tunic designed for
+Hylians to wear, but unfortunately I had sized
+it only for adults.[0:4][4:0 0C-00-54-61-6C-6B-50-6F-73-69-74-69-76-65-00]I felt very guilty, considering how far he'd traveled
+to reach my shop only to be let down once
+he arrived...[0:4]You remind me a lot of that boy."
+EventFlowMsg\Npc_Zora_011_Shop_Adult.msbt,FlavorTalk_02_5,,"[3:0 0F-00-00]I haven't got anything new to share,[5:1] but I'm willing
+to repeat myself."
+EventFlowMsg\Npc_Zora_011_Shop_Adult.msbt,Mask_05,,"[0:3 01-00][0:2 50-00]I knew the world was in danger, but...[0:4][0:2 50-00][0:3 01-00]I figured someone else would do something about it.[5:1] Or I'd at
+least be safe here.[0:4][0:2 50-00][0:3 01-00]I'm only realizing how bad things are now that they're directly
+affecting me.[5:1] I was so foolish..."
+EventFlowMsg\Npc_Zora_011_Shop_Child.msbt,FlavorTalk_02_5,,"[3:0 0F-00-00]I haven't got anything new to share,[5:1] but I'm willing
+to repeat myself."
+EventFlowMsg\Npc_Zora_KingZora_adult.msbt,0006,,I need a new one.
+EventFlowMsg\Npc_Zora_KingZora_adult.msbt,Talk_08,,"[3:0 0F-00-00]Because of you, the domain is saved! I can't thank
+you enough.[0:4]And Ruto, accepting her duty as the Sage of
+Water...[5:1] I could not be more proud.[0:4][3:0 12-00-00]I wish she were here, but..."
+EventFlowMsg\Npc_Zora_Ruto_Child_001.msbt,Talk_001,,"[3:0 10-00-00]Since the day my mother gave me the Spiritual
+Stone,[5:0] I've been searching for the right person to
+bestow it upon.[0:4]And then one day...[5:1]someone appeared.[0:4]A boy who needed the Spiritual Stone.[5:1] A boy who
+saved my life.[0:4]It can only be described as fate!"
+EventFlowMsg\SageOfFire.msbt,Talk_0007,,"[3:0 12-01-00]Someone's gotta defeat the [0:3 00-00]evil dragon [0:3 FF-FF]and save
+everyone in Goron City!"
+EventFlowMsg\SageOfFire.msbt,Talk_0009,,"[3:0 10-00-00][4:0 08-00-48-61-70-70-79-5F-30-30-00]OK![5:1] We can get to [0:3 00-00]Dad's room[0:3 FF-FF] now.[0:4]You can take the secret shortcut behind our
+[0:3 00-00]forebrother statue [0:3 FF-FF]in there and get to the
+Fire Temple.[0:4][4:0 08-00-48-61-70-70-79-5F-30-31-00]It's up to you now! Go save Dad and everyone!"
+EventFlowMsg\SageOfFire.msbt,Talk_0028_2,,"[4:0 0F-00-54-61-6C-6B-50-6F-73-69-74-69-76-65-5F-30-30-00]I'll give you my [0:3 00-00][201:13]Goron [201:13]Tunic[0:3 FF-FF], so please go save my
+dad and the others!"
+EventFlowMsg\SageOfFire.msbt,Talk_0029,,"[3:0 0F-01-00]Oh, hey! I gotta tell you somethin', Uncle Link![0:4][3:0 12-01-00][4:0 06-00-53-61-64-5F-30-30-00]Dad was out and about, and then Ganondorf
+came and took everyone to the [0:3 00-00]Fire Temple[0:3 FF-FF]...[0:4]After that, I heard that he brought back that
+[0:3 00-00]evil dragon[0:3 FF-FF].[0:4][3:0 0F-01-00]I bet he's gonna feed the dragon everyone from
+Goron City![0:4][3:0 03-00-00][4:0 06-00-53-61-64-5F-30-31-00]Dad went to the Fire Temple but hasn't come
+back...[5:1] And I can't save everyone on my own..."
+EventFlowMsg\SageOfWater.msbt,KingZoraFrozen_Talk_02,,"[3:0 0F-01-00][4:0 0F-00-45-6E-74-68-75-73-69-61-73-74-69-63-5F-30-30-00]I knew it! Still frozen solid![5:1] We need to thaw out
+King Zora right away."
+EventFlowMsg\SageOfWater.msbt,KingZora_Talk_25,,"[0:2 7D-00][3:0 13-01-00][4:0 0C-00-53-75-72-70-72-69-73-65-4D-5F-30-31-00]No! It can't be![0:4]You...[5:1] You're Link?![0:4]The Link who saved my domain?[5:1] And now seven
+years have passed, and you're saving us again?![0:4]Quite an embarrassing turn of events for a king...
+blub...[0:4]It would be nice to hear that Ruto is safe...[0:4][3:0 12-01-00][4:0 07-00-45-61-73-65-5F-30-31-00]To think she's been exploring the [0:3 00-00]Water Temple[0:3 FF-FF]
+all by herself...[0:4]Oh, that Ruto... Her strong sense of justice can
+cause such trouble at times...blub..."
+EventFlowMsg\SageOfWater.msbt,KingZora_Talk_41,,"[0:2 7D-00][3:0 13-01-00][4:0 0C-00-53-75-72-70-72-69-73-65-4D-5F-30-31-00]No! It can't be![0:4]You...[5:1] You're Link?![0:4]The Link who saved my domain? And now seven
+years have passed, and you're saving us again?![5:1]
+Quite an embarrassing turn of events for a king...[0:4]Blub...[5:1]
+Blub..."
+EventFlowMsg\SignboardWood.msbt,DodongoCavern_001,,"     When this colossal and
+long-dead Dodongo sees red,
+  a new path will be opened."
+LayoutMsg\ActionGuide_00.msbt,Guide_Save_00,,Open
+LayoutMsg\ActionGuide_00.msbt,Msg_Save,查看操作方法、保存、更改选项设置等。,"Check controls, save your progress, access Options, etc."
+LayoutMsg\ActionGuide_00.msbt,Title_Save,,System Menu
+LayoutMsg\ChallengeAttention_00.msbt,New,,New Event
+LayoutMsg\GameOver_00.msbt,0000,返回上一次保存的状态。,Continue from last save.
+LayoutMsg\MiniGameFinish_00.msbt,T_Good_00,,New Record!
+LayoutMsg\MiniGameTimer_00.msbt,T_Good_00,,New Record!
+LayoutMsg\PlusMenu_00.msbt,Pa_System_00-Pa_Button_00-T_Btn_00,保存,Save
+LayoutMsg\PlusMenu_00.msbt,Pa_System_00-Pa_Button_03-T_New_00,,New!
+LayoutMsg\SaveLoadIcon_00.msbt,T_Text_00,正在保存……,
+LayoutMsg\StaffRoll_00.msbt,T_Footer_00,,"Nintendo is the author of this software for
+the purpose of copyright. All rights reserved.
+© 2026 Nintendo"
+LayoutMsg\SystemActionGuide_00.msbt,N_SlideList_00-T_New_00,,New!
+LayoutMsg\SystemLoadList_00.msbt,N_SlideList_00-T_AutoSave_00,自动保存,Autosave
+LayoutMsg\SystemOverlay_00.msbt,Save,保存,Save
+LayoutMsg\SystemSaveLoad_00.msbt,1000,保存,Save
+LayoutMsg\SystemSaveLoad_00.msbt,Pa_DataFile_00-T_AutoSave_00,自动保存,Autosave
+LayoutMsg\SystemSaveLoad_00.msbt,T_SaveFinish_00,保存完毕,Saved.
+LayoutMsg\SystemSaveLoad_00.msbt,T_Saving_00,正在保存,
+LayoutMsg\SystemWindow_00.msbt,0000,"至今为止的自动存档数据将会被覆盖，
+是否确定覆盖？","Previous autosave data will be overwritten.
+Would you like to proceed?"
+LayoutMsg\SystemWindow_00.msbt,0002,"是否返回标题画面？
+返回后会丢失尚未保存的进度。","Return to the title screen?
+Any unsaved progress will be lost."
+LayoutMsg\Title_00.msbt,0000,,New Game
+NpcTerrorMsg\NPC_Hylia_M.msbt,ClearTerrorEnemy_02,,[4:0 04-00-45-61-73-65-00]Phew... You saved me.
+NpcTerrorMsg\NPC_Hylia_W.msbt,OcarinaMelodyScarecrowSong_00,,That was new!
+StaticMsg\Reference.msbt,EnemyHint_KingDodongo_05,"[4:0 06-00-53-61-64-5F-30-30-00]覆盖它皮肤的鳞片看着像岩石，大概很坚硬……[5:1]
+该怎么办呢……",
+StaticMsg\Reference.msbt,EnemyHint_PhantomGanon_07,"覆盖[0:3 00-00]幻影加侬[0:3 FF-FF]身体的气场
+能阻挡一切攻击！",
+StaticMsg\Reference.msbt,EnemyHint_PhantomGanon_10,"覆盖[0:3 00-00]幻影加侬[0:3 FF-FF]身体的气场
+虽然棘手……",
+StaticMsg\Reference.msbt,New,,New!
+StaticMsg\Reference.msbt,ShopMsg_Bombchu,,"Newfangled mouse-shaped bombs that move
+on their own."
