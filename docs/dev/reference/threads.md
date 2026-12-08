@@ -52,6 +52,10 @@ off and the recorder thread runs alone with serial replay. The recorder thread b
   Tracy capture on the 7900X showed why: the frame is the game's own draw building on its job threads, the main thread
   waiting for it; two workers made that 28% slower (they shared its cores) while the render thread, busy 22% of the time,
   gained nothing.
+- **The part plan** (`RX_VK_PART_PLAN=check`, off) is the groundwork for recording a submission's parts on a second
+  thread again, without the segment workers' faults: a walk of each command buffer with the state alone, for where its
+  parts end and the state each begins with, checked against the replay as it goes. It records nothing; the design and
+  what is left are in [parallel-replay.md](parallel-replay.md).
 
 Every hand-off is a job or a present, but for the recorder's packets:
 
