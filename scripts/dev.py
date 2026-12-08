@@ -16,7 +16,8 @@ This checkout on the PC's shared bases, every step through the queue (scripts/de
 Measure in the game, through the queue (scripts/devtools/ab.py):
     dev.py ab [--env NAME=VALUE | --a ... --b ...] [--scene NAME] [--runs 3] [--seconds 60] [--dry-run]
                                             a switch (set against unset), or this checkout's change against its base:
-                                            the scene loaded, warmed up, interleaved timing runs, the Measurements written
+                                            the scene loaded, warmed up, and timed in interleaved runs. Failures go in
+                                            results.json. A comparison with a verdict writes measurements.md.
     dev.py ab --route ROUTE ...             the same over a route (assets/routes/): the input recorded once, given back
 A mod's own tests in the real game, through the queue (scripts/devtools/gametests.py):
     dev.py game-tests MOD_OR_FOLDER [--save NAME] [--runtime DIR] [--window] [--json] [--dry-run]
