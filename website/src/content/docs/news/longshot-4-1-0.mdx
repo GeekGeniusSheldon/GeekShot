@@ -1,0 +1,101 @@
+---
+title: Longshot 4.1
+description: Longshot 4.1 fixes the crashes, stutters and lost sound players hit on 4.0, runs a little faster, and leaves NVIDIA's shader cache to you.
+date: 2026-12-08
+---
+
+[Install Longshot 4.1](/install/) · [Release notes](https://git.magicbean.dev/MagicBeanDev/Longshot/releases/tag/v4.1.0)
+
+Longshot 4.1 is out today. It is mostly fixes: the crashes, stutters and lost sound you reported on 4.0. It also runs a little faster on every PC we measured, much faster in plant-heavy areas on older GPUs, and gives mods more to work with.
+
+![The Longshot v4.1 card: bug fixes, smoother play, performance, controls and mods, and frame rates against 4.0 on an RTX 3090, an RX 580 and a Steam Deck.](../../../assets/news/longshot-v4.1.0.png)
+
+## Bug fixes
+
+- Frame generation at 3x or more can no longer crash every start: after a crash during the start, the next start turns it off.
+- The in-game menu and its Mods tab no longer stop on their own on slower PCs and integrated GPUs.
+- Entering the forest maze as an adult no longer crashes the game. This crash had been reported since 3.0 on NVIDIA, AMD and Intel cards; it was a missing lock in the game's own sound code.
+- Windows with an RX 400 or RX 500 card: fewer blue screens. Longshot keeps less video memory moving on AMD's driver for those cards, which is what set off the crash.
+- At about 200 fps and up, sound effects and voices no longer go silent after a minute or two.
+- Windows with an AMD card: a start that failed before the first picture now tries again and carries on.
+- Builds no longer fail when DLSS, FSR 4 or XeSS can't be downloaded. Downloads go through the Windows proxy, and an upscaler that still can't be fetched is left out with a warning. You can add it later from a ZIP you download yourself.
+- Ray tracing (experimental, off by default) no longer crashes in the big open field, the market or the forest village on GPUs without opacity micromaps, such as every AMD card on Linux.
+
+## Smoother play
+
+- Raising NVIDIA's shader cache is now your choice: the new launcher never changes it without asking ([below](#the-launcher-and-nvidias-shader-cache)).
+- Mouse camera on Native: the view no longer snaps back as you let go of the right stick, and the right stick turns the camera again while the game is behind another window.
+- Linux with NVIDIA's driver: V-Sync Auto no longer stutters every second or two while you move.
+- V-Sync On no longer makes frames uneven when the game runs below your screen's refresh rate.
+- The pause menu keeps to your frame rate cap again (60 at least), and the title screen runs at 60.
+- Steam Deck Game Mode: Fullscreen stays on instead of switching itself off.
+- Windows with NVIDIA: starting from a Steam shortcut with Steam's Shader Pre-Caching on no longer prepares every shader again.
+- One session short of RAM no longer makes every later start load all its shaders before the title.
+- The game's own sound filter now plays as on the console. The water dungeon uses it the whole time.
+
+## Performance
+
+v4.0.0 against 4.1, at native resolution with no upscaler, uncapped, V-Sync off, the mean of two 90-second runs on each side:
+
+| Setup | Area | Average fps | 1% low |
+|---|---|---|---|
+| RTX 3090, 1080p | River valley | 125 → 130 (+5%) | 106 → 113 (+6%) |
+| | Market | 125 → 131 (+5%) | 102 → 105 (+3%) |
+| RTX 3090, 4K | River valley | 83 → 84 (+2%) | 74 → 76 (+2%) |
+| | Market | 87 → 89 (+3%) | 75 → 78 (+4%) |
+| RX 580, 720p | River valley | 43 → 57 (+32%) | 40 → 51 (+29%) |
+| | Market | 57 → 60 (+5%) | 51 → 54 (+6%) |
+| RX 580, 1440p | River valley | 32 → 38 (+21%) | 29 → 36 (+22%) |
+| | Market | 41 → 42 (+2%) | 37 → 38 (+1%) |
+| Steam Deck | River valley | 31 → 34 (+8%) | 27 → 30 (+11%) |
+| | Market | 27 → 27 (+1%) | 16 → 16 (+1%) |
+
+The RTX 3090 ran with a Ryzen 9 7900X, the RX 580 with a Core i7-9700K, both on Linux; the Steam Deck was measured separately. Most of these gains are small. The big one is the RX 580 in the river valley, an area full of plants: GPUs without mesh shaders (RX 400 and 500, Vega, RX 5000, older NVIDIA and Intel cards) now draw the grass and plants in batches, which costs them far less. This isn't on yet with Mesa's Intel driver and some of AMD's Windows drivers. On the Steam Deck, the river valley went from 31 to 34 fps (+8%), with the 1% low up 11%, and the market stayed about the same.
+
+Other performance work:
+
+- Less CPU time per frame in the renderer: fewer waits for the GPU, and less work per draw.
+- Steam Deck: the GPU clock is adaptive by default, which leaves more of the Deck's power to the CPU where the CPU is the limit, and a slow microSD no longer holds the game while it writes its log.
+- Frame generation pauses on menus, movies and loading screens, copies less, keeps NVIDIA Reflex on, and FSR 3.1 Frame Interpolation is lighter at 1080p and above.
+- Less video memory: unused game memory is given back after an area change, and sparse textures waste less.
+
+## Controls and screen
+
+- The newest console Pro Controller works over Bluetooth on Windows, with gyro and rumble: hold its SYNC button with the game running. Thanks to Antônio Froz for this one.
+- Controllers work in Windows' Xbox mode (Win + F11), such as on the MSI Claw.
+- Gyro aiming no longer drifts diagonally at a custom Motion sensitivity or with Invert motion.
+- Moving the mouse turns the item row again, one item at a time.
+- A new profile's face buttons follow the connected controller: Xbox and PlayStation pads confirm with the bottom button.
+- The left stick moves the in-game menu, the mouse works in its Mods tab and on the pause menu's slots, and Ultrawide menus follow a change without a restart.
+- The power menu can save, and Restart and Quit offer to save first.
+
+## The launcher and NVIDIA's shader cache
+
+Launcher 2.0 changed NVIDIA's shader cache size on Windows, a setting for every game on your PC, without asking. Worse, on the newest drivers it made the cache smaller: their default is 16 GB, and it set 10 GB.
+
+The new launcher never changes it by itself and never lowers it. If your cache is on and under 4 GB, the build screen offers **Raise NVIDIA's shader cache to 16 GB** under Optional modules. It starts unticked and remembers your choice; ticked, Windows may ask for administrator rights. On NVIDIA drivers from R530 on, left at Driver Default, the cache is already 4 GB or more, so the box doesn't show.
+
+If launcher 2.0 set your cache to 10 GB and you want the driver's default back, set **Shader Cache Size** to **Driver Default** in the NVIDIA Control Panel.
+
+The launcher also gained:
+
+- An **Offline** channel, to install with a builder you downloaded on another device.
+- A way to add DLSS, FSR 4 or XeSS from a ZIP you downloaded, when a build had to leave one out.
+- A switch between an installed and a portable launcher, in Settings.
+- A desktop shortcut on Linux, and Chinese text that no longer shows as boxes on Windows.
+- Logs that find 4.0's game logs again, so a bug report's zip has them.
+
+## Mods
+
+- Existing mods: GameBanana's Unrestricted Items & Equipment works again, and Save slots no longer blocks ExeFS mods that patch the save list.
+- Longshot Mods (still experimental) can put their own command on the game's action ring, keep popped-out windows on top of a fullscreen game, and leave out a window's title bar.
+- Mod windows take clicks on the game's own screens and in play, and held keys repeat in popped-out windows.
+- Scripts can read blocked hits and who dealt them, and the top of the player's jump, and can change how fast the player moves. Screen effects can use the scene's depth at every render resolution.
+- A short slow moment (up to 50 ms) no longer stops a mod, and a built-in mod that does stop restarts itself again.
+- Actor and physics writes no longer get lost, and mod storage survives a new autosave slot.
+
+## Thank you
+
+117 pull requests were merged in Longshot for this release and 11 in the launcher, from 16 people. Thank you, all of you, and everyone who played the nightlies and told us what broke.
+
+To get started, read the [Install guide](/install/) and the [Mods guide](/mods/). If something goes wrong, see [Common problems](/help/).
