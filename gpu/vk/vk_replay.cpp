@@ -6172,6 +6172,9 @@ int64_t present_game_wait = 0;  // (its game_wait: how long the game's thread wa
 // (longshot) The present do_present makes on this thread, for the hold in present_image_with_trial: its job's time and
 // wait as do_present took them; 0 outside do_present, so a present made anywhere else (present_image) is never held
 thread_local int64_t present_shown_at = 0, present_shown_wait = 0;
+// (longshot) Without Threaded rendering, present_image's wait at its drain of the presenter (the present before, its pacing
+// included): the game's own thread's wait in its present, handed to the present pacer with the frame (present_hand_off)
+thread_local int64_t present_drain_wait = 0;
 struct PresentShownScope {   // (do_present's: present_shown_* cleared on each of its returns)
     ~PresentShownScope() { present_shown_at = present_shown_wait = 0; }
 };
@@ -7860,8 +7863,11 @@ void present_image_with_trial(VkImage src, uint32_t sw, uint32_t sh, const int c
     // (the presenter thread, RX_VK_PRESENT_THREAD: the present handed over before this one is made first. The swapchain is one
     // thread's at a time: vkAcquireNextImageKHR below ran beside the presenter's vkQueuePresentKHR and vkWaitForPresentKHR of
     // the frame before, which waited for it only at this frame's hand-over, after the acquire. One present out at most, as
-    // before; with the presenter off or idle, nothing)
+    // before; with the presenter off or idle, nothing. Without Threaded rendering this is the game's own thread, and the wait
+    // is the game's: the pacer is handed it with this frame, present_hand_off)
+    const int64_t drain_t0 = async_on() ? 0 : fps_clock();
     present_thread_drain();
+    present_drain_wait = drain_t0 ? fps_clock() - drain_t0 : 0;
     const int64_t fence_t0 = fps_breakdown_on() ? fps_clock() : 0;   // (the FPS counter's Breakdown: this frame slot's last copy)
     // (rt_fence, for RX_VK_RT_HOME=1's guard: the wait is its own, not time lost; kind -1 sums it in the waits alone, not in
     // the counter's render lane, which has it as the GPU wait from fps_wait below. A hold that starts in it is not seen, as
@@ -8716,8 +8722,17 @@ void present_hand_off(uint32_t index, VkFence done, uint64_t reflex_id, uint64_t
     presenter.copy_done_at = 0;
     presenter.gate_value = gate;   // (the present gate: present_gate_arm, presenter_loop signals it)
     presenter.game_at = present_shown_at;   // (do_present's, on this thread: the game's present of this frame)
-    presenter.game_wait = present_shown_wait;
     presenter.pace_period = pace_cap_period();
+    // (the game's wait in its present: the render thread's job's; without Threaded rendering this is the game's own thread,
+    // and its wait at present_image's drain for the present before (that present's pacing included) is its wait where it
+    // missed its cap: present_pace.h own_thread_wait. The pacer lets go on it)
+    if (async_on()) {
+        presenter.game_wait = present_shown_wait;
+    } else {
+        static int64_t game_last = 0;   // (the present handed over before, under presenter.mu; 0: not the game's)
+        presenter.game_wait = present_pace::own_thread_wait(present_drain_wait, present_shown_at, game_last, presenter.pace_period);
+        game_last = present_shown_at;
+    }
     presenter.wait_back = present_wait_back(trial.generation != 0);
     presenter.cv.notify_all();
 }

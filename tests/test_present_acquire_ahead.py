@@ -34,6 +34,11 @@ off (none does now; kept so the off path stays checked) and the default on, each
   fence let go unsignaled is used again only once signaled, and then before a new one is made;
 - a present that came back suboptimal: no image asked for ahead of the swapchain it asks to make again;
 - the presenter late (it runs when the render thread waits for it): every present made, one image out;
+- the wait the present pacer is handed as the game's (presenter.game_wait): without Threaded rendering, where present_image
+  runs on the game's own thread, its drain's wait for a present before that takes 7 ms where the game missed its 60 cap,
+  0 where it holds it (present_pace.h's own_thread_wait, cut out too) or the presenter is idle at the drain; with
+  Threaded rendering, the render thread's job's. The copy's fence is signalled at once in this model: a wait timed over it
+  as well would not show;
 - a drain that gave up on a stuck presenter: no image asked for ahead after it;
 - frame generation, FIFO and the start-up screen's presents: no ahead acquire;
 - an NVIDIA-like engine: the ahead acquire never waits; a lost device at the ahead acquire is reported; an out-of-date answer
@@ -126,7 +131,12 @@ void framelog_collect(int) {}
 int64_t now_ns = 0;   // (the model's clock: only the waits move it, and the frames' work)
 int64_t fps_clock() { return now_ns; }
 thread_local int64_t present_shown_at = 0, present_shown_wait = 0;   // (do_present's: the game's present, for the pacer)
-int64_t pace_cap_period() { return 0; }   // (the pacer's period at the hand-over: none in this model)
+int64_t cap_period = 0;   // (the frame rate cap's period: none in this model but in 6b)
+int64_t pace_cap_period() { return cap_period; }   // (the pacer's period at the hand-over)
+thread_local int64_t present_drain_wait = 0;   // (present_image's drain of the presenter: its wait, without Threaded rendering)
+bool render_thread = true;   // (Threaded rendering: the pacer's game_wait is the job's, present_shown_wait; off: the drain's)
+bool async_on() { return render_thread; }
+int64_t presenter_takes_ns = 0;   // (the presenter's time for a present: its pacing's wait and the present; none but in 6b)
 int present_wait_back(bool) { return 0; }   // (under FIFO the present waited for, at the hand-over: its own in this model)
 std::vector<std::string> logs;
 template<class... T> void logf(const char* f, T... a) {
@@ -317,6 +327,7 @@ void presenter_run() {   // (the presenter thread's turn: the present handed ove
     presenter_presented = false;
     const bool copied = true;
     VkResult res = model_present(index, sc);
+    now_ns += presenter_takes_ns;
     if (!gate_signalled) gate_signal();   // (presenter_loop's, right after its present: the present gate, #3298)
     presenter_lk = &lk;
     struct Off { ~Off() { presenter_lk = nullptr; } } off;
@@ -541,6 +552,46 @@ int main() {
         if (presents != p + 20 || submits != s + 20) problem("the presenter late: a present not made");
         step(10 * kMs);
     }
+    // 6b. the wait the pacer is handed as the game's (presenter.game_wait, #3464). Without Threaded rendering the present is
+    //     the game's own thread's: its drain before the acquire waits for the present before, that present's pacing included,
+    //     and that wait is the frame's where the game missed its 60 cap (its presents over 17.5 ms apart); none where the game
+    //     holds its cap (it had the time to spare: present_pace.h own_thread_wait) or the presenter is idle there. On the
+    //     render thread: the job's, as before. Not modelled: the loop the pacer closes in the game (its own wait in the next
+    //     drain, and so in the game's next interval): the presenter takes a fixed 7 ms here; the in-game runs' "let go" counts
+    //     (the `vk: present pacer:` line) are the check of it
+    {
+        presenter_takes_ns = 7 * kMs, cap_period = 16666666;
+        struct Case { bool rt; int mode; int64_t work, job, want; const char* what; };
+        const Case cases[] = {
+            {false, 1, 12 * kMs, 0, 7 * kMs,
+             "without Threaded rendering, a game below its cap: the drain's 7 ms wait for the present before is not the pacer's game_wait"},
+            {false, 1, 3 * kMs, 0, 0,
+             "without Threaded rendering, a game that holds its cap: its spare wait at the drain is handed to the pacer"},
+            {false, 0, 12 * kMs, 0, 0, "without Threaded rendering and the presenter idle at the drain, the pacer is handed a wait"},
+            {true, 1, 12 * kMs, 3 * kMs, 3 * kMs, "with Threaded rendering the pacer's game_wait is not the job's"},
+        };
+        for (const Case& c : cases) {
+            render_thread = c.rt, presenter_mode = c.mode;
+            for (int i = 0; i < 5; i++) {   // (the first two: the game's present before not known, then not after a drain)
+                const int64_t start = now_ns;
+                now_ns += c.work;   // (the frame's emulation and replay, then its present)
+                present_shown_at = now_ns, present_shown_wait = c.job;
+                present(fr);
+                if (presenter_mode == 0) presenter_run();
+                now_ns = std::max(now_ns, start + cap_period);   // (the game's cap, at its window acquire)
+                if (i >= 2 && presenter.game_wait != c.want) {
+                    char b[200];
+                    std::snprintf(b, sizeof b, "%s (%.1f ms, not %.1f)", c.what, presenter.game_wait / 1e6, c.want / 1e6);
+                    problem(b);
+                    break;
+                }
+            }
+            presenter_mode = 0;
+            presenter_run();
+        }
+        present_shown_at = present_shown_wait = 0, presenter_takes_ns = 0, cap_period = 0, render_thread = true;
+        step(10 * kMs);
+    }
     // 7. the presenter stuck past a drain's limit: the drain gives up, and no image is asked for ahead after it
     {
         presenter_mode = 2;
@@ -652,8 +703,17 @@ BROKEN = [
      "    presenter.ahead = false;   // (acquire ahead: none after a present the caller goes on without)",
      "    // (the ahead acquire left on)"),
     ("present_image's drain of the presenter before its acquire removed",
-     "    present_thread_drain();\n    const int64_t fence_t0 = fps_breakdown_on()",
-     "    const int64_t fence_t0 = fps_breakdown_on()"),
+     "    present_thread_drain();\n    present_drain_wait = drain_t0",
+     "    present_drain_wait = drain_t0"),
+    ("the drain's wait not handed to the pacer without Threaded rendering (#3464)",
+     "present_pace::own_thread_wait(present_drain_wait, ",
+     "present_pace::own_thread_wait(present_shown_wait, "),
+    ("the drain's wait handed to the pacer where the game holds its cap (#3464's review)",
+     "presenter.game_wait = present_pace::own_thread_wait(present_drain_wait, present_shown_at, game_last, presenter.pace_period);",
+     "presenter.game_wait = present_pace::own_thread_wait(present_drain_wait, present_shown_at + presenter.pace_period, game_last, presenter.pace_period);"),
+    ("the pacer's game_wait timed at the hand-over, after the drain (#3464 at 9086fee6)",
+     "    present_drain_wait = drain_t0 ? fps_clock() - drain_t0 : 0;",
+     "    present_drain_wait = 0;"),
     ("the wait at the present removed",
      "else image_waits.ahead_waited++, ready = image_free(kImageFreeNs);",
      "else image_waits.ahead_waited++;"),
@@ -742,11 +802,15 @@ def fixture(replay, windows, mode):
             .replace("@@ACQUIRE@@", platform_side(acquire, windows)).replace("@@SUBMIT@@", platform_side(submit, windows))
             .replace("@@TAIL@@", platform_side(tail, windows)))
     presenter = "\n".join(no_tracy(t) for t in (state, idle, hand, drain))
+    # (present_hand_off's rule for the game's wait without Threaded rendering, from gpu/vk/present_pace.h)
+    pace = "namespace present_pace {\n%s\n}\n" % block(PACE_H[0], "inline int64_t own_thread_wait(int64_t wait, int64_t game_at, int64_t game_last, int64_t period) {")
     return ('#define PLATFORM "%s"\n#define MODE "%s"\n' % ("Windows" if windows else "Linux", mode)
-            + FIXTURE_HEAD + platform_side(helpers, windows)
+            + FIXTURE_HEAD + pace + platform_side(helpers, windows)
             + "static void acquire_ahead(VkSwapchainKHR sc, uint64_t generation);\n"
             + platform_side(ahead, windows) + presenter + "\n" + body)
 
+
+PACE_H = [""]   # (gpu/vk/present_pace.h's text, read by main from --source)
 
 # (the policy's default: off, which no driver has now; on, every driver's), and acquire_ahead over it (None: unset)
 MODES = [(False, None), (False, "1"), (False, "2"), (True, None), (True, "1"), (True, "2")]
@@ -786,6 +850,7 @@ def main():
     p.add_argument("--cxx", default="clang++")
     a = p.parse_args()
     replay = (a.source / "gpu/vk/vk_replay.cpp").read_text(encoding="utf-8")
+    PACE_H[0] = (a.source / "gpu/vk/present_pace.h").read_text(encoding="utf-8")
     failed = False
     with tempfile.TemporaryDirectory(prefix="present-acquire-ahead-") as temp:
         for windows in (True, False):
