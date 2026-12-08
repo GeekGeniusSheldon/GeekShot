@@ -20,6 +20,7 @@ RENDERER = SHADER.parents[1]
 DRIVER = r"""
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cassert>
 #include <chrono>
 #include <cmath>
@@ -235,9 +236,19 @@ void sync_watch() {}
 std::atomic<bool> order_watch_on{false};   // (#2030: whether the watch sleeps until a queue stops, stored before it starts)
 bool sync_watch_event_on() { return false; }
 void update_blocked() {}
-void bh_note_waits(const uint64_t*, int) {}
+bool bh_note_waits(const uint64_t*, int, std::vector<uint64_t>* list) { return list != nullptr; }
+int occ_list_mode() { return 1; }
+bool occ_can_list() { return true; }
+bool occ_log_on() { return false; }
+int64_t bh_now() { return 0; }
+struct {
+    std::atomic<uint64_t> submits, submit_ns;
+    std::atomic<size_t> live_bytes, peak_live_bytes;
+} occ_list_st;
+void occ_list_take(std::vector<uint64_t>&) {}
 TurfActorSnapshot synchronous_snapshot;
-void submit_job(std::vector<uint64_t>&, uint64_t, uint64_t, const TurfActorSnapshot& snapshot) {
+void submit_job(std::vector<uint64_t>&, uint64_t, uint64_t, const TurfActorSnapshot& snapshot,
+                const std::vector<uint64_t>* = nullptr) {
     synchronous_snapshot = snapshot;
 }
 void do_submit(const uint64_t*, int, const TurfActorSnapshot& snapshot) { synchronous_snapshot = snapshot; }
@@ -331,7 +342,7 @@ def cut_replay_snapshot():
     for name, source, markers in (
         ("submitting thread", submit, ("capture_turf_actor()", "submit_job(h, value, queue, turf_actor)",
                                        "return do_submit(handles, n, turf_actor)", "j.turf_actor = capture_turf_actor()")),
-        ("replay thread", replay, ("submit_job(j.handles, j.value, j.queue, j.turf_actor)",)),
+        ("replay thread", replay, ("submit_job(j.handles, j.value, j.queue, j.turf_actor, ",)),
         ("blocked queue", job, ("push_back({std::move(handles), value, turf_actor})",)),
         ("stopped submission", run, ("q.turf_actor = turf_actor", "replay_handle(cmd,", "turf_actor, may_stop);")),
         ("resume", resume, ("q.turf_actor, q.cb", "s.turf_actor, 0")),
