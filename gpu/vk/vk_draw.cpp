@@ -11116,18 +11116,20 @@ static void dlss_trace_draw(const NvnState& s, const Program& p, const DrawArgs&
 /// (and 5, RGBA8), the joints at 6 (and 7, RGBA16UI or RGBA8UI), the bone palette in the vertex stage's uniform buffer 6 (NVN's
 /// binding 3: 3 x 4 matrices, a whole number of them) and the object's origin in its buffer 4 (binding 1, at 0x40).
 /// (longshot) Such a draw is described in `k` (its depth set; left empty otherwise), and draw() gives it to actor
-/// motion only after hidden_depth_draw: a draw left out there has no motion to draw again
-static void skin_check(const NvnState& s, const Program& p, const DrawArgs& d, const Targets& at, SkinnedDraw& k) {
+/// motion only after hidden_depth_draw: a draw left out there has no motion to draw again.
+/// (longshot) Returns whether the draw is a skinned one into the scene by its vertices (the position, joints and weights
+/// below), wherever its program takes the bone palette from: what hidden_depth_draw counts as skinned. Some programs take
+/// it from binding 4, with a block of the view's in binding 3 (Link's largest mesh and a mesh of another character).
+/// Actor motion reads the bones from binding 3, so `k` stays empty for those draws.
+static bool skin_check(const NvnState& s, const Program& p, const DrawArgs& d, const Targets& at, SkinnedDraw& k) {
     k = SkinnedDraw{};
     if (d.mesh || !d.indexed || d.indirect || d.instances != 1 || !at.n || !at.color[0] || !at.depth ||
         !temporal_scene_size(at.width, at.height) || !temporal_scene_format(at.color_format[0]) || s.nvattr < 7 ||
         (!temporal_wanted() && !temporal_fg_inputs()))   // (longshot: and for frame generation's inputs alone)
-        return;
+        return false;
     const auto attr = [&](int i) { return *reinterpret_cast<const nvn_va_st*>(&s.vattr[i]); };
     const nvn_va_st pos = attr(0);
-    if ((pos.fmt != NVN_FORMAT_RGB32F && pos.fmt != NVN_FORMAT_RGBA16F) || pos.stream != 0) return;
-    const nvn_p_bind_buf& bones = s.ubo[0][3];
-    if (!bones.addr || bones.size < 48 || bones.size % 48) return;
+    if ((pos.fmt != NVN_FORMAT_RGB32F && pos.fmt != NVN_FORMAT_RGBA16F) || pos.stream != 0) return false;
     k.formats = pos.fmt == NVN_FORMAT_RGBA16F ? dlss_actor::kHalfPosition : 0;
     for (int set = 0; set < 2 && 6 + set < s.nvattr; set++) {
         const nvn_va_st w = attr(4 + set), j = attr(6 + set);
@@ -11159,11 +11161,14 @@ static void skin_check(const NvnState& s, const Program& p, const DrawArgs& d, c
         k.weights[set] = w.offset, k.joints[set] = j.offset, k.sets = set + 1;
     }
     const uint32_t stride = s.vstream[0].stride;
-    if (!k.sets || !stride || stride % 4 || pos.offset % 4 || !s.vbuf[0].address) return;
+    if (!k.sets || !stride || stride % 4 || pos.offset % 4 || !s.vbuf[0].address) return k = SkinnedDraw{}, false;
+    const nvn_p_bind_buf& bones = s.ubo[0][3];
+    if (!bones.addr || bones.size < 48 || bones.size % 48) return k = SkinnedDraw{}, true;   // (no actor motion)
     k.depth = at.depth, k.vbuf = s.vbuf[0].address, k.vsize = s.vbuf[0].size, k.stride = stride, k.pos = pos.offset;
     k.ibuf = d.ibuf, k.itype = d.itype, k.count = d.count, k.base_vertex = d.base_vertex;
     k.bones = bones.addr, k.bones_size = bones.size, k.object = s.ubo[0][1].addr, k.object_size = s.ubo[0][1].size;
     k.program = p.key;
+    return true;
 }
 
 // ---- (longshot) the temporal upscalers' depth with a hidden character: a hidden mesh's depth draws are left out ----
@@ -11252,8 +11257,8 @@ static void hidden_meshes_log(HiddenMeshes& h, const hidden_mesh::Summary& s, in
     }
 }
 
-/// A draw, after skin_check (`skinned`: a skinned draw into the scene): counted for the hidden-mesh rule. True: it is a
-/// hidden mesh's depth draw and is to be left out
+/// A draw, after skin_check (`skinned`: a skinned draw into the scene by its vertices, wherever its palette is bound):
+/// counted for the hidden-mesh rule. True: it is a hidden mesh's depth draw and is to be left out
 static bool hidden_depth_draw(const Program& p, const NvnState& s, const DrawArgs& d, const Targets& at, bool skinned) {
     static const int mode = temporal_hidden_mesh_mode();   // (bit 0: leave out; bit 1: the detailed lines; 0: nothing runs)
     if (!mode) return false;
@@ -11972,24 +11977,27 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
     static const int kHiddenMeshMode = temporal_hidden_mesh_mode();
     const bool skin_on = draw_overhead_lean::skin_check_needed(
         kEnvTemporalOrFg, upscaler_row, opts.framegen, upscaler_rows::OFF, upscaler_rows::MAKO);
+    // (longshot) `skin`: a skinned draw into the scene by its vertices, wherever its palette is bound, which the hidden-mesh
+    // rule follows; actor motion takes only the draws `skinned` describes (the palette in binding 3)
+    bool skin = false;
     if (lean_mode == 1) {
-        if (skin_on) [[unlikely]] skin_check(s, p, d, at, skinned);
+        if (skin_on) [[unlikely]] skin = skin_check(s, p, d, at, skinned);
         // (longshot) a hidden mesh's depth draw is left out here: before actor motion takes it, before its descriptors
         if (draw_overhead_lean::hidden_depth_draw_needed(
-                kHiddenMeshMode, skinned.depth != nullptr, hidden_meshes_one != nullptr && hidden_meshes_one->t.active())) [[unlikely]] {
-            if (hidden_depth_draw(p, s, d, at, skinned.depth != nullptr)) SKIP_HERE();
+                kHiddenMeshMode, skin, hidden_meshes_one != nullptr && hidden_meshes_one->t.active())) [[unlikely]] {
+            if (hidden_depth_draw(p, s, d, at, skin)) SKIP_HERE();
         }
     } else {
-        skin_check(s, p, d, at, skinned);
+        skin = skin_check(s, p, d, at, skinned);
         if (lean_mode == 2 && !skin_on) [[unlikely]] {
             const bool after = draw_overhead_lean::skin_check_needed(
                 kEnvTemporalOrFg, upscaler_row, opts.framegen, upscaler_rows::OFF, upscaler_rows::MAKO);
-            draw_lean_note_check("skin_check", skinned.depth == nullptr || after, true, 0, skinned.depth != nullptr);
+            draw_lean_note_check("skin_check", !skin || after, true, 0, skin);
         }
         const bool hidden_need = draw_overhead_lean::hidden_depth_draw_needed(
-            kHiddenMeshMode, skinned.depth != nullptr, hidden_meshes_one != nullptr && hidden_meshes_one->t.active());
+            kHiddenMeshMode, skin, hidden_meshes_one != nullptr && hidden_meshes_one->t.active());
         // (longshot) a hidden mesh's depth draw is left out here: before actor motion takes it, before its descriptors
-        const bool hid = hidden_depth_draw(p, s, d, at, skinned.depth != nullptr);
+        const bool hid = hidden_depth_draw(p, s, d, at, skin);
         if (lean_mode == 2 && !hidden_need) [[unlikely]] {
             draw_lean_note_check("hidden_depth_draw", !hid, true, 0, hid);
         }
@@ -15925,9 +15933,12 @@ void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t
     Texture* scene_in = nullptr;
     VkFormat scene_format = VK_FORMAT_UNDEFINED;
     bool sharpen_only = false, scene_swizzled = false;
-    // (the swizzle of the upscale's view only while an effect is on: they alone take it, the picture's other takers do not)
+    // (the swizzle of the upscale's view only while an effect is on: they alone take it, the picture's other takers do not.
+    // One look at fx_any for both the swizzle and the effects' call below: an effect switched on between two looks would
+    // otherwise be drawn with the swizzle never asked, false, over a view that moves the channels)
+    const bool fx_on = fx_any();
     Texture* const picture = upscale_picture(s, p, &picture_level, &scene_in, &scene_format, &sharpen_only,
-                                             fx_any() ? &scene_swizzled : nullptr);
+                                             fx_on ? &scene_swizzled : nullptr);
     // (HOS_FRAME_SKIP_TAIL: the upscale's program, for the replay's part before its next dispatch)
     if (s.has_prog && skip_tail_on() && upscale_program(p)) skip_tail_note_upscale(s.prog.serial, s.prog.sd[0].data);
     // (the scene sizes whose camera and depth are kept follow from it, with no engine too)
@@ -15935,7 +15946,7 @@ void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t
     if (picture && scene_takers_no_engine()) temporal_note_picture(picture, picture_level);
     world_depth_at(cmd, s, p);   // (longshot: the mods' World roots' depth test, before an upscaler takes the dispatch)
     scene_upscale_at(s, p);      // (longshot: stamp 3D gameplay scene across all upscale/native routes for frame generation)
-    if (picture && !sharpen_only && fx_any() && fx_run(cmd, MKWVK_FX_BEFORE_UPSCALE, scene_in, scene_format, scene_swizzled))
+    if (picture && !sharpen_only && fx_on && fx_run(cmd, MKWVK_FX_BEFORE_UPSCALE, scene_in, scene_format, scene_swizzled))
         bound().reset();   // (the effects bound pipelines of their own; the dispatch's descriptors are pushed again: fx_run)
     if (fsr3_stand_in(cmd, s, p)) return finish_upscale_picture(cmd, picture, picture_level, scene_in, !sharpen_only, !sharpen_only), void(st_dispatches++);
     if (temporal_stand_in(cmd, s, p)) return finish_upscale_picture(cmd, picture, picture_level, scene_in, !sharpen_only, !sharpen_only), void(st_dispatches++);

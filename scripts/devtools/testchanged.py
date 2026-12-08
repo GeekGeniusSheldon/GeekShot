@@ -8,6 +8,7 @@ The files changed since REV (default: where this checkout left main), its workin
     one of those, directly or not (`cargo metadata --no-deps`'s path dependencies). A change to what every crate is
     built with (WHOLE: the workspace's Cargo.toml or Cargo.lock, rust-toolchain, .cargo/) tests the whole workspace.
     modtool runs in a cargo of its own, as `mise run rust` runs it (its features would unify into the game's crates).
+    Each is named name@version, since a dependency may have a workspace crate's name.
   - Python: the tests/test_*.py run_all.py --changed would pick for those files (a test whose text names a changed file,
     or every one when the runner or a shared test helper changed), run by run_all.py --strict --exact.
 The job's cargo has the checkout's warm target folder and the PC's sccache (cargoenv.py).
@@ -78,16 +79,19 @@ def rust_plan(changed, ws):
     return sorted(dependents(owners(changed, ws), ws)), False
 
 
-def rust_commands(crates, whole):
-    """The cargo test commands for the crates: one for all but APART, one for each of APART"""
+def rust_commands(crates, whole, versions=None):
+    """The cargo test commands for the crates: one for all but APART, one for each of APART. A crate whose version is
+    given is named name@version: a bare name that a dependency also has (image) is ambiguous to cargo"""
+    def spec(c):
+        return "%s@%s" % (c, versions[c]) if versions and c in versions else c
     if not crates:
         return []
     if whole:
         main = ["cargo", "test", "--workspace", "--locked"] + sum((["--exclude", c] for c in APART if c in crates), [])
     else:
         rest = [c for c in crates if c not in APART]
-        main = ["cargo", "test", "--locked"] + sum((["-p", c] for c in rest), []) if rest else None
-    return ([main] if main else []) + [["cargo", "test", "--locked", "-p", c] for c in APART if c in crates]
+        main = ["cargo", "test", "--locked"] + sum((["-p", spec(c)] for c in rest), []) if rest else None
+    return ([main] if main else []) + [["cargo", "test", "--locked", "-p", spec(c)] for c in APART if c in crates]
 
 
 def run_all_module():
@@ -129,9 +133,10 @@ def plan(a):
     changed = sorted(vcs.changed_files(ROOT, base))
     cmds = []
     if not a.no_rust:
-        crates, whole = rust_plan(changed, workspace(metadata(), ROOT))
+        meta = metadata()
+        crates, whole = rust_plan(changed, workspace(meta, ROOT))
         say("Rust: %s" % ("the whole workspace" if whole else ", ".join(crates) or "no crate changed"))
-        cmds += rust_commands(crates, whole)
+        cmds += rust_commands(crates, whole, {p["name"]: p["version"] for p in meta["packages"]})
     if not a.no_python:
         picked, everything = python_plan(changed)
         say("Python: %s" % ("every check" if everything else ", ".join(picked) or "no test reads what changed"))

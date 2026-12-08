@@ -273,7 +273,7 @@ button**). To open it with a DualShock 4's or DualSense's touchpad click, set th
 ### A and B are swapped, or a button does the wrong thing
 
 1. **Check the layout.** In the menu, open **Controls → Controls** and check **Layout preset**. Auto follows the first
-   controller. Nintendo puts A on the right. Xbox / PC and Swap Face put it on the bottom.
+   controller. `Nintendo` puts A on the right. Xbox / PC and Swap Face put it on the bottom.
 2. **Rebind a button** on that page: choose its row and the Gamepad or Keyboard column, press <kbd>Enter</kbd>, then the
    new button. <kbd>Esc</kbd> cancels, <kbd>Delete</kbd> clears it, and **Reset to defaults** puts them all back.
 3. **Wrong icons?** **Button prompts** on the same page picks the icons the game shows. It doesn't change what a button

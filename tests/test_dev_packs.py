@@ -675,10 +675,14 @@ class Rt(unittest.TestCase):
         (tree / "host" / "a.c").write_text("one")
         (tree / "docs").mkdir()
         (tree / "docs" / "x.md").write_text("doc")
+        marks = ("assets/branding/longshot-hero.png", "assets/branding/longshot-standalone.png")
+        (tree / "assets" / "branding").mkdir(parents=True)
+        for mark in marks:
+            (tree / mark).write_bytes(b"one")
         commit = ["c1"]
         with mock.patch.object(build, "runtime_stamp", STAMP), mock.patch.object(build, "ROOT", str(tree)), \
                 mock.patch.object(build.vcs, "commit", lambda t: (commit[0], "@")), \
-                mock.patch.object(build.vcs, "changed_files", lambda t, c: {"host/a.c", "docs/x.md"}), \
+                mock.patch.object(build.vcs, "changed_files", lambda t, c: {"host/a.c", "docs/x.md", *marks}), \
                 mock.patch.object(build, "config", return_value={}), mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop("RX_VK_PGO", None)
             first = build.runtime_stamp(False, str(self.base), self.b)
@@ -688,6 +692,11 @@ class Rt(unittest.TestCase):
             (tree / "host" / "a.c").write_text("two")
             second = build.runtime_stamp(False, str(self.base), self.b)
             self.assertNotEqual(second, first)
+            for mark in marks:
+                (tree / mark).write_bytes(b"two")
+                changed = build.runtime_stamp(False, str(self.base), self.b)
+                self.assertNotEqual(changed, second, mark)
+                second = changed
             os.environ["RX_VK_PGO"] = "count"
             self.assertNotEqual(build.runtime_stamp(False, str(self.base), self.b), second)
             del os.environ["RX_VK_PGO"]

@@ -503,6 +503,8 @@ struct Player<'a> {
     env: &'a [(std::ffi::OsString, std::ffi::OsString)],
     /// The version folder.
     version: &'a Path,
+    /// Pass the foreground grant on to the next start after a window restart.
+    foreground_restart: bool,
 }
 
 impl Host for Player<'_> {
@@ -554,6 +556,7 @@ impl Host for Player<'_> {
         profile: &Path,
         again: bool,
     ) -> std::io::Result<play::Started> {
+        let foreground = std::mem::take(&mut self.foreground_restart);
         let mut c = std::process::Command::new(program);
         let format = crate::output::chosen().format();
         let indexed = program.parent().and_then(|folder| {
@@ -633,6 +636,9 @@ impl Host for Player<'_> {
         let status = build_core::run_game_with(
             &mut c,
             &mut |pid| {
+                if foreground {
+                    build_core::allow_game_foreground(pid);
+                }
                 // (started: the builder's copies of the game's ends close first, before the watch starts anything, so the
                 // game's closing is the end of the stream)
                 if let Some(ch) = &mut channel {
@@ -665,7 +671,8 @@ impl Host for Player<'_> {
                 return Err(e);
             }
         };
-        let (restart, settled) = channel.map_or((build_driver::channel::Restart::No, true), GameChannel::end_settled);
+        let (restart, settled) = channel.map_or_else(|| (Default::default(), true), GameChannel::end_settled);
+        self.foreground_restart = restart.foreground;
         // (the log finished: the crash record and its report read it whole)
         drop(stderr_tee);
         if let Some((pid, watch)) = run {
@@ -675,7 +682,7 @@ impl Host for Player<'_> {
             let end = block.as_ref().map(build_core::crash_block::Block::end).unwrap_or_default();
             crate::after::after_game(&paths, pid, started, status, watch.oom(), end);
         }
-        Ok(play::Started { status: exit_status(status), restart })
+        Ok(play::Started { status: exit_status(status), restart: restart.action })
     }
 
     fn too_many_restarts(&mut self) {
@@ -808,20 +815,20 @@ pub(crate) struct GameChannel {
 
 impl GameChannel {
     /// The game ended: nothing more is served. What it asked of its next start (`restart`).
-    pub(crate) fn end(self) -> build_driver::channel::Restart {
+    pub(crate) fn end(self) -> build_driver::channel::RestartRequest {
         self.end_settled().0
     }
 
     /// [`GameChannel::end`], and whether the serving thread ended: it writes the settings the game last gave as it does,
     /// so only then is the settings file the builder's alone.
-    pub(crate) fn end_settled(self) -> (build_driver::channel::Restart, bool) {
+    fn end_settled(self) -> (build_driver::channel::RestartRequest, bool) {
         self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
         drop(self.child);
         // (the thread ends with the game's end of the pipe, which closed with it; one that something else holds open is
         // left, not waited for long. The restart is the shared flag's either way)
         let settled = wait_served(&self.served, SERVED_SOON, SERVED_LATE);
         let restart = self.restart.get();
-        match restart {
+        match restart.action {
             build_driver::channel::Restart::Build => crate::output::log("the game asked to be built again"),
             build_driver::channel::Restart::Start => crate::output::log("the game asked to be started again"),
             build_driver::channel::Restart::No => {}
@@ -1051,7 +1058,7 @@ pub fn run_with(
     for folder in crate::after::game_folders(&version) {
         crate::after::at_start(&crate::after::paths(&folder, &profile));
     }
-    let mut host = Player { run_build, release, builder, env, version: &version };
+    let mut host = Player { run_build, release, builder, env, version: &version, foreground_restart: false };
     let mut first = true;
     let mut checked = |stale: Option<RebuildReason>, took: std::time::Duration| {
         // (the first check's time from this program's start: longshot.json read and checked)

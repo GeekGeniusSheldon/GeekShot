@@ -352,10 +352,11 @@ pub struct Row {
     off_why: String,
     confine_wait: bool,
     restart_asked: bool,
-    /// A built-in mod stopped by its faults starts again by itself at this time (host ns), once a session.
+    /// A built-in mod stopped by its faults starts again by itself at this time (host ns), rate-limited by
+    /// [`SYSTEM_RESTART_COOLDOWN_NS`].
     auto_restart_at: Option<i64>,
-    /// It was started again by itself once: stopped by its faults again, it stays stopped.
-    auto_restarted: bool,
+    /// Host ns timestamp of the last automatic fault-recovery restart attempt for this built-in mod.
+    last_auto_restart_ns: Option<i64>,
     gone: bool,
     /// Added while the game runs ([`Loader::sync_mods`]).
     late: bool,
@@ -413,7 +414,7 @@ impl Row {
             confine_wait: false,
             restart_asked: false,
             auto_restart_at: None,
-            auto_restarted: false,
+            last_auto_restart_ns: None,
             gone: false,
             late: false,
             hot: false,
@@ -642,8 +643,11 @@ fn same_path(a: &Path, b: &Path) -> bool {
     }
 }
 
-/// How long a built-in mod stopped by its faults waits before it starts again by itself (once a session).
+/// How long a built-in mod stopped by its faults waits before it starts again by itself.
 pub const SYSTEM_RESTART_NS: i64 = 5_000_000_000;
+
+/// Minimum cooldown between automatic fault-recovery restart attempts for a built-in mod.
+pub const SYSTEM_RESTART_COOLDOWN_NS: i64 = 60_000_000_000;
 
 fn log(text: &str) {
     host_sys::log::info(text);
@@ -2596,6 +2600,7 @@ impl Loader {
         r.running = false;
         if std::mem::take(&mut r.turning_off) {
             // (switched off, or a mod it needs was: off, not "stopped"; its folder no longer watched)
+            r.auto_restart_at = None;
             self.watch.script(id.as_str(), None, None);
             if r.switch_on && !r.off_why.is_empty() {
                 let w = r.off_why.clone();
@@ -2606,14 +2611,18 @@ impl Loader {
             return;
         }
         r.fault_stop.clone_from(&stop.faults);
-        if r.system && !r.auto_restarted && stop.faults.is_some() {
-            // (a built-in mod is never lost for the session to one bad moment: started again once, after a pause)
-            r.auto_restarted = true;
-            r.auto_restart_at = Some(host_sys::time::now_ns().saturating_add(SYSTEM_RESTART_NS));
+        if r.system && stop.faults.is_some() {
+            // (a built-in mod is never lost for the session to one bad moment: started again after a pause, rate-limited by cooldown)
+            let now = host_sys::time::now_ns();
+            let delay_at = now.saturating_add(SYSTEM_RESTART_NS);
+            let at = match r.last_auto_restart_ns {
+                Some(last) => delay_at.max(last.saturating_add(SYSTEM_RESTART_COOLDOWN_NS)),
+                None => delay_at,
+            };
+            let wait_s = at.saturating_sub(now).saturating_add(999_999_999) / 1_000_000_000;
+            r.auto_restart_at = Some(at);
             warn(&format!(
-                "script runtime: {id}: a built-in mod stopped by its faults: it starts again by itself in {} s, once \
-                 this session ({why})",
-                SYSTEM_RESTART_NS / 1_000_000_000
+                "script runtime: {id}: a built-in mod stopped by its faults: it starts again by itself in {wait_s} s ({why})"
             ));
         }
         r.set(State::Stopped, why);
@@ -2625,7 +2634,8 @@ impl Loader {
         for r in &mut self.rows {
             if r.auto_restart_at.is_some_and(|at| now >= at) {
                 r.auto_restart_at = None;
-                if r.state == State::Stopped && r.chosen.is_some() {
+                if r.enabled && r.state == State::Stopped && r.chosen.is_some() {
+                    r.last_auto_restart_ns = Some(now);
                     r.restart_asked = true;
                     self.switch_dirty = true;
                     log(&format!("script runtime: {}: starting again by itself, after its faults' stop", r.id));
@@ -3048,6 +3058,7 @@ impl Loader {
                     && self.rows[i].chosen.is_some()
                     && matches!(self.rows[i].state, State::Failed | State::Stopped)
                 {
+                    self.rows[i].auto_restart_at = None;
                     self.rows[i].restart_asked = true;
                     self.switch_dirty = true;
                 }
@@ -3109,6 +3120,9 @@ impl Loader {
                     return;
                 }
                 self.rows[i].enabled = on;
+                if !on {
+                    self.rows[i].auto_restart_at = None;
+                }
                 let live = self.rows[i].live;
                 log(&format!(
                     "mods: {} switched {} ({})",
@@ -3159,6 +3173,7 @@ impl Loader {
         if self.rows[i].chosen.is_none() || !matches!(self.rows[i].state, State::Failed | State::Stopped) {
             return false;
         }
+        self.rows[i].auto_restart_at = None;
         self.rows[i].restart_asked = true;
         self.switch_dirty = true;
         true

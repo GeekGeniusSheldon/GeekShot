@@ -43,7 +43,7 @@ export default {
   "a listener that never returns: Timeout, and the game goes on": async (game, assert) => {
     game.enterMap("misbehave-loop");
     await assert.rejects(game.frames(1),
-      /the mod threw in game\.update at frame 1: Error: interrupted: it ran past the 5 ms of CPU it may/);
+      /the mod threw in game\.update at frame 1: Error: interrupted: it ran past the 50 ms of CPU it may/);
     game.enterMap("calm-room");
     await game.frames(3);                          // the realm still works: no new fault
     assert.deepEqual(game.faults.map((f) => f.name), ["Error"]);

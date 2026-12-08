@@ -73,6 +73,7 @@ python -I -B tests/test_cv_handoff_threads.py [--cc <C compiler>]   (default: $C
                                                                      clang, else clang, gcc or cc on PATH)
 """
 import argparse
+import concurrent.futures
 import os
 import shutil
 import subprocess
@@ -1138,7 +1139,14 @@ def main():
                   "HOS_MUTEX_TRACE %r: expected %d logged waits, each held by holder; got rc %d:\n%s"
                   % (value, logs, r.returncode, r.stderr.strip()[-600:]))
 
-        def broken(name, key, old, new, at, what, group):   # (group: the cases it runs, the ones that catch it)
+        # (the broken variants run side by side: most fail only when a wait runs out, 15 s of sleeping, and one after
+        # another they were most of this check's time; each has its own source, program and process)
+        variants = []
+
+        def broken(*variant):
+            variants.append(variant)
+
+        def broken_run(name, key, old, new, at, what, group):   # (group: the cases it runs, the ones that catch it)
             check(parts[key].count(old) == 1, "%s no longer has the line the broken variant '%s' changes" % (key, name))
             r = run(build(tmp, name, **{key: parts[key].replace(old, new)}), None, 1, group)
             check(r.returncode != 0 and any(x in r.stderr for x in at.split(" | ")),
@@ -1202,6 +1210,9 @@ def main():
                "hostlock")
         broken("host-lock-no-say", "@HOSTLOCK@", "            if (!took) seen = none;", "", "hl_said == 1",
                "a host lock that waited for another owner and says it did not passes", "hostlock")
+        with concurrent.futures.ThreadPoolExecutor(8) as pool:   # (all must end before the folder goes)
+            for done in [pool.submit(broken_run, *v) for v in variants]:
+                done.result()   # (the first failed variant, in the order above)
 
 
 if __name__ == "__main__":

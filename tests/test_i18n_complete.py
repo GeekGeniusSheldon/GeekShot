@@ -49,7 +49,7 @@ NAMES = {
     "NVIDIA", "NVIDIA DLSS", "NVIDIA DLAA", "NVIDIA Reflex", "NGX", "Streamline", "AMD Anti-Lag 2", "AMD FSR 3.1", "MAKO Scaler",
     "AMD FSR 4", "AMD FSR 4 Native AA", "Intel XeSS", "Intel XeSS Native AA", "Snapdragon GSR 2", "DLSS 5", "DLSS FG",
     "DLSS FG (Streamline)", "FSR 3.1 FG", "CNN (E)", "CNN (F)", "FP16", "DualSense HD Haptics", "PlayStation 4",
-    "PlayStation 5", "Steam Deck", "Switch", "Switch 2 Pro", "Xbox", "Catmull-Rom", "Lanczos", "zfast CRT",
+    "PlayStation 5", "Steam Deck", "Nintendo", "Switch", "Switch 2 Pro", "Xbox", "Catmull-Rom", "Lanczos", "zfast CRT",
     "Hyllian Fast", "PsychoV35", "Vanilla", "Longshot", "DLAA before the bloom", "Switch 2", "N64 / GameCube",
 }
 # Texts some languages write the same as English (their strings file leaves them out): the languages that may.

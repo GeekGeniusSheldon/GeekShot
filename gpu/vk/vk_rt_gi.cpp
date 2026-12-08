@@ -20,7 +20,7 @@
 //   rt_gi_atrous.comp    kFilter a-trous steps along each surface
 //   (blits)              the filtered light and covered share over regions of the picture: the levels of an image
 //   rt_gi_upsample.comp  to the scene's size, by each pixel's own plane: the scale, and the added light
-// and before the fog's composite (1a7482c0ec9991ea; or when the game leaves the scene's target, where there is no fog):
+// and before the fog's composite (the world's lighting composite; or when the game leaves the scene's target, where there is no fog):
 //   rt_gi_capture.comp   the lit colour kept for the next frame's rays, with blurred levels for hits off the screen
 //   rt_gi_cache.comp     what the screen shows, remembered by its place, for the rays that end off the screen
 //   rt_gi_apply.comp     only for RX_VK_RT_DEBUG's pictures
@@ -42,6 +42,7 @@
 // Off and free without the bit: no module is changed, no set made, and each hook is one load.
 #include "vk_builtin_spv.h"
 #include "vk_rt.h"
+#include "vk_program_hooks.h"   // (program_is_world_composite: the game side tells which program)
 
 #include <algorithm>
 #include <atomic>
@@ -84,7 +85,6 @@ VkResult shared_compute_pipeline(const VkComputePipelineCreateInfo* ci, VkPipeli
 namespace mkwvk::rt {
 namespace {
 
-constexpr uint64_t kFog = 0x1a7482c0ec9991eaull;   // (the fog's composite: the opaque scene is lit before its first draw)
 
 // (1 ray and the 3 x 3 filter: the passes 0.94 ms at 4K on an RTX 5090, Kokiri, against 1.68 with 2 rays and 5 x 5;
 // the change a frame where the same surface is seen stays within the run's spread)
@@ -943,7 +943,7 @@ void gi_before_draw(VkCommandBuffer cmd, const NvnState& s, const Program& p, co
             k.lit_started = true, k.lit = at.color[0], k.lit_level = at.color_level[0], k.lit_layer = at.color_layer[0];
             k.lit_gen = texture_destroy_generation();
         }
-        if (p.key == kFog) {
+        if (program_is_world_composite(p.key)) {
             k.fog_seen = true;
             if (k.lit_started && !k.captured) capture(cmd, k, at.color[0], at.color_level[0], at.color_layer[0]);
         }

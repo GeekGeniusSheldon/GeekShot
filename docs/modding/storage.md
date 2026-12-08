@@ -73,7 +73,7 @@ Store a `Map` as `Object.fromEntries(map)` or `[...map]`, a `Date` as `date.getT
 - A key is 1 to 256 bytes of UTF-8 text. A value is at most 262,144 bytes as JSON text, and at most 64 lists and
   objects deep.
 
-Reading and writing a value costs its size in time, inside your callback's 5 ms: keep values that change every frame
+Reading and writing a value costs its size in time, inside your callback's 50 ms: keep values that change every frame
 small, and split big data over several keys.
 
 ## Quotas

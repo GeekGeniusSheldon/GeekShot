@@ -14,7 +14,7 @@ const TABLE = /^\| Tab \| Option \| Choices \| Default \|\r?\n\|[-| :]+\|\r?\n((
 // line. The Debug tab is for testing, not here.
 const TAB_NAMES = { graphics: 'Graphics', audio: 'Audio', gameplay: 'Gameplay', controls: 'Controls', controls_page: 'Controls', nfc: 'NFC' };
 const OTHER_TABS = ['Audio', 'Gameplay', 'Controls', 'NFC'];
-const ACTIONS = new Set(['Restart', 'Quit']);   // (rows that do a thing, with no choice to list)
+const ACTIONS = new Set(['Save', 'Restart', 'Quit']);   // (rows that do a thing, with no choice to list)
 export const RESTART_BADGE = 'After a restart';
 
 // What a row's cells say about when it shows or what sets it, as small badges on its card. A row the menu hides on some

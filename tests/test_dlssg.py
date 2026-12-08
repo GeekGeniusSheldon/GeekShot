@@ -870,7 +870,7 @@ def main():
             "if (dlssg_shutdown()) return;", "    dev.closing.store(true, std::memory_order_release);",
             what="mkwvk_close_asked: Streamline is not shut down last before the process ends, in place of the swapchain's retire")
     display = (ROOT / "host" / "display.c").read_text(encoding="utf-8")
-    ordered(display, "case WM_APP + 9:", "hos_restart_ask();", "case WM_CLOSE:", "rx_close_asked();",
+    ordered(display, "case WM_APP + 9:", "hos_restart_window(foreground);", "case WM_CLOSE:", "rx_close_asked();",
             "hos_window_closed_exit();", what="display.c: Restart and the window's close do not ask the back end first")
 
     with tempfile.TemporaryDirectory(prefix="dlssg-") as tmp:

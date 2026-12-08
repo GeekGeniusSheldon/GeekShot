@@ -313,6 +313,9 @@ pub trait CallHost {
     fn uncounted(&mut self, cpu_ns: i64, wall_ns: i64) {
         let _ = (cpu_ns, wall_ns);
     }
+    /// Also excuse converting this call's successful result into script values (`settingsHost.decls` on an uncached
+    /// read); compile-only exemptions (`gfx.effect`) and errors stay on normal accounting.
+    fn uncounted_result(&mut self) {}
 }
 
 /// One call into the API.

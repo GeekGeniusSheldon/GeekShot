@@ -1220,6 +1220,7 @@ fn game_cmd(args: &[String]) -> ExitCode {
     // (the file of switches is the builder's too: its own switches answer from it as the game's, build_driver::env)
     let cwd = std::env::current_dir().unwrap_or_default();
     build_driver::use_switches_file(&|k| std::env::var_os(k), &cwd, Path::new(program).parent());
+    let mut foreground = false;
     loop {
         let mut cmd = std::process::Command::new(program);
         cmd.args(rest);
@@ -1243,6 +1244,9 @@ fn game_cmd(args: &[String]) -> ExitCode {
             wait,
             paths.as_ref(),
             &mut |pid| {
+                if foreground {
+                    build_core::allow_game_foreground(pid);
+                }
                 channel.child = None;
                 channel.passed.pid.store(pid, std::sync::atomic::Ordering::SeqCst);
                 if wait {
@@ -1252,9 +1256,10 @@ fn game_cmd(args: &[String]) -> ExitCode {
             Some(&start),
         );
         let restart = channel.end();
-        if let Some(code) = game_ended(&status, restart, program) {
+        if let Some(code) = game_ended(&status, restart.action, program) {
             return code;
         }
+        foreground = restart.foreground;
     }
 }
 

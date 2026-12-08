@@ -895,7 +895,7 @@ them (`gpu/vk/fx_list.h`), checks them against the template (`gpu/vk/fx_spirv.h`
 What the mods ask of the renderer's handling of the game's own programs (`gfx.programs`, #2434: the game features that
 were the renderer's, such as the grass's reach, the shadows' bias, the menus' sides, move into system mods on these).
 The game side keeps the hooks (`api::services::gfx_programs`) and publishes them whole as `game_program_hooks`
-(`longshot-game::programs`, MkwVkHost version 72; the history blend 73); the renderer takes them into `gpu/vk/program_hooks.h`'s table
+(`longshot-game::programs`, MkwVkHost version 72; the history blend 73; the world's composite 101); the renderer takes them into `gpu/vk/program_hooks.h`'s table
 (plain C++, no Vulkan, `tests/program_hooks_test.cpp`) once a present in `program_hooks_poll`, and the draw path asks it.
 
 1. **The renderer knows no program.** A hook names a program by its key; what the key is, is the mod's. Nothing in
@@ -930,7 +930,9 @@ The game side keeps the hooks (`api::services::gfx_programs`) and publishes them
    FMA, the channels by their weights, target 0 under a peak of the exposure's bank) and emits the curve there, or
    leaves the program as it is and logs why. A change of the curves (the table's `curves_hash`) drops the programs
    picked before it. The renderer knows no fit and no curve: the hdr system mod's PsychoV35 is one
-   (`game/mods/hdr`).
+   (`game/mods/hdr`). A *world* entry (`GAME_HOOK_WORLD`) is not a mod's hook: the game side ends every list with the
+   key of the world's lighting composite (`system/scene`'s `WORLD`), and the ray tracing parts ask
+   `program_is_world_composite` where the opaque world is lit and the fog goes over it.
 5. **The scene buffer's format is the host's.** A mod asks for the RGBA16F scene (`game_core::render::want_scene_rgba16f`);
    the host takes it with Native HDR alone (`hos_scene_rgba16f`, the site `render.sceneFormat`), and the renderer asks
    the host (`MkwVkHost.scene_rgba16f`, version 73) where the upscalers decide which scene they take

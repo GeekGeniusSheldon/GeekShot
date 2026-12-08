@@ -51,7 +51,7 @@ const name = await displayName("Item_Bomb");   // "Bomb"
   parameters work; an answer of `undefined` arrives as `null`.
 - **Time is the caller's.** The library's time in the call counts against the calling mod's frame budget (spec 7.5),
   and so does the time its answer takes to convert (a getter or a `then` of the library's runs then). The call has the
-  5 ms a callback has, or what is left of the caller's 8 ms of the frame if that is less; once the caller's 8 ms are
+  50 ms a callback has, or what is left of the caller's 50 ms of the frame if that is less; once the caller's 50 ms are
   spent, its calls and their answers wait for its next frame. A call that runs over its time, or out of memory, is a
   fault of the caller's, not the library's (the caller made the call), and the caller's promise rejects (`threw`).
 - **Memory is the sender's.** What waits in the host for another mod (a call's arguments, an answer, an event's data)
@@ -320,8 +320,8 @@ round's; what is left after 8 waits for the next frame. The fake game steps the 
 
 **A call**: the caller's `call()` converts the arguments to JSON text in the caller's runtime and queues them with the
 caller's promise. At the step the callee's export is read from its entry module's namespace (`script::export`),
-the arguments are parsed in the callee's runtime, and the function runs under 5 ms with `caller`
-set, under the caller's budget (`ScriptHost::caller_left_ns`: 5 ms, or what is left of its frame's 8 ms; a call or answer of a caller
+the arguments are parsed in the callee's runtime, and the function runs under 50 ms with `caller`
+set, under the caller's budget (`ScriptHost::caller_left_ns`: 50 ms, or what is left of its frame's 50 ms; a call or answer of a caller
 with none left waits for the next frame's step). A throw is the caller's rejection and nobody's fault; an interrupt or
 running out of memory is a fault of the caller's. The
 answer's conversion runs the library's code too, under what is left of the call's budget (at least 1 ms), charged to the

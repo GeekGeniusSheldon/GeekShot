@@ -204,6 +204,12 @@ impl GameWideSides {
     }
 }
 
+/// The world's lighting composite for the program hooks' list (`crate::programs`): its key (`system/scene`'s `WORLD`)
+/// and that mod's id as an owner.
+pub(crate) fn world_program() -> (u64, &'static core::ffi::CStr) {
+    (u64::from_str_radix(sysmod_scene::WORLD, 16).unwrap_or(0), sysmod_scene::OWNER)
+}
+
 /// Each present (`host/rx_backend.c`'s `host_wide_sides`, on the presenting thread): the widescreen mod's tick, the
 /// HUD's layout planned for the picture's shape, and the menu sides it gives the renderer in `*out`, with the scene
 /// mod's world (the output effects' `worldDrawn`, the widescreen mod on or off).

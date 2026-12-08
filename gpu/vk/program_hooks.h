@@ -197,6 +197,7 @@ struct Table {
     std::vector<std::shared_ptr<const Curve>> curves;   // (shared: a program being translated keeps its own)
     uint64_t curves_hash = 0;   // (of every curve's: 0 none; a change drops the programs picked before it)
     std::vector<History> histories;
+    uint64_t world = 0;   // (the world's lighting composite, a WORLD hook's program; 0 none told. Not in empty(): no draw asks the table for it)
     bool pipelines_by_program = false;   // (a PIPELINE hook by program: one the draw's packed state does not hold)
     std::vector<const char*> refused;   // (a reason for each hook left out, for the log)
 
@@ -310,6 +311,8 @@ inline const char* refuse(const GameProgramHook& h) {
         if (h.history_radius > 4) return "its radius is past 4";
         if (!h.history_channels || h.history_channels > 0xF) return "its channels are none of R, G, B and A";
         return nullptr;
+    case GAME_HOOK_WORLD:
+        return h.program ? nullptr : "it names no program";
     default:
         return "it is of a kind the renderer does not know";
     }
@@ -355,6 +358,7 @@ inline std::shared_ptr<const Table> take(const GameProgramHookList* l) {
             }
             t->histories.push_back({h.program, h.history_weight, h.history_radius, h.history_channels});
             break;
+        case GAME_HOOK_WORLD: t->world = h.program; break;
         default: break;
         }
     }

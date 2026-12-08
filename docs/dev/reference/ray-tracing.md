@@ -75,7 +75,8 @@ top level: a frame that has none yet (a new place's first frames) runs no pass, 
 The game is a forward renderer with no G-buffer. A frame (Kokiri Forest) is a depth pre-pass into the scene's D32F target,
 the game's SSAO as compute dispatches at half size, the sun's three cascades (D16, 1600 x 1600), an RGBA8 light mask at
 the scene's size that the characters' shadow maps and then a full-screen combine write, and the forward lighting draws,
-which sample that mask. The translucents (the water too) come after the fog's composite (`1a7482c0ec9991ea`).
+which sample that mask. The translucents (the water too) come after the fog's composite (`1a7482c0ec9991ea`, the world's lighting composite: the
+renderer is told it by the game side, [program hooks](architecture.md#program-hooks)).
 
 Every draw is shown to the parts before it is recorded (`scene_note_draw`, `mask_note_draw`, `gi_note_draw`), and
 after (`*_after_draw`). `rt::view()` is the frame's camera (view, projection, jitter, the frame before's

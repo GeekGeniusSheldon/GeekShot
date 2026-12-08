@@ -532,7 +532,7 @@ pub fn install(
     };
     for (src, dst) in files {
         // (SHA-256, which the CPU's own instructions make faster than sha1_smol's SHA-1: `verify` checks by it)
-        let sha = sha256_of(src)?;
+        let sha = sha256_of(src).inspect_err(|_| unstage(&staged))?;
         let rel = rel_name(out, dst);
         // (the destination itself is never read, but for a note from before file ids, once: on a cold cache that read
         // took longer than the copy)

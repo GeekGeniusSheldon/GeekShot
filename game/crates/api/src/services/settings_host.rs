@@ -1731,6 +1731,7 @@ impl SettingsHostApi for Services {
         drop(sv);
         if cacheable {
             cx.host.uncounted(host_sys::time::thread_user_ns() - c0, host_sys::time::now_ns() - w0);
+            cx.host.uncounted_result();
         }
         Ok(out)
     }

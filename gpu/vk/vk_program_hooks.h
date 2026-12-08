@@ -18,5 +18,10 @@ void program_hooks_poll();
 const program_hooks::Table* program_hooks_now();
 /// Program key drawn or dispatched now (a watched program's last draw: any thread; nothing with none watched)
 void program_hooks_drawn(uint64_t key);
+/// Whether program key is the world's lighting composite, as the game side told it (never before it has): the opaque
+/// world is whole when it draws. Any thread
+bool program_is_world_composite(uint64_t key);
+/// Whether the game side has told which program that is (RX_VK_RT_LOG's status: no key, or a scene without the composite)
+bool program_world_composite_told();
 
 } // namespace mkwvk

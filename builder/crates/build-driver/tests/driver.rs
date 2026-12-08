@@ -274,11 +274,14 @@ fn events(buf: &Buf) -> Vec<serde_json::Value> {
 /// A tree with what the driver reads of one: host/ (a host function), the site tables' folder (game/), the others empty.
 fn tree(d: &Path) -> PathBuf {
     let root = d.join("tree");
-    for sub in ["host", "game/sites", "gpu/vk", "third_party/stb_image", "assets"] {
+    for sub in ["host", "game/sites", "gpu/vk", "third_party/stb_image", "assets", "builder/crates/ui/fonts"] {
         std::fs::create_dir_all(root.join(sub)).unwrap();
     }
     std::fs::write(root.join("host/a.c"), "void imp_hosted(Ctx *c) { }\n").unwrap();
     std::fs::write(root.join("third_party/stb_image/LICENSE"), "MIT\n").unwrap();
+    let fonts = root.join("builder/crates/ui/fonts");
+    std::fs::write(fonts.join("LongshotDisplay-OFL.txt"), "OFL fixture\n").unwrap();
+    std::fs::write(fonts.join("LongshotDisplay-SOURCE.md"), "Source fixture\n").unwrap();
     std::fs::write(root.join("VERSION"), "v9.9-test\n").unwrap();
     root
 }
@@ -505,18 +508,22 @@ fn a_build_an_update_and_a_failed_link() {
     let v = verify::verify(&out, 2).unwrap();
     assert!(v.intact() && v.extra.is_empty(), "{v:?}");
     assert!(v.checked >= 5 && v.excluded.contains(&"config/".to_string()), "{v:?}");
+    let ofl = "data/licenses/longshot-display/LongshotDisplay-OFL.txt";
+    assert_eq!(std::fs::read_to_string(out.join(ofl)).unwrap(), "OFL fixture\n");
+    assert!(out.join("data/licenses/longshot-display/LongshotDisplay-SOURCE.md").is_file());
     std::fs::create_dir_all(out.join("user")).unwrap();
     std::fs::write(out.join("user/save.bin"), b"the player's").unwrap();
     std::fs::write(out.join("data/image.bin"), b"damaged").unwrap();
     std::fs::write(out.join("data/licenses/stb_image/LICENSE"), b"MIT, changed\n").unwrap();
     std::fs::remove_file(out.join("longshot_version.txt")).unwrap();
+    std::fs::remove_file(out.join(ofl)).unwrap();
     let v = verify::verify(&out, 2).unwrap();
-    assert_eq!(v.missing, ["longshot_version.txt"]);
+    assert_eq!(v.missing, [ofl, "longshot_version.txt"]);
     assert_eq!(v.changed, ["data/image.bin", "data/licenses/stb_image/LICENSE"]);
     assert_eq!(verify::repair(&out, &p.work.dir, &v, &r).unwrap(), ["data/image.bin"], "the work folder's image");
     build::build(&u, &p, &st, &r).unwrap();
     let ev = events(&buf);
-    assert!(ev.iter().any(|e| e["type"] == "log" && e["text"].as_str().unwrap().contains("1 files copied in")));
+    assert!(ev.iter().any(|e| e["type"] == "log" && e["text"].as_str().unwrap().contains("2 files copied in")));
     assert!(verify::verify(&out, 2).unwrap().intact(), "the update put back the rest");
     assert_eq!(std::fs::read(out.join("user/save.bin")).unwrap(), b"the player's");
 

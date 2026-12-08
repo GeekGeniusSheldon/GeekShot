@@ -13,7 +13,8 @@
 //!  "profile": {"dir", "exists", "name", "color", "version", "game", "last_played", "copy_of", "start_slot",
 //!              "upscalers": [...], "keys": [every key in the file]},
 //!  "build": {"folder", "present", "up_to_date", "stale": null | "<why>", "builder", "stamp": {...} | null,
-//!            "game", "upscalers", "streamline": "placed" | "kept" | "skipped" | null},
+//!            "game", "upscalers", "left_out": [...], "archives": {"dlss": "<the ZIP>", ...},
+//!            "streamline": "placed" | "kept" | "skipped" | "deferred" | null},
 //!  "features": [...],                        (the game's, as capabilities.game: longshot_version.txt's features= today)
 //!  "game": {"path": "<the profile's copy, resolved>" | null, "exists": bool},
 //!  "upscalers": [...]}                       (the choices used for this build)
@@ -123,6 +124,8 @@ fn answer(
         "upscalers": rec.as_ref().map(|r| r.upscalers.iter().map(|u| u.name()).collect::<Vec<_>>()),
         // (asked for, left out of the last build for files that could not be downloaded: runtimes import adds them)
         "left_out": rec.as_ref().map(|r| r.left_out.iter().map(|u| u.name()).collect::<Vec<_>>()),
+        // (for each, the vendor's ZIP at this builder's own pins: the one its import checks against)
+        "archives": archives(rec.as_ref().map_or(&[][..], |r| &r.left_out)),
         "streamline": rec.as_ref().and_then(|r| r.streamline.clone()),
     });
     let game = p.as_ref().and_then(|p| p.game_in(profile));
@@ -181,6 +184,22 @@ pub fn run(args: &[String], me: &Me<'_>) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// The vendor's ZIP of each upscaler in `left_out`, at this builder's pins (build_driver::runtimes::archive_url), by
+/// its name: what a launcher links for `runtimes import`. The record says which, not this program's system: a build
+/// leaves out only an upscaler with files to download for its target (FSR 4 and XeSS: Windows, a Linux builder's
+/// cross-build too; DLSS: the same ZIP for both), so each is that target's ZIP.
+fn archives(left_out: &[build_driver::Upscaler]) -> Value {
+    use build_driver::runtimes::archive_url;
+    Value::Object(
+        left_out
+            .iter()
+            .filter_map(|u| {
+                archive_url(*u, true).or_else(|| archive_url(*u, false)).map(|url| (u.name().to_string(), url.into()))
+            })
+            .collect(),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -193,6 +212,20 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn an_upscaler_left_out_is_named_with_its_zip_at_this_builder_s_pins() {
+        use build_driver::{Upscaler, runtimes};
+        // (whatever system this builder runs on: a Linux builder's cross-build for Windows records FSR 4 and XeSS too)
+        let got = super::archives(&[Upscaler::Dlss, Upscaler::Fsr4, Upscaler::Xess]);
+        assert_eq!(got["dlss"], json!(runtimes::archive_url(Upscaler::Dlss, true).unwrap()));
+        assert_eq!(runtimes::archive_url(Upscaler::Dlss, true), runtimes::archive_url(Upscaler::Dlss, false));
+        assert!(got["dlss"].as_str().unwrap().starts_with("https://github.com/NVIDIA/DLSS/archive/"));
+        assert_eq!(got["fsr4"], json!(runtimes::archive_url(Upscaler::Fsr4, true).unwrap()));
+        assert_eq!(got["xess"], json!(runtimes::archive_url(Upscaler::Xess, true).unwrap()));
+        // (none left out: an empty object)
+        assert_eq!(super::archives(&[]), json!({}));
     }
 
     #[test]

@@ -35,3 +35,10 @@ test('new report titles neutralize alternate location spelling and item names', 
   assert.equal(publicGameText('Zora River water; Zora’s Domain'), 'the water region water; the water region');
   assert.equal(publicGameText('Deku Stick preview'), 'wooden stick preview');
 });
+
+test('the site check lets areas, items and characters be named, not the title, its maker or the consoles', () => {
+  for (const text of ['Zora’s River', 'Hyrule Field', 'Kokiri Forest', 'a Deku Nut', 'the ocarina', 'Ganondorf']) {
+    assert.doesNotMatch(text, GAME_BRANDING, text);
+  }
+  for (const text of ['Zelda', 'Ocarina of Time', 'OoT', 'Nintendo', 'Switch 2', 'Joy-Con']) assert.match(text, GAME_BRANDING, text);
+});

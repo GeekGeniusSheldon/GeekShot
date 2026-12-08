@@ -3045,7 +3045,7 @@ fn a_built_in_mod_stopped_by_its_faults_starts_again_once_after_a_pause_then_sta
         lines.iter().any(|t| t.contains("system/menu: a built-in mod stopped by its faults: it starts again")),
         "{lines:?}"
     );
-    // (stopped by its faults again: it stays stopped for the session, and the menu's fallback shows)
+    // (stopped by its faults again inside cooldown: stays stopped during cooldown, then recovers once cooldown elapses)
     fault_out(&mut s);
     l.frame(&main, &mut services, &mut s);
     host_sys::fake::advance(10 * SYSTEM_RESTART_NS);
@@ -3055,7 +3055,29 @@ fn a_built_in_mod_stopped_by_its_faults_starts_again_once_after_a_pause_then_sta
     assert_eq!(l.rows()[i].state, State::Stopped);
     assert!(l.rows()[i].why.starts_with("stopped after 3 faults"), "{}", l.rows()[i].why);
     assert_eq!(l.rows()[i].fault_stop.as_ref().map(|f| (f.count, f.at.as_str())), Some((3, "longshot/ui flush")));
-    assert_eq!(s.started.len(), 2, "started again once only");
+    assert_eq!(s.started.len(), 2, "still inside the 60 s cooldown");
+    host_sys::fake::advance(SYSTEM_RESTART_COOLDOWN_NS - 10 * SYSTEM_RESTART_NS);
+    for _ in 0..3 {
+        l.frame(&main, &mut services, &mut s);
+    }
+    assert_eq!(l.rows()[i].state, State::Running, "recovers once cooldown elapses: {}", l.rows()[i].why);
+    assert_eq!(s.started.len(), 3, "restarted after cooldown");
+
+    // (manual restart while a retry timer is pending clears the obsolete timer)
+    fault_out(&mut s);
+    l.frame(&main, &mut services, &mut s);
+    assert_eq!(l.rows()[i].state, State::Stopped);
+    assert!(l.restart("system/menu"));
+    for _ in 0..3 {
+        l.frame(&main, &mut services, &mut s);
+    }
+    assert_eq!(l.rows()[i].state, State::Running, "manual restart recovered it");
+    assert_eq!(s.started.len(), 4);
+    host_sys::fake::advance(SYSTEM_RESTART_COOLDOWN_NS);
+    for _ in 0..3 {
+        l.frame(&main, &mut services, &mut s);
+    }
+    assert_eq!(s.started.len(), 4, "no spurious extra restart from cleared timer");
 }
 
 fn system_mods_dir(name: &str) -> Option<String> {

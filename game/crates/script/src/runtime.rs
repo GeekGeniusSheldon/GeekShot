@@ -259,6 +259,7 @@ pub(crate) struct ModState {
     // ---- faults and stops
     faults: RefCell<FaultWindow>,
     pub faults_total: Cell<u32>,
+    slow_bucket: RefCell<crate::budget::SlowBucket>,
     pub frame_faulted: Cell<bool>,
     pub stopped: Cell<bool>,
     pub stop_why: RefCell<String>,
@@ -346,6 +347,7 @@ impl ModState {
             rejected_more: Cell::new(0),
             faults: RefCell::new(FaultWindow::default()),
             faults_total: Cell::new(0),
+            slow_bucket: RefCell::new(crate::budget::SlowBucket::default()),
             frame_faulted: Cell::new(false),
             stopped: Cell::new(false),
             stop_why: RefCell::new(String::new()),
@@ -625,7 +627,7 @@ impl ModState {
             return Called::Faulted;
         }
         // (the frame's budget, kept during the frame: a mod's outermost call gets no more than what is left of its
-        // 8 ms, so the interrupt cuts the call that crosses it; once it is spent, the mod's callbacks are not run until
+        // frame fault budget, so the interrupt cuts the call that crosses it; once it is spent, the mod's callbacks are not run until
         // the next frame, with one fault for the frame. Not a worker's: its pool thread has budgets of its own)
         let mut frame_cut = false;
         if self.depth.get() == 0 && !self.is_worker() && !self.uncounted.get() {
@@ -1049,6 +1051,13 @@ impl ModState {
         if self.stopped.get() {
             return spent;
         }
+        if self.slow_bucket.borrow_mut().record(spent, now) {
+            host_sys::log::warn(&format!(
+                "script runtime: {}: sustained slowdown detected (accumulated overrun >= {} ms)",
+                self.label,
+                crate::limits::SLOW_BUCKET_NS / 1_000_000
+            ));
+        }
         // (one slow moment is one fault: a callback that faulted for it already is not counted again for the frame)
         if self.frame_ns.get() > MOD_FRAME_FAULT_NS && !self.frame_faulted.get() {
             let cost = cut(&cost_line(&self.cost.borrow(), None), 399);
@@ -1423,7 +1432,7 @@ mod tests {
         m.destroy();
     }
 
-    /// The callback `src` (a function of one argument, the native `f`), called under the 5 ms callback budget.
+    /// The callback `src` (a function of one argument, the native `f`), called under the 50 ms callback budget.
     fn call_with(m: &Rc<ModState>, src: &str, f: Val) -> bool {
         let cb = m.cx.eval_global(src, "t.js", true).expect("the callback");
         m.call(&cb, &[f], "a test callback", CALLBACK_NS)
@@ -1440,13 +1449,13 @@ mod tests {
 
     #[test]
     fn a_callback_past_its_cpu_budget_is_interrupted() {
-        // (each call spends 1 ms of user time: the script's loop is cut at the next poll past 5 ms)
+        // (each call spends 10 ms of user time: the script's loop is cut at the next poll past 50 ms)
         let (m, r) = with_entry("");
         assert_eq!(r, Ok(()));
-        let f = clock_fn(&m, || host_sys::fake::spend_user(1_000_000));
+        let f = clock_fn(&m, || host_sys::fake::spend_user(10_000_000));
         assert!(!call_with(&m, "(function (f) { for (;;) f(); })", f));
         let e = m.last_error.borrow().clone();
-        assert!(e.contains("past the 5 ms of CPU it may"), "{e}");
+        assert!(e.contains("past the 50 ms of CPU it may"), "{e}");
         m.destroy();
     }
 
@@ -1479,13 +1488,13 @@ mod tests {
 
     #[test]
     fn user_time_past_the_budget_faults_even_inside_a_native() {
-        // (6 ms of user time in one native call, where no interrupt reaches: a fault when it returns)
+        // (60 ms of user time in one native call, where no interrupt reaches: a fault when it returns)
         let (m, r) = with_entry("");
         assert_eq!(r, Ok(()));
-        let f = clock_fn(&m, || host_sys::fake::spend_user(6_000_000));
+        let f = clock_fn(&m, || host_sys::fake::spend_user(60_000_000));
         assert!(!call_with(&m, "(function (f) { f(); })", f));
         let e = m.last_error.borrow().clone();
-        assert!(e.contains("it ran 6.0 ms of CPU, over the 5 ms a callback may"), "{e}");
+        assert!(e.contains("it ran 60.0 ms of CPU, over the 50 ms a callback may"), "{e}");
         m.destroy();
     }
 
@@ -1503,20 +1512,20 @@ mod tests {
 
     #[test]
     fn the_apis_synchronous_cpu_is_the_budgets() {
-        // (an API call that spends 20 ms of user time on the mod's thread, as a costly service would: the budget is 5 ms)
+        // (an API call that spends 60 ms of user time on the mod's thread, as a costly service would: the budget is 50 ms)
         let (m, r) = with_entry("");
         assert_eq!(r, Ok(()));
         let weak = Rc::downgrade(&m);
         let f = clock_fn(&m, move || {
-            host_sys::fake::spend_user(20_000_000);
+            host_sys::fake::spend_user(60_000_000);
             if let Some(m) = weak.upgrade() {
-                m.api_cpu_spent(20_000_000);
+                m.api_cpu_spent(60_000_000);
             }
         });
         assert!(!call_with(&m, "(function (f) { f(); })", f));
         let e = m.last_error.borrow().clone();
-        assert!(e.contains("over the 5 ms a callback may"), "{e}");
-        assert_eq!(m.api_cpu_ns(), 20_000_000, "counted apart for the stats");
+        assert!(e.contains("over the 50 ms a callback may"), "{e}");
+        assert_eq!(m.api_cpu_ns(), 60_000_000, "counted apart for the stats");
         m.destroy();
     }
 
@@ -1537,31 +1546,47 @@ mod tests {
         assert!(call_with(&m, "(function (f) { f(); })", f), "{}", m.last_error.borrow());
         assert_eq!(m.faults_total.get(), 0, "{}", m.last_error.borrow());
         assert!(m.frame_ns.get() < CALLBACK_NS && m.cost.borrow().cpu_ns < CALLBACK_NS, "not the frame's");
-        // (the rest is counted: 6 ms of the call's own beside it still faults)
+        // (the rest is counted: 60 ms of the call's own beside it still faults)
         let weak = Rc::downgrade(&m);
         let g = clock_fn(&m, move || {
-            host_sys::fake::spend_user(66_000_000);
+            host_sys::fake::spend_user(120_000_000);
             if let Some(m) = weak.upgrade() {
                 m.deadline_push(60_000_000, 0);
             }
         });
         assert!(!call_with(&m, "(function (f) { f(); })", g));
-        assert!(m.last_error.borrow().contains("over the 5 ms a callback may"), "{}", m.last_error.borrow());
+        assert!(m.last_error.borrow().contains("over the 50 ms a callback may"), "{}", m.last_error.borrow());
+        m.destroy();
+    }
+
+    #[test]
+    fn a_12ms_callback_completes_without_fault_under_50ms_budget() {
+        let (m, r) = with_entry("");
+        assert_eq!(r, Ok(()));
+        m.frame_begin();
+        let f = clock_fn(&m, || host_sys::fake::spend_user(12_000_000));
+        assert!(call_with(&m, "(function (f) { f(); })", f), "{}", m.last_error.borrow());
+        let spent = m.frame_end(host_sys::time::now_ns(), 1);
+        assert_eq!(m.faults_total.get(), 0, "{}", m.last_error.borrow());
+        assert!(spent >= 12_000_000, "recorded time: {spent}");
+        assert!(m.frame_ns.get() >= 12_000_000, "callback time: {}", m.frame_ns.get());
         m.destroy();
     }
 
     #[test]
     fn work_off_the_mods_thread_is_no_budgets() {
-        // (a service's work on another thread, as romfs.load's read or a worker: 20 ms of CPU there (its own fake
-        // clocks: they are the thread's), waited for here)
+        // (a service's work on another thread, as romfs.load's read or a worker: > CALLBACK_NS of CPU there (its own
+        // fake clocks: they are the thread's), waited for here)
         let (m, r) = with_entry("");
         assert_eq!(r, Ok(()));
         let f = clock_fn(&m, || {
-            std::thread::spawn(|| host_sys::fake::spend_user(20_000_000)).join().expect("the worker thread");
+            std::thread::spawn(|| host_sys::fake::spend_user(CALLBACK_NS + 10_000_000))
+                .join()
+                .expect("the worker thread");
         });
         assert!(call_with(&m, "(function (f) { f(); })", f));
         assert_eq!(m.faults_total.get(), 0, "{}", m.last_error.borrow());
-        assert!(m.cost.borrow().cpu_ns < CALLBACK_NS, "this thread's CPU: {}", m.cost.borrow().cpu_ns);
+        assert_eq!(m.cost.borrow().cpu_ns, 0, "waiting mod thread charged CPU must be zero");
         m.destroy();
     }
 
