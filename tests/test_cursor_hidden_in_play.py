@@ -105,6 +105,12 @@ int ShowCursor(int show) { return show; }
 void pointer_update(HWND w, uint32_t pressed, int wheel) { (void)w, (void)pressed, (void)wheel; }
 HWND SetCapture(HWND w) { return w; }
 void pointer_publish_at(HWND w, POINT at, uint32_t pressed, int wheel) { (void)w, (void)at, (void)pressed, (void)wheel; }
+/* (a press the UI owns: published to its mailbox, its release noted to go with it, its answer due: host/display.c) */
+static volatile uint32_t ui_held;   /* (volatile: written by the cut code alone, read by none here) */
+static volatile int64_t ui_press_ns;
+void pointer_publish_to(HWND w, POINT at, uint32_t pressed, uint32_t released, int wheel, int to_ui) {
+    (void)w, (void)at, (void)pressed, (void)released, (void)wheel, (void)to_ui;
+}
 static int offs;
 static void gm_cursor_off(HWND w) { (void)w; offs++; }   /* (turned off over the window at once) */
 static int at_x, at_y;

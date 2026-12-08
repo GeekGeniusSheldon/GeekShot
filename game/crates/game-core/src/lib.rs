@@ -50,6 +50,7 @@ pub mod rays;
 pub mod render;
 pub mod rewards;
 pub mod rules;
+pub mod save_now;
 pub mod session;
 pub mod skips;
 pub mod songs;

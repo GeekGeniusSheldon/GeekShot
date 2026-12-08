@@ -65,7 +65,9 @@ impl Curl {
         progress: &mut dyn FnMut(u64),
     ) -> Result<Vec<u8>, NetError> {
         let mut c = build_core::child::command(&self.program);
-        c.args(SAFE).args(args).stdin(Stdio::null()).stderr(Stdio::piped());
+        // (the system's proxy for the URL, its last argument: build_core::curl::proxy_args)
+        c.args(SAFE).args(build_core::curl::proxy_args(args.last().copied().unwrap_or(""))).args(args);
+        c.stdin(Stdio::null()).stderr(Stdio::piped());
         match to {
             Some(f) => c.arg("-o").arg(f).stdout(Stdio::null()),
             None => c.stdout(Stdio::piped()),

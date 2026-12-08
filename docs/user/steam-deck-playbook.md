@@ -51,9 +51,16 @@ knows a clock the player set is the player's, not its own to override.
 
 On a Deck the game sets itself up: the **Auto (this PC)** quality preset picks the Minimum picture and the game's own
 upscaler; Output resolution starts at the screen's own size, 1280x800 on a Deck; the frame-rate cap stays at 60; and
-two settings measured on Decks ship on there: the game holds the Deck's GPU at its peak clock while it runs and gives
-the clock back when it closes (measured +8 to 20% frame rate on the LCD, more on the OLED, no settings, nothing to
-install), and small GPU results are read
+two settings measured on Decks ship on there. On SteamOS the game holds the Deck's GPU a step below its peak clock
+while the CPU is the limit, which leaves the CPU more of the Deck's power. Where the GPU is what holds the game back
+(roughly, the game waiting for it through more than a tenth of each second for a few seconds), it raises the GPU to the
+peak, and keeps it there at least 30 seconds before it tries the lower step again; the exact rule is the renderer's
+(`gpu/vk/gpu_clock.h`, `Adapt`). With Threaded rendering set to On (the developer mod's Debug tab; the Deck's Auto
+keeps the recorder thread alone) it holds the peak throughout instead, as before this rule. The peak gave +8 to 20%
+frame rate on the LCD against the Deck's own clocks, more on the OLED. The rule as a whole gave about 5% better 1% lows
+than the peak held throughout, measured on the OLED only (15 W, no frame-rate cap); on the LCD it is not measured yet.
+It gives the clock back when it closes (no settings, nothing to install). Under Windows on a Deck the game leaves the
+GPU's clock to the driver. And small GPU results are read
 a frame late where the game's own console behaviour means it can't be relying on them being finished yet (about +20%
 more in busy outdoor views). Leave these alone:
 

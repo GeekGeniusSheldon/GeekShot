@@ -19,7 +19,7 @@ which settings to start with on your PC, and what every row does.
   result to go to it. A row hidden just now is not listed.
 - **Compact menu** shrinks the menu to the bottom left so you can watch the game while you change things. Right Shift
   (**Controls → Compact menu key**) or a controller's Y switches it on and off.
-- **Restart or quit** from the power button at the right of the menu's top bar.
+- **Save, restart or quit** from the power button at the right of the menu's top bar.
 
 ### When a change applies
 
@@ -542,9 +542,11 @@ during the current session. The dungeon's small-key count follows the minimap's 
 stays available with its own small-key count and the Boss Key icon when owned. While assigned, the shortcut takes priority
 over any gameplay action on the same key or button.
 
-**Restart or quit** from the power button at the banner's right end, beside the version: click it, or press
-<kbd>E</kbd> past the last tab (Right on the tab bar's last tab), then <kbd>Enter</kbd>; choose Restart or Quit, each
-asked first.
+**Save, restart or quit** from the power button at the banner's right end, beside the version: click it, or press
+<kbd>E</kbd> past the last tab (Right on the tab bar's last tab), then <kbd>Enter</kbd>; choose Save, Restart or Quit.
+**Save** saves your progress now, as an autosave (not on the title screen, in a load or in a cutscene). Restart and
+Quit ask first: **Cancel**, **Save and Quit** (or Restart), or **Quit without saving**. After a save, the game closes
+only once the save is written; if it cannot be saved, it stays open and says so.
 
 **Change a binding** on the Controls tab's **Controls** page, then **Keyboard** or **Controller**: each control is a
 row, its name, then its two keys (or its two gamepad inputs), then **Reset**. On the Keyboard page choose a key's box,

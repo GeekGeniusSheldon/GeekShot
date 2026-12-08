@@ -33,16 +33,19 @@ def sources():
             raise SystemExit(name + ": no hos_mouse_pointer")
         if "WM_APP + 8" not in src or "captured_before_menu" not in src:
             raise SystemExit(name + ": the menu does not release the mouse and give the capture back")
-    # (a click with the menu open is the menu's: it never captures the mouse for the game)
+    # (a click with the menu open, or over a UI window with the mouse free, is the UI's: it never captures the mouse for the
+    #  game; what a click over a UI window does on both hosts is tests/test_display_pointer.py's)
     loop = sdl[sdl.index("void hos_display_loop(void) {"):]   # (the game window's events, not a pop-out window's)
     down = loop[loop.index("case HOS_SDL_EV_MOUSE_DOWN:"):]
     down = down[:down.index("break;")]
-    capture_guard = "else if (renderer && !__atomic_load_n(&mouse_captured, __ATOMIC_RELAXED))"
-    if "if (menu_open)" not in down or f"{capture_guard} mouse_capture(1);" not in down:
+    if ("if (menu_open || (!(bit & (HOS_MOUSE_X1 | HOS_MOUSE_X2)) && ui_owns(e.x, e.y, &due)) ||" not in down
+            or "} else {\n                        ui_held &= ~bit;" not in down
+            or "else if (renderer && !__atomic_load_n(&mouse_captured, __ATOMIC_RELAXED)) {\n                            mouse_capture(1);" not in down):
         raise SystemExit("display_sdl.c: a click with the menu open captures the mouse")
     down = win[win.index("case WM_LBUTTONDOWN:"):]
     down = down[:down.index("return 0;")]
-    if "if (menu_open)" not in down or f"{capture_guard} mouse_capture(w, 1);" not in down:
+    if ("if (ui_owns(w, lp, &due))" not in down or "static int ui_owns_at(HWND w, POINT at, int *due) {\n    RECT rc;\n    if (due) *due = 0;\n    return menu_open ||" not in win
+            or "else if (renderer && !__atomic_load_n(&mouse_captured, __ATOMIC_RELAXED)) mouse_capture(w, 1);" not in down):
         raise SystemExit("display.c: a click with the menu open captures the mouse")
 
 

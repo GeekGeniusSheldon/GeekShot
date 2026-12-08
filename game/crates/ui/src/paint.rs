@@ -261,7 +261,13 @@ impl P<'_, '_> {
         }
         let k = 22.0 * s;
         let (cx, cy) = ((a[0] + a[2]) * 0.5, (a[1] + a[3]) * 0.5);
-        let ink = col(if focused || hovered || open { ColorToken::InkBright } else { ColorToken::Muted });
+        // (the power button is the theme's danger colour, lit or not)
+        let power = props.icon.is_some() && props.icon.map(usize::from) == crate::icons::icon("power");
+        let ink = col(match (power, focused || hovered || open) {
+            (true, _) => ColorToken::Danger,
+            (false, true) => ColorToken::InkBright,
+            (false, false) => ColorToken::Muted,
+        });
         if let Some(i) = props.icon {
             crate::icons::paint(
                 usize::from(i),

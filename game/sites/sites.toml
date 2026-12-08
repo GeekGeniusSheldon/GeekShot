@@ -2518,6 +2518,24 @@ args = ["x0:ptr:screen"]
 within = "menu.update"
 builds.e0f3ccfa = { fn = "f_802f1380" }
 
+# The sound stop queue's adder under the queue's own lock (game_core::fixes::sound_queue; #2442, #3455). A module of the
+# sound manager queues sounds to stop (count +0x128, room +0x12c, nodes +0x130, free list +0x138) under its nn::os mutex
+# (+0x30): its update (f_83330fc0) and its other users lock it, the adder f_833316a0 does not. On another thread during
+# the update, the update read a null node (guest 0, its return 0x83331040 on the stack: the crash entering adult Lost
+# Woods). The wrapper (hos_sound_stop_queue_add, game/crates/longshot-game's sysmods.rs) runs the whole adder with the
+# mutex held.
+[[site]]
+name = "sound.stopQueueAdd"
+doc = "The sound stop queue's adder (x0 the module) runs inside the host's wrapper, which holds the module's mutex"
+at = "wrap"
+wrapper = "hos_sound_stop_queue_add"
+shape = "event"
+thread = "worker"
+args = ["x0:ptr:module"]
+signature_offset = 0x14
+signature = "b4000001/ff00001f b9400008/ffc0001f 6b02011f 54000001/ff00001f f9400008 b4000008/ff00001f"   # (cbz x1, *; ldr w8, [*]; cmp w8, w2; b.ne *; ldr x8, [x0]; cbz x8, *)
+builds.e0f3ccfa = { fn = "f_833316a0" }
+
 # ---- the mod API's sites that hand registers to the game side (game/crates/game-core: texts, rays, items, actors), placed
 # again from the C era's table
 
@@ -3950,3 +3968,12 @@ builds.e0f3ccfa = { fn = "f_80a88f60" }
 [[location]]
 name = "saves.pauseGuide"         # (one pause overlay guide's key icon and label: (screen, guide, key, label))
 builds.e0f3ccfa = { fn = "f_80a8acb0" }
+[[location]]
+name = "saves.managerHolder"      # (the pointer to what holds the save manager, by saves.managerOf)
+builds.e0f3ccfa = { data = 0x84c9e178 }
+[[location]]
+name = "saves.managerOf"          # (the save manager: (holder, 12))
+builds.e0f3ccfa = { fn = "f_80bc7880" }
+[[location]]
+name = "saves.request"            # (an autosave asked of the save manager: (manager, reason, 0))
+builds.e0f3ccfa = { fn = "f_80bc7730" }

@@ -24,3 +24,6 @@ game_language
 # settings_folder: a profile's settings are in its settings/ folder, settings.toml (build_core::settings_folder), or
 # settings/settings.ini until the game has read that into it; a launcher writes there, not the profile's settings.ini.
 settings_folder
+
+# xess_cache_sidecar_v1: the Windows renderer holds the XeSS cache's sidecar lock from load through save (gpu/vk/vk_xess.cpp).
+xess_cache_sidecar_v1

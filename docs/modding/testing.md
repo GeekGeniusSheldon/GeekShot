@@ -95,7 +95,9 @@ controller, and wait for the game to answer.
 | `game.logs`, `game.faults` | your mod's log and faults | your mod's log and faults from its start (the test mode keeps the last 4000 lines) |
 | `await game.frames(n)`, `await game.start()` | steps the fake game | waits `n` frames; `start()` waits for play |
 
-The fake game alone also gives `game.scriptTime`: your mod's script time in each frame since it started, `{ frames: [ms,
+The fake game alone also gives `game.speedRate`: Link's speed rate as his next update takes it (1: his own), the Cheats
+mod's Movement speed times the rate a mod holds (`player.setSpeedRate`); in the real game, compare `player.state()`'s
+`position` over a walk instead. And `game.scriptTime`: your mod's script time in each frame since it started, `{ frames: [ms,
 ...], maxMs }`, as the runtime counts it for the [budgets](scripting.md) (its callbacks', its UI flushes' and its
 collector's), on the OS's CPU clock for the script's thread (the fake game's own clocks are the test's, and never run
 out a budget): CPU time, not the wall's, so a busy PC's wait for a core is not in it. A ceiling on it is multiplied by

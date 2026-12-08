@@ -1,4 +1,4 @@
-//! `longshot-builder doctor [--profile <dir>] [--output text|json|user]`: what on this PC could stop Longshot building
+//! `longshot-builder doctor [--profile <dir>] [--output text|json]`: what on this PC could stop Longshot building
 //! or running, each check with a plain fix (docs/dev/reference/build.md, "Doctor"). It reads; it changes no setting
 //! (the folders' check writes one empty file in each and removes it).
 //!

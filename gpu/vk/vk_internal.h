@@ -396,6 +396,9 @@ void memory_check_submit(uint64_t value);
 void memory_check_writer(int kind, uint64_t key);   // (before a memory_stamp_gpu: what writes, mem_check::Writer, and a program's key)
 /// The submission the replay records next (bindings note it: a pool's mirror is in use until it is done)
 void memory_recording_value(uint64_t value, uint64_t completed);
+/// (longshot) Every submission up to `value` is replayed whole: none older is stopped at a wait (vk_replay.cpp's signaled; the
+/// imports no game pool covers wait for it, import_dead.h)
+void memory_replayed_through(uint64_t value);
 // (longshot) The recording being made, as vk_replay.cpp numbers them (Recording::part), and the newest of them in which
 // the GPU reads guest memory in place (a pool bound with no mirror, a mirror's dirty pages copied from guest memory, a
 // mirror made): a CPU read of GPU results that returned before such a part let the game write what that part still reads
@@ -509,6 +512,9 @@ uint64_t vk_timeline_sent();
 /// A future submission completion covering images retired during replay; zero: no safe value.
 uint64_t vk_retirement_value();
 void vk_timeline_wait(uint64_t v);
+/// (longshot) The newest value the game has been handed on that timeline: what the replay records once it reaches every
+/// submission and present queued so far (any thread; an atomic load)
+uint64_t vk_values_handed();
 /// (vk_replay.cpp) Waits (at most timeout_ns) for one part of a submission recorded so far (Recording::part, as memory_recording_part
 /// gives it) to be done on the GPU: 1 when it is, 0 when the wait ran out, -1 when that part cannot be waited for (the recordings
 /// have no timeline of their own, RX_VK_PER_QUEUE_FENCES=0, no part number, or the part is not known)
@@ -656,12 +662,16 @@ uint64_t cap_arena_give_back();   // (longshot: under memory pressure, the arena
 bool create_device_buffer(uint64_t size, VkBufferUsageFlags usage, VkBuffer& buffer, VmaAllocation& allocation, bool dedicated = false);
 // (vk_vma.cpp, RX_VK_MIRROR_SPARSE: a sparse-resident buffer, and its blocks' memory one at a time)
 bool create_sparse_buffer(uint64_t size, VkBufferUsageFlags usage, VkBuffer& buffer, VkMemoryRequirements& req);
-bool alloc_sparse_block(const VkMemoryRequirements& req, VmaAllocation& allocation, VkDeviceMemory& memory, uint64_t& offset);
+enum class SparseBlock { mirror, shadow };   // (a sparse mirror's page, in their pool; a write-back shadow's, in VMA's blocks)
+bool alloc_sparse_block(const VkMemoryRequirements& req, VmaAllocation& allocation, VkDeviceMemory& memory, uint64_t& offset,
+                        SparseBlock use);
 void free_sparse_block(VmaAllocation allocation);
 void destroy_sparse_buffer(VkBuffer buffer);
 /// Device-local memory this process uses and what the driver allows it now (VK_EXT_memory_budget), summed over the
 /// device-local heaps; false when unknown
 bool vram_usage(uint64_t* used, uint64_t* budget, uint64_t* block_free = nullptr);
+/// (vk_vma.cpp) vram_usage's block_free less the sparse mirrors' pool's free space, which only their pages take
+uint64_t reusable_block_free(uint64_t block_free);
 /// (vk_memory.cpp) the largest device-local heap's size: the card's video memory (0: none)
 uint64_t device_vram_bytes();
 /// (a test: RX_VK_TEST_VRAM_MB=<n> takes the card's VRAM as at most n MB wherever the renderer sizes something by it: the

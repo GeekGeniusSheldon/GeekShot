@@ -6,7 +6,7 @@ import type { SettingsHostDecl } from "longshot/settings-host";
 import { t } from "longshot/i18n";
 import log from "longshot/log";
 import { laidOut } from "./view.ts";
-import type { Asking, View } from "./view.ts";
+import type { Asking, Power, View } from "./view.ts";
 import type { ModsPlace } from "./mods.ts";
 
 export const st = styles({
@@ -45,6 +45,7 @@ export function settle(what: string, p: Promise<boolean>) {
 export type Go = (a: Act) => void;
 export type Act = { kind: "tab"; tab: number } | { kind: "open"; id: string; label: string } | { kind: "back" }
   | { kind: "ask"; asking: Asking } | { kind: "answered" }
+  | { kind: "power"; power: Power | null }
   | { kind: "search"; query: string; submitted?: boolean }
   /** A search's result: its tab and page, the control to focus there; the Mods tab's: what system/mods-tab is told. */
   | { kind: "goto"; tab: number; page: View["page"]; target: string; mods?: ModsPlace };

@@ -227,6 +227,18 @@ retranslate evicted ones as needed. Normal launches don't perform the compaction
   only), where it compiles and draws right. On AMD's Windows driver on GCN, whose compiler took minutes over each such
   stage, and on Mesa's Intel driver, a 32-invocation stage with no warp operation in a loop has its ballots, votes and
   shuffles go through workgroup memory instead (`device_policy.h` `mesh_shared_warp`, `RX_VK_MESH_SHARED_WARP`).
+  Where every task and mesh draw takes the fallback, its draws go in batches of up to 8 (`RX_VK_FALLBACK_OVERLAP`,
+  [`fallback_overlap.h`](../../../gpu/vk/fallback_overlap.h)): the game's plants are many draws of a few workgroups each,
+  which one after another behind their barriers left a GCN GPU idle. A batch's draws each take a slice of the one records
+  area (their stages are pushed its address and a shift of their records' stride), their task stages and then their mesh
+  stages run side by side behind one barrier each, and their draws follow in order. Only a direct draw whose records
+  surely fit a slice, with at most 64 task workgroups, whose task and mesh stages read no image and no stage writes memory,
+  joins; any other draws the batch first and goes alone, and a draw the batch took has its after-draw work (a mod's
+  history blend or effects) run once, when it is drawn. Not where some mesh draws are native, nor with the fallback's warp or
+  attribute counters (Mesa's Intel driver, some of AMD's Windows drivers) or the packed4 layout, nor with ray tracing on
+  (its scene captures each draw's records as they are made): those draw one by one whatever the switch says. A slot's
+  payload is retired, then destroyed once its last recording completed, when it is outgrown or its thread ends. On an RX 580 (RADV) in Zora's River, the switch on against off within each run: the fallback
+  went from 10.3 to about 4.7 ms a frame, +14.9 % fps at 1080p and +20 % at 1440p upscaled from 1080p.
 - Its threads: the game's own; a render thread that replays every command buffer (under Auto from 4 cores with mirrored
   buffer pools, otherwise the game's submitting thread replays); a recorder thread, wherever Auto's mode is safe, that
   makes the driver's calls for the replay and ends and submits each part it hands over; and a presenter thread
@@ -319,8 +331,9 @@ for memory back when the card is nearly full. `tests/test_mem_account.py` checks
 
 ### The budget line
 
-The line appears every 600 presents, after `vk: memory:`, `vk: memory heaps:`, `vk: image blocks`,
-`vk: render target images:` and `vk: VRAM:`:
+The line appears every 600 presents, after `vk: memory:`, `vk: memory heaps:`, `vk: default blocks` (what VMA's own
+blocks hold, by memory type), `vk: image blocks`, `vk: sparse mirror blocks` (their pool's 64 KB pages, and the pages
+the driver refused it a new block for), `vk: render target images:` and `vk: VRAM:`:
 
 ```
 vk: budget: VRAM <sum> of <allowed> MB (<used> MB by the driver, <unaccounted> MB unaccounted): <pool> <MB>, ...; RAM <sum> MB (the process's private memory <private> MB): <pool> <MB>, ...
@@ -358,7 +371,10 @@ With `RX_VK_CAP_READY` (on on Linux) the places are by size: the twelve are for 
 smaller ones have 32 of their own, within the same byte allowance. A completed capture that finds its kind's places
 full replaces a spare of that kind (the most represented size among them first, as above), so a small return never
 lets a large spare go for a place; one that finds the bytes short replaces any spare, as above. With
-`RX_VK_CAP_ARENA_MB` a capture's buffer made in the arena goes back to it and is no spare.
+`RX_VK_CAP_ARENA_MB`, an arena buffer goes to the capture free thread when
+retired. Its space in the arena becomes reusable once the worker destroys the
+buffer. Set `RX_VK_CAP_FREE_ASYNC=0` to destroy the buffer and return its space
+synchronously on the retiring thread.
 
 `unaccounted` is the driver's count less the VRAM sum. It is the memory the renderer did not allocate itself: the
 swapchain, the driver's pipelines and its own objects, memory the upscaler libraries allocate internally, two small
@@ -802,11 +818,25 @@ them (`gpu/vk/fx_list.h`), checks them against the template (`gpu/vk/fx_spirv.h`
    `finish_upscale_picture`, on every path that writes the picture (FSR 3.1's, the temporal chain's, the TAAU
    stand-in's, the network's own dispatch, the upscale stub's), **before** ReShade's and `framegen_hud_before`, so frame
    generation's HUD-less copy and its made frames carry the effect. `beforeHud` (`GAME_PASS_OUTPUT`) is the same moment
-   in the game (its HUD is drawn right after the upscale), after the `afterUpscale` effects. The input is not written where the
-   network reads it in another format than the image's (the fixed shares' RGB9E5 bits in a B10G11R11 image) or on the
-   stub's path: the effect is told `unsupported`.
+   in the game (its HUD is drawn right after the upscale), after the `afterUpscale` effects. With the Vanilla tone map the
+   input is RGB9E5 bits in a B10G11R11 image (the game packs them through an R32UI view; the network samples them as
+   RGB9E5, at every share run so far): `fx_load.comp` reads them through an RGB9E5 view and `fx_store.comp`'s `FX_RGB9E5`
+   packs them again (the specification's shared exponent conversion, exact at its ties; `tests/test_fx_rgb9e5.py`) through
+   an R32UI view. Both views are the texture's own, each for its use alone (`texture_level0_view`: cached with the texture,
+   destroyed with it, made again on a later frame after a failed allocation), only over a MUTABLE_FORMAT image and a view
+   whose sampled channels are where they are (`upscale_picture`'s `scene_swizzled`, from `texture_sampled_moves_rgb`:
+   texture_view's own swizzle, `RX_VK_9E5_SWAP` included). The RGB9E5 store's pipeline is made at the first effect that
+   meets that input (`e5_ready`), so a GPU without it loses only those effects (`unsupported`, said once). An input read
+   in another format is not written (`unsupported`). The upscale stub's path, and the RGBA16F scene with the game's own
+   upscaler (a picture only Sharpness and the world layer take), never call `fx_run` before the upscale: an effect there
+   stays `waiting`.
 4. **The passes are the renderer's own images, the game's picture written once.** `fx_load.comp` copies the picture into an
-   RGBA16F image of the effects' own (one pair per size: render, output), each effect draws one full-screen triangle from
+   image of the effects' own (one pair per size: render, output; RGBA16F, but before the upscale RGBA32F where the GPU
+   samples it with a linear filter, stores and draws into it (`State::before`), so the square-root scene squared keeps
+   its darkest values and an effect that passes it through gives it back as it was; the effects' pipelines there are made
+   in that format; with half floats there the RGB9E5 input is not taken (`unsupported`: 2^-13 squared is 0 in them), the
+   other inputs are; the log says the images' size when they are made, and they are kept until the game closes), each
+   effect draws one full-screen triangle from
    one into the other (dynamic rendering, push descriptors, the params as push constants), and `fx_store.comp` writes the
    last back in the picture's format, finite and not below 0. Full barriers around them, `texture_written` after, and the
    draw path's binds made again (`bound().reset()`, `descriptors_disturbed`).
@@ -1049,7 +1079,7 @@ time, and the game's and the control bridge's threads read it or ask it to hold 
   renderer's bookkeeping too (`memory_budget`, `auto_for`, `auto_tuned`, `auto_steps`: the graphics mod's hidden
   settings; the devices' ids and names, written from the capabilities' lists). The renderer writes nothing back.
 - **The devices are the game's** (`api` `services/devices.rs`, over `host/game_host.h`): the audio output, the microphone
-  and its test, the fullscreen monitor, the NFC tags, the vibration test, Restart and Quit. It tells the host a choice as
+  and its test, the fullscreen monitor, the NFC tags, the vibration test, Save, Restart and Quit. It tells the host a choice as
   the settings move, lists the devices as the menu opens, and takes their buttons; their lists and facts go into the
   capabilities and status on the way to the game (`host_sys::settings_link::GamePart`), so the renderer never sees them.
 - **The output sizes and shapes are the game's too** (`api` `services/output.rs`): the Output resolution's sizes from

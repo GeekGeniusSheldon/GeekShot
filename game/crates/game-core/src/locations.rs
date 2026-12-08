@@ -351,6 +351,12 @@ locations! {
     saves_pauseGuides = "saves.pauseGuides",
     /// One pause overlay guide's key and label.
     saves_pauseGuide = "saves.pauseGuide",
+    /// The pointer to what holds the save manager.
+    saves_managerHolder = "saves.managerHolder",
+    /// The save manager.
+    saves_managerOf = "saves.managerOf",
+    /// An autosave asked of the save manager.
+    saves_request = "saves.request",
 }
 
 /// How many named locations there are.

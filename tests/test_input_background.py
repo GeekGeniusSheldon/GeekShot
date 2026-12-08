@@ -9,6 +9,10 @@ Controllers counted only while the game's window was in front, so a game streame
 and Moonlight), or left running behind another window, ignored the pad. The Insert menu's "Controller in background"
 row, or HOS_INPUT_BACKGROUND=1, lets the pads through; the keyboard and mouse stay with the window in front.
 
+screen-buttons: on a Linux game screen with the mouse let go, the window's events alone say which mouse presses are
+the game's: a press it names counts from the first read, a click the UI took never does, nor a press made while the
+input is held, nor a UI press still held as the camera takes the mouse again.
+
 menu-side-buttons: while one of the game's menus has the mouse, its side buttons stay their controls' (Mouse 4 on A
 confirms a choice, Longshot #1306); the left button stays that menu's click.
 
@@ -52,7 +56,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CASES = ("foreground", "script-background", "script-background-switch", "headless", "noactivate", "live-background",
          "no-script-background", "exclusive-foreground", "exclusive-background", "pads-env", "pads-menu", "pads-off",
          "frame-hold", "live-frame", "reuse-frame", "wall", "zero", "empty", "hold-toggle", "hold-mouse", "hold-background", "walk-toggle",
-         "hold-taps", "menu-side-buttons", "deck-mouse", "deck-motion", "item-choice-motion", "held-input", "sprint-toggle",
+         "hold-taps", "menu-side-buttons", "screen-buttons", "deck-mouse", "deck-motion", "item-choice-motion", "held-input", "sprint-toggle",
          "stick-directions", "background-stick", "background-stick-exclusive")
 
 
@@ -71,6 +75,7 @@ def main():
     # the player's devices; any other mention of them still fails below)
     behind = behind.replace("memset(mouse_counts, 0, sizeof mouse_counts);", "")
     behind = behind.replace("memset(mouse_armed, 0, sizeof mouse_armed);", "")
+    behind = behind.replace("mouse_carried = 0;", "")   # (and a Linux screen's press carried past it: forgotten too)
     if "pads_in_background(" not in behind or "pads_read(" not in behind:
         raise SystemExit("behind another window the pads are never read")
     if "key(" in behind or "mouse" in behind:
@@ -179,8 +184,8 @@ static void game_menu_input(uint64_t buttons) { (void)buttons; }   /* (the panel
         block(hid, "void hos_hid_tap("), block(hid, "static void host_taps(void) {"), block(hid, "static void stick_max("), block(hid, "static void pads_stick_in("),
         block(hid, "static int pads_in_background("),
         # (the bound keys' helpers read_input calls: a mouse button counts from a press made while the mouse is captured)
-        block(hid, "static int mouse_vk_slot("), re.search(r"^static int mouse_armed\[5\], mouse_counts\[5\];", hid, re.M).group(0),
-        block(hid, "static void mouse_buttons_arm("), block(hid, "static int bound_down("),
+        block(hid, "static int mouse_vk_slot("), re.search(r"^static int mouse_armed\[5\], mouse_counts\[5\];.*(\nstatic uint32_t mouse_carried;.*)?", hid, re.M).group(0),
+        block(hid, "static void mouse_buttons_arm_screen("), block(hid, "static void mouse_buttons_arm("), block(hid, "static int bound_down("),
         block(hid, "static uint64_t hud_pad_mask("), block(hid, "static void hud_shortcut("),
         block(hid, "static void oc_notes("), block(hid, "static uint64_t oc_pad_word("),
         block(hid, "static int flight_jump_shortcut("), read,
@@ -218,7 +223,7 @@ static void game_menu_input(uint64_t buttons) { (void)buttons; }   /* (the panel
             + ([] if os.name == "nt" else ["-lm"]))   # (sqrt, the stick's length: libm is its own library on Linux)
         for case in ((a.case,) if a.case else CASES):
             case_env = dict(env)
-            if case not in ("live-background", "no-script-background", "live-frame", "reuse-frame", "hold-toggle", "hold-mouse", "hold-background", "walk-toggle", "hold-taps", "menu-side-buttons", "deck-mouse", "deck-motion", "item-choice-motion", "held-input", "sprint-toggle", "stick-directions", "background-stick", "background-stick-exclusive"):
+            if case not in ("live-background", "no-script-background", "live-frame", "reuse-frame", "hold-toggle", "hold-mouse", "hold-background", "walk-toggle", "hold-taps", "menu-side-buttons", "screen-buttons", "deck-mouse", "deck-motion", "item-choice-motion", "held-input", "sprint-toggle", "stick-directions", "background-stick", "background-stick-exclusive"):
                 case_env["HOS_INPUT_SCRIPT"] = "0:A+LUP/200"
             if case == "background-stick-exclusive":   # (the script's own press, the run kept to it, #3334)
                 case_env["HOS_INPUT_SCRIPT"] = "0:RRIGHT/200"

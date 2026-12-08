@@ -707,11 +707,11 @@ abi = ["renderer"]
 [[settings]]
 id = "gpu_clock"
 switch = "RX_VK_GPU_CLOCK"
-switchValues = ["", "0", "peak", "standard"]
+switchValues = ["", "0", "peak", "standard", "adaptive"]
 type = "choice"
-options = ["Auto", "Off", "Peak", "Standard"]
+options = ["Auto", "Off", "Peak", "Standard", "Adaptive"]
 label = "GPU clock"
-help = "The GPU power state held while the game runs: Peak or Standard, or Off (the driver's clocks). Auto: peak held on the Steam Deck's APU (Linux, AMD), nothing done elsewhere. Applies after a restart."
+help = "The GPU power state held while the game runs: Peak or Standard, or Off (the driver's clocks). Adaptive: Standard, and Peak while the game waits for the GPU, so the CPU gets more of a handheld's power where the GPU is not the limit (AMD, Linux; Peak throughout with the render thread). Auto: Adaptive on the Steam Deck's APU (Linux, AMD), nothing done elsewhere. Auto and Adaptive start only while the GPU's power level is the driver's automatic one: a GPU clock set in SteamOS stays. Applies after a restart."
 store = "options"
 restart = true
 presetExempt = true

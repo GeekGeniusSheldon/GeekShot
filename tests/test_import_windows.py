@@ -61,6 +61,7 @@ struct Pool { uint64_t lo=0,hi=0,range_lo=0,range_hi=0,address=0; bool prefetche
 '''+guest_pool+''';
 std::vector<GuestPool> guest_pools;
 std::map<uint64_t,Pool> imported;
+uint64_t imports_taken=0;
 '''+reach+'\n'+table+'''
 Pool *last_pool=nullptr,*pool_cache[4096]{};
 uint64_t max_import_size=128ull<<20;

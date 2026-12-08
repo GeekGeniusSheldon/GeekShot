@@ -2,8 +2,9 @@
 
 After VK_ERROR_DEVICE_LOST the replay went on: no submission completed again, so no capture or staging arena was let
 go, and system memory filled until the window was closed. Every VK_ERROR_DEVICE_LOST in vk_replay.cpp must now go to
-device_lost(), and none to checkpoints_report() alone. device_lost() is cut into a fixture with checkpoints_report() and
-replay_fatal() as spies, and called from several threads at once: the report must be written exactly once, and the
+device_lost(), and none to checkpoints_report() alone: `device_lost();`, or `device_lost(why);` where the report names
+the call that failed (SlotBegin::check). LOST_FORM is that form, tried first on lines that must and must not pass.
+device_lost() is cut into a fixture with checkpoints_report() and replay_fatal() as spies, and called from several threads at once: the report must be written exactly once, and the
 process must end (exit code 3) only after it is done, whichever thread gets there first.
 replay_fatal must write out the host's queued log (MkwVkHost.log_flush, host/rx_backend.c) before it ends the process:
 on Windows the report's lines are queued, and _Exit dropped them.
@@ -23,6 +24,13 @@ from vk_host_members import host_table  # noqa: E402
 RUN_ALL_ARGS = ["--cxx", "{cxx}"]
 
 ROOT = Path(__file__).resolve().parents[1]
+# (a VK_ERROR_DEVICE_LOST check that ends the process; test_lost_wait_said.py reads it too)
+LOST_FORM = re.compile(r"== VK_ERROR_DEVICE_LOST\) device_lost\(\w*\);")
+LOST_FORM_CASES = [("if (r == VK_ERROR_DEVICE_LOST) device_lost();", True),
+                   ("if (res == VK_ERROR_DEVICE_LOST) device_lost(why);", True),
+                   ("if (res == VK_ERROR_DEVICE_LOST) fatal_end(why);", False),   # (no report)
+                   ("if (res == VK_ERROR_DEVICE_LOST) checkpoints_report();", False),   # (the process goes on)
+                   ('if (res == VK_ERROR_DEVICE_LOST) logf("vk: lost");', False)]
 
 
 def block(text, marker):
@@ -77,10 +85,13 @@ def main():
     parser.add_argument("--cxx", default="g++")
     args = parser.parse_args()
     replay = (ROOT / "gpu" / "vk" / "vk_replay.cpp").read_text(encoding="utf-8")
+    for line, ends in LOST_FORM_CASES:
+        if bool(LOST_FORM.search(line)) != ends:
+            raise SystemExit("FAIL: LOST_FORM %s %s" % ("misses" if ends else "takes", line))
     sites = [line.strip() for line in replay.splitlines() if "VK_ERROR_DEVICE_LOST" in line and "if (" in line]
     if len(sites) < 4:
         raise SystemExit("FAIL: fewer VK_ERROR_DEVICE_LOST checks than the four known: update this test")
-    stray = [s for s in sites if not re.search(r"== VK_ERROR_DEVICE_LOST\) device_lost\(\);", s)]
+    stray = [s for s in sites if not LOST_FORM.search(s)]
     if stray:
         raise SystemExit("FAIL: a device lost that does not end the process: " + "; ".join(stray))
     # (the report is logf lines, which the host queues on Windows: replay_fatal writes the queue out before _Exit)

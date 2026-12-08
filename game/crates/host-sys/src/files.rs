@@ -86,6 +86,33 @@ pub fn save_root() -> Option<String> {
     }
 }
 
+/// The game's saves by number, one for each `progress.sav` opened for writing.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SaveProgress {
+    /// The latest opened.
+    pub begun: u32,
+    /// The latest committed with its caption, 0 none.
+    pub done: u32,
+    /// When that was ([`crate::time::now_ns`]'s clock).
+    pub done_ns: i64,
+}
+
+/// The game's saves so far.
+#[must_use]
+pub fn save_progress() -> SaveProgress {
+    #[cfg(not(feature = "fake"))]
+    {
+        let mut p = SaveProgress::default();
+        // SAFETY: three places writable for the call.
+        unsafe { crate::ffi::hos_fs_save_progress(&mut p.begun, &mut p.done, &mut p.done_ns) };
+        p
+    }
+    #[cfg(feature = "fake")]
+    {
+        SaveProgress::default()
+    }
+}
+
 /// The part of a host path under the RomFS folder the game is served from (to read with [`crate::romfs`]),
 /// `None` when it is not in it.
 #[must_use]

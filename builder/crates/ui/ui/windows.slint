@@ -1,260 +1,1306 @@
-// The builder's windows (builder/crates/ui): a build's progress, a page (an error, the crash window and its pages),
-// and the first run's picker of the game's .nup. Plain and small, in the Longshot Launcher's brand look (LongshotLauncher's
-// App/App.axaml: its dark palette and MagicBean's brand colours, Inter, Noto Sans Black headings, cards with 14 px
-// corners, 40 px buttons with 8 px corners, Go-green for the button that starts the build, the four brand stripes across
-// the window's top, the build page's bar), with a few shared parts every window uses: Card, PrimaryButton, GoButton,
-// SecondaryButton, ProgressBar, Title, Stripes.
-import "../fonts/Inter-Regular.ttf";
-import "../fonts/Inter-SemiBold.ttf";
-import "../fonts/NotoSans-Black.ttf";
+// The builder's windows (builder/crates/ui): the first run's setup (the copy of the game and the optional modules), a
+// build's progress, and a page (an error, a question, the crash window and its pages). They are drawn as the Longshot
+// Launcher's own (LongshotLauncher's ui/): its Ink palette and fonts (Longshot Display, Atkinson Hyperlegible Next), its
+// frameless window with the stripe, the header (logo, name, version, − □ ×) and the 1 px edge; its build page's wizard
+// steps, poster title, game-file selector (found copies, Search again, Choose file, Choose folder), module cards and
+// licence dialog, and its side card ("Your build", rows, the full-width button); its build progress page; and its
+// standalone dialog for a page. The launcher's parts are copied here, as the builder links no launcher code; its SVG
+// icons are rasterised to images/ (the builder's Slint draws no SVG).
+import "../fonts/LongshotDisplay-Black.ttf";
+import "../fonts/AtkinsonHyperlegibleNext-Regular.ttf";
+import "../fonts/AtkinsonHyperlegibleNext-Bold.ttf";
+import "../fonts/AtkinsonHyperlegibleNext-ExtraBold.ttf";
 
-global Theme {
-    out property <color> page: #14161A;
-    out property <color> ink: #EDEFF2;
-    out property <color> ink-soft: #A2A9B3;
-    out property <color> ink-faint: #8A919B;
-    out property <color> glass: #FFFFFF0D;
-    out property <color> glass-hover: #FFFFFF17;
-    out property <color> glass-line: #FFFFFF17;
-    out property <color> glass-line-strong: #FFFFFF2A;
-    out property <color> quiet-fill: #FFFFFF08;
-    out property <color> quiet-line: #FFFFFF1F;
-    out property <color> quiet-pressed: #FFFFFF05;
-    out property <color> brand: #3D63E6;
-    out property <color> brand-hover: #4B70F0;
-    out property <color> brand-pressed: #3357D0;
-    out property <color> primary-line: #FFFFFF33;
-    out property <color> bar-track: #FFFFFF12;
-    out property <color> well: #00000033;
-    out property <color> bad: #E2776B;
-    // the brand's Go (the launcher's Play and Build): green, its ink dark, its shadow a hard 3 px step below
-    out property <color> go: #7CC242;
-    out property <color> go-hover: #8DD253;
-    out property <color> go-pressed: #6AAE36;
-    out property <color> go-ink: #13210D;
-    out property <color> go-line: #FFFFFF40;
-    out property <color> go-glow: #00000066;
-    // the keyboard focus ring: the brand's gold
-    out property <color> focus-ring: #F3C24F;
-    // warn and bad boxes: a tint (#33), a line (#55), a chip's line (#38 on gold; #40 on red)
-    out property <color> warn: #F3C24F;
-    out property <color> warn-fill: #F3C24F33;
-    out property <color> warn-line: #F3C24F55;
-    out property <color> bad-fill: #EC7A5F33;
-    out property <color> bad-line: #EC7A5F55;
-    // MagicBean's brand (MagicBeanDev/Brand), by its names there
-    out property <color> night: #21140D;
-    out property <color> night2: #2E1D13;
-    out property <color> rust: #A8472B;
-    out property <color> rust-dark: #7C3220;
-    out property <color> cream: #FBF1DC;
-    out property <color> cream-card: #FFF8E8;
-    out property <color> cream-line: #E6D3AE;
-    out property <color> cream-ink: #2A1A10;
-    out property <color> cream-muted: #6E5643;
-    out property <color> lime: #C2ED83;
-    out property <color> leaf: #7CC242;
-    out property <color> deep: #3C651E;
-    out property <color> gold: #F3C24F;
-    out property <color> tan: #EFD3A6;
-    out property <color> orange: #D9783A;
+// The launcher's Ink and Typography (widgets.slint), the parts these windows use.
+global Ink {
+    out property <color> page: #211710;
+    out property <color> raised: #33261b;
+    out property <color> selected: #3b2c20;
+    out property <color> well: #16100b;
+    out property <color> black: #0d0a08;
+    out property <color> text: #f2e3c6;
+    out property <color> sand: #d8bc8c;
+    out property <color> muted: #c4b092;
+    out property <color> line: #4b3b2e;
+    out property <color> button-outline: #f2e3c666;
+    out property <color> sage: #7f9d53;
+    out property <color> primary: #536d36;
+    out property <color> primary-hover: #607b40;
+    out property <color> on-primary: #ffffff;
+    out property <color> mustard: #d8a840;
+    out property <color> russet: #a9573c;
+    out property <color> olive: #56643a;
+    out property <color> warning: #f4a487;
+    out property <string> display: "Longshot Display";
+    out property <string> body: "Atkinson Hyperlegible Next";
+    out property <float> tracking: -0.015;
+    public pure function detail-width(page-width: length) -> length { return page-width * 0.345; }
 }
 
-// The brand's four stripes across a window's top edge: rust, orange, gold, leaf, 3 px, each a quarter of the width.
-component Stripes inherits Rectangle {
-    x: 0;
-    y: 0;
-    height: 3px;
-    HorizontalLayout {
-        Rectangle { background: Theme.rust; }
-        Rectangle { background: Theme.orange; }
-        Rectangle { background: Theme.gold; }
-        Rectangle { background: Theme.leaf; }
+// A dialog over the builder window (a module's): while it is open, only what is in it takes the focus.
+global Modal {
+    in-out property <bool> open;
+}
+
+component ColourStripe inherits HorizontalLayout {
+    height: 6px;
+    for tone in [Ink.russet, Ink.mustard, Ink.sand, Ink.sage, Ink.olive]: Rectangle {
+        horizontal-stretch: 1;
+        background: tone;
     }
 }
 
-// A heading (the launcher's .heading: Noto Sans Black, 28, letters 0.9 closer) and its line below (.sub).
-component Title inherits VerticalLayout {
-    in property <string> text;
-    in property <string> sub;
-    spacing: 6px;
-    Text {
-        text: root.text;
-        color: Theme.ink;
-        font-family: "Noto Sans";
-        font-size: 28px;
-        font-weight: 900;
-        letter-spacing: -0.9px;
-        wrap: word-wrap;
-    }
-    if root.sub != "": Text {
-        text: root.sub;
-        color: Theme.ink-soft;
-        font-size: 14px;
-        wrap: word-wrap;
-    }
-}
-
-// The launcher's .card: a glass panel, 14 px corners.
-component Card inherits Rectangle {
-    background: Theme.glass;
-    border-color: Theme.glass-line;
-    border-width: 1px;
-    border-radius: 14px;
-}
-
-component ButtonBase inherits Rectangle {
-    in property <string> text;
-    in property <bool> primary;
-    callback clicked();
-    min-width: max(88px, label.preferred-width + 36px);
-    height: 40px;
+// The header's tab (main.slint's Tab), for the window's − □ ×.
+component Tab inherits Rectangle {
+    in property <string> label;
+    in property <image> icon;
+    in property <bool> danger;
+    // (in a dialog: it takes the focus while the dialog is open, the window behind it not)
+    in property <bool> in-dialog;
+    callback clicked;
+    in property <bool> enabled: true;
+    width: 44px;
+    height: 42px;
     border-radius: 8px;
-    border-width: 1px;
-    background: root.primary
-        ? (touch.pressed ? Theme.brand-pressed : touch.has-hover ? Theme.brand-hover : Theme.brand)
-        : (touch.pressed ? Theme.quiet-pressed : touch.has-hover ? Theme.glass-hover : Theme.quiet-fill);
-    border-color: root.primary ? Theme.primary-line : touch.has-hover ? Theme.glass-line-strong : Theme.quiet-line;
-    label := Text {
-        text: root.text;
-        color: Theme.ink;
-        font-size: 14px;
-        font-weight: 600;
+    border-width: key.has-focus ? 3px : 0px;
+    border-color: Ink.mustard;
+    background: touch.has-hover ? (root.danger ? #8f2424 : Ink.well) : transparent;
+    caption := Text {
+        text: root.icon.width > 0 ? "" : root.label;
+        color: root.danger && touch.has-hover ? Ink.text : Ink.sand;
         horizontal-alignment: center;
         vertical-alignment: center;
+        font-size: 15px;
+        font-weight: 550;
     }
-    touch := TouchArea {
-        clicked => { root.clicked(); }
+    if root.icon.width > 0: Image {
+        source: root.icon;
+        colorize: caption.color;
+        width: 24px;
+        height: 24px;
     }
-}
-
-// The launcher's Button.primary: the brand's blue.
-component PrimaryButton inherits ButtonBase {
-    primary: true;
-}
-
-// The launcher's Button.go (Play, Build): 50 px tall, 10 px corners, 16 bold, green with dark ink, and its GoGlow shadow
-// (0 3 0 0 #66000000: a hard step 3 px below), drawn as a rounded dark rectangle behind the button, as the software
-// renderer has no shadows. Bold is drawn as Inter SemiBold (the one heavier face the builder embeds).
-component GoButton inherits Rectangle {
-    in property <string> text;
-    callback clicked();
-    min-width: max(120px, label.preferred-width + 68px);
-    height: 53px;
-    Rectangle {
-        y: 3px;
-        height: 50px;
-        border-radius: 10px;
-        background: Theme.go-glow;
-    }
-    Rectangle {
-        y: 0;
-        height: 50px;
-        border-radius: 10px;
-        border-width: 1px;
-        border-color: Theme.go-line;
-        background: touch.pressed ? Theme.go-pressed : touch.has-hover ? Theme.go-hover : Theme.go;
-        label := Text {
-            text: root.text;
-            color: Theme.go-ink;
-            font-size: 16px;
-            font-weight: 700;
-            horizontal-alignment: center;
-            vertical-alignment: center;
+    key := FocusScope {
+        enabled: root.enabled && (!Modal.open || root.in-dialog);
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == " " {
+                root.clicked();
+                return accept;
+            }
+            reject
         }
         touch := TouchArea {
+            mouse-cursor: MouseCursor.pointer;
             clicked => { root.clicked(); }
         }
     }
 }
 
-// The launcher's plain Button: a quiet glass fill.
-component SecondaryButton inherits ButtonBase {
-    primary: false;
-}
-
-// The build page's bar: a 10 px track, its ends round, and the fill as round at both ends (its width at least the
-// bar's height, so 2 % is a dot, not a square), the brand's blue: the launcher's BuildStepView bar, its gradient
-// (#3D63E6 to #4B70F0) left out, as Slint's software renderer draws a gradient with square corners.
-component ProgressBar inherits Rectangle {
-    in property <float> value;
-    height: 10px;
-    border-radius: self.height / 2;
-    background: Theme.bar-track;
-    clip: true;
+// The launcher window's top: the stripe, then its header (it moves the window), the logo, the name, the version, and
+// the window's buttons.
+component Header inherits VerticalLayout {
+    in property <string> version;
+    in property <bool> maximized;
+    callback minimize();
+    callback toggle-maximized();
+    callback close();
+    ColourStripe { }
     Rectangle {
-        x: 0;
-        y: 0;
-        height: parent.height;
-        width: max(parent.height, parent.width * clamp(root.value, 0, 1));
-        border-radius: self.height / 2;
-        background: Theme.brand;
-        visible: root.value > 0;
+        height: 70px;
+        background: Ink.black;
+        WindowMoveArea { }
+        HorizontalLayout {
+            padding-left: 24px;
+            padding-right: 12px;
+            spacing: 4px;
+            HorizontalLayout {
+                spacing: 8px;
+                padding-right: 32px;
+                VerticalLayout {
+                    alignment: center;
+                    Image {
+                        width: 44px;
+                        height: 44px;
+                        source: @image-url("../images/longshot.png");
+                    }
+                }
+                Text {
+                    text: "Longshot";
+                    color: Ink.text;
+                    font-family: Ink.display;
+                    font-size: 23px;
+                    font-weight: 900;
+                    letter-spacing: Ink.tracking * self.font-size;
+                    vertical-alignment: center;
+                }
+            }
+            HorizontalLayout {
+                padding-left: 18px;
+                Text {
+                    text: root.version;
+                    color: Ink.muted;
+                    font-size: 13px;
+                    vertical-alignment: center;
+                }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            VerticalLayout {
+                alignment: center;
+                Tab {
+                    label: "−";
+                    clicked => { root.minimize(); }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                Tab {
+                    icon: root.maximized ? @image-url("../images/restore.png") : @image-url("../images/maximize.png");
+                    clicked => { root.toggle-maximized(); }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                Tab {
+                    label: "×";
+                    danger: true;
+                    clicked => { root.close(); }
+                }
+            }
+        }
     }
 }
 
-// A build's progress: its step, how far, a bar, Cancel. Shown only once a build has gone on for a moment.
+// The 1 px edge of the launcher's frameless window, while it is not maximized.
+component Edge inherits Rectangle {
+    border-width: 1px;
+    border-color: Ink.line;
+}
+
+component Kicker inherits Text {
+    color: Ink.sand;
+    font-weight: 700;
+    font-size: 12px;
+    letter-spacing: 1px;
+}
+
+component FormHeading inherits Kicker {
+    font-size: 14px;
+}
+
+component Label inherits Text {
+    color: Ink.text;
+    font-weight: 700;
+    font-size: 15px;
+    wrap: word-wrap;
+}
+
+component Note inherits Text {
+    color: Ink.muted;
+    font-size: 15px;
+    wrap: word-wrap;
+}
+
+component PosterTitle inherits Text {
+    font-family: Ink.display;
+    color: Ink.text;
+    font-weight: 900;
+    font-size: 58px;
+    letter-spacing: Ink.tracking * self.font-size;
+    wrap: word-wrap;
+}
+
+component PanelTitle inherits PosterTitle {
+    font-size: 24px;
+}
+
+component Rule inherits Rectangle {
+    height: 1px;
+    background: Ink.line;
+}
+
+// The launcher's SidePanel: a black card, inset from the page around it.
+component SidePanel inherits Rectangle {
+    Rectangle {
+        x: 24px;
+        y: 24px;
+        width: parent.width - 48px;
+        height: parent.height - 48px;
+        background: Ink.black;
+        border-radius: 14px;
+        clip: true;
+        @children
+    }
+}
+
+// The launcher's Button: `game` the build pages' size (44 px, or 36 px quiet, its label left of nothing), else the
+// standard one; primary green with white ink, otherwise an outline; quiet: no outline, mustard ink; danger: russet.
+component Button inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> primary;
+    in property <bool> quiet;
+    in property <bool> danger;
+    in property <bool> sidebar;
+    in property <bool> small;
+    in property <bool> enabled: true;
+    in property <length> horizontal-padding: 10px;
+    // (in a dialog: it takes the focus while the dialog is open, the window behind it not)
+    in property <bool> in-dialog;
+    callback clicked();
+    min-width: content.preferred-width + 2 * root.horizontal-padding;
+    height: root.small ? 32px : root.quiet ? 36px : 44px;
+    border-radius: 10px;
+    opacity: root.enabled ? 1 : 0.46;
+    border-width: key.has-focus ? 3px : 2px;
+    border-color: key.has-focus ? Ink.mustard : root.danger ? Ink.russet : root.quiet || root.primary ? transparent : Ink.button-outline;
+    forward-focus: key;
+    background: root.primary ? (touch.has-hover && root.enabled ? Ink.primary-hover : Ink.primary)
+        : touch.has-hover && root.enabled ? Ink.selected : transparent;
+    content := HorizontalLayout {
+        alignment: center;
+        spacing: 8px;
+        if root.icon.width > 0: VerticalLayout {
+            alignment: center;
+            Image {
+                width: 16px;
+                height: 16px;
+                source: root.icon;
+                colorize: root.primary ? Ink.on-primary : Ink.text;
+            }
+        }
+        Text {
+            text: root.text;
+            font-size: root.small ? 13px : root.quiet ? 14px : root.sidebar ? 17px : 15px;
+            font-weight: root.primary ? 800 : 600;
+            color: root.primary ? Ink.on-primary : root.quiet ? Ink.mustard : Ink.text;
+            vertical-alignment: center;
+        }
+    }
+    key := FocusScope {
+        enabled: root.enabled && (!Modal.open || root.in-dialog);
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == " " {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+        touch := TouchArea {
+            enabled: root.enabled;
+            mouse-cursor: MouseCursor.pointer;
+            clicked => { root.clicked(); }
+        }
+    }
+}
+
+// The launcher's WizardSteps: the builder's two, Build and Play.
+component WizardSteps inherits HorizontalLayout {
+    in property <int> active;
+    spacing: 7px;
+    height: 34px;
+    alignment: start;
+    for label[i] in ["Build", "Play"]: VerticalLayout {
+        spacing: 4px;
+        width: 118px;
+        Rectangle {
+            height: 3px;
+            background: i <= root.active ? Ink.mustard : Ink.line;
+        }
+        Text {
+            text: (i + 1) + " · " + label;
+            color: i == root.active ? Ink.text : Ink.muted;
+            font-size: 13px;
+            font-weight: i == root.active ? 700 : 400;
+        }
+    }
+}
+
+// A row of the side card (build-files.slint's BuildField): its name, its value.
+component BuildField inherits VerticalLayout {
+    in property <string> name;
+    in property <string> value;
+    in property <color> tone: Ink.sand;
+    spacing: 5px;
+    vertical-stretch: 0;
+    HorizontalLayout {
+        spacing: 8px;
+        min-height: 40px;
+        Label {
+            width: 92px;
+            text: root.name;
+            vertical-alignment: center;
+        }
+        HorizontalLayout {
+            padding-left: 12px;
+            horizontal-stretch: 1;
+            Note {
+                text: root.value;
+                color: root.tone;
+                vertical-alignment: center;
+                overflow: elide;
+                wrap: no-wrap;
+            }
+        }
+    }
+    Rule { }
+}
+
+// An optional module the setup offers (lib.rs's Module).
+export struct ModuleItem {
+    key: string,
+    name: string,
+    // What it is, in a sentence or two.
+    blurb: string,
+    // What enabling it accepts: the vendor's licence, said; empty when it needs none.
+    licence: string,
+    url: string,
+    on: bool,
+}
+
+// A copy of the game found on this PC (lib.rs's search).
+export struct FoundCopy {
+    path: string,
+    name: string,
+    folder: bool,
+}
+
+// The launcher's ModuleCard.
+component ModuleCard inherits Rectangle {
+    in property <string> name;
+    in property <bool> active;
+    in property <string> extra;
+    in property <bool> enabled: true;
+    // (in a dialog: it takes the focus while the dialog is open, the window behind it not)
+    in property <bool> in-dialog;
+    callback clicked();
+    height: 62px;
+    horizontal-stretch: 1;
+    opacity: root.enabled ? 1 : 0.55;
+    background: (root.enabled && touch.has-hover) || root.active ? Ink.selected : Ink.well;
+    border-radius: 8px;
+    border-width: 2px;
+    border-color: key.has-focus ? Ink.mustard : root.active ? Ink.sage : Ink.line;
+    VerticalLayout {
+        padding-left: 12px;
+        padding-right: 10px;
+        alignment: center;
+        spacing: 2px;
+        Text {
+            text: root.name;
+            font-size: 16px;
+            color: Ink.text;
+            font-weight: 700;
+            overflow: elide;
+        }
+        Text {
+            text: root.active ? "✓  Enabled" + (root.extra != "" ? " · " + root.extra : "") : "Off";
+            color: root.active ? Ink.sage : Ink.muted;
+            font-size: 12px;
+            overflow: elide;
+        }
+    }
+    key := FocusScope {
+        enabled: root.enabled && (!Modal.open || root.in-dialog);
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == " " {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+        touch := TouchArea {
+            enabled: root.enabled;
+            mouse-cursor: MouseCursor.pointer;
+            clicked => { root.clicked(); }
+        }
+    }
+}
+
+// A found copy's row (source-chooser.slint's SourceOption).
+component SourceOption inherits Rectangle {
+    in property <FoundCopy> copy;
+    in property <bool> selected;
+    in property <bool> enabled: true;
+    // (in a dialog: it takes the focus while the dialog is open, the window behind it not)
+    in property <bool> in-dialog;
+    callback choose();
+    callback clicked();
+    clicked => { root.choose(); }
+    height: 54px;
+    background: root.selected || touch.has-hover ? Ink.selected : Ink.raised;
+    border-radius: 10px;
+    border-width: 2px;
+    border-color: root.selected || key.has-focus ? Ink.mustard : Ink.line;
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 10px;
+        VerticalLayout {
+            alignment: center;
+            Image {
+                width: 22px;
+                height: 22px;
+                source: root.copy.folder ? @image-url("../images/folder.png") : @image-url("../images/file.png");
+                colorize: Ink.sand;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Text {
+                text: root.copy.name;
+                font-weight: 700;
+                font-size: 14px;
+                color: Ink.text;
+                overflow: elide;
+            }
+            Text {
+                text: root.copy.path;
+                font-size: 12px;
+                color: Ink.muted;
+                overflow: elide;
+            }
+        }
+        Text {
+            text: root.selected ? "✓" : "›";
+            color: root.selected ? Ink.sage : Ink.sand;
+            vertical-alignment: center;
+        }
+    }
+    key := FocusScope {
+        enabled: root.enabled && (!Modal.open || root.in-dialog);
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == " " {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+        touch := TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            clicked => { root.choose(); }
+        }
+    }
+}
+
+// A field of text on the well (text-field.slint's TextField), its border mustard while it has the focus.
+component Field inherits Rectangle {
+    in-out property <string> text;
+    in property <string> placeholder;
+    callback accepted();
+    height: 40px;
+    background: Ink.black;
+    border-radius: 8px;
+    border-width: 2px;
+    border-color: input.has-focus ? Ink.mustard : Ink.line;
+    forward-focus: input;
+    input := TextInput {
+        enabled: !Modal.open;
+        x: 12px;
+        width: parent.width - 24px;
+        text <=> root.text;
+        color: Ink.text;
+        font-size: 14px;
+        vertical-alignment: center;
+        single-line: true;
+        accepted => { root.accepted(); }
+    }
+    if root.text == "": Text {
+        x: 12px;
+        text: root.placeholder;
+        color: Ink.muted;
+        font-size: 14px;
+        vertical-alignment: center;
+    }
+}
+
+// The launcher's game-file selector (source-chooser.slint's SourceChooser, then SourcePicker's chosen card).
+component SourcePicker inherits VerticalLayout {
+    in property <string> current;
+    in property <string> current-name;
+    in property <[FoundCopy]> found;
+    in property <bool> searching;
+    in property <bool> file-error;
+    callback search();
+    callback browse(bool);
+    callback choose(string);
+    in-out property <bool> expanded: true;
+    if !root.expanded: Rectangle {
+        height: max(76px, chosen.preferred-height);
+        border-width: 2px;
+        border-radius: 10px;
+        border-color: root.file-error ? Ink.russet : Ink.line;
+        chosen := HorizontalLayout {
+            padding: 14px;
+            padding-left: 18px;
+            padding-right: 18px;
+            spacing: 10px;
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 30px;
+                    height: 30px;
+                    border-radius: 6px;
+                    background: root.file-error ? Ink.russet : Ink.raised;
+                    Text {
+                        text: root.file-error ? "!" : "•";
+                        color: Ink.text;
+                        font-size: 16px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                spacing: 3px;
+                Text {
+                    text: root.current-name;
+                    font-size: 16px;
+                    overflow: elide;
+                    font-weight: 700;
+                    color: Ink.text;
+                }
+                Note {
+                    text: root.file-error ? "Check failed" : "Checked when the build starts";
+                    font-size: 13px;
+                    wrap: no-wrap;
+                    overflow: elide;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                Button {
+                    text: "Change";
+                    horizontal-padding: 14px;
+                    clicked => { root.expanded = true; }
+                }
+            }
+        }
+    }
+    if root.expanded: Rectangle {
+        background: Ink.well;
+        border-radius: 8px;
+        border-width: 2px;
+        border-color: Ink.mustard;
+        height: body.preferred-height;
+        body := VerticalLayout {
+            padding: 18px;
+            padding-top: 12px;
+            spacing: 14px;
+            HorizontalLayout {
+                spacing: 8px;
+                FormHeading {
+                    text: "Select your game file";
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                }
+                Button {
+                    small: true;
+                    text: root.searching ? "Searching" : "Search again";
+                    icon: @image-url("../images/refresh.png");
+                    enabled: !root.searching;
+                    clicked => { root.search(); }
+                }
+                Button {
+                    small: true;
+                    text: "Choose file";
+                    clicked => { root.browse(false); }
+                }
+                Button {
+                    small: true;
+                    text: "Choose folder";
+                    clicked => { root.browse(true); }
+                }
+            }
+            if !root.searching && root.found.length == 0: Note {
+                text: "No copies found.";
+                font-size: 14px;
+            }
+            if root.found.length > 0: Flickable {
+                height: min(3, root.found.length) * 62px - 8px;
+                content-height: list.preferred-height;
+                list := VerticalLayout {
+                    spacing: 8px;
+                    for copy in root.found: SourceOption {
+                        copy: copy;
+                        selected: copy.path == root.current;
+                        choose => { root.choose(copy.path); }
+                    }
+                }
+            }
+            Field {
+                placeholder: "Or type or paste its path, then press Enter";
+                accepted => { root.choose(self.text); }
+            }
+        }
+    }
+}
+
+// The launcher's CheckBox.
+component CheckBox inherits Rectangle {
+    in property <string> text;
+    in-out property <bool> checked;
+    // (in a dialog: it takes the focus while the dialog is open, the window behind it not)
+    in property <bool> in-dialog;
+    height: row.preferred-height;
+    row := HorizontalLayout {
+        spacing: 10px;
+        VerticalLayout {
+            alignment: start;
+            Rectangle {
+                width: 20px;
+                height: 20px;
+                border-radius: 4px;
+                border-width: 2px;
+                border-color: key.has-focus ? Ink.mustard : root.checked ? Ink.sage : Ink.button-outline;
+                background: root.checked ? Ink.sage : transparent;
+                Text {
+                    text: "✓";
+                    visible: root.checked;
+                    color: Ink.black;
+                    font-size: 14px;
+                    font-weight: 800;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+        Text {
+            text: root.text;
+            color: Ink.text;
+            font-size: 15px;
+            wrap: word-wrap;
+            horizontal-stretch: 1;
+        }
+    }
+    key := FocusScope {
+        enabled: !Modal.open || root.in-dialog;
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == " " {
+                root.checked = !root.checked;
+                return accept;
+            }
+            reject
+        }
+        TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            clicked => { root.checked = !root.checked; }
+        }
+    }
+}
+
+// A block of text on the well, scrolled (license-document.slint's LicenseDocument): a licence, a report.
+component Document inherits Rectangle {
+    in property <string> text;
+    in property <length> font-size: 14px;
+    in property <string> font-family: Ink.body;
+    background: Ink.well;
+    border-width: 1px;
+    border-color: Ink.line;
+    border-radius: 8px;
+    clip: true;
+    Flickable {
+        x: 12px;
+        y: 10px;
+        width: parent.width - 24px;
+        height: parent.height - 20px;
+        content-height: shown.preferred-height;
+        shown := Text {
+            width: parent.width;
+            text: root.text;
+            color: Ink.text;
+            font-size: root.font-size;
+            font-family: root.font-family;
+            wrap: word-wrap;
+        }
+    }
+}
+
+// The launcher's GaugeArc (widgets.slint): half a ring, `fraction` of it drawn.
+component GaugeArc inherits Path {
+    in property <float> radius;
+    in property <float> fraction: 1;
+    viewbox-width: 200;
+    viewbox-height: 102;
+    fill: transparent;
+    stroke-width: self.width * 0.036;
+    MoveTo { x: 100 - root.radius; y: 100; }
+    ArcTo {
+        radius-x: root.radius;
+        radius-y: root.radius;
+        sweep: true;
+        x: 100 - root.radius * cos(root.fraction * 180deg);
+        y: 100 - root.radius * sin(root.fraction * 180deg);
+    }
+}
+
+// A stage of the build as the progress page lists it (lib.rs's StageRow): ✓ done, ● going on, ○ to come.
+export struct StageRow {
+    marker: string,
+    title: string,
+    detail: string,
+}
+
+// A row of the stages' list (build-progress.slint's StageRow): its ring's colour, its marker, its title, its detail.
+component StageLine inherits HorizontalLayout {
+    in property <color> swatch;
+    in property <string> marker;
+    in property <string> title;
+    in property <string> detail;
+    spacing: 7px;
+    Rectangle {
+        width: 10px;
+        height: 18px;
+        Rectangle {
+            y: 4px;
+            height: 10px;
+            background: root.swatch;
+        }
+    }
+    Note {
+        width: 14px;
+        horizontal-alignment: center;
+        text: root.marker;
+        font-size: 14px;
+    }
+    VerticalLayout {
+        horizontal-stretch: 1;
+        spacing: 2px;
+        Note {
+            text: root.title;
+            font-size: 14px;
+        }
+        if root.detail != "": Note {
+            text: root.detail;
+            font-size: 12px;
+            color: Ink.sand;
+        }
+    }
+}
+
+// The rings' colours, a stage each (build-progress.slint's).
+global Rings {
+    out property <[color]> colours: [Ink.sage, Ink.sand, Ink.mustard, Ink.russet, #735447];
+}
+
+// A first build's progress (build-progress.slint's BuildProgress): the steps, the title, and in the side card the
+// stages' rings (BuildGauge) with the whole build's percent, the time left, the stages' list, Cancel build. The builder
+// window's page while it goes on.
+component ProgressPage inherits Rectangle {
+    in property <string> version;
+    in property <float> fraction;
+    in property <[StageRow]> rows;
+    in property <[float]> rings;
+    in property <string> eta;
+    in property <bool> done;
+    in property <bool> launching: true;
+    callback cancel();
+    HorizontalLayout {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        Rectangle {
+            width: root.width - Ink.detail-width(root.width);
+            VerticalLayout {
+                padding: root.width < 960px ? 24px : 52px;
+                padding-top: 40px;
+                spacing: 12px;
+                WizardSteps { active: 0; }
+                Note {
+                    text: root.done ? "✓  Built and installed " + root.version : "Building " + root.version;
+                    color: root.done ? Ink.sage : Ink.mustard;
+                }
+                VerticalLayout {
+                    padding-top: 16px;
+                    PosterTitle {
+                        text: root.done ? "Your game is ready." : "Building your game.";
+                        font-size: min(60px, root.width * 0.047);
+                    }
+                }
+                Note {
+                    text: root.done ? (root.launching ? "Built and installed. The game starts now." : "Built and installed.")
+                        : "You can keep using your PC while Longshot builds your game." + (root.launching ? " It starts by itself when it's done." : "");
+                    font-size: 17px;
+                    color: Ink.text;
+                }
+                Rectangle { vertical-stretch: 1; }
+            }
+        }
+        SidePanel {
+            horizontal-stretch: 1;
+            VerticalLayout {
+                padding: 24px;
+                spacing: 9px;
+                Kicker { text: root.done ? "BUILD COMPLETE" : "BUILD PROGRESS"; }
+                Rectangle {
+                    height: self.width * 0.51;
+                    for i in [0, 1, 2, 3, 4]: Rectangle {
+                        visible: i < root.rings.length;
+                        GaugeArc {
+                            radius: 50 + i * 11;
+                            stroke: Ink.raised;
+                        }
+                        GaugeArc {
+                            radius: 50 + i * 11;
+                            stroke: Rings.colours[i];
+                            fraction: clamp(root.done ? 1 : root.rings[i], 0.00001, 1);
+                            visible: root.done || root.rings[i] > 0;
+                        }
+                    }
+                    Text {
+                        y: parent.height * 0.65;
+                        height: parent.height * 0.35;
+                        text: root.done ? "100%" : root.fraction >= 0 ? round(root.fraction * 100) + "%" : "…";
+                        color: Ink.text;
+                        font-weight: 900;
+                        font-size: min(45px, parent.width * 0.13);
+                        horizontal-alignment: center;
+                        vertical-alignment: bottom;
+                    }
+                }
+                if !root.done: Note {
+                    text: root.eta == "" ? "Estimating time remaining…" : root.eta;
+                    horizontal-alignment: center;
+                    font-size: 13px;
+                }
+                Rule { }
+                VerticalLayout {
+                    spacing: 8px;
+                    for row[i] in root.rows: StageLine {
+                        swatch: Rings.colours[min(i, 4)];
+                        marker: row.marker;
+                        title: row.title;
+                        detail: row.detail;
+                    }
+                }
+                Rectangle { vertical-stretch: 1; }
+                if !root.done: Button {
+                    text: "Cancel build";
+                    danger: true;
+                    clicked => { root.cancel(); }
+                }
+            }
+        }
+    }
+}
+
+// A rebuild's progress (a mod added, an update): a small window, one bar, the step, Cancel. Shown only once it has
+// gone on for a moment.
 export component ProgressWindow inherits Window {
     in property <string> step;
     in property <float> fraction;
     callback cancel();
     title: "Longshot";
-    width: 560px;
-    height: layout.preferred-height;
-    background: Theme.page;
-    default-font-family: "Inter";
-    layout := VerticalLayout {
-        padding: 28px;
-        spacing: 16px;
-        HorizontalLayout {
-            spacing: 24px;
-            Title {
-                text: "Getting the game ready";
-                sub: "Longshot starts the game by itself when it's done.";
+    icon: @image-url("../images/longshot.png");
+    // (its minimum and maximum the same: a tiling Wayland compositor floats it, as the launcher's own dialogs)
+    min-width: 520px;
+    max-width: 520px;
+    min-height: body.preferred-height;
+    max-height: body.preferred-height;
+    background: Ink.black;
+    default-font-family: Ink.body;
+    default-font-size: 15px;
+    body := VerticalLayout {
+        ColourStripe { }
+        VerticalLayout {
+            padding: 24px;
+            spacing: 12px;
+            HorizontalLayout {
+                spacing: 12px;
+                VerticalLayout {
+                    alignment: center;
+                    Image {
+                        width: 32px;
+                        height: 32px;
+                        source: @image-url("../images/longshot.png");
+                    }
+                }
+                PanelTitle {
+                    text: "Updating Longshot";
+                    font-size: 22px;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                Text {
+                    text: floor(root.fraction * 100) + "%";
+                    color: Ink.text;
+                    font-size: 18px;
+                    font-weight: 800;
+                    vertical-alignment: center;
+                }
             }
-            Text {
-                text: floor(root.fraction * 100) + " %";
-                color: Theme.ink;
-                font-size: 40px;
-                font-weight: 600;
-                horizontal-alignment: right;
-                vertical-alignment: bottom;
+            Rectangle {
+                height: 6px;
+                border-radius: 3px;
+                background: Ink.raised;
+                clip: true;
+                Rectangle {
+                    x: 0;
+                    width: parent.width * clamp(root.fraction, 0, 1);
+                    background: Ink.sage;
+                }
             }
-        }
-        ProgressBar { value: root.fraction; }
-        HorizontalLayout {
-            spacing: 16px;
-            Text {
-                text: root.step;
-                color: Theme.ink-soft;
-                font-size: 13px;
-                overflow: elide;
-                vertical-alignment: center;
-            }
-            SecondaryButton {
-                text: "Cancel";
-                clicked => { root.cancel(); }
+            HorizontalLayout {
+                spacing: 12px;
+                Note {
+                    text: root.step;
+                    font-size: 14px;
+                    wrap: no-wrap;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                }
+                Button {
+                    text: "Cancel";
+                    horizontal-padding: 18px;
+                    clicked => { root.cancel(); }
+                }
             }
         }
     }
-    Stripes { width: root.width; }
 }
 
-// A page: what happened, a block shown as it is (a report), and its buttons, the first (primary) Enter's and the
-// last Escape's. What a button does is the caller's: pressed(index); key(0 Enter, 1 Escape, repeat).
+// The builder's window: the first run's setup (the player's copy of the game and the optional modules, each enabled in
+// its licence's dialog, then Build Longshot: the launcher's build page, as the builder has it), and a build's progress
+// (`building`), one window from the setup to the game's start.
+export component SetupWindow inherits Window {
+    in property <string> version;
+    in-out property <string> path;
+    in property <string> path-name;
+    in property <string> note;
+    in property <[FoundCopy]> found;
+    in property <bool> searching;
+    in property <[ModuleItem]> modules;
+    // Streamline, offered in DLSS's dialog (Windows): its licence, and whether it is on.
+    in property <bool> streamline-offered;
+    in property <string> streamline-licence;
+    in-out property <bool> streamline;
+    // Where the game is built, and the space free there.
+    in property <string> folder;
+    in property <string> free;
+    in property <bool> free-low;
+    in-out property <bool> picker-open: true;
+    // The builder checks the chosen copy (Build waits for it).
+    in-out property <bool> checking;
+    in-out property <int> dialog: -1;
+    // The modules are the version's own (a launcher's installation): shown, not chosen here.
+    in property <bool> modules-locked;
+    // The build starts the game when it is done (play), or only builds (`build`).
+    in property <bool> launching: true;
+    // A build goes on: the window shows its progress instead of the setup.
+    in-out property <bool> building;
+    in property <float> fraction;
+    in property <[StageRow]> rows;
+    in property <[float]> rings;
+    in property <string> eta;
+    in property <bool> finished;
+    callback cancel();
+    callback search();
+    callback browse(bool);
+    callback choose(string);
+    callback done(bool);
+    // A module's dialog's answer: the module on or off, and Streamline's choice with it (DLSS's).
+    callback accept-module(int, bool, bool);
+    callback open-url(string);
+    private property <ModuleItem> shown: root.dialog >= 0 ? root.modules[root.dialog] : { key: "", name: "", blurb: "", licence: "", url: "", on: false };
+    // The Streamline box while DLSS's dialog is open: a draft, taken only by the dialog's own button.
+    private property <bool> streamline-draft;
+    changed dialog => {
+        root.streamline-draft = root.streamline;
+        Modal.open = root.dialog >= 0;
+        if root.dialog < 0 { keys.focus(); }
+    }
+    title: "Longshot";
+    icon: @image-url("../images/longshot.png");
+    no-frame: true;
+    resize-border-width: 5px;
+    preferred-width: 1280px;
+    preferred-height: 800px;
+    min-width: 900px;
+    min-height: 640px;
+    background: Ink.page;
+    default-font-family: Ink.body;
+    default-font-size: 16px;
+    forward-focus: keys;
+
+    // (Escape: a dialog closed, else the setup cancelled; a build's Cancel is its own button)
+    keys := FocusScope {
+    width: 100%;
+    height: 100%;
+    capture-key-pressed(event) => {
+        if event.text == Key.Escape && !root.building {
+            if root.dialog >= 0 {
+                root.dialog = -1;
+            } else {
+                root.done(false);
+            }
+            return accept;
+        }
+        reject
+    }
+    VerticalLayout {
+        Header {
+            version: root.version;
+            maximized: root.maximized;
+            minimize => { root.minimized = true; }
+            toggle-maximized => { root.maximized = !root.maximized; }
+            close => {
+                if root.building { root.cancel(); } else { root.done(false); }
+            }
+        }
+        body := Rectangle {
+            vertical-stretch: 1;
+            if root.building: ProgressPage {
+                width: 100%;
+                height: 100%;
+                version: root.version;
+                launching: root.launching;
+                fraction: root.fraction;
+                rows: root.rows;
+                rings: root.rings;
+                eta: root.eta;
+                done: root.finished;
+                cancel => { root.cancel(); }
+            }
+            if !root.building: HorizontalLayout {
+            x: 0;
+            y: 0;
+            width: 100%;
+            height: 100%;
+            Rectangle {
+                width: body.width - Ink.detail-width(body.width);
+                Flickable {
+                    content-height: max(self.height, left.preferred-height);
+                    left := VerticalLayout {
+                        alignment: start;
+                        padding: body.width < 960px ? 24px : 52px;
+                        padding-top: 40px;
+                        spacing: 20px;
+                        WizardSteps { active: 0; }
+                        VerticalLayout {
+                            padding-top: 16px;
+                            spacing: 15px;
+                            PosterTitle {
+                                text: "Your copy\nof the game.";
+                                font-size: body.width < 1000px ? 48px : 72px;
+                            }
+                            VerticalLayout {
+                                padding-bottom: body.width < 1000px ? 11px : 17px;
+                                Text {
+                                    text: "Choose your own game file. Longshot reads it on this PC and builds a separate PC version.";
+                                    color: Ink.text;
+                                    font-size: 18px;
+                                    wrap: word-wrap;
+                                }
+                            }
+                            SourcePicker {
+                                current: root.path;
+                                current-name: root.path-name;
+                                found: root.found;
+                                searching: root.searching;
+                                file-error: root.note != "";
+                                expanded <=> root.picker-open;
+                                search => { root.search(); }
+                                browse(folder) => { root.browse(folder); }
+                                choose(p) => { root.choose(p); }
+                            }
+                            if root.note != "": Note {
+                                text: root.note;
+                                color: Ink.warning;
+                            }
+                        }
+                        VerticalLayout {
+                            spacing: 10px;
+                            FormHeading { text: "Optional modules"; }
+                            HorizontalLayout {
+                                spacing: 6px;
+                                for m[i] in root.modules: ModuleCard {
+                                    name: m.name;
+                                    active: m.on;
+                                    enabled: !root.modules-locked;
+                                    extra: m.key == "dlss" && root.streamline ? "Streamline FG" : "";
+                                    clicked => { root.dialog = i; }
+                                }
+                            }
+                            if root.modules-locked: Note {
+                                text: "This version's modules are chosen in the Longshot Launcher.";
+                                font-size: 13px;
+                            }
+                        }
+                    }
+                }
+            }
+            SidePanel {
+                horizontal-stretch: 1;
+                VerticalLayout {
+                    padding: body.width < 960px ? 18px : 23px;
+                    spacing: 10px;
+                    PanelTitle {
+                        text: "Your build";
+                        font-size: 28px;
+                    }
+                    Rule { }
+                    VerticalLayout {
+                        spacing: 6px;
+                        vertical-stretch: 0;
+                        BuildField {
+                            name: "Version";
+                            value: root.version;
+                        }
+                        BuildField {
+                            name: "Disk space";
+                            value: root.free;
+                            tone: root.free-low ? Ink.warning : Ink.sage;
+                        }
+                        BuildField {
+                            name: "Game file";
+                            value: root.path == "" ? "Choose a file" : root.path-name;
+                        }
+                        BuildField {
+                            name: "Folder";
+                            value: root.folder;
+                        }
+                    }
+                    Rectangle { vertical-stretch: 1; }
+                    Button {
+                        text: root.checking ? "Checking your copy…" : "Build Longshot";
+                        primary: true;
+                        sidebar: true;
+                        enabled: root.path != "" && !root.checking;
+                        clicked => { root.done(true); }
+                    }
+                    Button {
+                        text: "Cancel";
+                        quiet: true;
+                        clicked => { root.done(false); }
+                    }
+                }
+            }
+        }
+        }
+    }
+
+    // A module's dialog (build-modules.slint's ModuleDialog): what it is, its licence, and Enable (or Disable).
+    if root.dialog >= 0 && !root.building: Rectangle {
+        background: #0d0a08b8;
+        TouchArea {
+            clicked => { root.dialog = -1; }
+        }
+        Rectangle {
+            width: min(parent.width - 48px, 640px);
+            height: min(parent.height - 48px, dialog-body.preferred-height);
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            background: Ink.black;
+            border-radius: 14px;
+            border-width: 1px;
+            border-color: Ink.line;
+            clip: true;
+            TouchArea { }
+            dialog-body := VerticalLayout {
+                padding: 24px;
+                spacing: 14px;
+                Kicker { text: "Optional module"; }
+                PanelTitle {
+                    text: root.shown.name;
+                    font-size: 26px;
+                }
+                Note { text: root.shown.blurb; }
+                if root.shown.licence != "": Document {
+                    min-height: 85px;
+                    preferred-height: 150px;
+                    text: root.shown.licence;
+                }
+                if root.shown.url != "": HorizontalLayout {
+                    alignment: start;
+                    Button {
+                        text: "View on vendor’s website ↗";
+                        in-dialog: true;
+                        quiet: true;
+                        clicked => { root.open-url(root.shown.url); }
+                    }
+                }
+                if root.shown.key == "dlss" && root.streamline-offered: VerticalLayout {
+                    spacing: 8px;
+                    Rule { }
+                    CheckBox {
+                        in-dialog: true;
+                        text: "Frame Generation through NVIDIA Streamline (RTX 40 series and later)";
+                        checked <=> root.streamline-draft;
+                    }
+                    if root.streamline-draft: Note {
+                        text: root.streamline-licence;
+                        font-size: 13px;
+                    }
+                }
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 8px;
+                    Button {
+                        text: "Close";
+                        in-dialog: true;
+                        horizontal-padding: 18px;
+                        // (the focus moves into the dialog as it opens)
+                        init => { self.focus(); }
+                        clicked => { root.dialog = -1; }
+                    }
+                    // (DLSS on, Streamline's box changed: saved, its licence accepted when it is turned on)
+                    if root.shown.on && root.shown.key == "dlss" && root.streamline-draft != root.streamline: Button {
+                        in-dialog: true;
+                        horizontal-padding: 18px;
+                        primary: true;
+                        text: root.streamline-draft ? "Accept and save" : "Save";
+                        clicked => {
+                            root.accept-module(root.dialog, true, root.streamline-draft);
+                            root.dialog = -1;
+                        }
+                    }
+                    Button {
+                        in-dialog: true;
+                        horizontal-padding: 18px;
+                        primary: !root.shown.on;
+                        text: root.shown.on ? "Disable" : root.shown.licence != "" ? "Accept and enable" : "Enable";
+                        clicked => {
+                            root.accept-module(root.dialog, !root.shown.on, !root.shown.on && root.streamline-draft);
+                            root.dialog = -1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    }
+
+    if !root.maximized: Edge { }
+}
+
+// A page (the launcher's standalone dialog, setup.slint): what happened, a block shown as it is (a report, a question's
+// facts), and its buttons, the first (primary) Enter's and the last Escape's. What a button does is the caller's:
+// pressed(index); key(0 Enter, 1 Escape, repeat).
 export component PageWindow inherits Window {
     in property <string> window-title: "Longshot";
     in property <string> heading;
     in property <string> text;
     in property <string> block;
     in property <[string]> buttons;
+    // The system's monospace face, by its name (Slint resolves no "monospace"), for the block's columns.
+    in property <string> mono-family;
     callback pressed(int);
     callback key(int, bool);
     title: root.window-title;
-    width: max(760px, row.preferred-width + 56px);
-    height: page.preferred-height;
-    background: Theme.page;
-    default-font-family: "Inter";
+    icon: @image-url("../images/longshot.png");
+    // (its minimum and maximum the same: a tiling Wayland compositor floats it, as the launcher's own dialogs)
+    min-width: max(620px, row.preferred-width + 48px);
+    max-width: max(620px, row.preferred-width + 48px);
+    min-height: page.preferred-height;
+    max-height: page.preferred-height;
+    background: Ink.black;
+    default-font-family: Ink.body;
+    default-font-size: 15px;
     forward-focus: keys;
     keys := FocusScope {
         key-pressed(event) => {
@@ -269,144 +1315,33 @@ export component PageWindow inherits Window {
             return reject;
         }
         page := VerticalLayout {
-            padding: 28px;
-            spacing: 18px;
-            Card {
-                VerticalLayout {
-                    padding-left: 24px;
-                    padding-right: 24px;
-                    padding-top: 22px;
-                    padding-bottom: 22px;
-                    spacing: 12px;
-                    Title { text: root.heading; }
-                    Text {
-                        text: root.text;
-                        color: Theme.ink-soft;
-                        font-size: 14px;
-                        wrap: word-wrap;
-                    }
-                    if root.block != "": Rectangle {
-                        min-height: 160px;
-                        preferred-height: 280px;
-                        background: Theme.well;
-                        border-width: 1px;
-                        border-color: Theme.glass-line;
-                        border-radius: 10px;
-                        Flickable {
-                            x: 12px;
-                            y: 10px;
-                            width: parent.width - 24px;
-                            height: parent.height - 20px;
-                            content-height: shown.preferred-height;
-                            shown := Text {
-                                width: parent.width;
-                                text: root.block;
-                                color: Theme.ink;
-                                font-size: 12px;
-                                wrap: word-wrap;
-                            }
-                        }
-                    }
-                }
-            }
-            row := HorizontalLayout {
-                alignment: end;
-                spacing: 10px;
-                for label[i] in root.buttons: HorizontalLayout {
-                    if i == 0: PrimaryButton {
-                        text: label;
-                        clicked => { root.pressed(i); }
-                    }
-                    if i != 0: SecondaryButton {
-                        text: label;
-                        clicked => { root.pressed(i); }
-                    }
-                }
-            }
-        }
-    }
-    Stripes { width: root.width; }
-}
-
-// The first run: the player's .nup, by its path or the system's file chooser (Browse).
-export component PickWindow inherits Window {
-    in-out property <string> path;
-    in property <string> note;
-    callback browse();
-    callback done(bool);
-    title: "Longshot";
-    width: 640px;
-    height: layout.preferred-height;
-    background: Theme.page;
-    default-font-family: "Inter";
-    layout := VerticalLayout {
-        padding: 28px;
-        spacing: 18px;
-        Card {
+            ColourStripe { }
             VerticalLayout {
-                padding-left: 24px;
-                padding-right: 24px;
-                padding-top: 22px;
-                padding-bottom: 22px;
+                padding: 24px;
                 spacing: 14px;
-                Title {
-                    text: "Pick your game dump (.nup)";
-                    sub: "Longshot builds the game from your own dump of it for Nintendo Switch 2: one .nup file, version 131072 (build e0f3ccfa). Nothing of it leaves this PC.";
+                PanelTitle {
+                    text: root.heading;
+                    font-size: 26px;
                 }
-                HorizontalLayout {
-                    spacing: 10px;
-                    Rectangle {
-                        height: 40px;
-                        background: Theme.well;
-                        border-width: 1px;
-                        border-color: input.has-focus ? Theme.focus-ring : Theme.glass-line-strong;
-                        border-radius: 8px;
-                        input := TextInput {
-                            x: 12px;
-                            width: parent.width - 24px;
-                            text <=> root.path;
-                            color: Theme.ink;
-                            font-size: 14px;
-                            vertical-alignment: center;
-                            single-line: true;
-                            accepted => { root.done(true); }
-                        }
-                        if root.path == "": Text {
-                            x: 12px;
-                            text: "The path of your .nup";
-                            color: Theme.ink-faint;
-                            font-size: 14px;
-                            vertical-alignment: center;
-                        }
-                    }
-                    SecondaryButton {
-                        text: "Browse";
-                        clicked => { root.browse(); }
+                Note { text: root.text; }
+                if root.block != "": Document {
+                    min-height: 160px;
+                    preferred-height: 280px;
+                    text: root.block;
+                    font-size: 12px;
+                    font-family: root.mono-family;
+                }
+                row := HorizontalLayout {
+                    alignment: end;
+                    spacing: 8px;
+                    for label[i] in root.buttons: Button {
+                        text: label;
+                        horizontal-padding: 18px;
+                        primary: i == 0;
+                        clicked => { root.pressed(i); }
                     }
                 }
-                if root.note != "": Text {
-                    text: root.note;
-                    color: Theme.bad;
-                    font-size: 13px;
-                    wrap: word-wrap;
-                }
-            }
-        }
-        HorizontalLayout {
-            alignment: end;
-            spacing: 10px;
-            VerticalLayout {
-                alignment: center;
-                SecondaryButton {
-                    text: "Cancel";
-                    clicked => { root.done(false); }
-                }
-            }
-            GoButton {
-                text: "Continue";
-                clicked => { root.done(true); }
             }
         }
     }
-    Stripes { width: root.width; }
 }

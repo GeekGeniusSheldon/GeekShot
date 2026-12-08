@@ -1,7 +1,7 @@
 # Crash window
 
-The builder starts the game (`longshot-builder play`) and waits for it. When the game crashed, the builder says so; under
-`--output user` it shows a window that offers **Report automatically**, **Report manually**, **Open the log folder**,
+The builder starts the game (`longshot-builder play`) and waits for it. When the game crashed, the builder says so; in its
+windows (no `--output`, a person looking: [output](build.md#output)) it shows a window that offers **Report automatically**, **Report manually**, **Open the log folder**,
 **Save diagnostics** and **Close**. Nothing leaves the PC unless the player presses **Send** (or opted in to automatic
 sending, below). The crash records are the builder's too: the game writes no file of them, starts no helper and shows
 no window. Crash records and logs themselves are covered in [developing](../developing.md#crash-records).
@@ -59,7 +59,7 @@ no window. Crash records and logs themselves are covered in [developing](../deve
    These are not crashes, and the builder says nothing for them: a normal exit (0) and a quit (the record's
    `quit_asked: yes`, from the block's `quit` word).
 5. What it shows depends on `--output`:
-   - `user`: the crash window.
+   - none, a person looking: the crash window.
    - `text`: what happened, and the record's path.
    - `json`: a `crash` event with the record's path ([build events](build-events.md#the-events)).
 

@@ -70,7 +70,7 @@ from (`not_the_same_nup` otherwise: build again). See [the romfs, read in place]
 | `--store <dir>` | (`dev`) The stores' folder (the object store and the lifts' store), shared by every work folder. Default: `LONGSHOT_STORE`, else the cache's `store/` |
 | `--root <tools>` | (`dev`) The tree to build from. Default: `LONGSHOT_ROOT`, else the pack the program carries, else the checkout above it |
 | `--jobs N` | Workers for every step that runs side by side: the lift's units, the compilers, the prompts' textures, the shader preparation. Default: `LONGSHOT_JOBS`, else one per CPU thread but one; `0` is the default. The [memory gate](#the-compiler-memory-gate) holds back the big compiles either way |
-| `--output json\|text\|user\|recomplauncher` | How it speaks ([below](#output)): `json`, the [events](build-events.md) as JSON Lines on stdout and nothing else there; `text`, text for a person; `user`, text and a person's windows; `recomplauncher`, RecompLauncher's lines. Every command that builds or plays takes it |
+| `--output json\|text\|recomplauncher` | How it speaks ([below](#output)): `json`, the [events](build-events.md) as JSON Lines on stdout and nothing else there; `text`, text for a person; `user`, text and a person's windows; `recomplauncher`, RecompLauncher's lines. Every command that builds or plays takes it |
 | `--language <code>` | The game's language (`en-US`, `en-GB`, `fr`, `fr-CA`, `de`, `it`, `es`, `es-419`, `pt-BR`, `nl`, `pl`, `ru`, `ja`, `ko`, `zh-Hans`, `zh-Hant`). Default: a leftover `language.txt`'s on an update, else the system's (`LC_ALL`, `LC_MESSAGES`, `LANG`, `LANGUAGE`), else `en-US`. With `--profile`, kept in its `profile.json` (`language`). A build writes no `language.txt` (the maintainer's call: the launcher plays only builds of a builder that has `game_language=`). The language goes into the settings as `game_language=<code>`, only when they hold none: the profile's `settings.ini`, or without `--profile` the settings the game then reads (`config/settings.ini`, a flat folder's `longshot_options.ini`). A choice there, the Insert menu's or the launcher's, is never written over, and the language is not part of the build's key (a change needs no build). A folder built by a game from before (its `longshot_build.json` without the `game_language` feature) whose `language.txt` was written after that record, so by that game's menu (a build writes the record after `language.txt`, and one no newer is the build's own language), gives that language instead, whatever the update asks for. The old `language.txt` is read before the install, so a flat folder's counts too, and removed after it |
 | `--upscaler dlss,fsr4,xess\|none` | Upscalers built in and their vendors' runtimes put in the game folder ([below](#the-upscalers-runtimes)). For a standalone build with `--profile`, kept in its `profile.json`. For an installed version, this option overrides the version's choices for this build |
 | `--accept-licenses nvidia,amd,intel` | The vendors' licenses the player accepted: a runtime is downloaded only with its vendor's (`license_not_accepted` otherwise). With `--profile`, kept in its `profile.json` (`licenses`: each vendor's name and the pin it was accepted for, [below](#play-the-version-folder-and-the-profile)), so its rebuilds and plays need no new answer; without one (a developer's `dev build`), for that run only. A rebuild takes a license only when the profile accepted it at the builder's pin, and leaves out (`upscaler_dropped`, a warning) an upscaler whose license it can't take, rather than stop |
@@ -108,7 +108,7 @@ the folder is written, not even its lock. Exit status 0 when every file is as th
 |---|---|
 | `--repair` | (with `--profile`) The damaged files put back, holding the game folder (`game_folder_busy` while a build writes it): each from the work folder's copy (`finish/`, the compile's `build/`, the image's `image/`) when that copy still has the noted SHA-256, else by a rebuild through `ensure_built` (reason "damaged files to put back"; its events come before `verify`'s), which copies in every file not as the note says. Nothing else in the folder is written. Exit status 0 when the folder is whole after it |
 | `--jobs N` | The files hashed side by side, and the rebuild's workers |
-| `--output json\|text\|user` | As a build's ([output](#output)) |
+| `--output json\|text` | As a build's ([output](#output)) |
 
 On this PC (Ryzen 9 7900X, NVMe) the SHA-256 of a game folder's 1.6 GB takes 0.6 s from the disk cache (2.5 GB/s, the
 CPU's SHA instructions); the SHA-1 the note held before took 1.6 s, so the finish, which hashes each file it would copy,
@@ -153,15 +153,39 @@ names the exported folder.
 | `json` | the [events](build-events.md) as JSON Lines and nothing else (a launcher: the Longshot Launcher, the Test Farm); play gives the game its launcher start-up ([events](build-events.md)) | never |
 | `recomplauncher` | `progress <0..1> <the step>` and `error <text>`, the rest as text ([RecompLauncher](releases.md#recomplauncher)'s `prepare`) | never |
 | `text` | text for a person; play's own lines on stderr | never |
-| `user` | as `text` | a person's view of the build (`UserUi`), and a message box for an error |
+| (none) | as `text` | the builder's windows, where a person may be looking (below) |
 
-Without `--output`: `user` when stderr is not a terminal (started from a desktop's icon, a shortcut, Steam, a launcher
-that asks nothing), a desktop is there (Linux: `DISPLAY` or `WAYLAND_DISPLAY`) and nothing says nobody is looking
-(`HOS_HEADLESS=1`, a job of the PC's queue: `LONGSHOT_JOB` or `LONGSHOT_JOB_*`, `CI`, RecompLauncher's Big Picture
-mode); otherwise `text` (`longshot-builder/src/output.rs`, `decide`). dev.py always passes `--output text`, or
-`--output json` where it reads the events.
+Without `--output`, play and `build` show the builder's windows as well as the text whenever a desktop is there (Linux:
+`DISPLAY` or `WAYLAND_DISPLAY`) and nothing says nobody is looking (`HOS_HEADLESS=1`, a job of the PC's queue:
+`LONGSHOT_JOB` or `LONGSHOT_JOB_*`, `CI`, RecompLauncher's Big Picture mode), started from a terminal or not; the other
+commands (`dev`, `mod`, `fetch`, `info`, `verify`, `doctor`) show them only when stderr is not a terminal either
+(`longshot-builder/src/output.rs`, `decide`). `--output text` is text alone. dev.py always passes `--output text`, or
+`--output json` where it reads the events. `--output user` asks for the windows outright, as the Longshot Launcher does
+for a shortcut's play. The program started with no arguments at all where a person may be looking
+plays, wherever it is ([play](#play-the-version-folder-and-the-profile)), so a builder downloaded and opened shows its
+setup.
 
-`user` goes through one seam, `UserUi` (`longshot-builder/src/progress.rs`: a step's sentence and how far the build is,
+The builder's windows (`builder/crates/ui`: Slint on its software renderer, drawn as the Longshot Launcher's redesign,
+with its fonts):
+
+- **The setup**, at the first play of a profile that names no game, drawn as the launcher's build page: the player's
+  .nup (or a dump folder), one the launcher's search finds on this PC (`ui/src/discover.rs`: Downloads, Desktop,
+  Documents, home and the mounted drives, one folder down) or one from the system's chooser; closing it or Cancel ends
+  the program quietly (exit status 0). Then the optional modules this platform's builds take (NVIDIA DLSS; AMD FSR 4;
+  Intel XeSS on Windows; Streamline's Frame Generation with DLSS on Windows). Each module is enabled in its dialog, which shows what it accepts first (the
+  vendor's licence, `build_driver::runtimes::Vendor::notice`); the choices go into the profile as `build --profile`'s
+  `--game`, `--upscaler`, `--accept-licenses` and `--streamline` would write them, Streamline's licence receipt with
+  them (`longshot-builder/src/after.rs`, `setup`).
+- **A build's progress**, once it has gone on for a moment: a first build (the profile's game folder not built yet,
+  `build` of a new folder, or after the setup) on the same window's progress page, as the launcher's (a ring and a row a
+  stage, each done stage's time, "About 4m 10s remaining" from `build_progress`'s seconds: `longshot-builder/src/progress.rs`,
+  `BuildView`); a rebuild (a mod added, an update, a changed profile) in a small window of one bar. A play whose game
+  folder is built shows none and starts the game at once; one whose shaders alone are to be prepared again too, the
+  game preparing them behind its loading screen ([shader preparation](shader-preparation.md)).
+- **The error window**; **the crash window**
+  ([crash window](crash-window.md)); a mod's **question** (trust its code, grant a permission).
+
+The progress goes through one seam, `UserUi` (`longshot-builder/src/progress.rs`: a step's sentence and how far the build is,
 an error, the end), fed by the build's own events (the whole build's fraction; the shader preparation's own). Its
 implementation is the builder's own windows (`builder/crates/ui`: Slint on its software renderer, styled like the
 launcher): the progress window once a build has gone on for a moment, the error window. Where no window can open, each
@@ -334,14 +358,15 @@ command first, the builder plays:
 3. `build_driver::play::ensure_built` acts only when the check says so (not built, built for no profile, another
    builder, the profile's copy, upscalers, language or Streamline choice changed, the copy itself changed, Streamline's
    runtime left out of the last build and its retry due): a rebuild; for the shaders to prepare again alone ("shaders
-   only"), the shader preparation alone (`BuildOptions::shaders_only`), not a build. A
+   only"), for a launcher's play (`--output json`) the shader preparation alone (`BuildOptions::shaders_only`), not a
+   build, and for any other play nothing: the game starts and prepares them behind its own loading screen. A
    preparation that failed is noted in the game folder's `cache/longshot_prepare_failed_key.txt` by its inputs' key and
-   not tried again until those inputs (the driver, the renderer, the shader list, the level) change. Shown to a person
-   while it goes on with `--output user` ([output](#output)). A rebuild that fails leaves the game it had, which is
-   started.
+   not tried again until those inputs (the driver, the renderer, the shader list, the level) change. A first build is
+   shown to a person on the builder window's progress page, a rebuild in its small window ([output](#output)). A
+   rebuild that fails leaves the game it had, which is started.
 4. The profile's folders made and tried for writing (`build_driver::play::prepare_profile`: the profile itself, where
    `settings/` (where `settings.ini` goes), `mods/`, and `saves/save` and `saves/save-work`). One that can't be used is said by the builder
-   (`profile_unwritable`: an `error` event, and a message box with `--output user`; exit status 121), and the game is
+   (`profile_unwritable`: an `error` event, and a message box in the builder's windows; exit status 121), and the game is
    not started.
 5. The game, in its folder, with the player's arguments (all after a `--`), `LONGSHOT_PROFILE=<profile>` (absolute),
    `LONGSHOT_BUILDER_CHANNEL` ([the channel](#the-games-channel-to-its-builder)) and `LONGSHOT_SHADER_CACHE=<the shader
@@ -372,10 +397,14 @@ place the game moved them to on its own (`%APPDATA%\Longshot`, `~/.local/share/l
 developer's game folder) keeps its saves as before, moved once to the per-user place; the development tools and the
 Test Farm start it with a profile of their own.
 
-Play changes no setting: `build --profile <id | dir>` writes `profile.json` (a new one, or the keys given changed) and
-then runs the same `ensure_built`. With no copy in the profile, the builder says how to set the game up (Easy Setup,
-or `build --profile <dir> --game <file>` once) and exits with 120 (a file picker comes with the builder's own windows).
-A build or a start that failed: exit status 121, said in a message box with `--output user`. A profile another start
+Play's command line changes no setting: `build --profile <id | dir>` writes `profile.json` (a new one, or the keys given
+changed) and then runs the same `ensure_built`. With no copy in the profile, the builder says how to set the game up
+(Easy Setup, or `build --profile <dir> --game <file>` once) and exits with 120; in the builder's windows its
+[setup](#output) asks for them instead. That setup, and the window for a copy that is gone (Choose your game file), are
+where play writes the profile's settings: the copy chosen, and the modules, licences and Streamline the player changed
+there (applied to `profile.json` as it is under its lock, the rest kept). The profile's list of mods is written as
+[Mods](profiles.md#mods) says.
+A build or a start that failed: exit status 121, said in a message box in the builder's windows. A profile another start
 is playing or building: exit status 123 ([one copy per profile](#one-copy-per-profile)). `--profile`, `--output` and
 `--send-build-statistics` are play's own options (before a `--`).
 
@@ -397,7 +426,7 @@ play of one profile never run together): an OS file lock on `<profile>/.longshot
 the same profile (a second click on the icon, Steam's Play again, the game started by itself while one runs) starts no
 second game writing the same saves (`longshot-builder/src/single.rs`):
 
-- `--output user`: the running game's window is brought to the front (Windows: the window of the process the holding
+- The builder's windows: the running game's window is brought to the front (Windows: the window of the process the holding
   builder started, restored if minimised; Linux: not done), then exit status 0. With no window to bring (the game is
   still being built), a message box says Longshot is already running for that profile.
 - `--output text`: said on stderr; `json` and `recomplauncher`: an `error` event, `profile_in_use`, too. Exit status
@@ -423,11 +452,11 @@ game is up to date, so the Steam Deck's Gaming mode goes straight to the game.
 
 ### Doctor
 
-`longshot-builder doctor [--profile <dir>] [--output text|json|user]` checks what on this PC could stop Longshot
+`longshot-builder doctor [--profile <dir>] [--output text|json]` checks what on this PC could stop Longshot
 building or running, for the version folder it is in and the profile (`--profile`, else the default profile above), and
 says a plain fix for each (`longshot-builder/src/doctor.rs`). It changes no setting; the folders' check makes one empty
 file in each folder and removes it. With `--output json` it is one `doctor` event ([events](build-events.md#the-events));
-with `text` or `user` its lines (`user`: the same text; doctor has no window). Exit status 0 when no check
+with `text` its lines (doctor has no window). Exit status 0 when no check
 failed, 1 when one did.
 
 | Check | What it looks at |
@@ -446,7 +475,7 @@ On this PC (Ryzen 9 7900X, RTX 3090, Linux) every check is `ok` with a profile n
 ### Fetch a version
 
 `longshot-builder fetch <tag | stable | nightly> --out <version folder> [--from <version folder> ...] [--platform
-linux-x64|windows-x64] [--output json|text|user]` installs a release's `longshot-builder` into a version folder, as
+linux-x64|windows-x64] [--output json|text]` installs a release's `longshot-builder` into a version folder, as
 `<out>/Longshot` (Linux) or `<out>/Longshot.exe` (Windows, made a windowed program: play's names), with
 `longshot_release.json` beside it (the release, its channel and platform, the full file's name, size and SHA-256, the
 manifest's stamps). The launcher calls it for every version it installs; the steps and the delta rules are
@@ -469,7 +498,7 @@ manifest's stamps). The launcher calls it for every version it installs; the ste
 Every download is an anonymous `GET` over https by the system's curl (Windows' own `System32\curl.exe`), redirects
 followed over https only; no token or cookie is sent, so none can follow a redirect to the forge's storage.
 `LONGSHOT_NO_CDN=1` (or `LONGSHOT_LAUNCHER_NO_CDN=1`) asks git.magicbean.dev alone. It is cancellable (the progress
-window's Cancel with `--output user`; a launcher ends the process, and the next fetch clears what was left). With
+window's Cancel in the builder's windows; a launcher ends the process, and the next fetch clears what was left). With
 `--output json` it says `fetch_progress` events, its `log` lines (which delta, why a fall back), then `fetched` or an
 `error` ([events](build-events.md#the-events)). Exit status 0 done, 1 stopped.
 
@@ -485,7 +514,7 @@ it reads none, in one `info` event; a few file reads, no hashing, no network:
 | `program`, `platform` | this program, and `linux-x64` or `windows-x64` |
 | `capabilities` | `builder`: what this builder can do (`play`, `profiles`, `fetch`, `from_source`, `info`, `verify`, `doctor`, `mod` (the `mod` command is dispatched; whether the Mod API's tools are behind it, `mod` itself says), `channel` ([the game's channel to its builder](#the-games-channel-to-its-builder)), `storage` ([the cache's budget](#the-caches-budget)), `streamline` (`build --streamline on\|off` writes the profile's choice, and a build of a profile that takes it puts Streamline's runtime in its game folder, [the upscalers' runtimes](#the-upscalers-runtimes)), `dev_runtime` ([`dev runtime`](#a-runtime-for-development-dev-runtime))); `game`: what the game in the profile's game folder can do, from the sources it was built from (the build record's `features`, `game/features.txt`'s names: `profile`; for a folder built before the record kept them, `longshot_version.txt`'s `features=` line). A launcher asks for a name, never a version |
 | `profile` | `dir`, `exists`, `readable`, the keys the builder knows (`name`, `color`, `version`, `game`, `last_played`, `copy_of`, `start_slot` as a number, `upscalers`) and `keys`, every key in the file |
-| `build` | the profile's game folder: `folder`, `present`, `up_to_date` (the fast check's answer, as play's: with the installed version's upscalers, and for a launcher's id its installation's cache), `stale` (why not, in its words), the record's `builder`, `stamp`, `game`, `upscalers` and `streamline` (`placed`, `kept`, `skipped`, or null: [the upscalers' runtimes](#the-upscalers-runtimes)) |
+| `build` | the profile's game folder: `folder`, `present`, `up_to_date` (the fast check's answer, as play's: with the installed version's upscalers, and for a launcher's id its installation's cache), `stale` (why not, in its words), the record's `builder`, `stamp`, `game`, `upscalers`, `left_out` (upscalers asked for that the build left out for files it could not download: a launcher offers to add them by hand; while one is, `up_to_date`'s check reads the upscalers' cached files whole, about 100 MB for DLSS) and `streamline` (`placed`, `kept`, `skipped`, `deferred`, or null: [the upscalers' runtimes](#the-upscalers-runtimes)) |
 | `features` | the game's capabilities again (`capabilities.game`), for a launcher that read `features=` |
 | `game` | the profile's copy, resolved (`path`), and whether it is there (`exists`) |
 | `upscalers` | the effective build choices from the installed version or standalone profile |
@@ -692,7 +721,7 @@ every tool from the source's tools.lock: the PC needs none of its own.
 
 ```sh
 longshot-builder from-source --commit <40 hex> [--url <repository's API>] --out <version folder> [--name <version>]
-                             [--jobs N] [--output json|text|user]
+                             [--jobs N] [--output json|text]
 longshot-builder from-source --archive <file.tar.gz> [--commit <40 hex>] --out <version folder> [the same]
 longshot-builder from-source --self --archive <file.tar.gz> ...                  the launcher's: this program is the commit's
 ```
@@ -1016,17 +1045,51 @@ release's, its `PROVENANCE.md`), and every Windows build with `dlss` compiles DL
 with them (a developer's `LONGSHOT_SL_SDK` in their place). None of Streamline's runtime is in the repository or comes
 with them: without it beside `longshot-game.exe` the game runs as a build without Streamline.
 
+Every download the builder makes goes through curl (these, the tools' store, a release's fetch, `mod`'s), which takes a
+proxy the environment names (`HTTPS_PROXY`, `ALL_PROXY`, with `NO_PROXY`); on Windows, with none there, the user's proxy
+setting (Settings, Network, Proxy) is applied to each URL as Windows applies it to HTTPS (`build_core::curl::proxy_args`):
+its server for every scheme, or the `https=` one, else the `socks=` one (one for `http=` alone leaves HTTPS direct), and
+not for a host its bypass list names (`*` wildcards, `<local>` for a name without a dot). A redirect keeps the first
+host's answer; a setup script (PAC) is not read. The Longshot Launcher's own downloads went through it before the
+builder took them over.
+
+A DLSS, FSR 4 or XeSS file that can't be downloaded (offline, a network that does not reach GitHub, not the pinned
+file) leaves that upscaler out of the build, never the build itself: `upscaler_left_out` (a warning; in the builder's
+windows, a page before the game starts) says why, and how to add its files by hand. Streamline's runtime goes with
+DLSS: none when DLSS was left out. A failure of this PC's (the cache's file not written or read: curl's write or read
+error, wget's file error) stops the build, `runtimes_write_failed`, as any other does. The game folder's record keeps it
+apart (`longshot_build.json`'s `left_out`, beside `upscalers`, what the build has). A play builds it in (`stale`: an
+upscaler left out of the last build has its files now) once every file of every upscaler the profile asks for is in
+`<cache>/runtimes/` with its pin's SHA-256 (read whole, only while one is left out), and that build takes them from the
+cache alone (BuildOptions' `cache_only`): a file not there stops it before the game folder is touched, and nothing is
+downloaded; Streamline's runtime not there is left out of it without a try (the record's `streamline`: `deferred`, no
+retry at a play). A launcher's Rebuild (`build --profile`) builds again whenever the record has an upscaler left out or
+Streamline deferred, and downloads what is missing. A cached file that is not its pin's is deleted when a build finds
+it.
+
+By hand, with no connection to GitHub on this PC: the warning names the ZIP of the vendor's repository at the pinned
+commit (`https://github.com/<repository>/archive/<commit>.zip`, GitHub's download of it), which the player gets on any
+device, then gives the builder: `longshot-builder runtimes import <that zip | the folder it was unpacked into>
+[--profile <id | dir>]` (`runtimes_cmd.rs`; a launcher's id names its installation's cache, the one its plays use). It
+takes the pinned files out of it, for either system, each checked against its SHA-256, into `<cache>/runtimes/`: a ZIP's
+members by their names first, a folder's only where a pinned file would be (in it or in the one folder GitHub puts
+everything in), a regular file reached by no link, at most 512 MB read of each, nothing left behind when it stops; its answer, an `info` event, says how many it took and the upscalers whose
+files on this system are all there now (`{"files": 31, "ready": ["dlss"]}`), or an error, `no_vendor_files` (none of the
+pinned files in it) or `not_a_vendor_zip`. The player still accepts the vendor's license first and downloads from the
+vendor: nothing of theirs comes from Longshot.
+
 Streamline's runtime is NVIDIA's, under NVIDIA's licenses (Streamline's, the NVIDIA RTX SDKs license for DLSS Frame
 Generation, Reflex's), and comes only to a Windows build with `dlss` of a profile that takes it: the profile's choice
 (`profile.json`'s `"streamline": true`, which `build --profile <id | dir> --streamline on|off` writes) and its receipt
-(`licenses.streamline` at the builder's pin, the release's commit, which the launcher writes once the player accepted
-NVIDIA's licenses for it). The build then downloads the 2.14.16 release's zip (276 MB, its SHA-256 checked), takes its
+(`licenses.streamline` at the builder's pin, the release's commit, which the launcher, or the builder's setup window, writes once the
+player accepted NVIDIA's licenses for it). The build then downloads the 2.14.16 release's zip (276 MB, its SHA-256 checked), takes its
 runtime out (`sl.interposer.dll`, `sl.common.dll`, `sl.dlss_g.dll`, `sl.reflex.dll`, `sl.pcl.dll`, `nvngx_dlssg.dll`,
 `NvLowLatencyVk.dll`) and the three licenses, each checked against its SHA-256, into `<cache>/runtimes/`, deletes the
 zip, and puts them beside `longshot-game.exe`, the licenses as `LICENSE-NVIDIA-STREAMLINE.txt`, `LICENSE-NVIDIA-DLSS-FG.txt`
 and `LICENSE-NVIDIA-REFLEX.txt`. The record says what came of it (`longshot_build.json`'s `streamline`, absent when not
 asked): `placed`; `kept` (a file of it there is not the builder's, another release's: all of it is left as it is and
-nothing is downloaded); `skipped`. A build not asked for it downloads none of it and takes out what an earlier build of
+nothing is downloaded); `skipped`; `deferred` (a play's recovery of an upscaler, which downloads nothing, found it
+not in the cache: a Rebuild gets it). A build not asked for it downloads none of it and takes out what an earlier build of
 the builder's put there.
 
 A file of the runtime that can't be had leaves Streamline out of that build (`streamline_skipped`, a

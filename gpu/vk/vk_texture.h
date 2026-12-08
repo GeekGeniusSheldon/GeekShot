@@ -208,6 +208,13 @@ void copy_block_attachment(VkCommandBuffer cmd, const Texture& tex, VkImage bloc
                            bool to_attachment);
 VkImageView texture_view(Texture* tex, const nvn_tex* t, const nvn_view* v, VkImageViewType view_type, ViewUse use,
                          VkFormat* format_out = nullptr, VkFormat force_format = VK_FORMAT_UNDEFINED);
+/// (longshot) Whether texture_view's sampled view of (t, v) over tex moves red, green or blue: the components it really
+/// uses (the texture's or the view's swizzle, and the renderer's own changes, RX_VK_9E5_SWAP's too)
+bool texture_sampled_moves_rgb(const Texture* tex, const nvn_tex* t, const nvn_view* v);
+/// (longshot) A 2D view of level 0, layer 0, in `format` (another of the image's class: the image MUTABLE_FORMAT) for `usage`
+/// alone, with identity components: cached with the texture and destroyed with it; a failed allocation is retried on a
+/// later frame (vk_effects.cpp: the RGB9E5 input's sampled and R32UI storage views). VK_NULL_HANDLE when none is made
+VkImageView texture_level0_view(Texture* tex, VkFormat format, VkImageUsageFlags usage);
 /// (longshot) The format rules texture_get and texture_view follow (vk_texture.cpp), shared with the pipeline state list
 VkFormat image_format_of(VkFormat vf, bool astc_decoded);
 VkFormat view_format_of(VkFormat image, bool astc_decoded, bool bc, int view_nvn, ViewUse use, VkFormat force_format);

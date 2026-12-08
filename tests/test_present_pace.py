@@ -54,7 +54,8 @@ def wiring():
     vi = (ROOT / "host/nn_vi.c").read_text(encoding="utf-8")
     presented = between(vi, "void hos_vi_native_presented(", "\n}\n")
     check(presented.index("shown = shown_at[n & 15]") < presented.index("realtime_step(") and
-          'realtime_step(!no_pacing && hos_ab_value("HOS_STEP_SHOWN", step_shown) ? shown : now, cap);' in presented,
+          'const int64_t step_at = !no_pacing && hos_ab_value("HOS_STEP_SHOWN", step_shown) ? shown : now;' in presented and
+          'realtime_step(step_at, cap);' in presented,
           "the host steps the game by its display queue's place (HOS_STEP_SHOWN), the call's time with HOS_NO_PACING")
     defs = (ROOT / "gpu/vk/switches.def").read_text(encoding="utf-8")
     check("SW(RX_VK_PRESENT_PACE, kill, bool," in defs and "SW(HOS_STEP_SHOWN, kill, bool," in defs,

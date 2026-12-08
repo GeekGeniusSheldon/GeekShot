@@ -242,7 +242,7 @@ typedef struct { uint64_t x[31]; } Ctx;
 static Obj *hle_locked, *hle_unlocked;
 static long obj_calls;
 static Obj *obj(uint64_t key, int kind) { obj_calls++; hos_vcore_checkpoint(); return obj_nockpt(key, kind); }
-static void mutex_lock(Obj *m, uint64_t guest, Ctx *c) { (void)guest, (void)c; hle_locked = m; }
+static void mutex_lock(Obj *m, uint64_t guest, uint64_t lr) { (void)guest, (void)lr; hle_locked = m; }
 static int mutex_unlock(Obj *m) { hle_unlocked = m; return 1; }
 '''
 # (obj_mutex's checkpoint and lookup, as the source has them: the "checkpoint after the lookup" variant swaps them)

@@ -244,7 +244,51 @@ def table_loads(cxx):
         raise SystemExit("define_load does not return the table's answer alone for RX_VK_GP_TABLE=1")
     if load.index("const Id differs{") > load.index("OpSelectionMerge(end_label"):
         raise SystemExit("the check's condition is made after its OpSelectionMerge (RADV crashed on such modules)")
-    return len(cases)
+    inline_m = re.search(r"const bool inline_here\{([^;]+)\};", load)
+    if not inline_m:
+        raise SystemExit("define_load has no inline_here condition")
+    if "OpFunction(type, inline_here ? spv::FunctionControlMask::Inline : spv::FunctionControlMask::DontInline" not in load:
+        raise SystemExit("define_load does not apply inline_here to OpFunction's function control mask")
+    inline_expr = " ".join(inline_m.group(1).split())
+    inline_cases = [  # stage, table_alone, gm_inline, shift, inline_128, wanted, label
+        ("Stage::Compute", True, True, 2, False, True, "compute u32 with table_alone"),
+        ("Stage::Compute", True, True, 3, False, True, "compute u32x2 with table_alone"),
+        ("Stage::Compute", True, True, 4, False, True, "compute u32x4 with table_alone"),
+        ("Stage::Compute", False, True, 2, False, False, "compute legacy buffer search stays DontInline"),
+        ("Stage::Compute", False, True, 3, False, False, "compute u32x2 legacy buffer search stays DontInline"),
+        ("Stage::Compute", True, False, 2, False, False, "compute respects EDEN_NX2_GM_INLINE=0"),
+        ("Stage::VertexB", True, True, 2, False, False, "vertex with table_alone stays DontInline"),
+        ("Stage::Fragment", True, True, 2, False, False, "fragment with table_alone stays DontInline"),
+        ("Stage::Fragment", True, True, 4, False, False, "fragment u32x4 with table_alone stays DontInline"),
+        ("Stage::Task", False, True, 2, False, True, "task stays Inline (#994)"),
+        ("Stage::Mesh", False, True, 2, False, True, "mesh stays Inline (#994)"),
+        ("Stage::Task", False, False, 2, False, False, "task respects EDEN_NX2_GM_INLINE=0"),
+        ("Stage::Fragment", False, True, 4, True, True, "128-bit load honors inline_global_128_loads"),
+    ]
+    inline_checks = "\n".join(
+        f'    if (eval_inline({st}, {str(ta).lower()}, {str(gm).lower()}, {sh}u, {str(i128).lower()}) != {str(w).lower()}) '
+        f'{{ std::puts("FAIL: {lbl}"); return 1; }}'
+        for st, ta, gm, sh, i128, w, lbl in inline_cases)
+    inline_src = (
+        "#include <cstdint>\n#include <cstdio>\n"
+        "enum class Stage { VertexB, Fragment, Compute, Task, Mesh };\n"
+        "struct RuntimeInfo { bool inline_global_128_loads; };\n"
+        "bool eval_inline(Stage stage, bool table_alone, bool gm_inline, uint32_t shift, bool i128) {\n"
+        "    RuntimeInfo runtime_info{i128};\n"
+        f"    const bool inline_here{{{inline_expr}}};\n"
+        "    return inline_here;\n"
+        "}\n"
+        "int main() {\n" + inline_checks + "\n    return 0;\n}\n"
+    )
+    with tempfile.TemporaryDirectory(prefix="define-load-inline-") as folder:
+        folder = Path(folder)
+        (folder / "t.cpp").write_text(inline_src, encoding="utf-8")
+        exe = folder / "t.exe"
+        subprocess.run([cxx, "-std=c++20", "-Wall", "-Wextra", str(folder / "t.cpp"), "-o", str(exe)], check=True)
+        run = subprocess.run([str(exe)], capture_output=True, text=True, timeout=10)
+        if run.returncode:
+            raise SystemExit(run.stdout.strip() or "the define_load inline_here check failed")
+    return len(cases) + len(inline_cases)
 
 
 def main():

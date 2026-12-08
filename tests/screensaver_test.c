@@ -188,6 +188,17 @@ static int cursor_shown = 1, cursor_offs;
 static int gm_cursor_shown(void) { return cursor_shown; }
 static void __attribute__((unused)) gm_idle_tick(HWND w) { (void)w; }   /* (the idle delay's rule: tests/test_cursor_hidden_in_play.py) */
 static void game_menu_press(LPARAM lp, LONG bit) { (void)lp; (void)bit; unexpected(); }
+/* (where a click is the UI's, and a release that goes with its press: host/display.c; never asked here either) */
+static int ui_owns(HWND w, LPARAM lp, int *due) { (void)w; (void)lp; (void)due; unexpected(); return 0; }
+static int ui_owns_at(HWND w, POINT at, int *due) { (void)w; (void)at; (void)due; unexpected(); return 0; }
+static void pointer_update_to(HWND w, uint32_t pressed, uint32_t released, int wheel, int to_ui) {
+    (void)w; (void)pressed; (void)released; (void)wheel; (void)to_ui; unexpected();
+}
+static void pointer_publish_to(HWND w, POINT at, uint32_t pressed, uint32_t released, int wheel, int to_ui) {
+    (void)w; (void)at; (void)pressed; (void)released; (void)wheel; (void)to_ui; unexpected();
+}
+static void pointer_release(HWND w, uint32_t bit) { (void)w; (void)bit; unexpected(); }
+static BOOL ScreenToClient(HWND w, POINT *p) { (void)w; (void)p; unexpected(); return FALSE; }   /* (the wheel's point: never asked here) */
 static void menus_mouse(HWND w, int insert_open, int game_open) { (void)w; (void)insert_open; (void)game_open; unexpected(); }
 static void gm_cursor_off(HWND w) { CHECK("the cursor is turned off over the game's window", w == game); cursor_offs++; }
 /* (UI's text fields: their caret's place for the input method, their copy, the composition; none of it runs here) */

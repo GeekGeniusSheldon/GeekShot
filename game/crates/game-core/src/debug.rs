@@ -1,6 +1,6 @@
 //! The Debug tab's game access: the actions taken at Link's update (teleports, the age switch, the Inventory page's
-//! edits, the pouch edits, the hour, Mark and Return), the flight, the free camera and Movement speed; and Link's
-//! update itself, where they all run.
+//! edits, the pouch edits, the hour, Mark and Return), the flight, the free camera and Movement speed (with a mod's
+//! speed rate, `player.setSpeedRate`); and Link's update itself, where they all run.
 //!
 //! The Debug tab's page, the window and the input devices stay the host's: the menu sets the knobs below, and the
 //! host's input reaches here through `host_sys::input`.
@@ -13,7 +13,7 @@
 use std::cell::Cell;
 use std::collections::VecDeque;
 use std::f32::consts::TAU;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError, TryLockError};
 
 use game_sites::SiteCx;
@@ -87,6 +87,49 @@ pub fn set_speed_percent(percent: i32) {
 pub fn speed_percent() -> i32 {
     let percent = movie::get(movie::Knob::Speed).unwrap_or_else(|| SPEED_PERCENT.load(Ordering::Relaxed));
     if (100..=400).contains(&percent) { percent } else { 100 }
+}
+
+/// The slowest a mod's speed rate (`player.setSpeedRate`), and Link's speed with it, may be: a quarter of his own.
+pub const SPEED_RATE_MIN: f32 = 0.25;
+/// The fastest a mod's speed rate, and Link's speed with Movement speed and it together, may be: 4 times his own, as
+/// Movement speed's own top (400%).
+pub const SPEED_RATE_MAX: f32 = 4.0;
+
+/// A mod's speed rate (`player.setSpeedRate`), as f32 bits: 1 (none) by default.
+static MOD_SPEED_RATE: AtomicU32 = AtomicU32::new(1.0_f32.to_bits());
+
+/// Holds a mod's speed rate (`player.setSpeedRate`), multiplied into Movement speed's at Link's next update; `None`, or
+/// a rate that is not a number from [`SPEED_RATE_MIN`] to [`SPEED_RATE_MAX`], is 1 (none). The API keeps which mod holds
+/// it (one at a time).
+pub fn set_mod_speed_rate(rate: Option<f32>) {
+    let rate = rate.filter(|r| (SPEED_RATE_MIN..=SPEED_RATE_MAX).contains(r)).unwrap_or(1.0);
+    MOD_SPEED_RATE.store(rate.to_bits(), Ordering::Relaxed);
+}
+
+/// A mod's speed rate held (1: none).
+#[must_use]
+pub fn mod_speed_rate() -> f32 {
+    f32::from_bits(MOD_SPEED_RATE.load(Ordering::Relaxed))
+}
+
+/// Link's speed rate from Movement speed's `percent` and a mod's `rate`: their product, from [`SPEED_RATE_MIN`] to
+/// [`SPEED_RATE_MAX`] (Movement speed alone, 100 to 400%, is never changed by the bounds).
+#[must_use]
+#[allow(clippy::float_cmp, reason = "1 exactly is no mod's rate, as set_mod_speed_rate stores it")]
+pub fn combined_speed_rate(percent: i32, rate: f32) -> f32 {
+    // (the default, Movement speed at 100% and no mod's rate: his own speed, nothing worked out)
+    if percent == 100 && rate == 1.0 {
+        return 1.0;
+    }
+    #[allow(clippy::cast_precision_loss, reason = "a percent from 100 to 400")]
+    let cheat = percent as f32 / 100.0;
+    (cheat * rate).clamp(SPEED_RATE_MIN, SPEED_RATE_MAX)
+}
+
+/// Link's speed rate as his update takes it: Movement speed's (an input movie's while one holds it) times a mod's.
+#[must_use]
+pub fn speed_rate() -> f32 {
+    combined_speed_rate(speed_percent(), mod_speed_rate())
 }
 
 /// Sets heart protection (default off): Link takes no damage (read by the damage's site, `hos_game_hearts_enabled`).
@@ -527,14 +570,17 @@ impl Tools {
         }
     }
 
-    /// Movement speed (`game_player_speed`): Link's controller and the percent for [`cct_speed`], which scales the
-    /// forward speed the game sets on it. (The controller's speed rate beside it, +476, is no use: the game sets it
-    /// again before each step.)
+    /// Movement speed and a mod's speed rate (`game_player_speed`): Link's controller and the rate for [`cct_speed`],
+    /// which scales the forward speed the game sets on it. (The controller's speed rate beside it, +476, is no use: the
+    /// game sets it again before each step.)
+    /// (A mod's rate is not logged here: a mod may change it every frame; the API logs its hold and its release.)
+    #[allow(clippy::float_cmp, reason = "1 exactly is his own speed")]
     fn player_speed(&mut self, components: u64) {
         let percent = speed_percent();
-        let controller = if percent > 100 { player_controller(components).unwrap_or(0) } else { 0 };
+        let rate = combined_speed_rate(percent, mod_speed_rate());
+        let controller = if rate != 1.0 { player_controller(components).unwrap_or(0) } else { 0 };
         SPEED_CONTROLLER.store(controller, Ordering::Relaxed);
-        SPEED_NOW.store(percent, Ordering::Relaxed);
+        SPEED_NOW.store(rate.to_bits(), Ordering::Relaxed);
         if percent != self.speed_logged {
             log::info(&format!("cheats: movement speed {percent}%"));
         }
@@ -783,10 +829,11 @@ pub fn flight_pose(actor: u64, matrix: u64) {
 
 // ---- Movement speed ----
 
-/// Link's controller while Movement speed is above 1x (0: none), as his last update saw it.
+/// Link's controller while his speed rate (Movement speed's times a mod's) is not 1x (0: none), as his last update saw
+/// it.
 static SPEED_CONTROLLER: AtomicU64 = AtomicU64::new(0);
-/// The percent his last update saw.
-static SPEED_NOW: AtomicI32 = AtomicI32::new(100);
+/// The speed rate his last update saw, as f32 bits.
+static SPEED_NOW: AtomicU32 = AtomicU32::new(1.0_f32.to_bits());
 
 /// How a speed site gives its speed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -801,26 +848,27 @@ pub enum SpeedUnit {
 /// scaled threw him past the ledge.
 pub const SPEED_SCALED_MAX: f32 = 15.0;
 
-/// A speed scaled by Movement speed: `None` (left as it is) above [`SPEED_SCALED_MAX`] or not a number.
+/// A speed scaled by Link's speed rate: `None` (left as it is) above [`SPEED_SCALED_MAX`] or not a number.
 #[must_use]
-pub fn scaled_speed(speed: f32, percent: i32, unit: SpeedUnit) -> Option<f32> {
+pub fn scaled_speed(speed: f32, rate: f32, unit: SpeedUnit) -> Option<f32> {
     let per_second = speed.abs() * if unit == SpeedUnit::PerFrame { 60.0 } else { 1.0 };
     // (NaN is not <= anything: left alone)
-    (per_second <= SPEED_SCALED_MAX).then(|| speed * (percent as f32 / 100.0))
+    (per_second <= SPEED_SCALED_MAX).then_some(speed * rate)
 }
 
-/// A character controller's forward speed being set (`hos_game_cct_speed`, s0): Link's scaled by Movement speed while
-/// it is above 1x and the player steers him (a scene's walk, as the one into a map, keeps its pace), the physics step
-/// moving him by it with its collisions. Every other controller as it is.
+/// A character controller's forward speed being set (`hos_game_cct_speed`, s0): Link's scaled by his speed rate
+/// (Movement speed's times a mod's) while it is not 1x and the player steers him (a scene's walk, as the one into a
+/// map, keeps its pace), the physics step moving him by it with its collisions. Every other controller as it is.
+#[allow(clippy::float_cmp, reason = "1 exactly is his own speed")]
 pub fn cct_speed(g: &mut GuestCtx<'_>, controller: u64, unit: SpeedUnit) {
     if controller == 0 || controller != SPEED_CONTROLLER.load(Ordering::Relaxed) {
         return;
     }
-    let percent = SPEED_NOW.load(Ordering::Relaxed);
-    if percent <= 100 || percent > 400 || !host_sys::input::move_stick_held() {
+    let rate = f32::from_bits(SPEED_NOW.load(Ordering::Relaxed));
+    if rate == 1.0 || !(SPEED_RATE_MIN..=SPEED_RATE_MAX).contains(&rate) || !host_sys::input::move_stick_held() {
         return;
     }
-    if let Some(s) = scaled_speed(g.vreg_f32(0), percent, unit) {
+    if let Some(s) = scaled_speed(g.vreg_f32(0), rate, unit) {
         g.set_vreg_f32(0, s);
     }
 }
@@ -1046,15 +1094,16 @@ pub fn edit_pouch(g: &mut GuestCtx<'_>, code: i32) {
 /// it.
 pub fn inventory_edit(g: &mut GuestCtx<'_>, item: usize, op: u32) {
     let Some(&name) = travel::INVENTORY_ITEMS.get(item) else { return };
-    let have = travel::item_count(g, name);
-    let n = |v: Option<i32>| v.unwrap_or(-1);
     if name == travel::RUPEE_ITEM {
-        let Some(have) = have.filter(|_| op < 128) else { return };
-        let Some(cap) = travel::rupee_cap(g) else { return };
-        let delta = op as i32 - 64;
-        if delta == 0 {
+        if op >= 128 || op == 64 {
             return;
         }
+        let Some(cap) = travel::rupee_cap() else {
+            log::info("cheats: rupees: the wallet's size isn't set yet (PlayerStatus.MaxRupee), edit refused");
+            return;
+        };
+        let Some(have) = travel::rupee_balance() else { return };
+        let delta = op as i32 - 64;
         let target = (have + delta).clamp(0, cap);
         if target == have {
             return;
@@ -1069,6 +1118,8 @@ pub fn inventory_edit(g: &mut GuestCtx<'_>, item: usize, op: u32) {
         log::info(&format!("cheats: inventory {name} {delta:+} (had {have}, target {target})"));
         return;
     }
+    let have = travel::item_count(g, name);
+    let n = |v: Option<i32>| v.unwrap_or(-1);
     if let Some(song) = travel::song_flag(name) {
         let Some(have) = have.filter(|_| op == INVENTORY_TOGGLE) else { return };
         let mgr = GameData::current();
@@ -1251,11 +1302,36 @@ mod tests {
 
     #[test]
     fn movement_speed_scales_only_walking_speeds() {
-        assert_eq!(scaled_speed(4.5, 200, SpeedUnit::PerSecond), Some(9.0));
-        assert_eq!(scaled_speed(55.0, 200, SpeedUnit::PerSecond), None, "a ledge climb's frame");
-        assert_eq!(scaled_speed(0.2, 150, SpeedUnit::PerFrame), Some(0.3));
-        assert_eq!(scaled_speed(0.3, 150, SpeedUnit::PerFrame), None, "18 m/s");
-        assert_eq!(scaled_speed(f32::NAN, 200, SpeedUnit::PerSecond), None);
+        assert_eq!(scaled_speed(4.5, 2.0, SpeedUnit::PerSecond), Some(9.0));
+        assert_eq!(scaled_speed(55.0, 2.0, SpeedUnit::PerSecond), None, "a ledge climb's frame");
+        assert_eq!(scaled_speed(0.2, 1.5, SpeedUnit::PerFrame), Some(0.3));
+        assert_eq!(scaled_speed(0.3, 1.5, SpeedUnit::PerFrame), None, "18 m/s");
+        assert_eq!(scaled_speed(f32::NAN, 2.0, SpeedUnit::PerSecond), None);
+        assert_eq!(scaled_speed(4.5, 0.5, SpeedUnit::PerSecond), Some(2.25), "a mod's rate below 1 slows him");
+    }
+
+    /// A mod's speed rate multiplies Movement speed's, the two together kept from a quarter to 4 times his own;
+    /// Movement speed alone is as it was (100 to 400%), and a rate outside the bounds, or none, is 1.
+    #[test]
+    fn a_mods_speed_rate_multiplies_movement_speed_within_the_bounds() {
+        for percent in [100, 125, 150, 200, 300, 400] {
+            assert_eq!(combined_speed_rate(percent, 1.0), percent as f32 / 100.0, "Movement speed alone, {percent}%");
+        }
+        assert_eq!(combined_speed_rate(100, 1.5), 1.5);
+        assert_eq!(combined_speed_rate(200, 1.5), 3.0, "multiplied");
+        assert_eq!(combined_speed_rate(300, 2.0), SPEED_RATE_MAX, "6x capped at 4x");
+        assert_eq!(combined_speed_rate(200, 0.5), 1.0, "a slowing rate takes Movement speed back to his own");
+        assert_eq!(combined_speed_rate(100, 0.25), SPEED_RATE_MIN);
+        set_mod_speed_rate(Some(2.5));
+        assert_eq!(mod_speed_rate(), 2.5);
+        for bad in [0.1, 4.5, f32::NAN, f32::INFINITY] {
+            set_mod_speed_rate(Some(bad));
+            assert_eq!(mod_speed_rate(), 1.0, "{bad} is none");
+        }
+        set_mod_speed_rate(Some(0.25));
+        assert_eq!(mod_speed_rate(), 0.25);
+        set_mod_speed_rate(None);
+        assert_eq!(mod_speed_rate(), 1.0, "released");
     }
 
     #[test]
@@ -1425,18 +1501,19 @@ mod tests {
         queued_delta: std::rc::Rc<Cell<Option<i32>>>,
     }
 
+    const WALLET_UNAVAILABLE: &str =
+        "cheats: rupees: the wallet's size isn't set yet (PlayerStatus.MaxRupee), edit refused";
+
     impl RupeeGame {
-        fn new(rupees: i32, medium_wallet: Option<i32>, large_wallet: Option<i32>, has_adder: bool) -> Self {
+        fn new(rupees: i32, wallet_cap: Option<i32>, has_adder: bool) -> Self {
             const MEM: u64 = 0x8000_0000;
             const TABLE: u64 = 0x8001_0000;
             const ENTRIES: u64 = 0x8002_0000;
             const HOLDERS: u64 = 0x8003_0000;
             const ADDER: u64 = 0x8004_0000;
-            const POUCH_FN: u64 = 0x8005_0000;
-            const POUCH_MGR: u64 = 0x8006_0000;
             fake::reset();
             crate::locations::fake::reset();
-            for at in [MEM, TABLE, ENTRIES, HOLDERS, POUCH_MGR] {
+            for at in [MEM, TABLE, ENTRIES, HOLDERS] {
                 fake::map(at, 0x2000);
             }
             fake::map(0x8400_0000, 0x1_0000);
@@ -1446,33 +1523,22 @@ mod tests {
 
             let hash = crate::layout::player::FLAG_RUPEES;
             let c = FlagKind::Int.container();
-            fake::write_u32(MEM + c.at + 8, 1);
+            fake::write_u32(MEM + c.at + 8, if wallet_cap.is_some() { 2 } else { 1 });
             fake::write_u64(MEM + c.at + 16, ENTRIES);
             fake::write_u64(MEM + c.at + 24, TABLE);
             fake::write_u32(MEM + c.at + 36, 4);
-            fake::write_u32(TABLE + u64::from(hash % 4) * 8, hash);
+            let rupees_slot = hash % 4;
+            fake::write_u32(TABLE + u64::from(rupees_slot) * 8, hash);
             fake::write_u32(ENTRIES + c.value, rupees.cast_unsigned());
-
-            if medium_wallet.is_some() && large_wallet.is_some() {
-                fake::write_u64(HOLDERS + 0x200, POUCH_MGR);
-                crate::locations::fake::set(Location::items_pouchManager, HOLDERS + 0x200);
-                let med = medium_wallet.unwrap_or(0);
-                let lrg = large_wallet.unwrap_or(0);
-                fake::add_function(POUCH_FN, move |a| {
-                    // call::items::pouch_count passes (manager, frame) where [frame..frame+8] holds the name pointer.
-                    let ptr_bytes: [u8; 8] = fake::read(a[1], 8).try_into().unwrap();
-                    let name_ptr = u64::from_le_bytes(ptr_bytes);
-                    let bytes = fake::read(name_ptr, 32);
-                    let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
-                    let s = std::str::from_utf8(&bytes[..end]).unwrap_or("");
-                    let count = match s {
-                        "Item_Wallet_Large" => lrg,
-                        "Item_Wallet_Medium" => med,
-                        _ => 0,
-                    };
-                    host_sys::call::CallResult { x0: count as u64, ..Default::default() }
-                });
-                crate::locations::fake::set(Location::items_pouchCount, POUCH_FN);
+            if let Some(cap) = wallet_cap {
+                // The wallet's size as the game sets it (`PlayerStatus.MaxRupee`, #3475), entry 1: its slot follows
+                // the rupees' when the two hashes land on the same one.
+                let cap_hash = crate::layout::player::FLAG_MAX_RUPEES;
+                let start = cap_hash % 4;
+                let cap_slot = if start == rupees_slot { (start + 1) % 4 } else { start };
+                fake::write_u32(TABLE + u64::from(cap_slot) * 8, cap_hash);
+                fake::write_u32(TABLE + u64::from(cap_slot) * 8 + 4, 1);
+                fake::write_u32(ENTRIES + c.stride + c.value, cap.cast_unsigned());
             }
 
             let queued_delta = std::rc::Rc::new(Cell::new(None));
@@ -1502,25 +1568,50 @@ mod tests {
 
     #[test]
     fn rupee_edits_respect_wallet_caps_and_refuse_failed_lookups() {
-        // Failed wallet lookup must return None and refuse the edit without calling flags.addInt.
-        let missing = RupeeGame::new(350, None, None, true);
+        // The wallet's size flag being absent must return None and refuse the edit without calling flags.addInt.
+        let missing = RupeeGame::new(350, None, true);
         let mut raw = guest::Ctx::zeroed();
         raw.x[31] = 0x8400_8000;
-        assert_eq!(travel::rupee_cap(&mut GuestCtx::new(&mut raw)), None);
+        assert_eq!(travel::rupee_cap(), None);
         assert_eq!(travel::item_count(&mut GuestCtx::new(&mut raw), travel::RUPEE_ITEM), None);
         missing.edit(10);
         assert_eq!(missing.queued_delta.get(), None);
+        assert!(fake::log_lines().iter().any(|(_, line)| line == WALLET_UNAVAILABLE));
 
-        // Wallet caps: 99 (none), 200 (medium), 500 (large), clamped to [0, cap].
-        for (med, lrg, start, delta, expected) in [
-            (0, 0, 80, 50, Some(19)),   // 80 + 50 -> clamped to 99 (+19)
-            (1, 0, 180, 50, Some(20)),  // 180 + 50 -> clamped to 200 (+20)
-            (1, 1, 480, 50, Some(20)),  // 480 + 50 -> clamped to 500 (+20)
-            (1, 1, 10, -50, Some(-10)), // 10 - 50 -> clamped to 0 (-10)
+        // Wallet caps as the game sets them (the old release's 99 / 200 / 500), clamped to [0, cap].
+        for (cap, start, delta, expected) in [
+            (99, 80, 50, Some(19)),    // 80 + 50 -> clamped to 99 (+19)
+            (200, 180, 50, Some(20)),  // 180 + 50 -> clamped to 200 (+20)
+            (500, 480, 50, Some(20)),  // 480 + 50 -> clamped to 500 (+20)
+            (500, 10, -50, Some(-10)), // 10 - 50 -> clamped to 0 (-10)
         ] {
-            let g = RupeeGame::new(start, Some(med), Some(lrg), true);
+            let g = RupeeGame::new(start, Some(cap), true);
             g.edit(delta);
             assert_eq!(g.queued_delta.get(), expected);
+        }
+    }
+
+    #[test]
+    fn rupee_edits_reach_the_wallet_the_game_gives() {
+        // The Switch 2 release's Giant's Wallet holds 1000 (#3475: the HUD reads 1000/1000 and the item's own text
+        // says so), where the N64 and 3DS releases' table said 500; the game's own `PlayerStatus.MaxRupee` flag is
+        // the wallet's size, set when the game gives the wallet. 980 + 50 reaches 1000 (+20), not the old 500 (-480).
+        for (wallet, cap, start, delta, expected) in [
+            ("Giant's", 1000, 980, 50, Some(20)),
+            ("Adult's", 500, 480, 50, Some(20)),
+            ("starting", 200, 180, 50, Some(20)),
+        ] {
+            let g = RupeeGame::new(start, Some(cap), true);
+            g.edit(delta);
+            assert_eq!(g.queued_delta.get(), expected, "{wallet} wallet: cap {cap}");
+        }
+
+        // The wallet's size not set (0, as before the game gives one) or unreadable: refuse rather than guess a cap.
+        for cap in [None, Some(0)] {
+            let g = RupeeGame::new(100, cap, true);
+            g.edit(50);
+            assert_eq!(g.queued_delta.get(), None, "cap {cap:?}: the edit is refused");
+            assert!(fake::log_lines().iter().any(|(_, line)| line == WALLET_UNAVAILABLE), "cap {cap:?}");
         }
     }
 }

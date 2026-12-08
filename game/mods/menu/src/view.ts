@@ -342,6 +342,14 @@ export interface Asking {
   readonly then: Then;
 }
 
+/** The power menu's dialog: what follows the save (null: a Save alone), the question asked first, and the save request
+ *  waited for (`status().save.run`; null while the question is up). */
+export interface Power {
+  readonly then: "restart" | "quit" | null;
+  readonly question: string;
+  readonly run: number | null;
+}
+
 /** The id of the page a picking button's row opens (the button's `picks`), over the page `page` it is on. */
 export const pickPage = (page: string, button: string) => `pick:${page}:${button}`;
 /** That id's page and button; null for another page. */
@@ -518,6 +526,8 @@ export interface View {
   /** The page a link opened, and the page that link was on (Back goes there; none: the tab). */
   readonly page: { readonly id: string; readonly label: string; readonly parent?: View["page"] } | null;
   readonly asking: Asking | null;
+  /** The power menu's dialog, shown. */
+  readonly power?: Power | null;
   /** How many times the tab was chosen again while shown (the Mods tab's slot's epoch: its filler back to its top). */
   readonly again?: number;
   /** The focus key of the control a search's result led to, which takes the focus as its page shows it. */

@@ -164,6 +164,9 @@ unsafe fn input_of(c: &InputC) -> Input {
         focus_in: if c.version >= 12 { c.focus_in } else { 0 },
         parked: Vec::new(),
         early: game_ui::input::Typed::default(),
+        // (version 14: where the wheel turned, and the present's number the output answers with)
+        wheel_at: (c.version >= 16 && c.flags & game_ui::input::flag::WHEEL_AT != 0).then_some(c.wheel_at),
+        serial: if c.version >= 16 { c.serial } else { 0 },
     }
 }
 

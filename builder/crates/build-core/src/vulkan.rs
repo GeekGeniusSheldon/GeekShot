@@ -24,6 +24,9 @@ pub struct Gpu {
     pub vendor: u32,
     /// The PCI device id.
     pub device: u32,
+    /// The driver's pipeline cache UUID for this device.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_uuid: Option<[u8; 16]>,
     /// `VkPhysicalDeviceType`: 1 integrated, 2 discrete, 3 virtual, 4 the CPU (a software renderer).
     pub kind: u32,
     /// `VkDriverId` (0 when the driver doesn't say: Vulkan before 1.2).
@@ -155,10 +158,10 @@ fn loader() -> Option<(String, GetInstanceProcAddr)> {
 
 #[cfg(windows)]
 fn loader() -> Option<(String, GetInstanceProcAddr)> {
-    use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+    use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW};
     let name: Vec<u16> = "vulkan-1.dll".encode_utf16().chain([0]).collect();
     // SAFETY: a NUL-ended name; the library stays loaded for the process.
-    let lib = unsafe { LoadLibraryW(name.as_ptr()) };
+    let lib = unsafe { LoadLibraryExW(name.as_ptr(), std::ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32) };
     if lib.is_null() {
         return None;
     }
@@ -178,6 +181,21 @@ fn loader() -> Option<(String, GetInstanceProcAddr)> {
 /// What this PC's Vulkan says now ([`Vulkan`]). It loads the drivers: a broken one may crash or hang here, so a caller
 /// that must go on asks it in a process of its own.
 pub fn probe() -> Vulkan {
+    probe_instance(false, false)
+}
+
+/// Ask the system loader for the adapter identities used by Windows Vulkan 1.3 pipeline caches.
+#[cfg(windows)]
+pub fn pipeline_cache_devices(validation: bool) -> Vulkan {
+    use windows_sys::Win32::System::LibraryLoader::{LOAD_LIBRARY_SEARCH_SYSTEM32, SetDefaultDllDirectories};
+    // SAFETY: this runs in the builder's dedicated probe process. DLLs requested by name must come from System32.
+    if unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) } == 0 {
+        return Vulkan::default();
+    }
+    probe_instance(true, validation)
+}
+
+fn probe_instance(pipeline_cache: bool, validation: bool) -> Vulkan {
     let mut out = Vulkan::default();
     let Some((file, gipa)) = loader() else { return out };
     out.loader_file = Some(file);
@@ -197,26 +215,31 @@ pub fn probe() -> Vulkan {
         unsafe { f(&mut loader_version) };
     }
     out.loader = Some(loader_version);
+    if pipeline_cache && loader_version < version(1, 3) {
+        return out;
+    }
     let Some(create) = get::<CreateInstance>(gipa, null, c"vkCreateInstance") else { return out };
     let app = ApplicationInfo {
         s_type: APPLICATION_INFO,
         next: std::ptr::null(),
-        application_name: c"longshot-builder doctor".as_ptr(),
+        application_name: if pipeline_cache { c"mkw-recomp" } else { c"longshot-builder doctor" }.as_ptr(),
         application_version: 0,
         engine_name: std::ptr::null(),
         engine_version: 0,
         // (the game asks for 1.3; a loader of before 1.1 refuses any version past 1.0)
         api_version: loader_version.min(version(1, 3)),
     };
+    let extensions = [c"VK_KHR_surface".as_ptr(), c"VK_KHR_win32_surface".as_ptr()];
+    let layers = [c"VK_LAYER_KHRONOS_validation".as_ptr()];
     let info = InstanceCreateInfo {
         s_type: INSTANCE_CREATE_INFO,
         next: std::ptr::null(),
         flags: 0,
         application_info: &app,
-        layer_count: 0,
-        layers: std::ptr::null(),
-        extension_count: 0,
-        extensions: std::ptr::null(),
+        layer_count: u32::from(validation),
+        layers: if validation { layers.as_ptr() } else { std::ptr::null() },
+        extension_count: if pipeline_cache { extensions.len() as u32 } else { 0 },
+        extensions: if pipeline_cache { extensions.as_ptr() } else { std::ptr::null() },
     };
     let mut instance: *mut c_void = null;
     // SAFETY: the create info and the application info live across the call; no allocator; `instance` is written.
@@ -228,7 +251,7 @@ pub fn probe() -> Vulkan {
     out.instance = true;
     let enumerate = get::<EnumeratePhysicalDevices>(gipa, instance, c"vkEnumeratePhysicalDevices");
     let properties = get::<GetProperties>(gipa, instance, c"vkGetPhysicalDeviceProperties");
-    let properties2 = if app.api_version >= version(1, 1) {
+    let properties2 = if !pipeline_cache && app.api_version >= version(1, 1) {
         get::<GetProperties2>(gipa, instance, c"vkGetPhysicalDeviceProperties2")
     } else {
         None
@@ -236,11 +259,17 @@ pub fn probe() -> Vulkan {
     if let (Some(enumerate), Some(properties)) = (enumerate, properties) {
         let mut n = 0u32;
         // SAFETY: the count's query (a null list), on the instance made above.
-        unsafe { enumerate(instance, &mut n, std::ptr::null_mut()) };
-        let mut devices = vec![std::ptr::null_mut::<c_void>(); n as usize];
-        // SAFETY: a list of `n` handles, as the count said; the call writes at most `n`.
-        unsafe { enumerate(instance, &mut n, devices.as_mut_ptr()) };
-        devices.truncate(n as usize);
+        let count = unsafe { enumerate(instance, &mut n, std::ptr::null_mut()) };
+        let mut devices = Vec::new();
+        if count == 0 && n != 0 {
+            devices.resize(n as usize, null);
+            // SAFETY: a list of `n` handles, as the count said; the call writes at most `n`.
+            if unsafe { enumerate(instance, &mut n, devices.as_mut_ptr()) } == 0 {
+                devices.truncate(n as usize);
+            } else {
+                devices.clear();
+            }
+        }
         for d in devices {
             let mut driver = DriverProperties {
                 s_type: PHYSICAL_DEVICE_DRIVER_PROPERTIES,
@@ -279,6 +308,7 @@ pub fn probe() -> Vulkan {
                 driver_version: p.driver_version,
                 vendor: p.vendor,
                 device: p.device,
+                cache_uuid: pipeline_cache.then_some(p.cache_uuid),
                 kind: p.kind,
                 driver_id: driver.driver_id,
                 driver_name: text(&driver.name),

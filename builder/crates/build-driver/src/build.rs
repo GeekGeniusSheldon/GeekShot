@@ -463,7 +463,7 @@ pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<
     let _game_lock = build_core::lock::GameLock::take(&p.out)?;
     fsx::write_if_changed(&p.work.dir.join(layout::GAME_NOTE), p.out.display().to_string().as_bytes())?;
     // (`dev runtime`: its caches seeded before anything reads them, the early preparation's choice among them)
-    let seeded = o.runtime.as_ref().map(|rt| rt.seed(&p.out, &p.root, r));
+    let seeded = o.runtime.as_ref().map(|rt| rt.seed(&p.out, &p.root, o.profile.as_deref(), r));
     let language = language(o, &p.out)?;
     // (the language an older game's menu may have chosen, read now: the install below can move a flat folder's layout)
     let menu_language = folder::menu_language(&p.out);
@@ -528,10 +528,19 @@ pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<
         env_settings.ngx_sdk.as_deref(),
         env_settings.sl_sdk.is_some(),
         o.streamline,
+        o.cache_only,
         &layout::cache_root(crate::env_os),
         &p.out,
         r,
     )?;
+    // (an upscaler whose files could not be downloaded: left out of this build, said, not refused: the player's Play
+    // must not stop on it; built in at a later play once its files are on this PC, crate::play::RebuildReason::Upscaler)
+    let mut o = o.clone();
+    for (u, why) in &fetched.left_out {
+        r.warn("upscaler_left_out", runtimes::left_out_text(*u, why, env_settings.windows));
+        o.upscalers.retain(|x| x != u);
+    }
+    let o = &o;
     let _read = st.game.read_exefs(&o.game, &p.work.exefs, &p.work.finish(), r)?;
     r.progress(0.3);
     let mut compile_opts = compile_options(p, &o.upscalers, fetched.ngx_sdk.as_deref())?;
@@ -898,8 +907,12 @@ pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<
         r.log(format!("the note of what the builder put in the game folder could not be written ({why})"));
     }
     let mut record = Record::new(&release, &o.game, &o.upscalers);
+    record.left_out = fetched.left_out.iter().map(|(u, _)| *u).collect();
     record.stamp = o.stamp.clone();
     record.features = folder::features(&features);
+    if !windows {
+        record.features.retain(|f| f != crate::dev_runtime::XESS_CACHE_SIDECAR_FEATURE);
+    }
     // (the mods whose code is in this build, as the game will compare them at its start)
     record.mods =
         Some(game_files::code_mods::stamp(o.profile.as_deref(), Some(&crate::play::mod_store()), &patches.switches));
@@ -964,7 +977,7 @@ pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<
     if prepared && let Some(s) = &seeded {
         crate::dev_runtime::prepared(&p.out, s.stamp.as_ref());
         if let Some(shared) = &s.shared {
-            crate::dev_runtime::publish(&p.out.join("cache"), shared, r);
+            crate::dev_runtime::publish(&p.out, o.profile.as_deref(), shared, r);
         }
     }
     if prepared && shader_start.elapsed().as_secs_f64() >= 1.0 {

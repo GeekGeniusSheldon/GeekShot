@@ -586,6 +586,14 @@ impl PlayerApi for Services {
         self.player_reset_air_peak(cx)
     }
 
+    fn set_speed_rate(&self, cx: &mut CallCx<'_>, rate: f64) -> ApiResult<bool> {
+        self.player_set_speed_rate(cx, rate)
+    }
+
+    fn clear_speed_rate(&self, cx: &mut CallCx<'_>) -> ApiResult<bool> {
+        Ok(self.player_clear_speed_rate(cx))
+    }
+
     fn set_age(&self, cx: &mut CallCx<'_>, age: &str, promise: Promise) -> ApiResult<()> {
         self.travel_age(cx, age, promise)
     }

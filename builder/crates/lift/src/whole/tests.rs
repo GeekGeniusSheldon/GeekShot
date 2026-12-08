@@ -829,6 +829,175 @@ fn a_far_host_function_is_cached_through_a_module_thunk_and_the_callee_is_the_mo
     let _ = std::fs::remove_dir_all(&d);
 }
 
+#[test]
+fn the_exclusive_monitor_reads_and_writes_guest_memory_sequentially_consistent() {
+    // (#1507: LDXR, LDAXR, STXR, STLXR and the pairs lower to the runtime's recomp_ldxr, recomp_stxr, recomp_ldxp and
+    // recomp_stxp whatever their acquire and release bits, so their ordering is these functions' own (sem's
+    // each_memory_ordering_class_lowers_with_its_ordering pins the calls). Built at -O2 as the game builds the runtime,
+    // on its own and as a game module's (build-compile's MODULE_C_FLAGS), each is checked at each size it takes: a
+    // wrapper per size calls it with the size a constant, flattened (every call inlined, so a call left is one out of
+    // reach), its body that size's path alone. Its atomic loads and compare-exchanges are its accesses at that size's
+    // widths, all seq_cst; its only other atomics are the page marks, release stores of one byte into the dirty-page
+    // table, which each store makes, every path to one through a compare-exchange)
+    let Some(cc) = clang() else { return };
+    // (a line as LLVM reads it, for its ordering: comments, attached metadata (alias scopes and the like), `volatile`
+    // and `weak` dropped: a weak compare-exchange may fail spuriously, as STXR may)
+    fn tidy(l: &str) -> String {
+        let l = l.split(';').next().unwrap_or("").split(", !").next().unwrap_or("");
+        l.split_whitespace().filter(|w| !["volatile", "weak"].contains(w)).collect::<Vec<_>>().join(" ")
+    }
+    // (whether every path from the entry to a page mark passes a compare-exchange first: the blocks walked from the
+    // entry, each walk stopping at a compare-exchange)
+    // (whether a line `found` picks is reached from the function's entry on a path through no line `stop` picks)
+    fn reached(lines: &[String], stop: &dyn Fn(&str) -> bool, found: &dyn Fn(&str) -> bool) -> bool {
+        let mut blocks: Vec<(String, Vec<&str>)> = vec![(String::new(), Vec::new())];
+        for l in lines {
+            match l.strip_suffix(':') {
+                // (the entry block, when clang names it)
+                Some(label) if blocks.len() == 1 && blocks[0].1.is_empty() => blocks[0].0 = format!("%{label}"),
+                Some(label) => blocks.push((format!("%{label}"), Vec::new())),
+                None => blocks.last_mut().unwrap().1.push(l),
+            }
+        }
+        let (mut seen, mut todo) = (vec![false; blocks.len()], vec![0]);
+        while let Some(i) = todo.pop() {
+            if std::mem::replace(&mut seen[i], true) {
+                continue;
+            }
+            let lines = &blocks[i].1;
+            let stop = lines.iter().position(|l| stop(l)).unwrap_or(lines.len());
+            if lines[..stop].iter().any(|l| found(l)) {
+                return true;
+            }
+            if stop < lines.len() {
+                continue;
+            }
+            for l in lines {
+                for (at, _) in l.match_indices("label %") {
+                    let to = &l[at + 6..];
+                    let to = &to[..to.find([',', ' ', ']']).unwrap_or(to.len())];
+                    todo.extend(blocks.iter().position(|(name, _)| name == to));
+                }
+            }
+        }
+        false
+    }
+    // (each wrapper: the function, its call, the widths of its loads and of its compare-exchanges (exactly these, each as
+    // many times), whether it marks)
+    let sizes = [("i8", 1), ("i16", 2), ("i32", 4), ("i64", 8)];
+    type Wrapper = (String, String, Vec<&'static str>, Vec<&'static str>, bool);
+    let mut wrappers: Vec<Wrapper> = Vec::new();
+    for (ty, n) in sizes {
+        wrappers.push((format!("ldxr_{n}"), format!("uint64_t r = recomp_ldxr(c, a, {n})"), vec![ty], vec![], false));
+        wrappers.push((format!("stxr_{n}"), format!("uint32_t r = recomp_stxr(c, a, {n}, x)"), vec![], vec![ty], true));
+    }
+    for (n, loads, swap) in [(4, vec!["i64"], "i64"), (8, vec!["i64", "i64"], "i128")] {
+        wrappers.push((
+            format!("ldxp_{n}"),
+            format!("int r = 0; recomp_ldxp(c, a, {n}, lo, hi)"),
+            loads,
+            vec![],
+            false,
+        ));
+        wrappers.push((
+            format!("stxp_{n}"),
+            format!("uint32_t r = recomp_stxp(c, a, {n}, x, y)"),
+            vec![],
+            vec![swap],
+            true,
+        ));
+    }
+    let mut c = String::from("#include \"a64_rt.c\"\n");
+    for (name, body, ..) in &wrappers {
+        c += &format!(
+            "__attribute__((flatten)) uint64_t t_{name}(GuestContext *c, uint64_t a, uint64_t x, uint64_t y, uint64_t *lo, \
+             uint64_t *hi) {{ {body}; return r; }}\n"
+        );
+    }
+    let d = scratch("monitor");
+    let rt = d.join("rt");
+    std::fs::create_dir_all(&rt).unwrap();
+    for (n, t) in files::RUNTIME {
+        std::fs::write(rt.join(n), t).unwrap();
+    }
+    std::fs::write(d.join("sizes.c"), c).unwrap();
+    for module in [&[][..], &["-fPIC", "-fvisibility=hidden", "-DA64_GAME_MODULE"]] {
+        let ll = d.join("sizes.ll");
+        let r = Command::new(&cc)
+            .args(["-O2", "-mcx16", "-fno-strict-aliasing", "-S", "-emit-llvm", "-I"])
+            .arg(&rt)
+            .args(module)
+            .arg(d.join("sizes.c"))
+            .arg("-o")
+            .arg(&ll)
+            .output()
+            .unwrap();
+        assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
+        let text = std::fs::read_to_string(&ll).unwrap();
+        for (name, _, loads, swaps, marking) in &wrappers {
+            let at = text.find(&format!(" @t_{name}(")).unwrap_or_else(|| panic!("no t_{name}"));
+            let body = &text[at..at + text[at..].find("\n}\n").expect("the function's end")];
+            let lines: Vec<String> = body.lines().skip(1).map(tidy).collect();
+            let marks = |p: &str| {
+                let def = format!("{p} = getelementptr ");
+                lines.iter().any(|l| l.starts_with(&def) && l.split_whitespace().any(|w| w == "@a64_dirty,"))
+            };
+            let (mut loaded, mut swapped, mut marked, mut from) = (Vec::new(), Vec::new(), 0, Vec::new());
+            for line in &lines {
+                let t: Vec<&str> = line.split_whitespace().collect();
+                if t.iter().any(|w| ["call", "invoke", "callbr"].contains(w)) {
+                    // (a call's accesses are not in this body: the check would miss them)
+                    assert!(
+                        line.contains("@llvm.") && !line.contains("@llvm.mem"),
+                        "t_{name} {module:?}: calls out: {line}"
+                    );
+                }
+                // (a plain store into the dirty-page table: a mark without its ordering)
+                if let ["store", _, _, "ptr", p, ..] = t[..] {
+                    let plain = marks(p.trim_end_matches(','));
+                    assert!(!plain, "t_{name} {module:?}: a plain store into the dirty-page table: {line}");
+                }
+                if !["atomic", "cmpxchg", "fence"].iter().any(|w| line.contains(w)) {
+                    continue;
+                }
+                match t[..] {
+                    [_, "=", "load", "atomic", ty, "ptr", p, "seq_cst,", "align", _] => {
+                        loaded.push(ty.trim_end_matches(','));
+                        from.push(p.to_string())
+                    }
+                    [_, "=", "cmpxchg", "ptr", _, ty, _, ty2, _, "seq_cst", "seq_cst,", "align", _] if ty == ty2 => {
+                        swapped.push(ty)
+                    }
+                    ["store", "atomic", "i8", "1,", "ptr", p, "release,", "align", "1"] if marks(p) => marked += 1,
+                    _ => panic!("t_{name} {module:?}: {line}"),
+                }
+            }
+            // (a mark: after the compare-exchange that wrote, on every path, so that it is never cleared before the bytes)
+            let swap = |l: &str| l.contains(" cmpxchg ");
+            let early = reached(&lines, &swap, &|l| l.starts_with("store atomic i8 1, ptr "));
+            assert!(!early, "t_{name} {module:?}: a mark before a compare-exchange:\n{body}");
+            // (each load on every path to a return: no path, a reservation's cached value's say, answers without it)
+            for load in lines.iter().filter(|l| l.contains(" = load atomic ")) {
+                let skipped = reached(&lines, &|l| l == load.as_str(), &|l| l.starts_with("ret "));
+                assert!(!skipped, "t_{name} {module:?}: a return without {load}:\n{body}");
+            }
+            assert_eq!(marked > 0, *marking, "t_{name} {module:?}: its marks:\n{body}");
+            // (each load its own address: LDXP's second doubleword is not its first again)
+            let mut distinct = from.clone();
+            distinct.sort_unstable();
+            distinct.dedup();
+            assert_eq!(distinct.len(), from.len(), "t_{name} {module:?}: two loads of one address:\n{body}");
+            for (got, want) in [(&mut loaded, loads), (&mut swapped, swaps)] {
+                got.sort_unstable();
+                let mut want = want.clone();
+                want.sort_unstable();
+                assert_eq!(*got, want, "t_{name} {module:?}:\n{body}");
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&d);
+}
+
 /// A lift of `o`, and what its log said (text).
 fn logged(o: &LiftOptions) -> (LiftOutcome, String) {
     #[derive(Clone)]

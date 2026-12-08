@@ -316,10 +316,231 @@ fn run_once(
     // (the game runs only with the builder's channel; this run asks it nothing)
     let passed = build_core::channel::Passed::default();
     let ends = build_core::channel::hello_only(&mut cmd, &passed)?;
-    let mut child = build_core::child::spawn(&mut cmd)?;
+    let child = build_core::child::spawn(&mut cmd)?;
     drop(ends);
     passed.pid.store(child.id(), std::sync::atomic::Ordering::SeqCst);
     started(child.id());
+    wait_for_child(child, line, stop)
+}
+
+/// The chosen device's vendor, device and UUID, in the byte order of a Vulkan cache header.
+pub(crate) type PipelineCacheIdentity = [u8; 24];
+
+/// The builder's private subcommand for its Windows pipeline cache probe.
+#[cfg(windows)]
+pub const PIPELINE_CACHE_PROBE_ARG: &str = "--probe-pipeline-cache-devices";
+
+/// Ask the system Vulkan driver from a bounded subprocess of the builder. Only GPU settings and switches are read
+/// from the game folder. The probe starts with the builder's own working directory and environment.
+#[cfg(windows)]
+pub(crate) fn pipeline_cache_identity(game: &Path, profile: Option<&Path>) -> Option<PipelineCacheIdentity> {
+    let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
+    let cwd = exe.parent()?;
+    if exe.starts_with(game.canonicalize().ok()?) {
+        return None;
+    }
+    let profile = profile.map(|p| game.join(p));
+    let get = |key: &str| match key {
+        "LONGSHOT_PROFILE" => profile.as_ref().map(|p| p.as_os_str().to_owned()),
+        "LONGSHOT_SET" => None, // game_env drops the inherited value before applying the preparation's switches file
+        _ => std::env::var_os(key),
+    };
+    let switches = build_core::game_env::resolve(&get, game, Some(game));
+    // Loader manifest overrides can point into the runtime. Skip publication if selecting the same device would
+    // require using an override that can load code, or applying the runtime's switches to the loader.
+    const LOADER_PATHS: [&str; 8] = [
+        "VK_DRIVER_FILES",
+        "VK_ICD_FILENAMES",
+        "VK_ADD_DRIVER_FILES",
+        "VK_LAYER_PATH",
+        "VK_ADD_LAYER_PATH",
+        "VK_IMPLICIT_LAYER_PATH",
+        "VK_ADD_IMPLICIT_LAYER_PATH",
+        "VK_LOADER_SETTINGS_PATH",
+    ];
+    if LOADER_PATHS.iter().any(|key| get(key).is_some_and(|v| !v.is_empty()))
+        || switches.set.iter().any(|(key, _)| key.starts_with("VK_") || key == "PATH")
+    {
+        return None;
+    }
+    let switch =
+        |key: &str| get(key).map(|s| s.to_string_lossy().into_owned()).or_else(|| switches.get(key).map(str::to_owned));
+    let validation = switch("RX_VK_VALIDATION")
+        .is_some_and(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "" | "0" | "false" | "off" | "no"));
+    let mut cmd = build_core::child::command(&exe);
+    cmd.args([PIPELINE_CACHE_PROBE_ARG, if validation { "1" } else { "0" }]).current_dir(cwd);
+    cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let child = build_core::child::spawn(&mut cmd).ok()?;
+    let result = std::cell::Cell::new(None);
+    let start = std::time::Instant::now();
+    let exit = wait_for_child(
+        child,
+        &|stream, line| {
+            if stream == Some("stdout")
+                && let Ok(devices) = serde_json::from_str::<build_core::vulkan::Vulkan>(line)
+            {
+                result.set(Some(devices));
+            }
+        },
+        &|| start.elapsed() >= Duration::from_secs(10),
+    );
+    if !matches!(exit, Ok(Some(0))) {
+        return None;
+    }
+    let devices = result.into_inner()?;
+    let raw = switch("RX_VK_DEVICE");
+    let (mut menu, card) = if raw.is_none() { gpu_settings(game, profile.as_deref()) } else { (0, String::new()) };
+    if let Some(value) = switch("LONGSHOT_SET") {
+        let (entries, _) = api::settings::run_entries::parse(&value);
+        if let Some(value) = entries.get(&("system/graphics".to_owned(), "gpu_device".to_owned()))
+            && let Ok(n) = value.trim().trim_matches('"').parse::<i64>()
+            && n >= 0
+        {
+            menu = usize::try_from(n.min(i64::from(i32::MAX))).unwrap_or_default();
+        }
+    }
+    selected_pipeline_cache_identity(&devices.gpus, raw.as_deref(), menu, &card)
+}
+
+/// The game's GPU row from settings.toml or an older settings file, and its saved card ID (gpu_choice.h).
+#[cfg(any(windows, test))]
+fn gpu_settings(game: &Path, profile: Option<&Path>) -> (usize, String) {
+    let path = crate::folder::settings_path(profile, game);
+    let dir = path.parent().expect("settings folder").to_path_buf();
+    let mut menu = 0;
+    let mut card = String::new();
+    let mut launcher_read = String::new();
+    let ini = |text: &str, key: &str| {
+        text.lines().rev().filter_map(|line| line.split_once('=')).find(|&(k, _)| k == key).map(|(_, v)| v.to_owned())
+    };
+    // Look in the old locations the builder would move or copy at game startup. Give-back only reads them.
+    let path = if profile.is_none() && !dir.join("settings.toml").exists() && game.join("settings.toml").is_file() {
+        game.join("settings.toml")
+    } else if path.extension().is_some_and(|ext| ext != "toml") && !dir.join("settings.ini").exists() {
+        let old = profile.unwrap_or(game).join("settings.ini");
+        if old.is_file() {
+            old
+        } else if !path.exists() {
+            let game_dir = build_core::settings_folder::game_folder_dir(game, build_core::game_layout::organized(game));
+            [game_dir.join("settings.ini"), game.join("longshot_options.ini")]
+                .into_iter()
+                .find(|p| p.is_file())
+                .unwrap_or(path)
+        } else {
+            path
+        }
+    } else {
+        path
+    };
+    if let Ok(text) = std::fs::read_to_string(&path) {
+        if path.extension().is_some_and(|ext| ext == "toml") {
+            if let Ok(doc) = text.parse::<toml::Table>() {
+                for table in doc.values().filter_map(toml::Value::as_table) {
+                    if let Some(value) = table.get("gpu_device")
+                        && let Some(n) = value.as_integer().or_else(|| value.as_str()?.trim().parse().ok())
+                        && n >= 0
+                    {
+                        menu = n.min(i64::from(i32::MAX)) as usize;
+                    }
+                    if let Some(value) = table.get("gpu_device_id").and_then(toml::Value::as_str) {
+                        card = value.to_owned();
+                    }
+                    if let Some(value) = table.get("launcher_read").and_then(toml::Value::as_str) {
+                        launcher_read = value.to_owned();
+                    }
+                }
+            }
+        } else {
+            menu = ini(&text, "gpu_device").map_or(0, |s| atoi(&s).max(0) as usize);
+            card = ini(&text, "gpu_device_id").unwrap_or_default();
+            launcher_read = ini(&text, "launcher_read").unwrap_or_default();
+        }
+    }
+    if let Ok(text) = std::fs::read_to_string(dir.join(launcher_profile::SETTINGS_LAUNCHER))
+        && let Some(value) = ini(&text, "gpu_device")
+    {
+        let n = atoi(&value).max(0) as usize;
+        if !launcher_read
+            .split(';')
+            .filter_map(|s| s.split_once('='))
+            .any(|(key, value)| key == "gpu_device" && atoi(value).max(0) as usize == n)
+        {
+            menu = n;
+        }
+    }
+    (menu, card)
+}
+
+#[cfg(any(windows, test))]
+fn atoi(value: &str) -> i32 {
+    let value = value.trim_start_matches([' ', '\t', '\n', '\r', '\x0b', '\x0c']);
+    let sign_len = usize::from(value.starts_with(['+', '-']));
+    let digits = value[sign_len..].bytes().take_while(u8::is_ascii_digit).count();
+    if digits == 0 {
+        return 0;
+    }
+    value[..sign_len + digits].parse().unwrap_or(if value.starts_with('-') { i32::MIN } else { i32::MAX })
+}
+
+/// Match vk_main.cpp's pick_device: raw index, saved card (or one-based menu index), then score and driver version.
+#[cfg(any(windows, test))]
+fn selected_pipeline_cache_identity(
+    devices: &[build_core::vulkan::Gpu],
+    raw: Option<&str>,
+    menu: usize,
+    card: &str,
+) -> Option<PipelineCacheIdentity> {
+    let valid = |gpu: &&build_core::vulkan::Gpu| gpu.api >= build_core::vulkan::version(1, 3);
+    let usable = || devices.iter().filter(valid);
+    let card = card.split([' ', '\t', '\r', '\n', '\0']).next().unwrap_or_default();
+    let preferred = match raw {
+        Some(raw) => (!raw.is_empty())
+            .then(|| atoi(raw))
+            .and_then(|n| usize::try_from(n).ok())
+            .and_then(|n| devices.get(n))
+            .filter(valid),
+        None if card.is_empty() => menu.checked_sub(1).and_then(|n| usable().nth(n)),
+        None => {
+            let mut fields = card.split(':');
+            let hex = |s: &str| u32::from_str_radix(s.trim_start_matches("0x"), 16).ok();
+            let ids = fields.next().and_then(hex).zip(fields.next().and_then(hex));
+            let nth = fields.next().and_then(|s| s.parse::<usize>().ok());
+            match (ids, nth, fields.next()) {
+                (Some((vendor, device)), Some(nth), None) => {
+                    let mut matching = usable().filter(|g| g.vendor == vendor && g.device == device);
+                    let mut last = matching.next();
+                    for gpu in matching.take(nth) {
+                        last = Some(gpu);
+                    }
+                    last
+                }
+                _ => None,
+            }
+        }
+    };
+    // max_by_key prefers the last equal element. The renderer keeps the first.
+    let gpu = preferred.or_else(|| {
+        usable().rev().max_by_key(|g| {
+            let score = match g.kind {
+                2 => 2,
+                1 => 1,
+                _ => 0,
+            };
+            (score, g.driver_version)
+        })
+    })?;
+    let mut identity = [0; 24];
+    identity[..4].copy_from_slice(&gpu.vendor.to_le_bytes());
+    identity[4..8].copy_from_slice(&gpu.device.to_le_bytes());
+    identity[8..].copy_from_slice(&gpu.cache_uuid?);
+    Some(identity)
+}
+
+fn wait_for_child(
+    mut child: std::process::Child,
+    line: &dyn Fn(Option<&'static str>, &str),
+    stop: &dyn Fn() -> bool,
+) -> std::io::Result<Option<i32>> {
     let (tx, rx) = mpsc::channel();
     for (stream, pipe) in [
         ("stdout", Box::new(child.stdout.take().expect("piped")) as Box<dyn std::io::Read + Send>),
@@ -342,7 +563,7 @@ fn run_once(
                 heard = std::time::Instant::now();
                 line(Some(stream), &l);
             }
-            Err(mpsc::RecvTimeoutError::Disconnected) => break child.wait()?,
+            Err(mpsc::RecvTimeoutError::Disconnected) => std::thread::sleep(POLL),
             Err(mpsc::RecvTimeoutError::Timeout) => {}
         }
         if stop() || heard.elapsed() >= SILENCE {
@@ -1324,6 +1545,50 @@ pub fn not_prepared(r: &Reporter, why: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pipeline_cache_probe_selects_the_same_gpu_as_the_renderer() {
+        use build_core::vulkan::{Gpu, version};
+        let gpu = |minor, kind, driver_version, uuid| Gpu {
+            api: version(1, minor),
+            kind,
+            driver_version,
+            vendor: 0x8086,
+            device: 0x56a0,
+            cache_uuid: Some([uuid; 16]),
+            ..Gpu::default()
+        };
+        let devices = [gpu(2, 2, 100, 0), gpu(3, 1, 50, 1), gpu(3, 2, 20, 2), gpu(3, 2, 20, 3)];
+        let selected = |raw, menu, card| selected_pipeline_cache_identity(&devices, raw, menu, card).unwrap();
+        let mut integrated = [1; 24];
+        integrated[..8].copy_from_slice(&[0x86, 0x80, 0, 0, 0xa0, 0x56, 0, 0]);
+        assert_eq!(selected(Some("1"), 2, "8086:56a0:1"), integrated);
+        assert_eq!(selected(None, 1, ""), integrated);
+        assert_eq!(selected(None, 2, "8086:56a0:0"), integrated);
+        assert_eq!(selected(None, 1, "8086:56a0:5")[8], 3, "last matching card");
+        assert_eq!(selected(None, 1, "10de:1:0")[8], 2, "missing saved card falls back to Auto");
+        assert_eq!(selected(Some("0"), 1, "")[8], 2, "raw index without Vulkan 1.3 falls back to Auto");
+        assert_eq!(selected(Some(""), 1, "")[8], 2, "an empty RX_VK_DEVICE overrides the menu");
+    }
+
+    #[test]
+    fn pipeline_cache_probe_reads_gpu_preferences_from_settings() {
+        let game = crate::scratch("pipeline-cache-gpu-settings");
+        let dir = game.join("settings");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(game.join("longshot_options.ini"), "gpu_device=2\ngpu_device_id=8086:56a0:0\n").unwrap();
+        assert_eq!(gpu_settings(&game, None), (2, "8086:56a0:0".into()));
+        std::fs::write(
+            dir.join("settings.toml"),
+            "[\"system/graphics\"]\ngpu_device = 1\ngpu_device_id = \"8086:56a0:1\"\n[lines]\nlauncher_read = \"gpu_device=2\"\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("launcher.ini"), "gpu_device=2\n").unwrap();
+        assert_eq!(gpu_settings(&game, None), (1, "8086:56a0:1".into()));
+        std::fs::write(dir.join("launcher.ini"), "gpu_device=3\n").unwrap();
+        assert_eq!(gpu_settings(&game, None), (3, "8086:56a0:1".into()));
+        std::fs::remove_dir_all(game).unwrap();
+    }
 
     #[test]
     fn scene_mode_follows_profile_and_switch_sources() {

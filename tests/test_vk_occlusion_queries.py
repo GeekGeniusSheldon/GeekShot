@@ -54,7 +54,7 @@ def ring_code(text):
     start = text.index("constexpr uint64_t kOccPool")
     end = text.index("/// The next recording slot, begun")
     code = text[start:end]
-    return code.replace(block(code, "bool occ_queries_on()"), "")
+    return code.replace(block(code, "bool occ_queries_on()"), "").replace(block(code, "bool occ_can_list()"), "")
 
 
 def guard_code(text):
@@ -103,6 +103,7 @@ void logf(const char*, ...) {}
 '''
 
 FIXTURE = COMMON + r'''
+void occ_list_log() {}
 // (policy.occ_copy: the copies on, as device_policy.h has them for Intel's Windows driver on a discrete GPU)
 struct {
     VkDevice device = nullptr;
@@ -709,14 +710,20 @@ int main() {
 }
 '''
 
-# occ_queries_on() alone: what each environment gives
+# Query pool setup and the readiness seen by submit.
 SWITCH = COMMON + r'''
+%GATE%
 struct { VkDevice device = nullptr; bool host_query_reset = true, occlusion_precise = true; } dev;
 #define VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO 11
 #define VK_QUERY_TYPE_OCCLUSION 0
 struct VkQueryPoolCreateInfo { int sType; const void* pNext = nullptr; int flags = 0; int queryType = 0; uint32_t queryCount = 0; int stats = 0; };
-VkResult vkCreateQueryPool(VkDevice, const VkQueryPoolCreateInfo*, const void*, VkQueryPool* p) { *p = (VkQueryPool)1; return VK_SUCCESS; }
-void vkResetQueryPool(VkDevice, VkQueryPool, uint32_t, uint32_t) {}
+VkResult vkCreateQueryPool(VkDevice, const VkQueryPoolCreateInfo*, const void*, VkQueryPool* p) {
+    CHECK(!occ_can_list());
+    if (std::getenv("FAKE_OCC_POOL_FAILURE")) return -1;
+    *p = (VkQueryPool)1;
+    return VK_SUCCESS;
+}
+void vkResetQueryPool(VkDevice, VkQueryPool, uint32_t, uint32_t) { CHECK(!occ_can_list()); }
 constexpr uint64_t kOccPool = 1 << 16;
 VkQueryPool occ_pool = VK_NULL_HANDLE;
 #define VK_BUFFER_USAGE_TRANSFER_DST_BIT 2
@@ -729,17 +736,28 @@ bool create_buffer_cached(uint64_t, uint32_t, VkBuffer&, VmaAllocation&, void**,
 bool host_coherent(VmaAllocation) { return false; }
 void destroy_buffer(VkBuffer, VmaAllocation) {}
 ''' + "%SWITCH%" + r'''
-int main() { std::printf("%d\n", occ_queries_on() ? 1 : 0); }
+int main() {
+    dev.host_query_reset = !std::getenv("FAKE_OCC_NO_HOST_RESET");
+    CHECK(!occ_can_list());
+    const bool on = occ_queries_on();
+    CHECK(occ_can_list() == on);
+    std::printf("%d\n", on ? 1 : 0);
+}
 '''
 
 SWITCH_CASES = [
     ({}, 1),
     ({"RX_VK_OCC_QUERIES": "0"}, 0),
+    ({"RX_VK_OCC_QUERIES": "off"}, 0),
     ({"RX_VK_OCC_QUERIES": "1"}, 1),
+    ({"RX_VK_OCC_QUERIES": "2"}, 1),
     ({"RX_VK_OCC_FIXED": "4096"}, 0),
     ({"RX_VK_OCC_QUERIES": "1", "RX_VK_OCC_FIXED": "4096"}, 0),   # (the fixed value wins, as documented)
+    ({"RX_VK_OCC_QUERIES": "0", "RX_VK_OCC_FIXED": "1"}, 0),
     ({"RX_VK_OCC_QUERIES": "2", "RX_VK_OCC_FIXED": "-1"}, 0),
     ({"RX_VK_ASYNC": "1"}, 1),   # (the render thread keeps them; no async_on() here: occ_queries_on must not ask it)
+    ({"FAKE_OCC_NO_HOST_RESET": "1"}, 0),
+    ({"FAKE_OCC_POOL_FAILURE": "1"}, 0),
 ]
 
 # occ_copy_wanted() alone (the occlusion_copy setting): on by default with Intel's Windows driver on a discrete GPU only,
@@ -804,7 +822,7 @@ def check_wiring(replay, draw):
     assert "occ_state_copied(it->second);" in block(replay, "void use_queue_state(uint64_t queue) {")
     # work held back at an event wait: its reports visible until replayed
     run = block(replay, "bool run_submit(")
-    assert run.index("if (value > q.ahead_upto) {") < run.index("occ_visible_ahead(handles, n, cb, stop);")
+    assert run.index("if (value > q.ahead_upto) {") < run.index("occ_visible_ahead(handles, n, cb, stop, occ_list);")
     job = block(replay, "void submit_job(")
     assert job.index("occ_visible_ahead(") < job.index("later.push_back(")
     # the harvest runs as each recording begins
@@ -866,14 +884,16 @@ def main():
         code = FIXTURE.replace("%RING%", ring_code(replay)).replace("%GUARD%", guard_code(draw))
         code = code.replace("%BATCH%", batch_code(draw))
         subprocess.run([str(compile_and_run(args.cxx, tmp, "ring", code))], check=True)
-        exe = compile_and_run(args.cxx, tmp, "switch", SWITCH.replace("%SWITCH%", block(replay, "bool occ_queries_on()")))
+        gate = replay[replay.index("std::atomic<bool> occ_pool_ready"):replay.index("bool occ_queries_on()")]
+        code = SWITCH.replace("%GATE%", gate).replace("%SWITCH%", block(replay, "bool occ_queries_on()"))
+        exe = compile_and_run(args.cxx, tmp, "switch", code)
         for extra, want in SWITCH_CASES:
-            env = {k: v for k, v in os.environ.items() if not k.startswith(("RX_VK_OCC", "RX_VK_ASYNC"))}
+            env = {k: v for k, v in os.environ.items() if not k.startswith(("RX_VK_OCC", "RX_VK_ASYNC", "FAKE_OCC_"))}
             env.update(extra)
             got = int(subprocess.run([str(exe)], check=True, capture_output=True, text=True, env=env).stdout.strip())
             if got != want:
                 sys.exit("occ_queries_on() with %s: %d, want %d" % (extra, got, want))
-        print("PASS: occ_queries_on(): RX_VK_OCC_FIXED wins over RX_VK_OCC_QUERIES; on with RX_VK_ASYNC=1 (the render thread)")
+        print("PASS: occlusion query switches and list readiness after successful pool setup")
         # (-isystem: the renderer's headers are not this check's to warn about)
         policy_headers = ["-isystem", str(REPLAY.parent)] + (["-isystem", str(args.headers)] if args.headers and args.headers.resolve() not in SYSTEM_INCLUDES else [])
         exe = compile_and_run(args.cxx, tmp, "copy", COPY_SWITCH.replace("%COPY%", block(replay, "bool occ_copy_wanted()")),

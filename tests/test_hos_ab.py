@@ -376,6 +376,9 @@ WIRED = {
     # ring's y and z words are 1 for every value (filled once, slots at 48 bytes): tests/test_mesh_conv.py flips it between
     # recordings)
     "RX_VK_MESH_CONV": "gpu/vk/vk_draw.cpp",
+    # (read at each recording's start: a batch of the mesh fallback's draws is drawn before its recording ends, so each recording
+    # batches or not, whole; the records buffer has the slices' room either way, and a draw alone pushes a shift of 0)
+    "RX_VK_FALLBACK_OVERLAP": "gpu/vk/vk_draw.cpp",
     # (read at each recording's start: when mode changes, gpu_wrote and gpu_owned migrate cleanly between legacy std::map and
     # the 2-level B-Trees via sync_from/sync_to, and TexGetMemo hits validate against destroy_gen)
     "RX_VK_TEX_BTREE_GET_FAST": "gpu/vk/vk_texture.cpp",

@@ -10,6 +10,7 @@ fn gpu(name: &str, api: u32, kind: u32, driver_version: u32) -> Gpu {
         driver_version,
         vendor: 0x1002,
         device: 0x73df,
+        cache_uuid: None,
         driver_id: 0,
         driver_name: String::new(),
         driver_info: String::new(),

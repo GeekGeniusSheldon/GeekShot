@@ -39,10 +39,12 @@ static void ReleaseSRWLockExclusive(SRWLOCK *lock) { lock->unlock(); }
 #endif
 #endif
 static volatile int present_interval = 1;
+#ifndef TRACE_HAS_LOCAL_PACING
 static int movie_raised;   /* (no movie here) */
 static int menu_mhz;   /* (nor a menu) */
 static int title_up;   /* (nor the title screen) */
 static int game_loading(void) { return 0; }
+#endif
 static int64_t next_frame_at, window_start, frames_in_window, shown_at[16];
 static volatile LONG64 presents, shown_count;
 static volatile uint64_t hos_mkw_pacer;
@@ -83,14 +85,16 @@ static void hos_vcore_back(void) { clock_now += back_work; }
 static int64_t hos_now_ns(void) { ++reads; return clock_now; }
 static void hos_sleep_ns(int64_t ns) { (void)ns; ++sleeps; }
 static void scan_dt(long long frame) { (void)frame; ++scans; }
-static void realtime_step(int64_t now, int cap) { (void)now; (void)cap; ++steps; }
+static uint32_t realtime_step(int64_t now, int cap) { (void)now; ++steps; return (uint32_t)cap; }
+#ifndef TRACE_HAS_LOCAL_PACING
 static void fps_refresh(void) {}
+static int fps_max(void) { return 60; }   /* (nn_vi.c's Frame rate cap: the console's 60 here) */
+#endif
 static int env_on(const char *name) { (void)name; return 0; }
 static int env_on_or(const char *name, int fallback) { (void)name; return fallback; }
 static int hos_ab_value(const char *name, int normal) { (void)name; return normal; }
 static void hos_log(const char *fmt, ...) { (void)fmt; }
 static uint64_t hos_ticks(void) { return 0; }
-static int fps_max(void) { return 60; }   /* (nn_vi.c's Frame rate cap: the console's 60 here) */
 '''
 
 WINDOWS_SHUTDOWN = r'''
@@ -202,6 +206,10 @@ def main():
     trace = between(source, "int hos_vi_present_trace_enabled(", "void hos_vi_native_presented(")
     has_end = "void hos_vi_present_trace_end(" in trace
     actual = block(source, "void hos_vi_native_presented(")
+    pacing = ""
+    if "const ViPacing pacing = fps_refresh();" in actual:
+        pacing_type = between(source, "typedef struct {\n    int cap, movie, menu_mhz, title, loading;", "/* (the time between")
+        pacing = pacing_type + "static ViPacing fps_refresh(void) { return {60, 0, 0, 0, 0}; }"
     if "static int64_t present_period(" in source:   # (the presents' period and slack, beside the cap's code)
         start = source.index("static int64_t present_period(")
         end = source.index("\n", source.index("static int64_t present_slack(", start))
@@ -219,7 +227,9 @@ def main():
     with tempfile.TemporaryDirectory(prefix="present-trace-") as tmp:
         folder = Path(tmp)
         cpp, exe = folder / "fixture.cpp", folder / "fixture.exe"
-        body = "\n".join(["#define TRACE_HAS_END" if has_end else "", PREFIX, trace, actual, present, windows, SUFFIX])
+        body = "\n".join(["#define TRACE_HAS_END" if has_end else "",
+                          "#define TRACE_HAS_LOCAL_PACING" if pacing else "",
+                          PREFIX, pacing, trace, actual, present, windows, SUFFIX])
         cpp.write_text(body, encoding="utf-8")
         if Path(args.cxx).name.lower() in ("cl", "cl.exe", "clang-cl", "clang-cl.exe"):
             command = [args.cxx, "/nologo", "/std:c++17", "/EHsc", "/W4", "/WX", str(cpp),

@@ -247,7 +247,7 @@ def main():
     args = parser.parse_args()
     src = (args.source / "gpu/vk/vk_draw.cpp").read_text(encoding="utf-8")
     try:
-        helper_start = src.index("static bool writes_memory(const Program& p)")
+        helper_start = src.index("static bool writes_memory(const Program& p) {")  # (its definition: a declaration comes before)
         helper_end = src.index("enum class FallbackRole", helper_start)
         start = src.index("    static const bool always_wait =", src.index("void draw(VkCommandBuffer"))
         # (the block ended at draw()'s `cur_program = &p;`, a thread-local that is now dynamic_state's argument: it ends at

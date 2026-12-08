@@ -35,12 +35,15 @@ profile-mods.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+# (`runtimes import`: a vendor's repository ZIP read as it is, on every system: build-tools' version and features)
+zip = { version = "9.1", default-features = false, features = ["deflate-flate2"] }
 ruzstd.workspace = true
 # (the script system mods' shipped files: the rule the game's table of them is hashed by)
 schema.workspace = true
 memmap2.workspace = true
 sha1_smol.workspace = true
 sites.workspace = true
+toml.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true

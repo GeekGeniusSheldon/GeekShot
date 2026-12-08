@@ -463,6 +463,7 @@ public:
     Id mesh_fallback_vec4_ptr{};   ///< (BC-1a) the same for a block of four u32
     u32 mesh_fallback_payload_member_index{};
     u32 mesh_fallback_records_member_index{};
+    u32 mesh_fallback_fit_shift_member_index{};
     u32 mesh_fallback_indirect_input_member_index{};
     /// A pointer to the u32 at a PhysicalStorageBuffer device address
     Id MeshFallbackWord(Id address);

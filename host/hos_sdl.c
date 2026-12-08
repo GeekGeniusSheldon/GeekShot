@@ -58,6 +58,7 @@ static struct {
     void *PadTriggers, *HidOpenPath, *HidWrite, *HidClose, *HidReadTimeout;
     void *GetGamepads, *GetGamepadID, *Free;   /* (SDL3) */
     void *NumJoysticks, *IsGameController, *DeviceInstanceID, *GetJoystick, *JoystickInstanceID;   /* (SDL2; GetJoystick also SDL3's diagnostics) */
+    void *GetVersion;   /* (SDL2: whether its wheel event gives the cursor's point, read_event; optional) */
 } f;
 #define CALL(type, fn) ((type)f.fn)
 
@@ -182,6 +183,7 @@ static int get_all(HMODULE m, int three) {
         GET(DeviceInstanceID, "SDL_JoystickGetDeviceInstanceID");
         GET(GetJoystick, "SDL_GameControllerGetJoystick");
         GET(JoystickInstanceID, "SDL_JoystickInstanceID");
+        *(FARPROC *)&f.GetVersion = GetProcAddress(m, "SDL_GetVersion");
     }
 #undef GET2
 #undef GET
@@ -680,11 +682,13 @@ static void read_event(const uint8_t *raw, HosSdlEvent *e) {
             e->button = raw[24];
             memcpy(&e->x, raw + 28, 4), memcpy(&e->y, raw + 32, 4);
             break;
-        case 0x403: {   /* (SDL_MouseWheelEvent: y at 28, a float; direction at 32, 1 flipped) */
+        case 0x403: {   /* (SDL_MouseWheelEvent: y at 28, a float; direction at 32, 1 flipped; mouse_x and mouse_y at 36
+                           and 40, floats) */
             uint32_t dir;
             e->type = HOS_SDL_EV_MOUSE_WHEEL;
             memcpy(&e->wheel, raw + 28, 4), memcpy(&dir, raw + 32, 4);
             if (dir == 1) e->wheel = -e->wheel;
+            memcpy(&e->x, raw + 36, 4), memcpy(&e->y, raw + 40, 4), e->at = 1;
             break;
         }
         }
@@ -726,11 +730,20 @@ static void read_event(const uint8_t *raw, HosSdlEvent *e) {
         e->button = raw[16];
         memcpy(i, raw + 20, 8), e->x = (float)i[0], e->y = (float)i[1];
         break;
-    case 0x403: {   /* (SDL_MouseWheelEvent: y at 20, whole notches; direction at 24, 1 flipped) */
+    case 0x403: {   /* (SDL_MouseWheelEvent: y at 20, whole notches; direction at 24, 1 flipped; mouseX and mouseY at 36
+                       and 40, whole pixels, since 2.26) */
         uint32_t dir;
         e->type = HOS_SDL_EV_MOUSE_WHEEL;
         memcpy(i, raw + 20, 4), memcpy(&dir, raw + 24, 4);
         e->wheel = (float)(dir == 1 ? -i[0] : i[0]);
+        static int at = -1;   /* (mouseX and mouseY came in 2.26: an older SDL2's bytes there are not a point; asked once,
+                                 on the window's thread) */
+        if (at < 0) {
+            uint8_t v[3] = {0};
+            if (f.GetVersion) CALL(void (*)(uint8_t *), GetVersion)(v);
+            at = v[0] == 2 && v[1] >= 26;
+        }
+        if (at) memcpy(i, raw + 36, 8), e->x = (float)i[0], e->y = (float)i[1], e->at = 1;
         break;
     }
     }

@@ -1040,5 +1040,14 @@
  "Ray tracing settings": "光線追蹤設定",
  "[EXPERIMENTAL] Opens the Ray tracing settings page: ambient occlusion, sun and lamp shadows, global illumination, lantern lights and reflections, each set on its own.": "[實驗性] 開啟「光線追蹤設定」頁面：環境光遮蔽、太陽和燈光陰影、全域光照、燈籠光照和反射，各自單獨設定。",
  "Plays the chosen game sounds on a DualSense's speaker. Turn off to play all of them on the TV without losing your per-sound choices.": "透過 DualSense 手把的揚聲器播放所選遊戲聲音。關閉後將全部改由電視播放，且不會遺失各項聲音的個別設定。",
- "Frame generation keeps Reflex on: Off is On here.": "畫格生成會保持 Reflex 開啟：此處「關閉」即為「開啟」。"
+ "Frame generation keeps Reflex on: Off is On here.": "畫格生成會保持 Reflex 開啟：此處「關閉」即為「開啟」。",
+ "Save and Quit": "儲存並結束",
+ "Save and Restart": "儲存並重新啟動",
+ "Quit without saving": "不儲存直接結束",
+ "Restart without saving": "不儲存直接重新啟動",
+ "Saving…": "儲存中…",
+ "Game saved.": "遊戲已儲存。",
+ "The game couldn't be saved now.": "目前無法儲存遊戲。",
+ "OK": "確定",
+ "Saves your progress now, as an autosave.": "立即將進度儲存為自動存檔。"
 }

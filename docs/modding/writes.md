@@ -10,7 +10,10 @@ and range, and a short deny list covers flags a mod must not write blind") and 1
 [Plan](https://git.magicbean.dev/MagicBeanDev/Longshot/wiki/Modding-API-Plan).
 
 > **Status:** written and tested without the game (the fake game, and the runtime with a scripted game); **not yet run
-> in the game.** What a game run has to confirm is listed [at the end](#not-yet-checked-in-the-game).
+> in the game**, but for `player.setSpeedRate` and `clearSpeedRate`: run in the game on Windows (walk, run and swim
+> at 2x and 0.5x and after the clear, with the Cheats mod's Movement speed too, another mod's call refused, the hold
+> let go when its mod stopped; Linux and the Steam Deck not yet). What a game run has to confirm for the rest is
+> listed [at the end](#not-yet-checked-in-the-game).
 
 ## What a mod can write
 
@@ -20,9 +23,10 @@ and range, and a short deny list covers flags a mod must not write blind") and 1
 | `player.set({ life?, rupees? })` (`longshot/player`) | Link's health (`PlayerStatus.Life`, quarter hearts) and the rupees he carries (`PlayerStatus.CurrentRupee`): the fields given, all of them or none | life 0 to his heart containers (`player.state().maxLife`); rupees 0 to 999 |
 | `player.setPosition(position)` (`longshot/player`) | where Link stands in his map: his character controller is asked to go there at his next update, as the Debug tab's Mark and Return move him | metres, finite, within 1,000 km of the origin |
 | `player.resetAirPeak()` (`longshot/player`) | the highest point of Link's jump (`player.state().airPeakY`), set to his y now, as the game sets it while he stands: a jump after it peaks from here, and a fall (his fall damage too) is measured from here. For a practice tool that measures each try from the same start | none |
+| `player.setSpeedRate(rate)`, `player.clearSpeedRate()` (`longshot/player`) | Link's movement speed while the player steers him (walk, run, swim), held at `rate` times his own until cleared or the mod stops, as the Cheats mod's Movement speed scales it and multiplied with it (the two together 0.25 to 4 times his own). One mod holds it at once. `setSpeedRate` is taken in play only (`false` outside it, whoever holds the rate); in play, another mod's `setSpeedRate` throws `ArgumentError` naming the holder. `clearSpeedRate` ends the mod's own hold at any time, a load too (`true` when it held one) | 0.25 to 4 |
 | `world.travel(map)` (`longshot/world`), `player.setAge(age)` (`longshot/player`) | the map Link is in, or his age (the game's own `Sequence_IsChildhood`, then the map loaded again for that age): through the game's own map change, the event request an entrance sends, as the Debug tab's Teleport and Switch age do. [`world.destinations()`](reference.md) lists the maps | a destination's map; `"child"` or `"adult"` |
 
-The first four return a boolean: **`true`** when the write is taken, **`false`** when the game is not in play now and nothing was
+The first four, and `player.setSpeedRate`, return a boolean: **`true`** when the write is taken, **`false`** when the game is not in play now and nothing was
 written (see [When](#when-a-write-lands)). A rule a write breaks whenever it is asked (the deny list, a kind no mod
 writes, a value out of range) throws instead. For `player.resetAirPeak()`, `true` means the reset was accepted into the
 queue for Link's next update: one he does not take within three frames is dropped. It is a write of its own, never
@@ -75,6 +79,14 @@ How the game takes it: a **counter** (an Int flag: life, rupees, the game's othe
 **switch** (a Bool flag) goes through the game's own setter, the one it uses itself, which also queues the save's copy
 and is applied at the game's next update. Either way the next frame reads it.
 
+**A speed rate is a hold, not a queued write.** `player.setSpeedRate` follows the first rule (taken in play only, `false`
+outside it), but nothing waits for the frame's writes: a taken call sets the rate at once, in Longshot's own state, and
+Link's next update takes it, and each update after it, across maps and loads, until it is cleared.
+`player.clearSpeedRate` is not a write either: it ends the mod's own hold at any time, in a load or on the title
+screen too. From his next update his speed is what the Cheats mod's Movement speed alone makes it: his own at 100%,
+twice it at 200%, as before the hold (the two multiply while it lasts). Neither counts toward the frame's 64 writes,
+and the table below is the flags' and `player.set`'s.
+
 **What is refused, and how.** In this order (the game and the fake game alike):
 
 | Check | Result |
@@ -85,7 +97,7 @@ and is applied at the game's next update. Either way the next frame reads it.
 | the flag does not exist in this game build | `UnknownNameError` (`player.set`: `false`, its flags are not there now) |
 | the flag is not a switch or a counter (an option, a text, a float...) | `WriteRefusedError`, `reason` `"kind"` |
 | the value is outside the flag's kind, or its [range](#ranges) | `ArgumentError` |
-| more than 256 writes queued in one frame, all mods together | `LimitError`, nothing of the call written |
+| more than 64 writes queued in one frame, all mods together | `LimitError`, nothing of the call written |
 
 `WriteRefusedError`'s `flag` names the flag (for `player.set`, the flag its field is) and `reason` says why. (It is
 `flag`, not `name`: an error's `name` is its class's.)

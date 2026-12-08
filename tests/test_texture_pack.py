@@ -373,10 +373,14 @@ def check_source():
     if "pack_view(tex, type, f, pack_sw, level0, nlevels, layer0, nlayers, format_out)" not in sample:
         raise SystemExit("texture_view must use the override in sampled views only, with the swizzle pack_view takes")
     # (the pack's image is plain RGBA: its swizzle is the descriptor's and the view's, X formats' alpha one, before the
-    # game's own image's storage needs: the 5-5-5 formats' R and B, RX_VK_9E5_SWAP)
-    at = sample.index("std::memcpy(pack_sw, sw, sizeof pack_sw);")
-    if not sample.index("s = NVN_TEXTURE_SWIZZLE_ONE;") < at < sample.index("nf == NVN_FORMAT_RGB5A1 || nf == NVN_FORMAT_RGB5") \
-            or at > sample.index("swap_9e5 && nf == NVN_FORMAT_RGB9E5F"):
+    # game's own image's storage needs: the 5-5-5 formats' R and B, RX_VK_9E5_SWAP. texture_view takes both from
+    # sampled_swizzle, which texture_sampled_moves_rgb shares)
+    if "sampled_swizzle(*tex, nf, t, v, sw, pack_sw);" not in sample:
+        raise SystemExit("texture_view must take its sampled swizzle and pack_sw from sampled_swizzle")
+    swizzle = block(src, "void sampled_swizzle(")
+    at = swizzle.index("std::memcpy(pack_sw, sw, sizeof pack_sw);")
+    if not swizzle.index("s = NVN_TEXTURE_SWIZZLE_ONE;") < at < swizzle.index("nf == NVN_FORMAT_RGB5A1 || nf == NVN_FORMAT_RGB5") \
+            or at > swizzle.index("swap_9e5 && nf == NVN_FORMAT_RGB9E5F"):
         raise SystemExit("texture_view: pack_sw must be taken after the X formats' alpha and before the storage's swaps")
     hit = block((ROOT / "gpu/vk/vk_draw.cpp").read_text(encoding="utf-8"), "VkImageView texture_view_of(")
     if "it->second.pack_gen == pgen" not in hit or "{view, tex, dgen, pgen," not in hit:

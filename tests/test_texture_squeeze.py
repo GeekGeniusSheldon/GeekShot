@@ -22,7 +22,7 @@ def main():
         raise SystemExit("the 97% squeeze runs whatever room VMA's blocks hold (a ratchet that drains a paused game's textures)")
     squeeze = tex[tex.index("const bool room_in_blocks"):]
     squeeze = squeeze[:squeeze.index("budget = std::min")]
-    if ("vram_compact::room_in_blocks(used, allowed, block_free, integrated)" not in squeeze
+    if ("vram_compact::room_in_blocks(used, allowed, reusable_block_free(block_free), integrated)" not in squeeze
             or "&& !room_in_blocks)" not in squeeze):
         raise SystemExit("the 97% squeeze runs whatever room VMA's blocks hold (a ratchet that drains a paused game's textures)")
     rule = compact[compact.index("inline bool room_in_blocks("):]

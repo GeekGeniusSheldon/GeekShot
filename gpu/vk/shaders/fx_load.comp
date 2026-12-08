@@ -1,16 +1,27 @@
 #version 450
-// (longshot) The picture at a screen effect's point into the effects' own RGBA16F image (gpu/vk/vk_effects.cpp), as linear
-// colour, the template's (docs/modding/gfx.md): the gameplay upscale's input is the square root of the scene's colour
-// (kSquare on: squared back), its output linear already.
+// (longshot) The picture at a screen effect's point into the effects' own image (gpu/vk/vk_effects.cpp), as linear colour,
+// the template's (docs/modding/gfx.md): the gameplay upscale's input is the square root of the scene's colour (kSquare on:
+// squared back), its output linear already. RGBA16F, or with FX_LOAD32 RGBA32F: the images before the upscale where the GPU
+// keeps full floats (State::before), so the darkest square-root values squared are not lost in half floats.
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(binding = 0) uniform sampler2D src;
+#ifdef FX_LOAD32
+layout(binding = 1, rgba32f) uniform writeonly image2D dst;
+#else
 layout(binding = 1, rgba16f) uniform writeonly image2D dst;
+#endif
 layout(push_constant) uniform P { ivec2 size; } pc;
 layout(constant_id = 0) const bool kSquare = false;
+
+// The colour as the effects take it (tests/test_fx_rgb9e5.py runs it): not below 0, squared back from the square root
+vec3 to_linear(vec3 c) {
+    c = max(c, vec3(0.0));
+    if (kSquare) c *= c;
+    return c;
+}
+
 void main() {
     const ivec2 g = ivec2(gl_GlobalInvocationID.xy);
     if (any(greaterThanEqual(g, pc.size))) return;
-    vec3 c = max(texelFetch(src, g, 0).rgb, vec3(0.0));
-    if (kSquare) c *= c;
-    imageStore(dst, g, vec4(c, 1.0));
+    imageStore(dst, g, vec4(to_linear(texelFetch(src, g, 0).rgb), 1.0));
 }

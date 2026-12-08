@@ -28,7 +28,7 @@ import subprocess
 import sys
 import tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # (tests/srccut.py: python -I leaves this folder off the path)
-from srccut import block   # noqa: E402
+from srccut import block, between   # noqa: E402
 
 RUN_ALL_ARGS = ["--cxx", "{cxx}"]
 
@@ -109,12 +109,16 @@ std::unordered_map<uint32_t, uint64_t> rb_pages;
 std::atomic<int64_t> st_rb_refresh{0}, st_rb_held{0};
 uint64_t rb_joined = 0, mirror_epoch = 1;
 int st_mirrors = 1, st_mirrors_freed = 0;
+std::atomic<uint64_t> pools_gen{1};   // (bumped when a pool leaves the table)
+uint64_t imports_taken = 0;           // (imported_take's count: memory_rb_refresh's plan is made again)
+int64_t import_now_ms() { return 0; }
 VkCommandBuffer upload_command_buffer() { return 1; }   // (the recording's uploads, begun by the first that asks)
 struct GprofSpan {
     int items = 0;
     uint64_t bytes = 0;
     GprofSpan(VkCommandBuffer, const char*) {}
 };
+@PLAN@
 @REFRESH@
 // (the host's write marks: one page's, and the captured ranges: the pool, or none as with RX_VK_CAPTURE=0)
 bool marked = false, captured = true;
@@ -189,6 +193,7 @@ void write_back() {
 void reset() {
     imported.clear();
     imported.emplace(kLo, Pool{});
+    pools_gen++, imports_taken++;   // (the pool left the table, as retire_pool and imported_take have it, and a new one came)
     std::fill(guest.begin(), guest.end(), 0x6f6f6f6fu);   // (the effect heap's fill: no record born)
     mirror = guest, shadow = guest;
     shadow_written_pages.clear(), shadow_written_collected_list.clear(), shadow_written_by_replay.clear(), shadow_synced.clear();
@@ -360,17 +365,25 @@ def main():
         'void shadow_synced_known() {'))
     collect = block(text, 'void memory_collect_written() {')
     refresh = block(text, 'bool memory_rb_refresh(VkCommandBuffer up) {')
+    # (its plan, RX_VK_RB_REFRESH_PLAN: kept while its pages and pools stay as they were; tests/test_rb_refresh_plan.py)
+    plan = "\n".join([block(text, 'struct RbPlan {') + ';', between(text, 'std::atomic<int64_t> st_rb_plan_made', '\n'),
+                      between(text, 'int64_t st_rb_plan_ns', '\n')] + [
+        block(text, marker) for marker in (
+            'int rb_plan_mode() {', 'void rb_plan_make(RbPlan& plan, bool keep, bool runs = true) {', 'bool rb_plan_fresh(RbPlan& plan) {',
+            'bool rb_plan_same(const RbPlan& x, const RbPlan& y) {', 'const RbPlan& rb_plan_check(const RbPlan& kept, bool fresh, bool runs) {',
+            'void rb_plan_log() {')])
     made = reports(block(text, 'std::unique_ptr<Capture> capture_make() {'))
     taken = reports(block(text, 'bool take_capture(std::unique_ptr<Capture> c, uint64_t value, uint64_t completed) {'))
     if not made and not taken:
         raise SystemExit("neither capture_make nor take_capture reports a capture's pages to the shadows (shadow_written)")
-    source = FIXTURE.replace('@HELPERS@', helpers).replace('@COLLECT@', collect).replace('@REFRESH@', refresh).replace('@MAKE@', made).replace('@TAKE@', taken)
+    source = FIXTURE.replace('@HELPERS@', helpers).replace('@COLLECT@', collect).replace('@PLAN@', plan).replace('@REFRESH@', refresh).replace('@MAKE@', made).replace('@TAKE@', taken)
     with tempfile.TemporaryDirectory() as d:
         src, exe = Path(d) / 'pending.cpp', Path(d) / 'pending.exe'
         src.write_text(source, encoding='utf-8')
         subprocess.run([args.cxx, '-std=c++20', '-O1', '-Wall', '-Wextra', '-I', str(ROOT / 'gpu/vk'), '-o', str(exe), str(src)], check=True)
+        # (RX_VK_RB_REFRESH_PLAN set: the kept plan, the game's default, whatever the caller's shell has)
         for mode in '012':
-            subprocess.run([str(exe)], check=True, env={**os.environ, 'CW_MODE': mode})
+            subprocess.run([str(exe)], check=True, env={**os.environ, 'CW_MODE': mode, 'RX_VK_RB_REFRESH_PLAN': '1'})
 
 
 if __name__ == '__main__':

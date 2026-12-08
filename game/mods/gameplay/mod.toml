@@ -2,7 +2,7 @@
 id = "system/gameplay"
 name = "Gameplay"
 version = "1.0.0"
-description = "The game's speed, NFC tags, the bug report, Restart and Quit."
+description = "The game's speed, NFC tags, the bug report, Save, Restart and Quit."
 author = "Longshot"
 license = "GPL-3.0-or-later"
 api = "0.1"
@@ -113,6 +113,13 @@ label = "Scan tag on controller"
 help = "Reads a tag you own with a Switch 2 Pro Controller's reader (over USB) and saves it in your NFC folder, so it can be tapped from this tab from then on. The tag itself is not changed."
 verb = "Scan"
 place = { tab = "nfc" }
+
+[[settings]]
+id = "save"
+type = "button"
+label = "Save"
+help = "Saves your progress now, as an autosave."
+place = { tab = "gameplay", after = "bug_report", order = 5 }
 
 [[settings]]
 id = "restart"
