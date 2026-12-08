@@ -12,10 +12,14 @@ const NAMES = ['Nintendo', 'Zelda', 'Ocarina', 'OoT', 'Hyrule', 'Kokiri', 'Kakar
 const LINK_CHARACTER = String.raw`\b(?:[Aa]dult|[Yy]oung|[Cc]hild) Link\b|\bLink['’]s\b|` +
   String.raw`(?<=\b(?:makes|while|behind|from|follows|puts|takes|waking|protects|lets) )Link\b|` +
   String.raw`\bLink(?= (?:walks?|runs?|rolls?|holds?|stands?|swims?|rides?|flies|jumps?|is|was|has|and the camera|back|between)\b)`;
-/** The game's names the published site must not show; scripts/check-site.ts rejects a build that still has one. */
-export const GAME_BRANDING = new RegExp(String.raw`\b(?:${NAMES.map(anyCase).join('|')})\b|\b${anyCase('Switch')} 2\b|` +
-  String.raw`\b${anyCase('Joy')}-${anyCase('Con')}[Ss]?\b|\bGreat Fair(?:y|ies)\b|${LINK_CHARACTER}`);
-const ANY_GAME_BRANDING = new RegExp(GAME_BRANDING.source, 'g');
+// (every name of the game that imported text is reworded without: publicGameText)
+const ANY_GAME_BRANDING = new RegExp(String.raw`\b(?:${NAMES.map(anyCase).join('|')})\b|\b${anyCase('Switch')} 2\b|` +
+  String.raw`\b${anyCase('Joy')}-${anyCase('Con')}[Ss]?\b|\bGreat Fair(?:y|ies)\b|${LINK_CHARACTER}`, 'g');
+/** The names the site's own pages must not show: the game's title, its maker and the consoles. Areas, items and
+ *  characters may be named (the maintainers' choice). scripts/check-site.ts rejects a build that still has one. */
+export const GAME_BRANDING = new RegExp(String.raw`\b(?:${['Nintendo', 'Zelda', 'OoT'].map(anyCase).join('|')})\b|` +
+  String.raw`\b${anyCase('Ocarina')} ${anyCase('of')} ${anyCase('Time')}\b|\b${anyCase('Switch')} 2\b|` +
+  String.raw`\b${anyCase('Joy')}-${anyCase('Con')}[Ss]?\b`);
 
 export function publicGameText(text: string): string {
   return text
