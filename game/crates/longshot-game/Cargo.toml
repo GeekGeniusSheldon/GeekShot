@@ -43,6 +43,9 @@ sysmod-voice-language.workspace = true
 sysmod-widescreen.workspace = true
 
 [build-dependencies]
+# (the formats alone, no host-sys: build.rs resizes the branding marks with content::assets::png; host-sys's hos_*
+# functions are the C host's, which a build script's link on Windows cannot resolve)
+content = { path = "../content", default-features = false }
 # (the manifest's reader alone, no runtime: build.rs checks each built-in mod's mod.json with it)
 api = { path = "../api", default-features = false }
 # (the built-in Rust mods' folders, walked once: schema::system_mods::native_folders)

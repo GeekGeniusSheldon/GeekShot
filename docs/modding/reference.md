@@ -5106,7 +5106,7 @@ it go when it returns. Callbacks count among the mod's subscriptions (at most 1,
 A function whose result is a `Promise<T>` answers later: its checks (where it runs, the
 permission, the feature, the arguments) are made at the call and throw there, then the Promise settles at the next
 [`acquire`](#phases) phase after the answer is known (a player's answer, a file), and what the mod does with it
-(`await`, `then`) runs then, under that callback's budget of 5 ms. Nothing blocks: the game's frame never waits
+(`await`, `then`) runs then, under that callback's budget of 50 ms. Nothing blocks: the game's frame never waits
 for one. A Promise of a mod that stops is never settled. (Lua, after 1.0: such a call yields the calling
 coroutine until it settles.)
 

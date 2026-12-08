@@ -4,10 +4,13 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, reason = "a test")]
 
 use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
 
 use game_ui::core::{Core, Msg};
 use game_ui::input::Input;
 use game_ui::ops::{Change, Kind};
+use game_ui::style::Prop;
+use game_ui::text::TextFont;
 use host_sys::settings_link::LsStartupView;
 use longshot_game::screens::startup::{SERIAL, Startup};
 
@@ -43,17 +46,34 @@ fn view(t: Texts, fraction: f32, fade: f32) -> LsStartupView {
 fn places(t: Texts, fraction: f32, fade: f32) -> BTreeMap<&'static str, [f32; 3]> {
     let mut msgs = Vec::new();
     Startup::default().tick(Some(&view(t, fraction, fade)), &mut |m| msgs.push(m));
+    let changes = msgs
+        .iter()
+        .find_map(|m| match m {
+            Msg::Batch { changes, .. } => Some(changes),
+            _ => None,
+        })
+        .expect("the startup tree");
     let (mut logo, mut texts) = (None, Vec::new());
-    for m in &msgs {
-        let Msg::Batch { changes, .. } = m else { continue };
-        for c in changes {
-            match c {
-                Change::Create(id, Kind::Image, _) => logo = Some(*id),
-                Change::Text(id, text) => texts.push((*id, text.to_string())),
-                _ => {}
+    for c in changes {
+        match c {
+            Change::Create(id, Kind::Image, props) => {
+                assert_eq!(props.src.as_deref(), Some("longshot-hero.png"));
+                logo = Some(*id);
             }
+            Change::Text(id, text) => texts.push((*id, text.to_string())),
+            _ => {}
         }
     }
+    let wordmark = texts.iter().find(|(_, text)| text == "Longshot").expect("the wordmark").0;
+    let styles = changes
+        .iter()
+        .find_map(|c| match c {
+            Change::Create(id, Kind::Text, props) if *id == wordmark => props.style.as_deref(),
+            _ => None,
+        })
+        .expect("the wordmark's styles");
+    assert!(changes.iter().any(|c| matches!(c, Change::Style(id, style) if
+        styles.contains(id) && style.base.contains(&Prop::Font(TextFont::Display)))));
     let mut core = Core::new();
     for m in msgs {
         core.apply(m);
@@ -65,13 +85,32 @@ fn places(t: Texts, fraction: f32, fade: f32) -> BTreeMap<&'static str, [f32; 3]
     };
     let mut out = BTreeMap::from([("logo", at(logo.expect("the logo")))]);
     let names = ["version", "run name", "step", "title", "percentage", "left", "right", "hint"];
-    let shown = names.into_iter().zip(t).chain([("wordmark", "LONGSHOT")]);
+    out.insert("wordmark", at(wordmark));
+    let shown = names.into_iter().zip(t);
     for (name, want) in shown {
         if let Some((id, _)) = texts.iter().find(|(_, t)| !want.is_empty() && t == want) {
             out.insert(name, at(*id));
         }
     }
     out
+}
+
+#[test]
+fn the_first_frame_after_startup_closes_drops_the_hero_image() {
+    let mut startup = Startup::default();
+    let mut core = Core::new();
+    let now = Instant::now();
+    let input = Input { dt: 1.0 / 60.0, ..Input::default() };
+    let view = view(FULL, 0.32, 0.0);
+    startup.tick_at(Some(&view), now, &mut |m| core.apply(m));
+    startup.tick_at(Some(&view), now + Duration::from_secs(1), &mut |m| core.apply(m));
+    let visible = core.tick(&input, 1920, 1080).expect("the startup frame");
+    let [hero] = visible.images.as_slice() else { panic!("one startup image") };
+    assert!(hero.fresh.is_some());
+    startup.tick_at(None, now + Duration::from_secs(2), &mut |m| core.apply(m));
+    let closed = core.tick(&input, 1920, 1080).expect("the first frame after startup");
+    assert_eq!(closed.dropped_images, [hero.id]);
+    assert!(closed.images.is_empty());
 }
 
 #[test]

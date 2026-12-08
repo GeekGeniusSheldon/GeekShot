@@ -11,6 +11,7 @@ Use Node 22.23.4 or newer with the pinned lockfile. From `website/`:
 
 ```sh
 npm ci
+npx playwright install --only-shell chromium # once per Playwright version, for the layout check
 npm run dev        # every page, live, in Node: http://127.0.0.1:4321/
 npm run build      # the site and the Worker, into dist/
 npm run check      # after a build: the built site's checks, then the tests
@@ -112,10 +113,14 @@ a warning in the build log; the build goes on.
 
 `npm run check` runs `scripts/check-site.ts` on the built site (every local link, asset and anchor resolves, every
 "Edit page" link names a file in the repository, no page names the game, the install page has its fill-in places,
-`/schemas/mod.schema.json` is served) and then `node --test tests/*.test.ts`. Neither builds or launches the game.
+`/schemas/mod.schema.json` is served) and then `node --test tests/*.test.ts`. The reading-column test renders the
+built About and News pages in headless Chromium and checks their desktop gutters and title alignment. On Linux, use
+`npx playwright install --with-deps --only-shell chromium` if the browser's system libraries are missing. The checks
+never build or launch the game.
 
-Public pages use neutral game and console wording: imported menu descriptions and pull request titles pass through
-`src/lib/public-copy.ts`, and the check rejects the terms listed there (`GAME_BRANDING`) in page prose. Literal
+Imported menu descriptions and pull request titles pass through `src/lib/public-copy.ts`, which rewords the game's
+names. In page prose the check rejects the game's title, its maker and the consoles (`GAME_BRANDING`); areas, items
+and characters may be named. Literal
 commands, save paths and product names are kept; never rename a real file path or setting to hide a term.
 
 Review rendered desktop and mobile layouts, keyboard access and the live install page through `wrangler dev`, and

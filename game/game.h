@@ -216,6 +216,10 @@ struct MkwUiOutput;
 // A program's first colour target blended with its own last result.
 #define GAME_HOOK_HISTORY 5
 
+// Which program is the world's lighting composite (`system/scene`'s), by which the renderer's ray tracing knows the
+// opaque world is lit.
+#define GAME_HOOK_WORLD 6
+
 // A `GameTargetShape` field that matches anything.
 #define GAME_HOOK_ANY 4294967295
 
@@ -1462,6 +1466,11 @@ int game_prompts_font_bind(uint8_t *otf, size_t n, int face, const int *bind);
 // 1 when the builder starts the game again (the host then exits with 0), else 0 (the host only exits). The host's
 // close of the window for a restart (`host/hos_close.c`), any thread.
 int game_restart_via_builder(void);
+
+#if defined(_WIN32)
+// Windows window close: -1 when refused, 0 when accepted without a foreground handoff, else the builder's PID.
+int64_t game_restart_window(int foreground);
+#endif
 
 // The ReShade presets installed now, the caller's own until [`game_reshade_release`]. Any thread, after the game's
 // start.

@@ -12,6 +12,10 @@ What mods add to the game's files: the RomFS layers over the host's index, the t
 
 Used by `api`, `longshot-game`, `mod-store` and `modtool`. Uses `host-sys` and `strict-json`.
 
+Without its `runtime` feature (default on), the parts that reach the host (`layers`, `merge`, `restbl`, `texts`) and
+`host-sys` are left out: `longshot-game`'s build script uses it so, for `assets::png`, since a build script has no C host
+to link `host-sys`'s `hos_*` functions against (on Windows its link fails on them).
+
 ## Tests
 
 ```

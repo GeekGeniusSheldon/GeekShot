@@ -108,7 +108,7 @@ def show(tree, base, path):
 BUILT = ("builder/", "Cargo.toml", "Cargo.lock", "longshot-rs/", "host/", "game/", "gpu/", "third_party/", "assets/profiles/",
          "assets/pipeline_states/", "assets/prompt_faces/", "assets/longshot.png", "assets/longshot.ico",
          "assets/longshot-window.png", "assets/longshot-window.ico", "assets/longshot-desktop.ico", "assets/addresses.ini",
-         "VERSION")
+         "assets/branding/longshot-hero.png", "assets/branding/longshot-standalone.png", "VERSION")
 
 
 def built_paths(paths):

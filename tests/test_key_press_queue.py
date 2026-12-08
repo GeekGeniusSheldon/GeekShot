@@ -123,7 +123,7 @@ PUSH_FIXTURE = r'''#define _GNU_SOURCE
 #include "host/hos_sdl.h"
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "FAIL:%d %s\n", __LINE__, #x); exit(1); } } while (0)
 static int version;
-static struct { void *WaitEventTimeout, *PollEvent, *PushEvent; } f;
+static struct { void *WaitEventTimeout, *PollEvent, *PushEvent, *GetVersion; } f;   /* (GetVersion: left null, a wheel's point is not asked for) */
 #define CALL(type, fn) ((type)f.fn)
 static uint8_t queued[128];
 static int has;

@@ -199,7 +199,7 @@ their decimal digits in a string (`BigInt(x)` makes one a `BigInt`; a filter giv
 type's range), the rest as numbers and booleans.
 
 - An **event** gets them frozen. A `serial` event runs there and then, inside the game's code, under the callback budget
-  (5 ms); a `worker` one is told at the next frame's serial point, after the actors' events (at most 256 visits a frame;
+  (50 ms); a `worker` one is told at the next frame's serial point, after the actors' events (at most 256 visits a frame;
   the rest are counted and dropped).
 - A **filter** (serial only) gets a sealed draft: change its fields and they are written back into the registers when it
   returns (a value of the wrong type is a fault, and nothing is written). Its answer, `true` or `false`, is the site's

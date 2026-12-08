@@ -42,14 +42,19 @@ pub mod byml;
 pub use mod_archive::crc;
 pub mod evfl;
 pub mod json;
+// (the parts that reach the host through host-sys: off in longshot-game's build script, which has no C host to link)
+#[cfg(feature = "runtime")]
 pub mod layers;
+#[cfg(feature = "runtime")]
 pub mod merge;
 pub mod pack;
 pub mod patch;
 pub mod plan;
 pub mod read;
+#[cfg(feature = "runtime")]
 pub mod restbl;
 pub mod sarc;
 pub mod text;
+#[cfg(feature = "runtime")]
 pub mod texts;
 pub mod textures;

@@ -111,7 +111,7 @@ int main() {
 '''.replace('/* GATE */', gate).replace('/* PAIR */', pair).replace('/* SWITCH */', switch)
     # All three scene consumers agree: camera, animated characters, reactive mask.
     assert '!temporal_scene_format(color0->format)' in function(chain, 'void temporal_note_scene_draw(')
-    assert '!temporal_scene_format(at.color_format[0])' in function(draw, 'static void skin_check(')
+    assert '!temporal_scene_format(at.color_format[0])' in function(draw, 'static bool skin_check(')
     assert '!temporal_scene_format(at.color_format[0])' in function(draw, 'void reactive_scene_draw(')
     upscale = function(chain, 'bool draw_engine(')
     assert '!temporal_scene_format(cam.scene_format)' in upscale

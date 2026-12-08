@@ -455,6 +455,7 @@ def compile_and_run(cxx, headers, hdr_dir, tmp, name, pieces, broken=False):
 
 
 def write_header(d, text):
+    """draw_key.h in d, a folder named apart from the programs (tmp/<name> where a program has no .exe)"""
     d.mkdir()
     (d / "draw_key.h").write_text(text, encoding="utf-8")
     return d
@@ -463,13 +464,13 @@ def write_header(d, text):
 def both_builds(cxx, headers, tmp, name, key, pieces, broken_too):
     """The plain build over key, then (broken_too) the one over key with words_store_all broken: the first that does not
     pass, or the plain build's output"""
-    plain = compile_and_run(cxx, headers, write_header(Path(tmp) / name, key), tmp, name, pieces)
+    plain = compile_and_run(cxx, headers, write_header(Path(tmp) / (name + "_h"), key), tmp, name, pieces)
     if plain[0] != "pass" or not broken_too:
         return plain
     if key.count(BROKEN_BULK[0]) != 1:
         fail("BROKEN_BULK's anchor is not in gpu/vk/draw_key.h once")
     broken = key.replace(*BROKEN_BULK)
-    res = compile_and_run(cxx, headers, write_header(Path(tmp) / (name + "_broken"), broken), tmp, name + "_broken", pieces,
+    res = compile_and_run(cxx, headers, write_header(Path(tmp) / (name + "_broken_h"), broken), tmp, name + "_broken", pieces,
                           broken=True)
     return res if res[0] != "pass" else plain
 

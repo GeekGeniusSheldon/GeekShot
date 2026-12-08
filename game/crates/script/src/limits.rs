@@ -15,10 +15,11 @@
 //!   function, in the cost line and `inspect()`'s `lastSlow` (`apiCpuMs`, each call's `cpuMs`). The wall clock is only a guard against a real
 //!   hang: [`WALL_FACTOR`] times the budget, at least [`WALL_MIN_NS`] (5 s). Major page faults are logged as
 //!   information, at most every 10 s a mod, and never fault a mod.
-//! - **callback** 5 ms. The interpreter polls the interrupt every 10,000 steps; the watchdog (crate::watchdog) has it
+//! - **callback** 50 ms (hard hang guard). The interpreter polls the interrupt every 10,000 steps; the watchdog (crate::watchdog) has it
 //!   poll at its next step once a call's budget has passed on the wall clock. Time in one builtin is not interrupted:
 //!   a callback that ran past its budget there is a fault when it returns.
-//! - **mod a frame** 2 ms of one mod's script in a game frame is warned about (at most every 10 s), 8 ms faults.
+//! - **mod a frame** 2 ms of one mod's script in a game frame is warned about (at most every 10 s), 50 ms faults;
+//!   sustained overruns past 5 ms/frame are tracked by a wall-time-drained leaky bucket.
 //! - **all a frame** 4 ms of every mod's script together in a frame is warned about.
 //! - **faults** 3 in a minute stop the mod for the session. One call that ran more than [`OVERRUN_STOP_NS`] of CPU past
 //!   its budget stops it at once.
@@ -29,12 +30,18 @@
 
 /// Bytes of one mod's heap, its workers' included.
 pub const HEAP_LIMIT: usize = 64 << 20;
-/// CPU time of one callback.
-pub const CALLBACK_NS: i64 = 5_000_000;
+/// CPU time of one callback (hard hang guard).
+pub const CALLBACK_NS: i64 = 50_000_000;
 /// CPU time of one mod's script in a frame that is warned about.
 pub const MOD_FRAME_WARN_NS: i64 = 2_000_000;
-/// CPU time of one mod's script in a frame that is a fault.
-pub const MOD_FRAME_FAULT_NS: i64 = 8_000_000;
+/// CPU time of one mod's script in a frame that is a fault (aligned with [`CALLBACK_NS`]).
+pub const MOD_FRAME_FAULT_NS: i64 = 50_000_000;
+/// Steady per-frame CPU allowance before sustained slowdown overrun accumulates.
+pub const STEADY_FRAME_NS: i64 = 5_000_000;
+/// Wall-time drain rate of the sustained slowdown leaky bucket (ns of overrun drained per wall second).
+pub const SLOW_DRAIN_PER_SEC_NS: i64 = 300_000_000;
+/// Accumulated overrun threshold that triggers a sustained slowdown notice.
+pub const SLOW_BUCKET_NS: i64 = 500_000_000;
 /// CPU time of every mod's script together in a frame that is warned about.
 pub const ALL_FRAME_WARN_NS: i64 = 4_000_000;
 /// The shortest time between two warnings of one kind.

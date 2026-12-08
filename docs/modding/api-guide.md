@@ -243,9 +243,9 @@ API's work for its calls on that thread is its time too, a service's work on ano
 
 | Limit | Past it |
 |---|---|
-| 5 ms a callback | Interrupted: a fault |
+| 50 ms a callback | Interrupted: a fault |
 | 2 ms of one mod in a frame | A warning in the log |
-| 8 ms of one mod in a frame | A fault |
+| 50 ms of one mod in a frame | A fault |
 | 64 MB of heap | Out of memory: the callback faults |
 | 1,024 subscriptions | `LimitError` |
 | 100 log lines a second | The rest are dropped and counted |
@@ -256,7 +256,7 @@ says where the time went (the API's calls, the garbage collector, the mod's own 
 from a busy PC:
 
 ```text
-script runtime: local/enemy-names: fault in longshot/game update listener: it ran 6.1 ms of CPU, over the 5 ms a callback may (...)
+script runtime: local/enemy-names: fault in longshot/game update listener: it ran 56.1 ms of CPU, over the 50 ms a callback may (...)
 ```
 
 Ask the API for less rather than filtering in script: `actors.list({ typePrefix: "Enemy_", limit: 8 })` makes 8 objects,

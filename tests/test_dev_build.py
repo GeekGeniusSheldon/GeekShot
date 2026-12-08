@@ -42,7 +42,9 @@ def installed(test, tree=None):
     def run(cmd, **kw):
         ran.append(cmd)
         return subprocess.CompletedProcess(cmd, 0, "", "")
-    with mock.patch.object(packs, "cargo", return_value="cargo"), mock.patch.object(packs.subprocess, "run", run), \
+    # (dev.py's own cargo runs the install, never the one longshot-builder compiles the game's Rust with: #3362)
+    with mock.patch.object(packs, "cargo", return_value="game-cargo"), \
+            mock.patch.object(packs, "dev_cargo", return_value="cargo"), mock.patch.object(packs.subprocess, "run", run), \
             mock.patch.dict(os.environ):
         for name in ("LONGSHOT_GLSLANG", "SHADERC_LIB_DIR"):
             os.environ.pop(name, None)

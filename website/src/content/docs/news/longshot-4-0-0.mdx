@@ -8,6 +8,8 @@ date: 2026-12-06
 
 Longshot 4.0 is out today, our biggest release since 3.0. We rebuilt most of Longshot in Rust: the launcher, the builder and the game side. It is faster to build, smaller on disk, runs better, and is moddable.
 
+![The Longshot v4.0 release card: the highlights and frame rates against 3.2, all given in the text below.](../../../assets/news/longshot-v4.0.0.png)
+
 ## A new launcher and builder
 
 Longshot Launcher 2 is a rewrite in Rust. It is a fresh install that takes over the previous launcher's game file, language and cache folder. Your saves are kept.
@@ -16,7 +18,7 @@ The builder is new too, and also in Rust:
 
 - Fresh builds are 3.5x faster, and a build after a small change can take 5 to 10 seconds.
 - The output went from 26 GB to 1.6 GB. The builder no longer copies all of the game's data: the game reads it directly from your .nup.
-- It caches far better and uses less disk and memory.
+- Builds use 2.5x less memory, and it caches far better and uses less disk.
 
 The launcher shows build progress, lets you cancel a rebuild, warns when your graphics driver is old, saves every log in one zip for a bug report, and gives the Steam tile the game's own banner.
 
@@ -26,10 +28,10 @@ In the busy town market, v3.2.0 against 4.0:
 
 | Setup | Average fps | 1% low |
 |---|---|---|
-| RTX 3090, 1080p | +18% | +30% |
-| RTX 3090, 4K with DLSS | +15% | |
-| RX 580, 720p low | +12% | +13% |
-| RX 580, 1440p with FSR 3.1 | +13% | |
+| RTX 3090, 1080p | 108 → 127 (+18%) | 81 → 105 (+30%) |
+| RTX 3090, 4K with DLSS | 90 → 103 (+16%) | 76 → 91 (+21%) |
+| RX 580, 720p low | 58 → 64 (+12%) | 51 → 57 (+13%) |
+| RX 580, 1440p with FSR 3.1 | 45 → 51 (+13%) | 40 → 45 (+14%) |
 
 On the RTX 3090 at 1080p, the big open field gains 9% (12% on the 1% low) and the forest village 2%. At native 4K, every area gains 4 to 6%.
 
@@ -69,7 +71,7 @@ Menu search finds a row by its options and hints, the game's own button prompts 
 
 ## Steam Deck and handhelds
 
-- In the big open field, the Steam Deck ran 17% faster, with a 22% better 1% low, against v3.2.0 in our runs. Gains vary by area.
+- In the big open field, the Steam Deck went from 32 to 37 fps (+17%) against v3.2.0 in our runs, and its 1% low from 26 to 32 (+22%). Gains vary by area.
 - The upscaler's network is 38% cheaper on the Deck's GPU (RDNA 2).
 - Gyro aiming works with the Deck's own gyro even when Steam Input hides it, and through Steam Input on the Steam Controller and DualSense.
 

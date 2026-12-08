@@ -226,6 +226,9 @@ bool movie_upscale(VkCommandBuffer, uint64_t, uint64_t, Texture *) {
 bool gameplay_network(uint64_t key) {
     return key == 0xfd029a317a9a4b94ull || key == 0x9dc98871eb7fc101ull;
 }
+// (frame generation off here: its note of the 3D scene is test_framegen_holds_2d.py's)
+static bool framegen_on() { return false; }
+static bool temporal_note_scene_upscale(bool, const Texture *, const Texture *, uint32_t) { std::abort(); }
 enum class ViewUse { Sample, Storage };
 VkImageView texture_view(Texture *t, const nvn_tex *, const nvn_view *v, VkImageViewType type,
                          ViewUse use, VkFormat *f, VkFormat forced = VK_FORMAT_UNDEFINED) {
@@ -488,10 +491,11 @@ def main():
         body = block(draw, 'bool fixed_share_network(uint64_t key)') + '\n' + body
     finish = block(draw, 'static void finish_upscale_picture(')
     stub_if = block(draw, 'if ((!cp || cp->failed || slow_network) && upscale_stub(')
+    stub_key = between(draw, 'const uint64_t stub_key =', 'if ((!cp || cp->failed || slow_network) && upscale_stub(')
     stub_finish = between(stub_if, 'if (stub_picture)', 'return void(st_dispatches++);')
     body = (body + '\n' + finish + '\n'
             'static void dispatch_stub_branch(VkCommandBuffer cmd, const NvnState &s, const StubProg *cp, bool slow_network) {\n'
-            + stub_if + '\n}\n'
+            + stub_key + stub_if + '\n}\n'
             'static void finish_stub_only(VkCommandBuffer cmd) {\n'
             + stub_finish + '\n}\n')
     env = os.environ.copy()

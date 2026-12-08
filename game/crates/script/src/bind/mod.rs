@@ -85,6 +85,8 @@ pub(crate) struct CallFrame {
     pub threw: Option<Val>,
     /// The result is `dev.keep`'s value under this key (`CallHost::kept_as`).
     pub kept_as: Option<String>,
+    /// This call opted in to excusing successful result marshalling (`CallHost::uncounted_result`).
+    pub excuse_result: bool,
 }
 
 /// The adapter's state of one runtime.
@@ -1145,6 +1147,10 @@ impl CallHost for CallHostImpl<'_> {
     fn uncounted(&mut self, cpu_ns: i64, wall_ns: i64) {
         self.m.deadline_push(cpu_ns, wall_ns);
     }
+
+    fn uncounted_result(&mut self) {
+        self.m.bind.borrow_mut().call.excuse_result = true;
+    }
 }
 
 /// What a native member's call came to ([`native_call`]): its result, and the promise it made (or why it could not).
@@ -1204,6 +1210,10 @@ impl CallHost for NativeCallHost<'_> {
 
     fn uncounted(&mut self, cpu_ns: i64, wall_ns: i64) {
         self.inner.uncounted(cpu_ns, wall_ns);
+    }
+
+    fn uncounted_result(&mut self) {
+        self.inner.uncounted_result();
     }
 }
 
@@ -1362,6 +1372,8 @@ pub(crate) fn api_call(m: &ModState, fi: usize, this_handle: Option<Handle>, arg
     }
     let promise = frame_state.promise;
     let kept_as = frame_state.kept_as;
+    let excuse_result = frame_state.excuse_result && frame_state.threw.is_none() && res.is_ok();
+    let (rc0, rw0) = if excuse_result { (thread_user_ns(), now_ns()) } else { (0, 0) };
     let out: JsResult<Val> = if let Some(exc) = frame_state.threw {
         // (a callback the service called threw: its exception stands)
         Err(cx.throw(exc))
@@ -1373,6 +1385,9 @@ pub(crate) fn api_call(m: &ModState, fi: usize, this_handle: Option<Handle>, arg
         (Ok(v), Some(key)) => Ok(held_value(m, key, v)),
         (out, _) => out,
     };
+    if excuse_result {
+        m.deadline_push(thread_user_ns() - rc0, now_ns() - rw0);
+    }
     if let Some((_, id)) = promise.as_ref().filter(|_| out.is_err()) {
         // (never handed out)
         m.bind.borrow_mut().promises.retain(|p| p.id != *id);
@@ -1974,5 +1989,122 @@ mod tests {
         assert!(!filter_takes(Some(&other), &payload));
         let num = Value::Record(vec![("value".into(), Value::Number(1.0))]);
         assert!(filter_takes(Some(&num), &payload));
+    }
+
+    #[test]
+    fn uncounted_result_opt_in_excuses_only_opted_in_successful_results() {
+        struct ModGuard(std::rc::Rc<ModState>);
+        impl std::ops::Deref for ModGuard {
+            type Target = ModState;
+            fn deref(&self) -> &ModState {
+                &self.0
+            }
+        }
+        impl Drop for ModGuard {
+            fn drop(&mut self) {
+                self.0.destroy();
+            }
+        }
+        struct TickGuard;
+        impl Drop for TickGuard {
+            fn drop(&mut self) {
+                host_sys::fake::set_tick(0);
+            }
+        }
+
+        fn decls_json(_svc: &dyn ApiServices, cx: &mut CallCx<'_>, _args: &[Value]) -> ApiResult<Value> {
+            // (0 cpu, positive wall time + explicit opt-in for declaration JSON conversion)
+            cx.host.uncounted(0, 1);
+            cx.host.uncounted_result();
+            let decls: Vec<serde_json::Value> = (0..128)
+                .map(|i| serde_json::json!({"key": format!("k{i}"), "label": format!("Label {i}"), "choices": ["A", "B"]}))
+                .collect();
+            Ok(Value::Json(api::value::Json::tree(serde_json::json!({ "decls": decls, "generation": 1 }))?))
+        }
+        fn compile_only(_svc: &dyn ApiServices, cx: &mut CallCx<'_>, _args: &[Value]) -> ApiResult<Value> {
+            // (compile-only exemption without uncounted_result(): result conversion stays counted)
+            cx.host.uncounted(1, 1);
+            let items: Vec<Value> = (0..512).map(|i| Value::String(format!("item_{i}"))).collect();
+            Ok(Value::List(items))
+        }
+        fn opted_in_error(_svc: &dyn ApiServices, cx: &mut CallCx<'_>, _args: &[Value]) -> ApiResult<Value> {
+            cx.host.uncounted(1, 1);
+            cx.host.uncounted_result();
+            Err(api::error::ApiError::argument("bad"))
+        }
+
+        type Thunk = fn(&dyn ApiServices, &mut CallCx<'_>, &[Value]) -> ApiResult<Value>;
+        let desc = |path: &'static str, name: &'static str, call: Thunk| tables::FnDesc {
+            path,
+            ns: Some(1),
+            name,
+            cache_frame: false,
+            is_async: false,
+            callback_arg: None,
+            subscribes: false,
+            handle: None,
+            result_handle: None,
+            method: None,
+            dispose: false,
+            json_args: 0,
+            record_args: 0,
+            call,
+        };
+        let fake = tables::fake::tables(
+            vec![
+                desc("t.decls_json", "decls_json", decls_json),
+                desc("t.compile_only", "compile_only", compile_only),
+                desc("t.opted_in_error", "opted_in_error", opted_in_error),
+            ],
+            Vec::new(),
+        );
+        let shared = Shared::new(
+            fake,
+            &[],
+            Box::new(crate::runtime::ServiceHooks),
+            std::sync::Arc::new(api::call::Settlements::default()),
+        );
+        let dir = std::path::PathBuf::from("/nonexistent/longshot-script-test");
+        let host = crate::engine::RuntimeHost::for_mod(ModId::new("me/test"), dir, false);
+        let m = ModGuard(crate::runtime::make(host, &crate::engine::Limits::default(), &shared).expect("a runtime"));
+        m.made.borrow_mut().push(crate::runtime::MadeSource {
+            name: "/main.js".into(),
+            src: "import { decls_json, compile_only, opted_in_error } from 'longshot/t';\n\
+                  globalThis.goDecls = () => decls_json().decls.length;\n\
+                  globalThis.goCompile = () => compile_only().length;\n\
+                  globalThis.goErr = () => { try { opted_in_error(); } catch { return 1; } return 0; };\n"
+                .into(),
+        });
+        assert_eq!(m.run_entry("main.js", crate::limits::ENTRY_NS), Ok(()));
+        let services = api::services::Services::for_tests(std::sync::Arc::new(api::disk::MemDisk::default()));
+
+        let _tick = TickGuard;
+        host_sys::fake::set_tick(1_000);
+
+        // 1. Explicit opt-in on successful declaration JSON conversion (even with 0 uncounted cpu_ns).
+        let go_decls = m.cx.get(&m.cx.global(), "goDecls").expect("goDecls");
+        let before = m.excused_cpu_ns();
+        let ok = shared.services.lend(&services, || m.call(&go_decls, &[], "decls", crate::limits::CALLBACK_NS));
+        assert!(ok, "{}", m.last_error.borrow());
+        assert!(
+            m.excused_cpu_ns() > before,
+            "expected opted-in declaration JSON conversion to be excused (excused={}, before={})",
+            m.excused_cpu_ns(),
+            before
+        );
+
+        // 2. Compile-only exemption does NOT excuse result marshalling.
+        let go_compile = m.cx.get(&m.cx.global(), "goCompile").expect("goCompile");
+        let before = m.excused_cpu_ns();
+        let ok = shared.services.lend(&services, || m.call(&go_compile, &[], "compile", crate::limits::CALLBACK_NS));
+        assert!(ok, "{}", m.last_error.borrow());
+        assert_eq!(m.excused_cpu_ns(), before + 1, "compile-only call must only excuse its own uncounted() cpu_ns");
+
+        // 3. Error construction is not excused even if uncounted_result() was set.
+        let go_err = m.cx.get(&m.cx.global(), "goErr").expect("goErr");
+        let before = m.excused_cpu_ns();
+        let ok = shared.services.lend(&services, || m.call(&go_err, &[], "err", crate::limits::CALLBACK_NS));
+        assert!(ok, "{}", m.last_error.borrow());
+        assert_eq!(m.excused_cpu_ns(), before + 1, "error construction must stay on normal accounting");
     }
 }

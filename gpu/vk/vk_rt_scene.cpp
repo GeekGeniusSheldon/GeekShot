@@ -54,7 +54,7 @@
 // What is NOT in the structure is listed in docs/dev/reference/ray-tracing.md, and counted by reason in the status line.
 //
 // RX_VK_RT_DEBUG=tlas | tlasn | tlasd | tlasi | tlasf: shaders/rt_scene_debug.comp over the scene's colour (after the world's
-// fog composite, 1a7482c0ec9991ea), primary rays against the top level compared with the scene's depth; the shares of pixels
+// lighting composite), primary rays against the top level compared with the scene's depth; the shares of pixels
 // that agree are logged every 120 presents; "build" builds the top level with no picture. RX_VK_RT_LOG=1 logs, once, at the
 // 200th frame with a scene, every candidate draw with its vertex layout and object block.
 // Nothing here runs unless ray tracing is on (RX_VK_RT, or the Graphics tab's Ray tracing rows). The device is made with the
@@ -62,6 +62,7 @@
 // none), and the game's memory pools get the build-input usage then (scene_buffer_usage, probed in scene_device_made).
 #include "vk_builtin_spv.h"
 #include "vk_rt.h"
+#include "vk_program_hooks.h"   // (program_is_world_composite: the game side tells which program)
 #include "settings/settings.h"   // (settings_start().rt_*: the Graphics tab's Ray tracing rows, rt::mode)
 
 #include <algorithm>
@@ -4975,7 +4976,7 @@ void scene_after_draw(VkCommandBuffer cmd, const NvnState&, const Program& p, co
         M.mesh_pending = false;
     }
     const int dm = debug_mode();
-    if (!dm || p.key != 0x1a7482c0ec9991eaull || !scene_supported()) return;   // (the world's lighting composite: the opaque scene is whole)
+    if (!dm || !program_is_world_composite(p.key) || !scene_supported()) return;   // (the world's lighting composite: the opaque scene is whole)
     State& S = st();
     std::lock_guard lk(S.mu);
     Texture* color = at.n > 0 ? at.color[0] : nullptr;

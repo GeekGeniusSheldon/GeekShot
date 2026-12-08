@@ -55,6 +55,13 @@ named_enum::named_enum!(Fit { Contain => "contain", Cover => "cover", Fill => "f
 /// One command, virtual px from the canvas's top-left.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Cmd {
+    /// An engine-supplied rectangle, in whole target pixels from the canvas's top-left.
+    PixelRect {
+        /// Left, top, right and bottom edges.
+        rect: [u32; 4],
+        /// Opaque sRGB.
+        color: [u8; 3],
+    },
     /// A rectangle, its corners rounded by `radius`.
     Rect {
         /// Its box.
@@ -914,6 +921,20 @@ pub fn paint(
     for cmd in &list.cmds {
         let cur = clips.last().copied().unwrap_or(clip);
         match cmd {
+            Cmd::PixelRect { rect, color: [r, g, b] } => {
+                #[allow(clippy::cast_precision_loss, reason = "target pixel coordinates")]
+                let [left, top, right, bottom] = rect.map(|px| px as f32);
+                if right > left && bottom > top {
+                    let color = crate::style::rgba8(*r, *g, *b, 255);
+                    let [x, y] = origin.map(f32::round);
+                    let base = mesh.base();
+                    mesh.v.extend(
+                        [[left, top], [right, top], [right, bottom], [left, bottom]]
+                            .map(|[px, py]| Vertex { pos: [x + px, y + py], color }),
+                    );
+                    mesh.i.extend([0, 1, 2, 0, 2, 3].map(|i| base + i));
+                }
+            }
             Cmd::Rect { rect, fill, stroke, line, radius } => {
                 let r = pen.rect(*rect);
                 let pts = rounded_points(r, radius * scale);

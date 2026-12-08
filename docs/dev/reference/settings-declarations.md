@@ -270,5 +270,4 @@ mod's debug page key comes from the Mods tab's list (`mods_host::current_mod_key
 
 While `system/menu` or `system/mods-tab` does not run, the UI thread hosts the engine's fallback page in their place
 (`longshot-game/src/menu_fallback.rs`, its tree `engine:menu-fallback`, never in the mods' list): what happened, Resume,
-Restart the menu, Output resolution, Turn mods off and Quit. A built-in mod stopped by its faults starts again by itself
-once a session, 5 s later (the loader's `SYSTEM_RESTART_NS`), so the fallback stays only when it faults out again.
+Restart the menu, Output resolution, Turn mods off and Quit. A built-in mod stopped by its faults starts again by itself 5 s later (the loader's `SYSTEM_RESTART_NS`), rate-limited by a 60 s cooldown (`SYSTEM_RESTART_COOLDOWN_NS`) between automatic attempts, so the fallback stays while it waits or if it keeps faulting.

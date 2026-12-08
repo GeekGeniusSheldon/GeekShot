@@ -367,6 +367,7 @@ fn restart_is_noted_with_or_without_a_build() {
         let r = g.ask(&format!(r#"{{"id":2,"op":"restart","args":{args}}}"#));
         assert_eq!(r["ok"], true, "{r}");
         assert_eq!(r["result"]["build"], want == Restart::Build);
+        assert!(r["result"].get("builder_pid").is_none());
         assert_eq!(g.end(), Served { restart: want, requests: 2 });
         std::fs::remove_dir_all(d).unwrap();
     }
@@ -374,7 +375,22 @@ fn restart_is_noted_with_or_without_a_build() {
     let mut g = Game::plain(cfg);
     g.hello();
     assert_eq!(g.ask(r#"{"id":2,"op":"restart","args":{"build":"yes"}}"#)["code"], "bad_args");
+    assert_eq!(g.ask(r#"{"id":3,"op":"restart","args":{"foreground":1}}"#)["code"], "bad_args");
     assert_eq!(g.end().restart, Restart::No);
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn restart_names_the_builder_for_a_windows_foreground_handoff() {
+    let (d, cfg) = profile("restart-foreground");
+    let restart = cfg.restart.clone();
+    let mut g = Game::plain(cfg);
+    g.hello();
+    let r = g.ask(r#"{"id":2,"op":"restart","args":{"foreground":true}}"#);
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(restart.get().foreground, cfg!(windows));
+    assert_eq!(r["result"]["builder_pid"].as_u64(), cfg!(windows).then(|| u64::from(std::process::id())));
+    assert_eq!(g.end().restart, Restart::Start);
     std::fs::remove_dir_all(d).unwrap();
 }
 

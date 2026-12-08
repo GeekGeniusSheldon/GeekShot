@@ -400,7 +400,7 @@ def check_wiring(c):
     c.eq("renderer: every way the gameplay upscale is written reaches finish_upscale_picture",
          len(re.findall(r"return finish_upscale_picture\(cmd, picture, picture_level, scene_in, !sharpen_only, !sharpen_only\)", draw)), 3)
     c.true("renderer: a picture only Sharpness takes is given to no effect",
-           "picture && !sharpen_only && fx_any() && fx_run(cmd, MKWVK_FX_BEFORE_UPSCALE" in draw and
+           "picture && !sharpen_only && fx_on && fx_run(cmd, MKWVK_FX_BEFORE_UPSCALE" in draw and
            "picture && mods && !level && fx_any() && fx_run(cmd, MKWVK_FX_AFTER_UPSCALE" in written, written)
     replay = (vk / "vk_replay.cpp").read_text(encoding="utf-8")
     c.true("renderer: fx_poll once a present, beside temporal_idle (ReShade's tick between them)",

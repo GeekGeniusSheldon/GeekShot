@@ -8,7 +8,7 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
-host-sys.workspace = true
+host-sys = { workspace = true, optional = true }
 # (a package's manifest at its root: mod.toml or mod.json)
 mod-manifest.workspace = true
 # (its packages: the archive reader, a crate of its own the builder shares)
@@ -24,6 +24,10 @@ miniz_oxide.workspace = true
 sha2.workspace = true
 
 [features]
+default = ["runtime"]
+# (the parts that reach the host through host-sys: layers, merge, restbl, texts; without it, the formats alone:
+# longshot-game's build script resizes the branding marks with assets::png, and a build script has no C host to link)
+runtime = ["dep:host-sys"]
 # (the model files laid out by hand that its tests read, for other crates' tests: modtool's mod skeleton)
 testkit = []
 

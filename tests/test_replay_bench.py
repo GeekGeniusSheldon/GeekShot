@@ -22,7 +22,7 @@ says how many of the scene's draws and dispatches reached Vulkan, and (A/B) whet
 commands (by kind: count and hash) and the same picture. --cxx and --headers default to what tests/run_all.py finds.
 Bench options: --scene draws|dispatches|mixed, --draws N, --dispatches N, --programs N, --textures N, --ubos N,
 --change-every N, --arrays, --geom-mb N, --frames N, --warmup N (tests/replay_bench.cpp). The bench's environment is
-this one's without its RX_, HOS_, LONGSHOT_ and OOT_ variables: a switch comes from --env-a and --env-b alone. How-to: docs/dev/developing.md, "Benchmark
+this one's without its RX_, HOS_, LONGSHOT_ and GAME_ variables: a switch comes from --env-a and --env-b alone. How-to: docs/dev/developing.md, "Benchmark
 the replay without the game".
 """
 import argparse
@@ -220,11 +220,11 @@ def env_refused(pairs):
     return out
 
 
-SWITCH_PREFIXES = ("RX_", "HOS_", "LONGSHOT_", "OOT_")
+SWITCH_PREFIXES = ("RX_", "HOS_", "LONGSHOT_", "GAME_")
 
 
 def child_env(base, pairs):
-    """A side's environment: base without the renderer's and the game's switches (RX_, HOS_, LONGSHOT_, OOT_), then the
+    """A side's environment: base without the renderer's and the game's switches (RX_, HOS_, LONGSHOT_, GAME_), then the
     side's K=V pairs: a switch left in this shell reaches neither side"""
     env = {k: v for k, v in base.items() if not k.upper().startswith(SWITCH_PREFIXES)}
     for pair in pairs:

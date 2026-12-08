@@ -338,7 +338,7 @@ the schema both ways: an argument of the wrong type throws `ArgumentError` in yo
 refused before the mod's code is read, as the game refuses it.
 
 Time limits: a test's code between two of the game's steps may run 10 s at most, to catch a loop that never ends; a
-mod's 5 ms budget would fail a test on a slow PC, so it is the game's to enforce (see [Running it in the
+mod's 50 ms budget would fail a test on a slow PC, so it is the game's to enforce (see [Running it in the
 game](#running-it-in-the-game)). Workers ([workers](workers.md)) and a fake server
 for the network (`game.net.server`: [the network](net.md)) are there, and so are the mod's settings (`game.setSetting`,
 `game.setting`: [settings](settings.md)).
@@ -827,7 +827,7 @@ enforce it against a mod that tries to escape (see [the warning above](#testing-
   an `Error` subclass, write `name = "MyError";` as a class field (or use `Object.defineProperty`) rather than
   `this.name = ...` in the constructor;
 - one interpreter per mod: two mods never share an object;
-- budgets: 5 ms of CPU time a callback, 64 MB of heap; a mod that faults 3 times in a minute is stopped for the session and named
+- budgets: 50 ms of CPU time a callback (hard hang guard; sustained overruns past 5 ms/frame are tracked by a wall-time-drained leaky bucket), 64 MB of heap; a mod that faults 3 times in a minute is stopped for the session and named
   ([the limits](#the-limits)).
 
 ## Errors
@@ -921,29 +921,29 @@ or not ([hot reload](dev.md)); a script mod's switch in the Mods tab applies at 
 |---|---|
 | 64 MB of heap a mod | The allocation fails with an out-of-memory error the script cannot catch: the callback faults |
 | Time | Every budget below is your script's own **CPU time**: the time your script's thread ran in user mode, never the clock on the wall nor the kernel's time for it. A PC that is loaded, swapping or reading its disk takes the thread off its core, or into the kernel to fetch its pages back (zram's decompression), and that time is not your mod's: it is shown in the fault's line ("in the kernel"), never counted. On Windows, which tells user time apart only in 15.6 ms steps, the budgets count the thread's whole CPU time: time off its core is still not yours, the kernel's work on your thread is, and the line shows about 0 in the kernel. Major page faults are logged as information (at most every 10 seconds a mod), never a fault. The API's work for a call runs on your mod's thread, in the frame, so it is your time: a costly call is no way round the budget. What a service does on another thread (`romfs.load`'s read of the file, a worker) is not counted, nor is a compile: your TypeScript's, as the game loads it, and a shader's in `gfx.effect()` ([gfx](gfx.md#cost-and-the-budget)). The wall clock is only a guard against a real hang: 10 times the budget, at least 5 seconds (a fault) |
-| 5 ms a callback | Interrupted, uncatchable; a fault. Once the 5 ms have passed, the interpreter checks at its next step (a call, or a loop going round), so a loop of slow built-ins stops after the one it is in. Regular expressions are interrupted too. Most other built-ins and the API's own code are not checked while they run: a callback that ran past 5 ms inside one (a large sort, maths on a huge BigInt) is counted as a fault when it returns, and the frame it ran in is that much late. BigInts can be up to a million bits, and converting one that size to text takes seconds: keep them small |
+| 50 ms a callback | Interrupted, uncatchable; a fault. Once the 50 ms have passed, the interpreter checks at its next step (a call, or a loop going round), so a loop of slow built-ins stops after the one it is in. Regular expressions are interrupted too. Most other built-ins and the API's own code are not checked while they run: a callback that ran past 50 ms inside one (a large sort, maths on a huge BigInt) is counted as a fault when it returns, and the frame it ran in is that much late. BigInts can be up to a million bits, and converting one that size to text takes seconds: keep them small |
 | 4,194,304 elements for `Array.prototype` methods | The engine's array methods do not check the clock while they walk a length, so a length above this (an array-like `{ length: 2 ** 53 - 1 }`, or `a.length = 2 ** 32 - 1`) throws `RangeError` before they start. A mutating method (`reverse`, `splice`, `sort`...) called on an object whose `length` is not a plain number of its own throws `TypeError` |
-| Long searches and sorts | Built-ins whose own loops grow with the square of their input are done in steps the interrupt sees past a size, with the same answers: a string's `indexOf`, `lastIndexOf`, `includes`, `split`, `replace` and `replaceAll` once the string's length times the needle's passes 2^24, an array's `indexOf`, `lastIndexOf` and `includes` of a string longer than 4,096, an array's default `sort` and `toSorted` (the spec's comparison, as a function), and a typed array's default sort past 65,536 elements. They are slower there than the engine's own, and interrupted at 5 ms like your code |
-| Promise jobs | Run after the callback that queued them, within its 5 ms; what is left when the time is up stays queued for the mod's next callback, and the call counts as a fault |
+| Long searches and sorts | Built-ins whose own loops grow with the square of their input are done in steps the interrupt sees past a size, with the same answers: a string's `indexOf`, `lastIndexOf`, `includes`, `split`, `replace` and `replaceAll` once the string's length times the needle's passes 2^24, an array's `indexOf`, `lastIndexOf` and `includes` of a string longer than 4,096, an array's default `sort` and `toSorted` (the spec's comparison, as a function), and a typed array's default sort past 65,536 elements. They are slower there than the engine's own, and interrupted at 50 ms like your code |
+| Promise jobs | Run after the callback that queued them, within its 50 ms; what is left when the time is up stays queued for the mod's next callback, and the call counts as a fault |
 | 2 ms of one mod's script in a frame | Warned about in the log, at most every 10 seconds |
-| 8 ms of one mod's script in a frame | A fault: the callback that crosses it is interrupted there, and the mod's callbacks after it wait for the next frame |
+| 50 ms of one mod's script in a frame | A fault: the callback that crosses it is interrupted there, and the mod's callbacks after it wait for the next frame. Sustained per-frame overruns past 5 ms/frame (drained by wall time between bursts) log a slowdown warning once per mod instance |
 | 4 ms of every mod's script together in a frame | Warned about in the log |
-| 3 faults in a minute | The mod is stopped for the session: its subscriptions end, its interpreter is freed, and the log and the Mods tab say why. A built-in mod (`system/`) starts again by itself once, 5 s later, and stays stopped if its faults stop it again |
+| 3 faults in a minute | The mod is stopped for the session: its subscriptions end, its interpreter is freed, and the log and the Mods tab say why. A built-in mod (`system/`) starts again by itself 5 s later, rate-limited by a 60 s cooldown between automatic attempts |
 | One call 500 ms past its budget | The mod is stopped at once, as for 3 faults: a built-in or API call that held the game that long, where nothing could interrupt it |
 | 1 s for the entry module, its imports included | The mod does not start |
 | 100 log lines a second | The rest of that second's lines are dropped and counted; the log says how many once the second is over. Nothing is thrown |
 | 1,024 subscriptions at once | `LimitError` is thrown (a slot freed by `off()` is used again) |
 
 A fault is a callback that threw, was interrupted, ran out of memory or left a rejected promise that nothing handled.
-One slow moment is one fault: a callback that faulted for its time is not counted again for its frame's 8 ms.
+One slow moment is one fault: a callback that faulted for its time is not counted again for its frame's 50 ms.
 
 A warning or a fault for time says where the time went, so you can tell your script from a busy PC:
 
 ```
-local/enemy-names: fault in longshot/game update listener: it ran 6.1 ms of CPU, over the 5 ms a callback may (6.1 ms
-of CPU, 14.8 ms on the wall clock: the API's calls 5.2 ms, 4.9 ms of CPU (3, the most actors.list 5.0 ms in 1, 4.8 ms
+local/enemy-names: fault in longshot/game update listener: it ran 56.1 ms of CPU, over the 50 ms a callback may (56.1 ms
+of CPU, 64.8 ms on the wall clock: the API's calls 52.0 ms, 49.0 ms of CPU (3, the most actors.list 50.0 ms in 1, 48.0 ms
 of CPU), the garbage collector
-0.0 ms (0 runs), its own JavaScript ~9.6 ms; 0.1 ms in the kernel (not counted), 0 major page faults)
+0.0 ms (0 runs), its own JavaScript ~12.8 ms; 0.1 ms in the kernel (not counted), 0 major page faults)
 ```
 
 The API's calls count the making of their results as script objects (a `list()` of 500 actors is 500 objects: filter
@@ -1030,7 +1030,7 @@ stopping.on(({ reason, mod }) => {
 });
 ```
 
-What a `stopping` listener may do: read the game, write storage and settings, log. It runs under the same 5 ms as
+What a `stopping` listener may do: read the game, write storage and settings, log. It runs under the same 50 ms as
 every callback. What it may not count on:
 
 - **Writes are not made.** A `flags.set` or `player.set` asked in the listener is refused at the frame's writes (as a

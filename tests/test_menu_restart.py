@@ -58,8 +58,8 @@ def sources():
     if "void hos_window_restart(void) { hos_posix_post_message(WM_APP + 9, 0, 0); }" not in sdl:
         raise SystemExit("display_sdl.c: hos_window_restart does not ask for the restart")
     close = win[win.index("case WM_APP + 9:"):]
-    close = close[:close.index("return 0;")]
-    if "hos_restart_ask();" not in close or "case WM_CLOSE:" not in close or "hos_window_closed_exit();" not in close:
+    close = close[:close.index("return DefWindowProcA")]
+    if not all(part in close for part in ("hos_restart_window(foreground);", "case WM_CLOSE:", "hos_window_closed_exit();")):
         raise SystemExit("display.c: WM_APP + 9 does not close the window as WM_CLOSE does, with the restart asked")
     quit_ = sdl[sdl.index("case HOS_SDL_EV_QUIT:"):]
     if "hos_window_closed_exit();" not in quit_[:quit_.index("case HOS_SDL_EV_RESIZED:")]:

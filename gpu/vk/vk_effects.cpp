@@ -847,7 +847,8 @@ bool run_effects(State& s, VkCommandBuffer cmd, int point, const std::vector<Eff
         const VkFormat format = c == 0 ? s.before : VK_FORMAT_R16G16B16A16_SFLOAT;
         const auto stale = [&](const Img& im) { return im.w != w || im.h != h || im.format != format; };
         const bool fresh = stale(s.img[c][0]) || stale(s.img[c][1]);
-        const auto t0 = std::chrono::steady_clock::now();   // (their making's CPU time, said with them)
+        // (their making's CPU time, said with them: the clock read only when they are made, not on every pass)
+        const auto t0 = fresh ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
         if (!make_image(cmd, s, s.img[c][0], w, h, format) || !make_image(cmd, s, s.img[c][1], w, h, format))
             why = "no room for its images";
         else if (fresh)

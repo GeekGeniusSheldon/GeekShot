@@ -1411,7 +1411,7 @@ bool create_swapchain(uint32_t width, uint32_t height) {
         static bool told;
         if (!told)
             told = true, logf("vk: V-Sync Auto: FIFO, as On (vsync_auto_fifo: %s; RX_VK_VSYNC_AUTO_FIFO=0: Auto's own choice)",
-                              dev.policy.set(Sw::vsync_auto_fifo) ? "RX_VK_VSYNC_AUTO_FIFO" : "NVIDIA's driver on Linux");
+                              dev.policy.set(Sw::vsync_auto_fifo) ? "its switch" : "NVIDIA's driver on Linux");
     } else if (vsync == 0 && swapchain_framegen() >= 2 && dlss_fg_wanted() && dlss_why() == DLSS_OK)
         logf("vk: V-Sync Auto with frame generation at %dx, its frames the renderer's own (DLSS-G does not make them): Auto's "
              "mode, as without DLSS-G", framegen_now());

@@ -788,11 +788,11 @@ fn property(k: &str, v: &Value) -> R<Prop> {
         "wordSpacing" => Prop::WordSpacing(num(v, k, -64.0, 64.0)?),
         // (the digits all one width: the font's tabular figures, OpenType tnum)
         "fontVariantNumeric" => Prop::Tabular(word(v, k, &["normal", "tabular"])? == "tabular"),
-        // (the fonts tried first: the UI's own, or the game's menu fonts from the player's files: text::TextFont)
-        "font" => Prop::Font(if word(v, k, &["ui", "game"])? == "game" {
-            crate::text::TextFont::Game
-        } else {
-            crate::text::TextFont::Ui
+        // (the fonts tried first: the UI's, the game's, or the engine's display face)
+        "font" => Prop::Font(match word(v, k, &["ui", "game", "display"])? {
+            "game" => crate::text::TextFont::Game,
+            "display" => crate::text::TextFont::Display,
+            _ => crate::text::TextFont::Ui,
         }),
         "textAlign" => Prop::TextAlign(match word(v, k, &["start", "end", "left", "right", "center", "justify"])? {
             "end" => Alignment::End,

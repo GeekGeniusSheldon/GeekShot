@@ -5,7 +5,6 @@ python -I -B tests/test_fsr3fi_half_res_of.py --headers <Vulkan-Headers> [--cxx 
 import argparse
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -35,7 +34,6 @@ constexpr uint32_t kOfBlockSize = 8;
 constexpr uint32_t kPyramidMips = 13;
 constexpr uint32_t kScdHistogramWidth = 256 * (3 * 3);
 constexpr uint32_t kCountersBytes = 16;
-constexpr VkImageSubresourceRange ALL_LEVELS{VK_IMAGE_ASPECT_COLOR_BIT, 0, VK_REMAINING_MIP_LEVELS, 0, 1};
 
 enum PassId { P_COUNT = 1 };
 static int PASSES[P_COUNT] = {};
