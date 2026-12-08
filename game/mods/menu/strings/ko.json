@@ -365,7 +365,6 @@
  "Left stick press": "왼쪽 스틱 누르기",
  "Let mods set my Discord status": "모드가 내 Discord 상태를 설정하도록 허용",
  "Lets DLSS's runtime pick for each mode: what it picks can change with a runtime update.": "DLSS 런타임이 모드마다 선택합니다. 런타임 업데이트에 따라 선택이 바뀔 수 있습니다.",
- "Lets the renderer adjust the 3D resolution automatically between the configured minimum (50% by default) and 100% when the GPU is busy, including with frame generation.": "GPU 부하가 높을 때 렌더러가 프레임 생성 사용 시를 포함해 3D 해상도를 설정된 최솟값(기본 50%)~100% 사이에서 자동으로 조절할 수 있도록 합니다.",
  "Limits frames rendered by the game. Generated frames are additional. Changes at once. Past 60 is experimental: the game keeps real time, but some cutscenes and bosses can misbehave (Gohma, the intro's narration). 60 is the safe choice. Uncapped: as fast as the PC can, still at real time; with V-Sync on, the display's refresh rate is the limit. Sub-60 caps (30-59 FPS) use real-time game speed, even when Game speed is Per frame.": "게임이 렌더링하는 프레임을 제한합니다. 생성 프레임은 별도로 더해집니다. 즉시 적용됩니다. 60 초과는 실험적입니다. 게임은 실시간을 유지하지만 일부 컷신과 보스가 오작동할 수 있습니다(Gohma, 인트로 내레이션). 60이 안전한 선택입니다. 제한 없음: PC가 낼 수 있는 최대 속도로 실행하며, 여전히 실시간으로 진행됩니다. V-Sync가 켜져 있으면 디스플레이 주사율이 한도입니다. 60 미만 제한(30-59 FPS)에서는 게임 속도가 프레임 단위여도 항상 실제 시간을 따릅니다.",
  "Lines up the sounds set to Controller + TV. If the controller plays later than the TV, go below 0: the TV waits. If the TV plays later, go above 0: the controller waits.": "컨트롤러 + TV로 설정한 소리를 맞춥니다. 컨트롤러가 TV보다 늦으면 0 아래로: TV가 기다립니다. TV가 늦으면 0 위로: 컨트롤러가 기다립니다.",
  "Lite (INT8)": "Lite(INT8)",
@@ -1053,5 +1052,10 @@
  "Game saved.": "게임을 저장했습니다.",
  "The game couldn't be saved now.": "지금은 게임을 저장할 수 없습니다.",
  "OK": "확인",
- "Saves your progress now, as an autosave.": "지금 진행 상황을 자동 저장으로 저장합니다."
+ "Saves your progress now, as an autosave.": "지금 진행 상황을 자동 저장으로 저장합니다.",
+ "Dynamic res. target": "동적 해상도 목표",
+ "Sharper: a good floor at 1440p and above.": "더 선명함: 1440p 이상에 좋은 최소값.",
+ "Lets the renderer adjust the 3D resolution automatically between the configured minimum (50% by default) and 100% (92% with DLSS, FSR 4 and XeSS, whose 100% is their Native AA) when the GPU is busy, including with frame generation.": "GPU 부하가 높을 때 설정한 최소값(기본 50%)과 100%(DLSS, FSR 4, XeSS에서는 92%, 이들의 100%는 Native AA) 사이에서 3D 해상도를 자동으로 조절합니다. 프레임 생성 중에도 작동합니다.",
+ "The frame rate Dynamic resolution holds, frame generation's frames not counted, never above the Game frame rate cap. Auto: the cap (with V-Sync, no higher than the display's refresh), or the display's refresh when Uncapped.": "동적 해상도가 유지하는 프레임 속도(프레임 생성의 프레임은 제외, 게임 프레임 속도 제한을 넘지 않음). 자동: 제한(V-Sync 사용 시 디스플레이 주사율 이하), 제한 없음일 때는 디스플레이 주사율.",
+ "Game's own goes no lower than 50%, so Dynamic resolution stops at 50% here. 33% works with the other upscalers, 42% with all but NVIDIA DLSS.": "게임 기본은 50% 아래로 내려가지 않으므로 여기서는 동적 해상도가 50%에서 멈춥니다. 33%는 다른 업스케일러에서, 42%는 NVIDIA DLSS를 제외한 모든 업스케일러에서 작동합니다."
 }

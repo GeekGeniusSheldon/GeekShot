@@ -364,7 +364,6 @@
  "Left stick press": "左スティック押し込み",
  "Let mods set my Discord status": "MODによるDiscordステータスの設定を許可",
  "Lets DLSS's runtime pick for each mode: what it picks can change with a runtime update.": "モードごとにDLSSのランタイムが選びます。ランタイムの更新で、選ばれるものが変わることがあります。",
- "Lets the renderer adjust the 3D resolution automatically between the configured minimum (50% by default) and 100% when the GPU is busy, including with frame generation.": "GPU負荷が高いときにレンダラーが3D解像度を設定した最小値（既定50%）〜100%の間で自動調整できるようにします（フレーム生成時を含む）。",
  "Limits frames rendered by the game. Generated frames are additional. Changes at once. Past 60 is experimental: the game keeps real time, but some cutscenes and bosses can misbehave (Gohma, the intro's narration). 60 is the safe choice. Uncapped: as fast as the PC can, still at real time; with V-Sync on, the display's refresh rate is the limit. Sub-60 caps (30-59 FPS) use real-time game speed, even when Game speed is Per frame.": "ゲームが描画するフレーム数を制限します。生成フレームはこれとは別に加わります。すぐに反映されます。60を超える設定は実験的です。ゲームは実時間どおりに進みますが、一部のムービーやボスで不具合が出ることがあります（Gohma、オープニングのナレーション）。60が安全な設定です。上限なし：PCが出せる限りの速さで、実時間どおりに進みます。V-Syncがオンのときは、ディスプレイのリフレッシュレートが上限になります。 60未満の上限（30-59 FPS）では、ゲーム速度がフレーム単位でも常に実時間で動作します。",
  "Lines up the sounds set to Controller + TV. If the controller plays later than the TV, go below 0: the TV waits. If the TV plays later, go above 0: the controller waits.": "コントローラー + TV の音を揃えます。コントローラーが TV より遅れるなら 0 未満に：TV が待ちます。TV が遅れるなら 0 より上に：コントローラーが待ちます。",
  "Lite (INT8)": "Lite（INT8）",
@@ -1050,5 +1049,10 @@
  "Game saved.": "ゲームをセーブしました。",
  "The game couldn't be saved now.": "今はセーブできません。",
  "OK": "OK",
- "Saves your progress now, as an autosave.": "今の進行状況をオートセーブとして保存します。"
+ "Saves your progress now, as an autosave.": "今の進行状況をオートセーブとして保存します。",
+ "Dynamic res. target": "動的解像度の目標",
+ "Sharper: a good floor at 1440p and above.": "より鮮明: 1440p 以上に適した下限。",
+ "Lets the renderer adjust the 3D resolution automatically between the configured minimum (50% by default) and 100% (92% with DLSS, FSR 4 and XeSS, whose 100% is their Native AA) when the GPU is busy, including with frame generation.": "GPU の負荷が高いとき、設定した最小値（既定 50%）から 100%（DLSS、FSR 4、XeSS では 92%。それらの 100% は Native AA）の間で 3D 解像度を自動で調整します。フレーム生成中も有効です。",
+ "The frame rate Dynamic resolution holds, frame generation's frames not counted, never above the Game frame rate cap. Auto: the cap (with V-Sync, no higher than the display's refresh), or the display's refresh when Uncapped.": "動的解像度が保つフレームレート（フレーム生成のフレームは数えず、ゲームのフレームレート上限を超えません）。自動：上限（V-Sync 時はディスプレイのリフレッシュレート以下）、上限なしではディスプレイのリフレッシュレート。",
+ "Game's own goes no lower than 50%, so Dynamic resolution stops at 50% here. 33% works with the other upscalers, 42% with all but NVIDIA DLSS.": "ゲーム標準は 50% より下がらないため、ここでは動的解像度は 50% で止まります。33% は他のアップスケーラーで、42% は NVIDIA DLSS 以外で使えます。"
 }

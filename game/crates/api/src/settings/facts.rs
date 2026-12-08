@@ -12,6 +12,7 @@
 //! - `gyro`: the motion controls' gyroscope (2 one found, 1 the pad has none, 0 no controller).
 //! - `missing`: the row's chosen device is not connected (a device list's row).
 //! - `render.w`, `render.h`: the 3D's size the renderer draws at Render resolution value `value` (0 at Auto).
+//! - `drsMin.w`, `drsMin.h`: the same at Dynamic res. min.'s choice `value`.
 //! - the computed facts of [`COMPUTED`].
 
 use host_sys::settings_link::{LsCapabilities, LsRendererStatus, c_text};
@@ -40,6 +41,9 @@ pub const STATUS: &[&str] = &[
     "micTesting",
 ];
 
+/// Dynamic res. min.'s choices (33%, 42%, 50%, 58%, 67%, 75%) in twelfths of the output.
+pub const DRS_MIN_TWELFTHS: [u32; 6] = [4, 5, 6, 7, 8, 9];
+
 /// The computed facts: each a value worked out from others, with the names it reads (its row's dependencies).
 /// `"dlss5_*"` stands for every row of DLSS 5's preset, `"sim_turf_*"` for every row of the turf's, `"rt_*"` for every row of
 /// the Ray tracing preset's.
@@ -66,6 +70,10 @@ pub const COMPUTED: &[(&str, &[&str])] = &[
     // the renderer's own size (LsRendererStatus.render_size), 0 at Auto or a value past the row)
     ("render.w", &["value", "status.renderSize"]),
     ("render.h", &["value", "status.renderSize"]),
+    // (the 3D's size at Dynamic res. min.'s choice `value`: its share (DRS_MIN_TWELFTHS) of the 100% size, as Dynamic
+    // resolution draws it under the Upscaler, not snapped to the fixed ladder)
+    ("drsMin.w", &["value", "status.renderSize", "dlss"]),
+    ("drsMin.h", &["value", "status.renderSize", "dlss"]),
     // (a text: the row's own line with why DLSS, FSR 4 and XeSS are not offered, each after it)
     ("upscalers.whyLine", &["value"]),
     // (Visual FPS target's Display Hz (N) choice text from capabilities refresh_mhz)
@@ -261,9 +269,29 @@ impl Ctx<'_> {
             "rayTracing.preset" => Val::Int(ray_tracing::preset_of(&ray_tracing::values(get))),
             "render.w" | "render.h" => {
                 let axis = usize::from(name == "render.h");
-                let size =
-                    usize::try_from(self.value).ok().and_then(|v| self.status.and_then(|s| s.render_size.get(v)));
+                // (slot 0 is the picture's whole size, not Auto's: Auto has none)
+                let size = usize::try_from(self.value)
+                    .ok()
+                    .filter(|&v| v > 0)
+                    .and_then(|v| self.status.and_then(|s| s.render_size.get(v)));
                 Val::Int(size.map_or(0, |z| i64::from(z[axis])))
+            }
+            "drsMin.w" | "drsMin.h" => {
+                // (Dynamic resolution's stops are not the fixed ladder's: the floor's own share of the picture's whole
+                // size (render_size's slot 0, not 100%'s, which DLSS, FSR 4 and XeSS snap to 92%), as gpu/vk/upscaler_rows.h share_size cuts it; Game's own goes no lower than 50%, DLSS skips 42%)
+                let Some(&k) = usize::try_from(self.value).ok().and_then(|v| DRS_MIN_TWELFTHS.get(v)) else {
+                    return Some(Val::Int(0));
+                };
+                let k = match get("dlss").unwrap_or(0) {
+                    0 => k.max(6),
+                    1 if k == 5 => 6,
+                    _ => k,
+                };
+                let full = self
+                    .status
+                    .and_then(|s| s.render_size.first())
+                    .map_or([0, 0], |z| [u32::from(z[0]), u32::from(z[1])]);
+                Val::Int(i64::from(if name == "drsMin.h" { full[1] * k / 12 } else { (full[0] * k).div_ceil(12) }))
             }
             _ => return None,
         })

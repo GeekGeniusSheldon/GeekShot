@@ -360,7 +360,6 @@
  "Left stick press": "Klik linkerstick",
  "Let mods set my Discord status": "Mods mogen mijn Discord-status instellen",
  "Lets DLSS's runtime pick for each mode: what it picks can change with a runtime update.": "Laat de runtime van DLSS per modus kiezen: de keuze kan veranderen met een update van de runtime.",
- "Lets the renderer adjust the 3D resolution automatically between the configured minimum (50% by default) and 100% when the GPU is busy, including with frame generation.": "Laat de renderer de 3D-resolutie automatisch aanpassen tussen het ingestelde minimum (standaard 50%) en 100% wanneer de GPU het druk heeft, ook met framegeneratie.",
  "Limits frames rendered by the game. Generated frames are additional. Changes at once. Past 60 is experimental: the game keeps real time, but some cutscenes and bosses can misbehave (Gohma, the intro's narration). 60 is the safe choice. Uncapped: as fast as the PC can, still at real time; with V-Sync on, the display's refresh rate is the limit. Sub-60 caps (30-59 FPS) use real-time game speed, even when Game speed is Per frame.": "Beperkt de frames die het spel rendert. Gegenereerde frames komen erbij. Geldt direct. Boven 60 is experimenteel: het spel houdt de echte tijd aan, maar sommige tussenfilmpjes en bazen kunnen zich vreemd gedragen (Gohma, de vertelling van het intro). 60 is de veilige keuze. Onbeperkt: zo snel als de pc kan, nog steeds in echte tijd; met V-Sync aan is de verversingssnelheid van het scherm de limiet. Bij limieten onder 60 FPS (30-59 FPS) gebruikt het spel altijd echte tijd, ook bij een spelsnelheid per frame.",
  "Lines up the sounds set to Controller + TV. If the controller plays later than the TV, go below 0: the TV waits. If the TV plays later, go above 0: the controller waits.": "Brengt de geluiden op Controller + tv gelijk. Speelt de controller later dan de tv, ga dan onder 0: de tv wacht. Speelt de tv later, ga dan boven 0: de controller wacht.",
  "Lite (INT8)": "Lite (INT8)",
@@ -1033,5 +1032,10 @@
  "Game saved.": "Spel opgeslagen.",
  "The game couldn't be saved now.": "Het spel kan nu niet worden opgeslagen.",
  "OK": "OK",
- "Saves your progress now, as an autosave.": "Slaat je voortgang nu op, als automatische opslag."
+ "Saves your progress now, as an autosave.": "Slaat je voortgang nu op, als automatische opslag.",
+ "Dynamic res. target": "Doel dyn. resolutie",
+ "Sharper: a good floor at 1440p and above.": "Scherper: een goede ondergrens vanaf 1440p.",
+ "Lets the renderer adjust the 3D resolution automatically between the configured minimum (50% by default) and 100% (92% with DLSS, FSR 4 and XeSS, whose 100% is their Native AA) when the GPU is busy, including with frame generation.": "Laat de renderer de 3D-resolutie automatisch aanpassen tussen het ingestelde minimum (standaard 50%) en 100% (92% met DLSS, FSR 4 en XeSS, waarvan 100% hun Native AA is) als de GPU het druk heeft, ook met frame generation.",
+ "The frame rate Dynamic resolution holds, frame generation's frames not counted, never above the Game frame rate cap. Auto: the cap (with V-Sync, no higher than the display's refresh), or the display's refresh when Uncapped.": "De framerate die Dynamische resolutie vasthoudt, zonder de frames van frame generation, nooit boven de framerate-limiet van het spel. Auto: de limiet (met V-Sync niet hoger dan de verversingssnelheid van het scherm), of zonder limiet de verversingssnelheid van het scherm.",
+ "Game's own goes no lower than 50%, so Dynamic resolution stops at 50% here. 33% works with the other upscalers, 42% with all but NVIDIA DLSS.": "Die van het spel gaat niet lager dan 50%, dus Dynamische resolutie stopt hier op 50%. 33% werkt met de andere upscalers, 42% met alle behalve NVIDIA DLSS."
 }

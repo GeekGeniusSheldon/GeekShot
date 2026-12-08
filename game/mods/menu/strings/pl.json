@@ -364,7 +364,6 @@
  "Left stick press": "Wciśn. lewej gałki",
  "Let mods set my Discord status": "Pozwól modom ustawiać mój status Discord",
  "Lets DLSS's runtime pick for each mode: what it picks can change with a runtime update.": "Środowisko DLSS wybiera model dla każdego trybu: wybór może się zmienić po jego aktualizacji.",
- "Lets the renderer adjust the 3D resolution automatically between the configured minimum (50% by default) and 100% when the GPU is busy, including with frame generation.": "Pozwala rendererowi automatycznie dostosowywać rozdzielczość 3D między skonfigurowanym minimum (domyślnie 50%) a 100%, gdy GPU jest obciążone, również z generowaniem klatek.",
  "Limits frames rendered by the game. Generated frames are additional. Changes at once. Past 60 is experimental: the game keeps real time, but some cutscenes and bosses can misbehave (Gohma, the intro's narration). 60 is the safe choice. Uncapped: as fast as the PC can, still at real time; with V-Sync on, the display's refresh rate is the limit. Sub-60 caps (30-59 FPS) use real-time game speed, even when Game speed is Per frame.": "Ogranicza klatki renderowane przez grę. Generowane klatki są dodatkowe. Działa od razu. Powyżej 60 to tryb eksperymentalny: gra zachowuje czas rzeczywisty, ale niektóre przerywniki i bossowie mogą działać nieprawidłowo (Gohma, narracja we wstępie). 60 to bezpieczny wybór. Bez limitu: tak szybko, jak pozwala komputer, nadal w czasie rzeczywistym; z włączonym V-Sync limitem jest częstotliwość odświeżania ekranu. Przy limitach poniżej 60 FPS (30-59 FPS) gra zawsze działa w czasie rzeczywistym, nawet przy szybkości gry zależnej od klatek.",
  "Lines up the sounds set to Controller + TV. If the controller plays later than the TV, go below 0: the TV waits. If the TV plays later, go above 0: the controller waits.": "Wyrównuje dźwięki ustawione na Kontroler + TV. Jeśli kontroler gra później niż TV, zejdź poniżej 0: TV czeka. Jeśli TV gra później, przejdź powyżej 0: kontroler czeka.",
  "Lite (INT8)": "Lite (INT8)",
@@ -1040,5 +1039,10 @@
  "Game saved.": "Zapisano grę.",
  "The game couldn't be saved now.": "Nie można teraz zapisać gry.",
  "OK": "OK",
- "Saves your progress now, as an autosave.": "Zapisuje teraz postępy jako zapis automatyczny."
+ "Saves your progress now, as an autosave.": "Zapisuje teraz postępy jako zapis automatyczny.",
+ "Dynamic res. target": "Cel dynam. rozdzielczości",
+ "Sharper: a good floor at 1440p and above.": "Ostrzej: dobre minimum od 1440p wzwyż.",
+ "Lets the renderer adjust the 3D resolution automatically between the configured minimum (50% by default) and 100% (92% with DLSS, FSR 4 and XeSS, whose 100% is their Native AA) when the GPU is busy, including with frame generation.": "Pozwala rendererowi automatycznie zmieniać rozdzielczość 3D między ustawionym minimum (domyślnie 50%) a 100% (92% z DLSS, FSR 4 i XeSS, których 100% to ich Native AA), gdy GPU jest obciążone, także z generowaniem klatek.",
+ "The frame rate Dynamic resolution holds, frame generation's frames not counted, never above the Game frame rate cap. Auto: the cap (with V-Sync, no higher than the display's refresh), or the display's refresh when Uncapped.": "Liczba klatek, którą utrzymuje dynamiczna rozdzielczość, bez klatek z generowania klatek, nigdy powyżej limitu klatek gry. Auto: limit (z V-Sync nie wyżej niż odświeżanie ekranu) lub bez limitu odświeżanie ekranu.",
+ "Game's own goes no lower than 50%, so Dynamic resolution stops at 50% here. 33% works with the other upscalers, 42% with all but NVIDIA DLSS.": "Własny tryb gry nie schodzi poniżej 50%, więc dynamiczna rozdzielczość zatrzymuje się tu na 50%. 33% działa z innymi upscalerami, 42% ze wszystkimi poza NVIDIA DLSS."
 }

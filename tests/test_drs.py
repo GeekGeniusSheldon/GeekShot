@@ -83,11 +83,10 @@ static drs::Sample make_sample(float gpu_ms, float draws, float native_fps, int 
 static void test_stop_tables_and_bounds() {
     int stops[drs::kMaxStops];
 
-    // Game's own: 50%, 67%, 75%, 100% (4 stops, ascending, floor 50%, ceiling 100%)
+    // Game's own: the slider's stops, 50% to 100% (7 stops, ascending, floor 50%, ceiling 100%): Auto takes any share
     const int gn = drs::stops_for(ur::GAME, stops);
-    CHECK(gn == 4);
-    CHECK(ur::percent(stops[0]) == 50 && ur::percent(stops[1]) == 67 &&
-          ur::percent(stops[2]) == 75 && ur::percent(stops[3]) == 100);
+    CHECK(gn == 7);
+    CHECK(ur::percent(stops[0]) == 50 && ur::percent(stops[1]) == 58 && ur::percent(stops[6]) == 100);
 
     // FSR 3.1: 50%, 58%, 67%, 75%, 83%, 92%, 100% (7 stops; never 33%)
     const int fn = drs::stops_for(ur::FSR3, stops);
@@ -95,10 +94,10 @@ static void test_stop_tables_and_bounds() {
     const int expect_fsr3[] = {50, 58, 67, 75, 83, 92, 100};
     for (int i = 0; i < 7; i++) CHECK(ur::percent(stops[i]) == expect_fsr3[i]);
 
-    // Off: 50%, 67%, 75%, 100% (4 stops; never 33%)
+    // Off: 50% to 100% as FSR 3.1 (7 stops; never 33%)
     const int on = drs::stops_for(ur::OFF, stops);
-    CHECK(on == 4);
-    CHECK(ur::percent(stops[0]) == 50 && ur::percent(stops[3]) == 100);
+    CHECK(on == 7);
+    CHECK(ur::percent(stops[0]) == 50 && ur::percent(stops[6]) == 100);
 
     // DLSS / FSR 4 / XeSS: 50%..92% (6 stops; 100% is separate Native AA mode; never 33%)
     for (int u : {(int)ur::DLSS, (int)ur::FSR4, (int)ur::XESS}) {
@@ -134,16 +133,24 @@ static void test_target_budgets_and_framegen() {
     CHECK(approx(drs::target_fps(60, 120, false), 60.0f));
     CHECK(approx(drs::target_budget_ms(60, 120, false), 16.667f));
     CHECK(approx(drs::target_fps(60, 120, true), 60.0f));
-    // Uncapped (0) defaults to 60 native FPS; positive caps > 60 (90, 120, 144) are honored directly
-    CHECK(approx(drs::target_fps(0, 120, false), 60.0f));
-    CHECK(approx(drs::target_fps(0, 120, true), 60.0f));
+    // Uncapped (0) targets the display's refresh (60 when unknown); positive caps > 60 (90, 120, 144) are honored directly
+    CHECK(approx(drs::target_fps(0, 120, false), 120.0f));
+    CHECK(approx(drs::target_fps(0, 120, true), 120.0f));
+    CHECK(approx(drs::target_fps(0, 0, false), 60.0f));
+    // A fixed Target wins over the cap, and FIFO V-Sync still clamps it to the display
+    CHECK(approx(drs::target_fps(60, 144, false, false, 0, 90), 60.0f));   // (a Target above the cap: the cap, it can't pass it)
+    CHECK(approx(drs::target_fps(60, 144, false, false, 0, 45), 45.0f));
+    CHECK(approx(drs::target_fps(0, 144, false, false, 0, 90), 90.0f));
+    CHECK(approx(drs::target_fps(0, 144, false, false, 0, 45), 45.0f));
+    CHECK(approx(drs::target_fps(0, 60, false, true, 0, 90), 60.0f));
+    CHECK(drs::target_fps_for_option(0) == 0 && drs::target_fps_for_option(6) == 60 && drs::target_fps_for_option(15) == 240 && drs::target_fps_for_option(16) == 0);
     CHECK(approx(drs::target_fps(90, 120, false), 90.0f));
     CHECK(approx(drs::target_fps(120, 120, false), 120.0f));
     CHECK(approx(drs::target_budget_ms(120, 120, false), 1000.0f / 120.0f));
     CHECK(approx(drs::target_fps(144, 144, true), 144.0f));
     CHECK(approx(drs::target_fps(60, 0, true), 60.0f));
     // V-Sync off / Mailbox (fifo_vsync == false) must NOT clamp target to display_hz
-    CHECK(approx(drs::target_fps(0, 48, true, false), 60.0f));
+    CHECK(approx(drs::target_fps(0, 48, true, false), 48.0f));
     CHECK(approx(drs::target_fps(90, 60, false, false), 90.0f));
     CHECK(approx(drs::target_fps(120, 60, true, false, 2), 120.0f));
     CHECK(approx(drs::target_fps(60, 60, true, false, 2), 60.0f));
@@ -161,7 +168,7 @@ static void test_target_budgets_and_framegen() {
     // Active while Frame Generation is enabled (native FPS fed, not multiplied display FPS)
     drs::State st{};
     drs::Result r{};
-    // 30 FPS cap + FG active on 120 Hz: budget = 33.33 ms, gpu = 32.0 ms (>92%), native = 25 fps (<90% of 30)
+    // 30 FPS cap + FG active on 120 Hz: budget = 33.33 ms, gpu = 32.0 ms (>92%), native = 25 fps (<98.5% of 30)
     for (int i = 0; i < drs::kStepDownWindows - 1; i++) {
         r = drs::update(st, make_sample(32.0f, 900.0f, 25.0f, ur::FSR3, 30, 120, true, true));
         CHECK(r.action == drs::Action::Hold);
@@ -329,27 +336,40 @@ static void test_stepup_hysteresis_and_zero_seesaw() {
         CHECK(changes == 1 && ur::percent(sim.resolution_id) == 92);
     }
 
-    // 3. Zero-seesaw closed-loop simulation across 150 windows on coarse Game's own stops (100% <-> 75%)
-    // 100% costs 17.5 ms (overloaded, 49 fps); 75% drops to 11.0 ms (66% < 68%!), yet projected 100% is 16.6 ms -> NO SEESAW!
+    // The near-miss boundary: a sustained 59 of 60 fps (16.95 ms) drops a stop; 59.5 fps and a steady 60 hold
+    {
+        drs::State st{};
+        drs::Result r{};
+        for (int w = 0; w < drs::kStepDownWindows; w++) r = drs::update(st, make_sample(16.95f, 1200.0f, 59.0f, ur::GAME, 60, 120, false, false));
+        CHECK(r.action == drs::Action::StepDown && r.new_percent == 92);
+        for (float fps : {59.5f, 60.0f}) {
+            drs::State hold{};
+            for (int w = 0; w < 20; w++) r = drs::update(hold, make_sample(16.8f, 1200.0f, fps, ur::GAME, 60, 120, false, false));
+            CHECK(r.action == drs::Action::Hold && ur::percent(hold.resolution_id) == 100);
+        }
+    }
+
+    // 3. Zero-seesaw closed-loop simulation across 150 windows on Game's own stops, and a near miss of the target drops:
+    // 100% costs 17.5 ms (57 fps of 60: 0.90 of the target used to keep it there for ever); 92% costs 15.4 ms and holds
     {
         drs::State sim{};
         int changes = 0;
         for (int w = 0; w < 150; w++) {
             const int pct = ur::percent(drs::effective_resolution(sim, 0, ur::GAME, false, true));
-            const float gpu = pct == 100 ? 17.5f : 11.0f;
-            const float fps = pct == 100 ? 49.0f : 60.0f;
+            const float gpu = 4.0f + 13.5f * (pct / 100.0f) * (pct / 100.0f);   // 100% -> 17.5 ms, 92% -> 15.4 ms
+            const float fps = gpu > 16.67f ? 1000.0f / gpu : 60.0f;
             const auto r = drs::update(sim, make_sample(gpu, 1200.0f, fps, ur::GAME, 60, 120, false, false));
             if (r.action == drs::Action::StepDown || r.action == drs::Action::StepUp) changes++;
         }
-        CHECK(changes == 1 && ur::percent(sim.resolution_id) == 75);
+        CHECK(changes == 1 && ur::percent(sim.resolution_id) == 92);
     }
 
-    // 4. Light zone recovery on Game's own: 75% at 8.5 ms (projected 100% = 12.8 ms < 85%) DOES climb back to 100%!
+    // 4. Light zone recovery on Game's own: 92% at 8.5 ms (projected 100% = 12.8 ms < 85%) DOES climb back to 100%!
     {
         drs::State sim{};
         for (int w = 0; w < drs::kStepDownWindows; w++)
             drs::update(sim, make_sample(17.5f, 1200.0f, 49.0f, ur::GAME, 60, 120, false, false));
-        CHECK(ur::percent(sim.resolution_id) == 75);
+        CHECK(ur::percent(sim.resolution_id) == 92);
         bool climbed = false;
         for (int w = 0; w < drs::kStepDownCooldownWindows + drs::kStepUpWindows + 2; w++) {
             const auto r = drs::update(sim, make_sample(8.5f, 1200.0f, 60.0f, ur::GAME, 60, 120, false, false));
@@ -362,18 +382,18 @@ static void test_stepup_hysteresis_and_zero_seesaw() {
     //    last_step_up_age must reset to -1 instead of incrementing forever at idx + 1 == count.
     {
         drs::State sim{};
-        // Drop 100% -> 75%
+        // Drop 100% -> 92%
         for (int w = 0; w < drs::kStepDownWindows; w++)
             drs::update(sim, make_sample(17.5f, 1200.0f, 48.0f, ur::GAME, 60, 120, false, false));
-        CHECK(ur::percent(sim.resolution_id) == 75 && sim.bounce_level == 0);
-        // Climb back 75% -> 100%
+        CHECK(ur::percent(sim.resolution_id) == 92 && sim.bounce_level == 0);
+        // Climb back 92% -> 100%
         for (int w = 0; w < drs::kStepDownCooldownWindows + drs::kStepUpWindows; w++)
             drs::update(sim, make_sample(8.0f, 1200.0f, 60.0f, ur::GAME, 60, 120, false, false));
         CHECK(ur::percent(sim.resolution_id) == 100 && sim.last_step_up_age == 0);
-        // Immediate bounce back down to 75% escalates bounce_level -> 1 (cooldown 20)
+        // Immediate bounce back down to 92% escalates bounce_level -> 1 (cooldown 20)
         for (int w = 0; w < drs::kStepDownWindows; w++)
             drs::update(sim, make_sample(17.5f, 1200.0f, 48.0f, ur::GAME, 60, 120, false, false));
-        CHECK(ur::percent(sim.resolution_id) == 75 && sim.bounce_level == 1 &&
+        CHECK(ur::percent(sim.resolution_id) == 92 && sim.bounce_level == 1 &&
               sim.cooldown_windows == drs::kStepDownCooldownWindows * 2);
         // Climb back to top stop (100%) after doubled cooldown + step-up windows
         for (int w = 0; w < drs::kStepDownCooldownWindows * 2 + drs::kStepUpWindows; w++)
@@ -432,6 +452,9 @@ static void test_drs_min_scale_floors() {
     CHECK(drs::min_percent_for_option(0) == 33);
     CHECK(drs::min_percent_for_option(1) == 42);
     CHECK(drs::min_percent_for_option(2) == 50);
+    CHECK(drs::min_percent_for_option(3) == 58);
+    CHECK(drs::min_percent_for_option(4) == 67);
+    CHECK(drs::min_percent_for_option(5) == 75);
     CHECK(drs::min_percent_for_option(-1) == 50);
     CHECK(drs::min_percent_for_option(99) == 50);
 
@@ -457,7 +480,7 @@ static void test_drs_min_scale_floors() {
     }
     {
         const int n = drs::stops_for(ur::OFF, stops, 42);
-        CHECK(n == 5 && ur::percent(stops[0]) == 42 && ur::percent(stops[1]) == 50 && ur::percent(stops[n - 1]) == 100);
+        CHECK(n == 8 && ur::percent(stops[0]) == 42 && ur::percent(stops[1]) == 50 && ur::percent(stops[n - 1]) == 100);
     }
     {
         const int n = drs::stops_for(ur::MAKO, stops, 42);
@@ -469,7 +492,7 @@ static void test_drs_min_scale_floors() {
     }
     {
         const int n = drs::stops_for(ur::GAME, stops, 42);
-        CHECK(n == 4 && ur::percent(stops[0]) == 50 && ur::percent(stops[n - 1]) == 100);
+        CHECK(n == 7 && ur::percent(stops[0]) == 50 && ur::percent(stops[n - 1]) == 100);
     }
 
     // 33% floor unlocks 33% (and 42% where supported); DLSS unlocks 33% without 42%; Game stays 50%..100%
@@ -488,11 +511,11 @@ static void test_drs_min_scale_floors() {
     }
     {
         const int n = drs::stops_for(ur::OFF, stops, 33);
-        CHECK(n == 6 && ur::percent(stops[0]) == 33 && ur::percent(stops[1]) == 42 && ur::percent(stops[n - 1]) == 100);
+        CHECK(n == 9 && ur::percent(stops[0]) == 33 && ur::percent(stops[1]) == 42 && ur::percent(stops[n - 1]) == 100);
     }
     {
         const int n = drs::stops_for(ur::GAME, stops, 33);
-        CHECK(n == 4 && ur::percent(stops[0]) == 50 && ur::percent(stops[n - 1]) == 100);
+        CHECK(n == 7 && ur::percent(stops[0]) == 50 && ur::percent(stops[n - 1]) == 100);
     }
 
     // Sustained overload on FSR 3.1 with 42% floor steps down to 42% and holds there (never 33%)

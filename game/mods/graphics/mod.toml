@@ -685,23 +685,30 @@ textWhen = [
 type = "toggle"
 default = true
 label = "Dynamic resolution"
-help = "Lets the renderer adjust the 3D resolution automatically between the configured minimum (50% by default) and 100% when the GPU is busy, including with frame generation."
+help = "Lets the renderer adjust the 3D resolution automatically between the configured minimum (50% by default) and 100% (92% with DLSS, FSR 4 and XeSS, whose 100% is their Native AA) when the GPU is busy, including with frame generation."
 store = "run"
 codec = "view"
 place = { tab = "graphics", after = "handheld_profile", order = 35 }
 
 [[settings]]
 id = "drs_min_scale"
-hideWhen = "dlss == 0"
 hintWhen = [
   { when = "dlss == 1 && value == 1", text = "NVIDIA DLSS does not support 42%, so Dynamic resolution stops at 50% here. Choose 33% for a lower floor on DLSS." },
+  { when = "dlss == 0 && value <= 1", text = "Game's own goes no lower than 50%, so Dynamic resolution stops at 50% here. 33% works with the other upscalers, 42% with all but NVIDIA DLSS." },
 ]
 type = "choice"
-options = ["33%", "42%", "50% (default)"]
+options = ["33%", "42%", "50% (default)", "58%", "67%", "75%"]
+# (each share's 3D size at the Output resolution now, as Render resolution shows it)
+noteWhen = [
+  { when = "drsMin.w > 0", text = "%dx%d", vars = ["drsMin.w", "drsMin.h"] },
+]
 hints = [
   "Looks blurry in heavy scenes. Use only when 42% still cannot hold your target FPS.",
   "Can look noticeably softer in heavy scenes. Best for low-power GPUs when 50% drops below your target FPS.",
   "Recommended floor: keeps the picture sharp while giving the GPU room in heavy scenes.",
+  "Sharper: a good floor at 1440p and above.",
+  "Sharper: a good floor at 1440p and above.",
+  "Sharper: a good floor at 1440p and above.",
 ]
 default = 2
 label = "Dynamic res. min."
@@ -712,6 +719,20 @@ shownIf = "dynamic_resolution"
 shownIn = [1]
 abi = ["renderer"]
 place = { tab = "graphics", after = "handheld_profile", order = 37 }
+
+[[settings]]
+id = "drs_target"
+type = "choice"
+options = ["Auto", "30", "40", "45", "48", "50", "60", "72", "80", "90", "100", "120", "144", "165", "180", "240"]
+default = 0
+label = "Dynamic res. target"
+help = "The frame rate Dynamic resolution holds, frame generation's frames not counted, never above the Game frame rate cap. Auto: the cap (with V-Sync, no higher than the display's refresh), or the display's refresh when Uncapped."
+store = "options"
+presetExempt = true
+shownIf = "dynamic_resolution"
+shownIn = [1]
+abi = ["renderer"]
+place = { tab = "graphics", after = "handheld_profile", order = 36 }
 
 [[settings]]
 id = "resolution"

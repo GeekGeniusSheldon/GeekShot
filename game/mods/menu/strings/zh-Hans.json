@@ -364,7 +364,6 @@
  "Left stick press": "按下左摇杆",
  "Let mods set my Discord status": "允许模组设置我的 Discord 状态",
  "Lets DLSS's runtime pick for each mode: what it picks can change with a runtime update.": "由DLSS运行时为每种模式选择：其选择可能随运行时更新而改变。",
- "Lets the renderer adjust the 3D resolution automatically between the configured minimum (50% by default) and 100% when the GPU is busy, including with frame generation.": "允许渲染器在 GPU 繁忙时在配置的最小值（默认 50%）至 100% 之间自动调整 3D 分辨率（包括开启帧生成时）。",
  "Limits frames rendered by the game. Generated frames are additional. Changes at once. Past 60 is experimental: the game keeps real time, but some cutscenes and bosses can misbehave (Gohma, the intro's narration). 60 is the safe choice. Uncapped: as fast as the PC can, still at real time; with V-Sync on, the display's refresh rate is the limit. Sub-60 caps (30-59 FPS) use real-time game speed, even when Game speed is Per frame.": "限制游戏渲染的帧数。生成帧另外计算。立即生效。超过60属于实验性设置：游戏仍按真实时间运行，但部分过场动画和头目战可能出现异常（Gohma、开场旁白）。60是稳妥的选择。无上限：以电脑能达到的最快速度运行，仍按真实时间；开启V-Sync时，以显示器的刷新率为上限。 低于 60 FPS 的上限（30-59 FPS） 均使用实时游戏速度，即使游戏速度设为按帧运行。",
  "Lines up the sounds set to Controller + TV. If the controller plays later than the TV, go below 0: the TV waits. If the TV plays later, go above 0: the controller waits.": "对齐设为“手柄 + 电视”的声音。若手柄比电视晚，调到 0 以下：电视等待。若电视更晚，调到 0 以上：手柄等待。",
  "Lite (INT8)": "Lite（INT8）",
@@ -1050,5 +1049,10 @@
  "Game saved.": "游戏已保存。",
  "The game couldn't be saved now.": "现在无法保存游戏。",
  "OK": "确定",
- "Saves your progress now, as an autosave.": "立即将进度保存为自动存档。"
+ "Saves your progress now, as an autosave.": "立即将进度保存为自动存档。",
+ "Dynamic res. target": "动态分辨率目标",
+ "Sharper: a good floor at 1440p and above.": "更清晰:适合 1440p 及以上的下限。",
+ "Lets the renderer adjust the 3D resolution automatically between the configured minimum (50% by default) and 100% (92% with DLSS, FSR 4 and XeSS, whose 100% is their Native AA) when the GPU is busy, including with frame generation.": "GPU 繁忙时，让渲染器在设定的最低值（默认 50%）与 100%（DLSS、FSR 4 和 XeSS 为 92%，它们的 100% 是其 Native AA）之间自动调整 3D 分辨率，包括开启帧生成时。",
+ "The frame rate Dynamic resolution holds, frame generation's frames not counted, never above the Game frame rate cap. Auto: the cap (with V-Sync, no higher than the display's refresh), or the display's refresh when Uncapped.": "动态分辨率保持的帧率（不计帧生成的帧，且不超过游戏帧率上限）。自动：上限（开启垂直同步时不高于显示器刷新率），无上限时为显示器刷新率。",
+ "Game's own goes no lower than 50%, so Dynamic resolution stops at 50% here. 33% works with the other upscalers, 42% with all but NVIDIA DLSS.": "游戏自带的不会低于 50%，因此动态分辨率在此停在 50%。33% 适用于其他超分工具，42% 适用于除 NVIDIA DLSS 外的所有超分工具。"
 }
