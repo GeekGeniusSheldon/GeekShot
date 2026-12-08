@@ -43,6 +43,7 @@ sysmod-voice-language.workspace = true
 sysmod-widescreen.workspace = true
 
 [build-dependencies]
+content.workspace = true
 # (the manifest's reader alone, no runtime: build.rs checks each built-in mod's mod.json with it)
 api = { path = "../api", default-features = false }
 # (the built-in Rust mods' folders, walked once: schema::system_mods::native_folders)

@@ -33,6 +33,8 @@ const ATKINSON: &[u8] =
 /// Atkinson Hyperlegible Next, bold.
 const ATKINSON_BOLD: &[u8] =
     include_bytes!("../../../../third_party/fonts/atkinson-hyperlegible-next/AtkinsonHyperlegibleNext-Bold.ttf");
+/// The Longshot wordmark face, shared with the Builder's UI.
+const LONGSHOT_DISPLAY: &[u8] = include_bytes!("../../../../builder/crates/ui/fonts/LongshotDisplay-Black.ttf");
 /// Libertinus Sans, regular.
 const LIBERTINUS: &[u8] = include_bytes!("../../../../third_party/fonts/libertinus/LibertinusSans-Regular.ttf");
 /// Libertinus Sans, bold.
@@ -190,6 +192,8 @@ pub struct Fonts {
     families: Vec<String>,
     /// The family list every text is given.
     stack: FontFamily<'static>,
+    /// The wordmark's first family, kept out of the ordinary UI's list. Outer `None` means registration is pending.
+    display: Option<Option<String>>,
     /// The host's families ([`Fonts::add`]), as they came, with their fonts' weights: [`TextFont::Game`]'s.
     host: Vec<(String, Vec<f32>)>,
     /// How many of [`host_fonts`]' fonts were added ([`Fonts::sync_host`]).
@@ -239,6 +243,7 @@ impl Fonts {
             lcx: LayoutContext::new(),
             families: Vec::new(),
             stack: FontFamily::List(Cow::Owned(Vec::new())),
+            display: None,
             host: Vec::new(),
             host_seen: 0,
             system_read: false,
@@ -317,9 +322,25 @@ impl Fonts {
         }
     }
 
-    /// The family list of a text in `font` at `weight`: [`TextFont::Game`]'s the host's families first, the one with
-    /// a font nearest the weight first (the game's DemiBold for a bold text, its Regular for a plain one).
-    fn stack_for(&self, font: TextFont, weight: f32) -> FontFamily<'static> {
+    /// The family list of a text in `font` at `weight`. The game's families start with the one nearest the weight.
+    fn stack_for(&mut self, font: TextFont, weight: f32) -> FontFamily<'static> {
+        if font == TextFont::Display {
+            if self.display.is_none() {
+                let name = self
+                    .register_fallback(Blob::new(Arc::new(LONGSHOT_DISPLAY)))
+                    .first()
+                    .and_then(|&id| self.fcx.collection.family_name(id).map(str::to_owned));
+                self.display = Some(name);
+            }
+            return FontFamily::List(Cow::Owned(
+                self.display
+                    .iter()
+                    .flatten()
+                    .chain(&self.families)
+                    .map(|name| FontFamilyName::Named(Cow::Owned(name.clone())))
+                    .collect(),
+            ));
+        }
         if font == TextFont::Ui || self.host.is_empty() {
             return self.stack.clone();
         }
@@ -449,6 +470,8 @@ pub enum TextFont {
     /// The host's first ([`Fonts::add`]: the game's menu fonts, read from the player's own files), the one whose weight
     /// is nearest the text's first, then the UI's: the UI's alone when the host gave none.
     Game,
+    /// The Longshot Display face first, for the engine's wordmark.
+    Display,
 }
 
 /// How a text is laid out.
@@ -500,7 +523,7 @@ impl Default for TextStyle {
 }
 
 /// The style's properties for parley.
-fn props(fonts: &Fonts, style: &TextStyle) -> [StyleProperty<'static, ()>; 11] {
+fn props(fonts: &mut Fonts, style: &TextStyle) -> [StyleProperty<'static, ()>; 11] {
     let size = if style.size.is_finite() { style.size.clamp(1.0, 1024.0) } else { 27.0 };
     let weight = if style.weight.is_finite() { style.weight.clamp(1.0, 1000.0) } else { 400.0 };
     let lh = if style.line_height.is_finite() { style.line_height.clamp(0.1, 10.0) } else { 1.3 };
@@ -1291,6 +1314,20 @@ mod tests {
         // (a letter the host's lack: from the UI's, as any text's; the rupee sign is Atkinson's alone)
         let (names, missing) = run_families(&layout(&mut f, "Tune \u{20b9}", &game(&bold), 1.0));
         assert!(!missing && names.contains(&"Atkinson Hyperlegible Next".to_string()), "{names:?}");
+    }
+
+    #[test]
+    fn the_display_font_does_not_change_the_ui_font() {
+        let mut f = fonts();
+        assert!(f.display.is_none());
+        assert_eq!(run_families(&layout(&mut f, "Longshot", &style(), 1.0)).0, ["Atkinson Hyperlegible Next"]);
+        assert!(f.display.is_none(), "ordinary UI leaves the display face unregistered");
+        let display = TextStyle { font: TextFont::Display, weight: 900.0, ..style() };
+        let (families, missing) = run_families(&layout(&mut f, "Longshot", &display, 1.0));
+        assert!(!missing);
+        assert_eq!(families.len(), 1);
+        assert!(families[0].starts_with("Longshot Display"), "{families:?}");
+        assert_eq!(run_families(&layout(&mut f, "Longshot", &style(), 1.0)).0, ["Atkinson Hyperlegible Next"]);
     }
 
     #[test]
