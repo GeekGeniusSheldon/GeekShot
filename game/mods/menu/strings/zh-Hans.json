@@ -1210,5 +1210,7 @@
   "The presents on a GPU queue of their own, beside the game's: frame generation's frames more even with V-Sync Off on some cards, the GPU lost with frame generation on others (an RTX 5080). Applies after a restart.": "将画面呈现操作放到独立于游戏的 GPU 队列中。在部分显卡上，关闭垂直同步时可让帧生成的画面显示得更均匀；但在另一些显卡上（例如 RTX 5080），开启帧生成后可能导致 GPU 性能损失。重启后生效。",
   "The GPU priority asked for the game's own work. Low can make frame generation's frames more even with NVIDIA's driver on Windows, at a large cost while another program uses the GPU. Applies after a restart.": "设置游戏自身 GPU 任务所请求的优先级。在 Windows 上使用 NVIDIA 驱动时，选择“低”可能让帧生成的画面显示得更均匀；但当其他程序也在使用 GPU 时，性能损失可能较大。重启后生效。",
   "No priority asked: the game's GPU work at the driver's own, as on every PC by default.": "不请求额外优先级：游戏的 GPU 任务使用驱动程序默认的优先级，与普通电脑上的默认行为相同。",
-  "With NVIDIA's driver on Windows and frame generation at 2x or more at the start: its frames more even, but the game much slower while another program uses the GPU. Nothing is asked elsewhere.": "仅在 Windows NVIDIA 驱动且启动时帧生成倍率为 2x 或更高的情况下生效：可让生成帧显示得更均匀，但其他程序使用 GPU 时，游戏速度可能明显下降。其他情况下不会请求此优先级。"
+  "With NVIDIA's driver on Windows and frame generation at 2x or more at the start: its frames more even, but the game much slower while another program uses the GPU. Nothing is asked elsewhere.": "仅在 Windows NVIDIA 驱动且启动时帧生成倍率为 2x 或更高的情况下生效：可让生成帧显示得更均匀，但其他程序使用 GPU 时，游戏速度可能明显下降。其他情况下不会请求此优先级。",
+  "Gerudo's Card": "格鲁德通行证",
+  "Gold Skulltula Tokens": "黄金骷髅蜘蛛徽章"
 }
