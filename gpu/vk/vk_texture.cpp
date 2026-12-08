@@ -2289,6 +2289,13 @@ bool unswizzle_ready() {
     return true;
 }
 }  // namespace
+VkImageView texture_level0_view(Texture* tex, VkFormat format, VkImageUsageFlags usage) {
+    if (!tex || !tex->image || !usage || format == VK_FORMAT_UNDEFINED) return VK_NULL_HANDLE;
+    const uint64_t key = mix(mix(0xF0E5u, (uint64_t)format), usage);
+    return cached_image_view(tex, key, [&](VkResult* result) {
+        return make_view(tex, VK_IMAGE_VIEW_TYPE_2D, format, VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1, {}, usage, result);
+    });
+}
 /// (longshot) The texture pipelines made before the game (precompile_run, vk_draw.cpp), not inside the frame of the first texture
 /// that needs one (texture_compute_pipeline above). Each is made once whoever asks first; before the game nothing else asks
 void texture_pipelines_warm() {
@@ -5835,6 +5842,49 @@ Texture* texture_touch(Texture* tex, bool for_sampling) {
 }
 #undef gpu_owned_since
 
+namespace {
+/// A sampled view's swizzle, NVN's components (texture_view's, and texture_sampled_moves_rgb's): the texture's or the view's
+/// own, alpha read as one for the X formats, then into pack_sw (a texture pack's plain RGBA image takes these), then the
+/// BC5 decode's, RGB5's and the RX_VK_9E5_SWAP diagnosis's changes into sw. nf: the view's NVN format
+void sampled_swizzle(const Texture& tex, int nf, const nvn_tex* t, const nvn_view* v, unsigned (&sw)[4], unsigned (&pack_sw)[4]) {
+    const nvn_texdesc& d = t->d;
+    sw[0] = d.swizzle_r, sw[1] = d.swizzle_g, sw[2] = d.swizzle_b, sw[3] = d.swizzle_a;
+    if (v && v->set_swizzle)
+        for (int i = 0; i < 4; i++) sw[i] = v->swz[i];
+    // (X formats read alpha as one)
+    switch (nf) {
+    case NVN_FORMAT_RGBX8: case NVN_FORMAT_RGBX8SN: case NVN_FORMAT_RGBX8UI: case NVN_FORMAT_RGBX8I:
+    case NVN_FORMAT_RGBX16F: case NVN_FORMAT_RGBX16: case NVN_FORMAT_RGBX16SN: case NVN_FORMAT_RGBX16UI:
+    case NVN_FORMAT_RGBX16I: case NVN_FORMAT_RGBX32F: case NVN_FORMAT_RGBX32UI: case NVN_FORMAT_RGBX32I:
+    case NVN_FORMAT_RGBX8_SRGB: case NVN_FORMAT_BGRX8: case NVN_FORMAT_BGRX8_SRGB: case NVN_FORMAT_BGR5:
+    case NVN_FORMAT_RGB5:
+        for (unsigned& s : sw)
+            if (s == NVN_TEXTURE_SWIZZLE_A) s = NVN_TEXTURE_SWIZZLE_ONE;
+        break;
+    default: break;
+    }
+    std::memcpy(pack_sw, sw, sizeof pack_sw);
+    if (is_bc5(tex))   // (RX_VK_ASTC_BC5: the gray in red, the alpha in green)
+        for (unsigned& s : sw)
+            s = s == NVN_TEXTURE_SWIZZLE_G || s == NVN_TEXTURE_SWIZZLE_B ? NVN_TEXTURE_SWIZZLE_R
+              : s == NVN_TEXTURE_SWIZZLE_A                               ? NVN_TEXTURE_SWIZZLE_G
+                                                                         : s;
+    // (RGB5A1 and RGB5 have R in the low bits, their A1R5G5B5 image B; A1B5G5R5 with VK_KHR_maintenance5 needs no swap)
+    if ((nf == NVN_FORMAT_RGB5A1 || nf == NVN_FORMAT_RGB5) && !dev.maintenance5)
+        for (unsigned& s : sw)
+            s = s == NVN_TEXTURE_SWIZZLE_R ? NVN_TEXTURE_SWIZZLE_B : s == NVN_TEXTURE_SWIZZLE_B ? NVN_TEXTURE_SWIZZLE_R : s;
+    static const bool swap_9e5 = env_on("RX_VK_9E5_SWAP");   // (longshot, diagnosis: R and B swapped)
+    if (swap_9e5 && nf == NVN_FORMAT_RGB9E5F) std::swap(sw[0], sw[2]);
+}
+}  // namespace
+
+bool texture_sampled_moves_rgb(const Texture* tex, const nvn_tex* t, const nvn_view* v) {
+    if (!tex || !t) return false;
+    unsigned sw[4], pack_sw[4];
+    sampled_swizzle(*tex, view_nvn_format(t, v), t, v, sw, pack_sw);
+    return sw[0] != NVN_TEXTURE_SWIZZLE_R || sw[1] != NVN_TEXTURE_SWIZZLE_G || sw[2] != NVN_TEXTURE_SWIZZLE_B;
+}
+
 VkImageView texture_view(Texture* tex, const nvn_tex* t, const nvn_view* v, VkImageViewType type, ViewUse use,
                          VkFormat* format_out, VkFormat force_format) {
     if (!tex) return VK_NULL_HANDLE;
@@ -5910,34 +5960,8 @@ VkImageView texture_view(Texture* tex, const nvn_tex* t, const nvn_view* v, VkIm
     VkComponentMapping cm{};
     if (use == ViewUse::Sample) {
         const nvn_texdesc& d = t->d;
-        unsigned sw[4] = {d.swizzle_r, d.swizzle_g, d.swizzle_b, d.swizzle_a};
-        if (v && v->set_swizzle)
-            for (int i = 0; i < 4; i++) sw[i] = v->swz[i];
-        // (X formats read alpha as one)
-        switch (nf) {
-        case NVN_FORMAT_RGBX8: case NVN_FORMAT_RGBX8SN: case NVN_FORMAT_RGBX8UI: case NVN_FORMAT_RGBX8I:
-        case NVN_FORMAT_RGBX16F: case NVN_FORMAT_RGBX16: case NVN_FORMAT_RGBX16SN: case NVN_FORMAT_RGBX16UI:
-        case NVN_FORMAT_RGBX16I: case NVN_FORMAT_RGBX32F: case NVN_FORMAT_RGBX32UI: case NVN_FORMAT_RGBX32I:
-        case NVN_FORMAT_RGBX8_SRGB: case NVN_FORMAT_BGRX8: case NVN_FORMAT_BGRX8_SRGB: case NVN_FORMAT_BGR5:
-        case NVN_FORMAT_RGB5:
-            for (unsigned& s : sw)
-                if (s == NVN_TEXTURE_SWIZZLE_A) s = NVN_TEXTURE_SWIZZLE_ONE;
-            break;
-        default: break;
-        }
-        unsigned pack_sw[4];   // (longshot: a texture pack's image is plain RGBA, so its swizzle is this one: pack_view)
-        std::memcpy(pack_sw, sw, sizeof pack_sw);
-        if (is_bc5(*tex))   // (RX_VK_ASTC_BC5: the gray in red, the alpha in green)
-            for (unsigned& s : sw)
-                s = s == NVN_TEXTURE_SWIZZLE_G || s == NVN_TEXTURE_SWIZZLE_B ? NVN_TEXTURE_SWIZZLE_R
-                  : s == NVN_TEXTURE_SWIZZLE_A                               ? NVN_TEXTURE_SWIZZLE_G
-                                                                             : s;
-        // (RGB5A1 and RGB5 have R in the low bits, their A1R5G5B5 image B; A1B5G5R5 with VK_KHR_maintenance5 needs no swap)
-        if ((nf == NVN_FORMAT_RGB5A1 || nf == NVN_FORMAT_RGB5) && !dev.maintenance5)
-            for (unsigned& s : sw)
-                s = s == NVN_TEXTURE_SWIZZLE_R ? NVN_TEXTURE_SWIZZLE_B : s == NVN_TEXTURE_SWIZZLE_B ? NVN_TEXTURE_SWIZZLE_R : s;
-        static const bool swap_9e5 = env_on("RX_VK_9E5_SWAP");   // (longshot, diagnosis: R and B swapped)
-        if (swap_9e5 && nf == NVN_FORMAT_RGB9E5F) std::swap(sw[0], sw[2]);
+        unsigned sw[4], pack_sw[4];   // (pack_sw, longshot: a texture pack's image is plain RGBA, so its swizzle is this one: pack_view)
+        sampled_swizzle(*tex, nf, t, v, sw, pack_sw);
         cm = {component(sw[0]), component(sw[1]), component(sw[2]), component(sw[3])};
         // (longshot) a texture pack's override, for a sampled view of the whole texture (pack_view says when)
         if (tex->pack)

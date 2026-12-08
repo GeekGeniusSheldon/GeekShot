@@ -360,7 +360,7 @@ def check_wiring(c):
            poll.index("if (gen == seen_gen.load(std::memory_order_relaxed)) return;") <
            poll.index("if (!fx_list::any_shader(l)) return;") < poll.index("std::lock_guard"), poll)
     c.true("renderer: a new list is taken only when its generation moved", "if (gen != s.gen) s.gen = gen, refresh(s, l);" in poll)
-    run = block(fx, "bool fx_run(VkCommandBuffer cmd, int point, Texture* target, VkFormat view_format) {")
+    run = block(fx, "bool fx_run(VkCommandBuffer cmd, int point, Texture* target, VkFormat view_format, bool view_swizzled) {")
     c.true("renderer: fx_run returns at once with no effect on", run.split("\n")[1].strip() ==
            "if (!any_on.load(std::memory_order_relaxed)) return false;", run[:300])
     c.true("renderer: fx_run draws only an effect both switches leave on", "if (ef.e.point == p && runs(s, ef))" in run)
@@ -369,7 +369,7 @@ def check_wiring(c):
            "!fx_budget_exempt(ef.e.mod)" in times_src and "ef.spikes >= kSpikes" in times_src
            and "|| us > 8.0 * s.budget_us)) {" not in times_src, times_src[:1500])
     draw = (vk / "vk_draw.cpp").read_text(encoding="utf-8")
-    runner = block(fx, "                 VkFormat view_format) {")
+    runner = block(fx, "                 VkFormat view_format, bool swizzled) {")
     c.true("renderer: an effect that ran makes every caller's next draw bind its own pipeline and push all again",
            "~Disturbed() { draw_state_disturbed(); }" in runner, runner[:400])
     c.true("renderer: draw_state_disturbed forgets the bound pipeline as well as the pushes",
@@ -419,8 +419,9 @@ def check_wiring(c):
     c.true("Mods tab: a mod's page lists its screen effects, each with the player's switch (the renderer's fx_player_set)",
            '<Section title={t("Screen effects")}>' in tab and 'edit("effect", {' in tab and "fx_player_set(" in menu)
     c.true("Mods tab: an effect's help gives its GPU time", 't("{ms} ms of the GPU a frame.", { ms: ' in tab)
-    for src, header in (("fx.vert", "fx_vert_spv.h"), ("fx_load.comp", "fx_load_comp_spv.h"),
+    for src, header in (("fx.vert", "fx_vert_spv.h"), ("fx_load.comp", "fx_load_comp_spv.h"), ("fx_load.comp", "fx_load32_comp_spv.h"),
                         ("fx_store.comp", "fx_store_comp_spv.h"), ("fx_store.comp", "fx_store_rgba_comp_spv.h"),
+                        ("fx_store.comp", "fx_store_e5_comp_spv.h"),
                         ("fx_copy.frag", "fx_copy_frag_spv.h")):
         digest = hashlib.sha256((vk / "shaders" / src).read_bytes()).hexdigest()
         first = (vk / "shaders" / header).read_text(encoding="utf-8").splitlines()[0]
@@ -439,8 +440,10 @@ def check_headers(glslang, tmp, c):
     vk = ROOT / "gpu/vk/shaders"
     for src, header, vn, extra in (("fx.vert", "fx_vert_spv.h", "FX_VERT_SPV", []),
                                    ("fx_load.comp", "fx_load_comp_spv.h", "FX_LOAD_COMP_SPV", []),
+                                   ("fx_load.comp", "fx_load32_comp_spv.h", "FX_LOAD32_COMP_SPV", ["-DFX_LOAD32"]),
                                    ("fx_store.comp", "fx_store_comp_spv.h", "FX_STORE_COMP_SPV", []),
                                    ("fx_store.comp", "fx_store_rgba_comp_spv.h", "FX_STORE_RGBA_COMP_SPV", ["-DFX_RGBA16F"]),
+                                   ("fx_store.comp", "fx_store_e5_comp_spv.h", "FX_STORE_E5_COMP_SPV", ["-DFX_RGB9E5"]),
                                    ("fx_copy.frag", "fx_copy_frag_spv.h", "FX_COPY_FRAG_SPV", [])):
         out = tmp / header
         subprocess.run([glslang, "-V", "--target-env", "vulkan1.2", *extra, "--vn", vn, "-o", str(out), str(vk / src)],

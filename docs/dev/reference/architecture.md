@@ -818,11 +818,25 @@ them (`gpu/vk/fx_list.h`), checks them against the template (`gpu/vk/fx_spirv.h`
    `finish_upscale_picture`, on every path that writes the picture (FSR 3.1's, the temporal chain's, the TAAU
    stand-in's, the network's own dispatch, the upscale stub's), **before** ReShade's and `framegen_hud_before`, so frame
    generation's HUD-less copy and its made frames carry the effect. `beforeHud` (`GAME_PASS_OUTPUT`) is the same moment
-   in the game (its HUD is drawn right after the upscale), after the `afterUpscale` effects. The input is not written where the
-   network reads it in another format than the image's (the fixed shares' RGB9E5 bits in a B10G11R11 image) or on the
-   stub's path: the effect is told `unsupported`.
+   in the game (its HUD is drawn right after the upscale), after the `afterUpscale` effects. With the Vanilla tone map the
+   input is RGB9E5 bits in a B10G11R11 image (the game packs them through an R32UI view; the network samples them as
+   RGB9E5, at every share run so far): `fx_load.comp` reads them through an RGB9E5 view and `fx_store.comp`'s `FX_RGB9E5`
+   packs them again (the specification's shared exponent conversion, exact at its ties; `tests/test_fx_rgb9e5.py`) through
+   an R32UI view. Both views are the texture's own, each for its use alone (`texture_level0_view`: cached with the texture,
+   destroyed with it, made again on a later frame after a failed allocation), only over a MUTABLE_FORMAT image and a view
+   whose sampled channels are where they are (`upscale_picture`'s `scene_swizzled`, from `texture_sampled_moves_rgb`:
+   texture_view's own swizzle, `RX_VK_9E5_SWAP` included). The RGB9E5 store's pipeline is made at the first effect that
+   meets that input (`e5_ready`), so a GPU without it loses only those effects (`unsupported`, said once). An input read
+   in another format is not written (`unsupported`). The upscale stub's path, and the RGBA16F scene with the game's own
+   upscaler (a picture only Sharpness and the world layer take), never call `fx_run` before the upscale: an effect there
+   stays `waiting`.
 4. **The passes are the renderer's own images, the game's picture written once.** `fx_load.comp` copies the picture into an
-   RGBA16F image of the effects' own (one pair per size: render, output), each effect draws one full-screen triangle from
+   image of the effects' own (one pair per size: render, output; RGBA16F, but before the upscale RGBA32F where the GPU
+   samples it with a linear filter, stores and draws into it (`State::before`), so the square-root scene squared keeps
+   its darkest values and an effect that passes it through gives it back as it was; the effects' pipelines there are made
+   in that format; with half floats there the RGB9E5 input is not taken (`unsupported`: 2^-13 squared is 0 in them), the
+   other inputs are; the log says the images' size when they are made, and they are kept until the game closes), each
+   effect draws one full-screen triangle from
    one into the other (dynamic rendering, push descriptors, the params as push constants), and `fx_store.comp` writes the
    last back in the picture's format, finite and not below 0. Full barriers around them, `texture_written` after, and the
    draw path's binds made again (`bound().reset()`, `descriptors_disturbed`).

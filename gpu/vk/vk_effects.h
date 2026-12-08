@@ -29,9 +29,11 @@ bool fx_depth_wanted();
 /// The effects of `point` (MKWVK_FX_BEFORE_UPSCALE: on the gameplay upscale's input, its square-root encoded scene;
 /// MKWVK_FX_AFTER_UPSCALE: on its output, the picture, then those of MKWVK_FX_BEFORE_HUD) recorded over `target` (level 0,
 /// one layer, B10G11R11 or RGBA16F, sampled and stored into), outside a pass. view_format: the format the upscale reads the
-/// target in (an input kept as RGB9E5 bits is not written back: unsupported there). True: it recorded commands (pipelines,
-/// descriptors and viewport bound are not the caller's any more)
-bool fx_run(VkCommandBuffer cmd, int point, Texture* target, VkFormat view_format);
+/// target in (an input kept as RGB9E5 bits in its B10G11R11 image, as the Vanilla tone map keeps it, is read through an
+/// RGB9E5 view and packed again through an R32UI one; another format: unsupported there). view_swizzled: the upscale's view
+/// moves the colour channels (not undone: unsupported). True: it recorded commands (pipelines, descriptors and viewport
+/// bound are not the caller's any more)
+bool fx_run(VkCommandBuffer cmd, int point, Texture* target, VkFormat view_format, bool view_swizzled = false);
 /// Whether an effect runs after program key's draws (MKWVK_FX_AFTER_DRAW, gfx.programs.afterDraw): relaxed loads, false at
 /// once with none
 bool fx_after_any(uint64_t key);

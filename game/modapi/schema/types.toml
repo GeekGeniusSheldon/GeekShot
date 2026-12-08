@@ -1732,7 +1732,7 @@ name = "EffectPoint"
 since = "0.1"
 doc = "Where in the frame a screen effect runs (`gfx.effect`'s `at`)."
 values = [
-  { name = "beforeUpscale", doc = "On the 3D scene at the render size, before the upscaler (DLSS, FSR, XeSS, the game's own) takes it: what the upscaler then sharpens and keeps from frame to frame. Not reached where the scene is kept in a format the renderer cannot write back (some Render resolution shares, a GPU whose upscale network does not translate): `info()` says so." },
+  { name = "beforeUpscale", doc = "On the 3D scene at the render size, before the upscaler (DLSS, FSR, XeSS, the game's own) takes it: what the upscaler then sharpens and keeps from frame to frame. Reached at every Render resolution (the game's own tone map keeps the scene as RGB9E5 bits, which the renderer reads and packs again; where it cannot, `info()` says `unsupported` and why). Not reached at all on a GPU whose upscale network does not translate, nor with Native HDR's PsychoV35 scene and the game's own upscaler: the effect stays `waiting` there." },
   { name = "afterUpscale", doc = "On the upscaled picture at the output size, before the game draws its HUD over it. The default." },
   { name = "beforeHud", doc = "The last moment before the game's HUD: in this game the HUD is drawn right after the upscale, so this is afterUpscale's moment, after the afterUpscale effects." },
   { name = "output", doc = "At present, on the finished picture with the HUD and frame generation's made frames, before Longshot's overlays: an output effect's (`gfx.outputEffect`). `gfx.effect` does not take it." },
