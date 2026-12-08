@@ -58,6 +58,23 @@ bool render_resolution_auto() {
     return opts.resolution == 0;
 }
 bool effective_resolution_auto() { return (int)(drs_load_snapshot() & 0xffu) == 0; }
+void upscale_input_largest(uint32_t ow, uint32_t oh, bool full, uint32_t& w, uint32_t& h) {
+    w = ow, h = oh;
+    if (full) return;
+    const uint32_t snap = drs_load_snapshot();
+    int scale = 0;
+    if (snap & kDrsSnapActive) {
+        scale = upscaler_rows::percent(drs::initial_stop((int)((snap >> 8) & 0xffu))) * 100;   // (its first stop is its top)
+    } else if ((scale = effective_resolution_scale()) > 0) {
+        // (host/nn_vi.c: HOS_RES_SCALE is the fixed path's scale over the row's)
+        if (const char* e = getenv("HOS_RES_SCALE"); e && *e) {
+            const float v = (float)atof(e);
+            if (v > 0.0f && v <= 1.0f) scale = (int)(v * 10000.0f + 0.5f);
+        }
+    }
+    if (scale <= 0) return void(w = h = 0);   // (the game's own dynamic size)
+    if (scale < 10000) upscaler_rows::share_size(ow, oh, scale / 10000.0f, w, h);
+}
 int effective_resolution_scale() {
     const uint32_t snap = drs_load_snapshot();
     const int u = (int)((snap >> 8) & 0xffu);

@@ -116,6 +116,11 @@ bool render_resolution_auto();   // (the selected Auto row, before host DRS; any
 int resolution_scale();       // (the fixed path's scale in 1/10000: the Resolution row's, as a twelfth of the output)
 bool effective_resolution_auto();   // (runtime resolution Auto after host DRS)
 int effective_resolution_scale();   // (runtime scale in 1/10000 after host DRS, RX_VK_DRS=0 restores resolution_scale())
+/// (vk_drs.cpp) The largest render size the upscaler is given now at an output of ow x oh (full: DLAA and the other native
+/// AA modes): a fixed Render resolution step's size (HOS_RES_SCALE over it, as the host's fixed path takes it), the top of the
+/// host's dynamic resolution under Auto, the full size at full scale; 0x0 for the game's own dynamic size (Auto with
+/// RX_VK_DRS=0), which names no largest size ahead
+void upscale_input_largest(uint32_t ow, uint32_t oh, bool full, uint32_t& w, uint32_t& h);
 /// (from the host: HOS_OPT_RESHADE_SPLIT and _BACKGROUND_PAUSED)
 void renderer_option_set(int id, int value);
 /// (version 71, #2434) The game's settings as it holds them: each row set as the snapshot says (one that takes a restart from

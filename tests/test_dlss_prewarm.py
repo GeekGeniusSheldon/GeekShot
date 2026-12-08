@@ -30,7 +30,9 @@ VK = ROOT / "gpu/vk"
 RULE = r"""
 #include <cstdio>
 #include "dlss_checks.h"
+#include "upscaler_rows.h"
 namespace dc = mkwvk::dlss_checks;
+namespace ur = mkwvk::upscaler_rows;
 int main() {
     int bad = 0;
     auto check = [&](const char* what, bool ok) { if (!ok) std::printf("FAIL: %s\n", what), bad++; };
@@ -44,6 +46,18 @@ int main() {
     // the scaled modes' ranges hold the full size at 2560x1440 (MaxQuality's 1280x720 to 2560x1440): taken by it
     dc::ModeRange r[2] = {{1280, 720, 2560, 1440}, {854, 480, 1280, 720}}, took;
     check("full size in MaxQuality's range", dc::mode_for(2560, 1440, 2560, 1440, r, 2, &took) == 0);
+    // the size the game draws at a share (share_size, its twelfth, both sides rounded up), the largest size the prewarm and
+    // prepare make the feature for
+    auto share = [](uint32_t ow, uint32_t oh, int scale, uint32_t w, uint32_t h) {
+        uint32_t sw = 0, sh = 0;
+        ur::share_size(ow, oh, scale / 10000.0f, sw, sh);
+        return sw == w && sh == h;
+    };
+    check("Quality at 3840x2160: 2560x1440", share(3840, 2160, 6667, 2560, 1440));
+    check("75 % at 2560x1440: 1920x1080", share(2560, 1440, 7500, 1920, 1080));
+    check("58 % at 2048x1152: the game's 1195x672", share(2048, 1152, 5833, 1195, 672));
+    check("a third of 4416x1864: the game's 1472x622", share(4416, 1864, 3333, 1472, 622));
+    check("Auto's top, 11/12 of 3840x2160: 3520x1980", share(3840, 2160, 9167, 3520, 1980));
     if (bad) return 1;
     std::puts("dlss prewarm: ok");
     return 0;
@@ -73,6 +87,11 @@ def check_source():
                    "s.asked_frame.load(", ">= 200) return;", "ur::is_dlss(mode)", "dlss_ngx_ready()", "std::lock_guard lk(s.mu);",
                    "engine.e->prepare(cmd,", "s.drawing = engine.e;", "s.last_frame = 0;", "vkCmdClearColorImage(",
                    "warm.reset = true;", "engine.e->evaluate(cmd, warm)",
+                   # (made for and evaluated at the largest size play brings, by the rule prepare makes features by; a
+                   # Render resolution changed before play warms again, the old feature let go first)
+                   "upscale_input_largest(ow, oh, native, rw, rh);", "engine.e->prepare(cmd, rw, rh, ow, oh, native,",
+                   "warm.render_w = rw, warm.render_h = rh;", "size != seen_size", "size == warmed_size",
+                   "if (warmed_mode >= 0 && s.drawing) s.drawing->release();",
                    # (made again for a row or size changed before play, once the row has held 30 frames; four at most)
                    "mode == warmed_mode && pic == warmed_pic", "frame - seen_since < 30", "++warmed_n >= 4"):
         if needle not in warm:
@@ -87,6 +106,10 @@ def check_source():
     if 'env_on_or("RX_VK_DLSS_PREWARM", 1)' not in on:
         fail.append("temporal_prewarm_on: not on by default with RX_VK_DLSS_PREWARM=0 (the switches' one rule) as the way back")
     prep = block(dlss, "int prepare(VkCommandBuffer cmd, uint32_t rw, uint32_t rh, uint32_t ow, uint32_t oh, bool native_aa,")
+    for needle in ("upscale_input_largest(ow, oh, native_aa, largest_w, largest_h);", "!other_mode && !other_size",
+                   "s.feature_size = largest;"):
+        if needle not in prep:
+            fail.append("prepare no longer has: " + needle)
     if "dlss_checks::dlaa_feature(full, native_aa, temporal_prewarm_on())" not in prep:
         fail.append("prepare does not choose DLAA's mode by dlss_checks::dlaa_feature")
     if "k < 0 && full" not in prep:
