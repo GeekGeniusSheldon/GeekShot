@@ -10,6 +10,7 @@
 //! As built, the font's code points are the game's.
 
 use super::faces::{self, PADS, STATIC, SWITCH, SWITCH_ICON};
+use super::icons::kenney_prompt_outline;
 use super::keys::{self, Stick};
 use crate::font::FontEdit;
 use crate::font::outline::{Contour, Outline, Seg};
@@ -62,11 +63,12 @@ fn bounds_of(o: &Outline) -> (f64, f64, f64, f64) {
 /// A Kenney font, with what is drawn from it.
 struct Kenney<'a> {
     face: ttf_parser::Face<'a>,
+    dualsense: bool,
 }
 
 impl Kenney<'_> {
     fn glyph(&self, name: &str) -> Option<Outline> {
-        self.face.glyph_index_by_name(name).map(|g| Outline::of(&self.face, g))
+        self.face.glyph_index_by_name(name).map(|g| kenney_prompt_outline(&self.face, g, name, self.dualsense))
     }
 }
 
@@ -228,7 +230,7 @@ pub fn faces_font(fonts: &Fonts<'_>, names: &[&str]) -> Result<Made> {
             }
         } else {
             let f = faces::face(name).ok_or_else(|| Error::format("prompts", format!("no face {name}")))?;
-            let k = Kenney { face: parse(f.font)? };
+            let k = Kenney { face: parse(f.font)?, dualsense: name == "ps5" };
             for (i, pad) in PADS.iter().enumerate() {
                 let target = at(SWITCH_ICON[i])?;
                 let g = match f.icon(pad).and_then(|kn| draw(&game, target, &k, &kn, 1.0)) {
@@ -248,7 +250,7 @@ pub fn faces_font(fonts: &Fonts<'_>, names: &[&str]) -> Result<Made> {
         }
         let mut face_widths: Vec<u16> = (0..PADS.len()).map(|i| game.advance(placed[&(base + i as u32)])).collect();
         if name == "keyboard" {
-            let k = Kenney { face: parse(keys::FONT)? };
+            let k = Kenney { face: parse(keys::FONT)?, dualsense: false };
             let label = fonts.label.and_then(|b| ttf_parser::Face::parse(b, 0).ok()).map(|face| Label { face });
             let (keys_placed, key_widths) = keyboard_glyphs(&mut game, &cmap, label.as_ref(), &k)?;
             face_widths = key_widths;

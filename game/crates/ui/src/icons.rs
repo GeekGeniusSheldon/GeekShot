@@ -53,6 +53,14 @@ pub const POP_IN: usize = NAMES.len() + 1;
 /// Its close box (likewise): the pop-out box's size and weight, so the two side by side match.
 pub const CLOSE: usize = NAMES.len() + 2;
 
+/// The four symbols printed on PlayStation face buttons.
+pub(crate) enum PlayStationButton {
+    Cross,
+    Circle,
+    Square,
+    Triangle,
+}
+
 /// The side of the box the shapes are in.
 const BOX: f32 = 24.0;
 
@@ -310,6 +318,40 @@ fn shapes(index: usize, s: &mut Sink<'_>) -> bool {
 /// Icon `index` drawn into `rect` (target px: left, top, right, bottom; the box's shorter side, centred) in `color`
 /// (linear, premultiplied), cut to `clip`. A number that is no icon draws nothing.
 pub fn paint(index: usize, rect: [f32; 4], color: [f32; 4], clip: u32, out: &mut DrawList) {
+    paint_shape(rect, color, clip, out, |s| shapes(index, s));
+}
+
+/// Draw a PlayStation symbol in the same 24-pixel coordinate system as the built-in icons.
+pub(crate) fn paint_playstation(
+    button: PlayStationButton,
+    rect: [f32; 4],
+    color: [f32; 4],
+    clip: u32,
+    out: &mut DrawList,
+) {
+    use PlayStationButton::{Circle, Cross, Square, Triangle};
+    const STROKE: f32 = 2.5;
+    paint_shape(rect, color, clip, out, |s| {
+        match button {
+            Cross => {
+                s.line(4.0, 4.0, 20.0, 20.0, STROKE);
+                s.line(20.0, 4.0, 4.0, 20.0, STROKE);
+            }
+            Circle => s.ring(12.0, 12.0, 8.0, STROKE),
+            Square => s.stroke(&[4.0, 4.0, 20.0, 4.0, 20.0, 20.0, 4.0, 20.0], true, STROKE),
+            Triangle => s.stroke(&[12.0, 3.0, 20.5, 19.0, 3.5, 19.0], true, STROKE),
+        }
+        true
+    });
+}
+
+fn paint_shape(
+    rect: [f32; 4],
+    color: [f32; 4],
+    clip: u32,
+    out: &mut DrawList,
+    draw: impl FnOnce(&mut Sink<'_>) -> bool,
+) {
     let side = (rect[2] - rect[0]).min(rect[3] - rect[1]);
     if !(side.is_finite() && side > 0.0) {
         return;
@@ -318,7 +360,7 @@ pub fn paint(index: usize, rect: [f32; 4], color: [f32; 4], clip: u32, out: &mut
     let y = rect[1] + ((rect[3] - rect[1]) - side) * 0.5;
     let mut mesh = Mesh::default();
     let mut s = Sink { x, y, k: side / BOX, color, mesh: &mut mesh };
-    if shapes(index, &mut s) {
+    if draw(&mut s) {
         mesh.flush(out, clip);
     }
 }
@@ -326,6 +368,39 @@ pub fn paint(index: usize, rect: [f32; 4], color: [f32; 4], clip: u32, out: &mut
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn playstation_symbols_keep_all_four_shapes_at_comparable_sizes() {
+        let sizes = [20.8, 18.2];
+        for side in sizes {
+            let mut bounds = Vec::new();
+            for button in [
+                PlayStationButton::Cross,
+                PlayStationButton::Circle,
+                PlayStationButton::Square,
+                PlayStationButton::Triangle,
+            ] {
+                let mut out = DrawList::new();
+                paint_playstation(button, [0.0, 0.0, side, side], [1.0; 4], 0, &mut out);
+                assert!(!out.indices.is_empty());
+                let ink = out.vertices.iter().filter(|v| v.color[3] > 0.5);
+                let (mut lo, mut hi) = ([f32::INFINITY; 2], [f32::NEG_INFINITY; 2]);
+                for v in ink {
+                    for i in 0..2 {
+                        lo[i] = lo[i].min(v.pos[i]);
+                        hi[i] = hi[i].max(v.pos[i]);
+                    }
+                }
+                bounds.push([hi[0] - lo[0], hi[1] - lo[1]]);
+            }
+            for axis in 0..2 {
+                let smallest = bounds.iter().map(|b| b[axis]).fold(f32::INFINITY, f32::min);
+                let largest = bounds.iter().map(|b| b[axis]).fold(f32::NEG_INFINITY, f32::max);
+                assert!(smallest >= side * 0.66 && largest <= side * 0.9, "symbol ink uses its cap: {bounds:?}");
+                assert!(largest - smallest <= 2.0, "symbol dimensions stay close: {bounds:?}");
+            }
+        }
+    }
 
     #[test]
     fn every_icon_draws_inside_its_box() {

@@ -75,6 +75,7 @@ pub fn wrap(key: u32, otf: &[u8]) -> Vec<u8> {
 
 /// The recipes' versions: raised when the same inputs would make another output ([`crate::cache`]).
 const FONT_RECIPE: &str = "prompts font 1";
+const PS5_MARK_RECIPE: &str = "larger face marks 1";
 const TEXTURES_RECIPE: &str = "prompts textures 2"; // (2: each entry's flags, the N64 / GameCube notes)
 const LAYOUT_RECIPE: &str = "prompts layouts 4"; // (4: a moved ring label hangs as its place's)
 
@@ -184,13 +185,18 @@ pub fn make(
         f
     };
     // (the font and each face's icons' advances, which the hints need)
-    let mut font_key = Key::new();
-    font_key.text("recipe", FONT_RECIPE).text("faces", &names.join(","));
-    romfs_key(&mut font_key, FONT)?;
+    let mut font_inputs = Key::new();
+    font_inputs.text("recipe", FONT_RECIPE).text("faces", &names.join(","));
+    romfs_key(&mut font_inputs, FONT)?;
     if romfs.has(keys::LABEL_FONT) {
-        cache.key_romfs(&mut font_key, romfs, keys::LABEL_FONT)?;
+        cache.key_romfs(&mut font_inputs, romfs, keys::LABEL_FONT)?;
     }
-    let kenney = kenney_fonts(sources, cache, &mut font_key)?;
+    let kenney = kenney_fonts(sources, cache, &mut font_inputs)?;
+    // Enlarging the PS5 cutouts does not change advances or keyboard glyphs.
+    let mut font_key = font_inputs.clone();
+    if names.contains(&"ps5") {
+        font_key.text("ps5 marks", PS5_MARK_RECIPE);
+    }
     let font_path = out.join("External.bfotf");
     let widths_path = cache.dir().join("prompts-widths.json");
     let game_font = unwrap(&dicts()?.read(romfs, FONT)?)?;
@@ -223,7 +229,7 @@ pub fn make(
     lay_key.text("recipe", LAYOUT_RECIPE);
     romfs_key(&mut lay_key, layout::LAYOUTS)?;
     let mut hint_key = lay_key.clone();
-    hint_key.text("font", &font_key.hex());
+    hint_key.text("font", &font_inputs.hex());
     let blarc_path = out.join("Common.blarc.base");
     // (an earlier layout's copies of the game's files: the host reads them from the romfs now)
     fsx::remove_file(&out.join("Common.blarc"))?;
@@ -289,9 +295,12 @@ pub fn make(
     for &face in names {
         let mut key = bntx_key.clone();
         key.text("face", face);
+        if face == "ps5" {
+            key.text("ps5 marks", PS5_MARK_RECIPE);
+        }
         romfs_key(&mut key, FONT)?;
         if face == "keyboard" {
-            key.text("font", &font_key.hex());
+            key.text("font", &font_inputs.hex());
         } else if let Some(f) = faces::face(face) {
             key.text("kenney", &kenney.get(f.font).map(|b| build_core::key::sha1_hex(b)).unwrap_or_default());
         }

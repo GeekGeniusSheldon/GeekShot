@@ -93,7 +93,10 @@ pub(crate) fn input(inp: &mut Input, width: u32, height: u32) -> (f32, f32, f32)
         bound: bound(),
         nintendo: host::prompts_face() == PROMPT_SWITCH,
     };
+    let (confirm, back) = menu::confirm_back(read.bound.0, read.bound.1);
+    let compact = menu::compact_button(read.nintendo, confirm, back);
     let p: Present = menu::with(|m| m.present(&read, &host::key_held, &host::keyboard_counts));
+    inp.set_playstation_action_buttons(confirm, back, compact);
     apply(inp, &p, width, height, settings.as_ref().map_or(0, |s| s.menu_size))
 }
 

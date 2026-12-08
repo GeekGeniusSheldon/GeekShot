@@ -711,16 +711,30 @@ impl P<'_, '_> {
                 }
             }
             Kind::ButtonPrompt => {
-                let t = prompt_text(props.action, props.key_name.as_deref(), self.cx.glyphs);
                 // (its style's cap when it gives a fill (drawn above with its box), its text in its ink at its size; else a
                 //  light cap of its own: a sunken fill and a fine edge)
-                if fill[3] > 0.0 {
-                    self.label(t, r, inh.font_size, 700.0, ink, TextAlign::Center, clip);
+                let size = if fill[3] > 0.0 {
+                    inh.font_size
                 } else {
                     let cap = col(ColorToken::SurfaceSunken);
                     let edge = col(ColorToken::Border);
                     self.shape(r, cap, [(r[3] - r[1]) * 0.25; 4], ([1.0f32.max(s); 4], edge), clip);
-                    self.label(t, r, inh.font_size * 0.8, 700.0, ink, TextAlign::Center, clip);
+                    inh.font_size * 0.8
+                };
+                if let Some(button) = playstation_button(props.action, self.cx.glyphs) {
+                    let side = (size * 1.3 * s).min(r[2] - r[0]).min(r[3] - r[1]);
+                    let x = (r[0] + r[2] - side) * 0.5;
+                    let y = (r[1] + r[3] - side) * 0.5;
+                    crate::icons::paint_playstation(
+                        button,
+                        rect(x, y, x + side, y + side),
+                        ink,
+                        clip,
+                        &mut self.out.list,
+                    );
+                } else {
+                    let text = prompt_text(props.action, props.key_name.as_deref(), self.cx.glyphs);
+                    self.label(text, r, size, 700.0, ink, TextAlign::Center, clip);
                 }
             }
             Kind::Canvas => {
@@ -786,7 +800,7 @@ impl P<'_, '_> {
                 if let Some(b) = bar {
                     std::mem::swap(&mut self.out.list, &mut self.out.bar);
                     // (the tab keys' caps either side, as the menu's own banner shows them)
-                    let caps = if self.cx.glyphs == 0 { ["Q", "E"] } else { ["LB", "RB"] };
+                    let (caps, _) = tab_keys(self.cx.glyphs);
                     // (a one-letter cap square, a longer one wider)
                     let ch = 32.0 * s;
                     let (cw, room) = (if caps[0].chars().count() == 1 { ch } else { 44.0 * s }, 16.0 * s);
@@ -1012,48 +1026,59 @@ pub fn slider_text(p: &NodeProps, value: f64) -> Option<String> {
     Some(if unit.is_empty() { n } else { format!("{n} {unit}") })
 }
 
-/// What a ButtonPrompt shows for its action and the controller's glyphs (0 keyboard, 1 Xbox, 2 PlayStation, 3
-/// Switch, 4 Steam Deck): a key cap's text until the glyph fonts are wired (game/DESIGN.md, open questions).
+/// A face symbol uses the same selected position as the displayed prompt. Its shape comes from the built-in icons.
+pub(crate) fn playstation_button(a: Action, glyphs: u32) -> Option<crate::icons::PlayStationButton> {
+    use crate::icons::PlayStationButton::{Circle, Cross, Square, Triangle};
+    if glyphs & 0xff != 2 {
+        return None;
+    }
+    let (shift, default) = match a {
+        Action::Confirm => (8, Cross),
+        Action::Back => (12, Circle),
+        Action::Compact => (16, Triangle),
+        _ => return None,
+    };
+    Some(match (glyphs >> shift) & 0xf {
+        1 => Cross,
+        2 => Circle,
+        3 => Square,
+        4 => Triangle,
+        _ => default,
+    })
+}
+
+/// Both the tab header's pair of caps and the combined Tabs hint.
+fn tab_keys(glyphs: u32) -> ([&'static str; 2], &'static str) {
+    match glyphs & 0xff {
+        0 => (["Q", "E"], "Q E"),
+        2 => (["L1", "R1"], "L1 R1"),
+        _ => (["LB", "RB"], "LB RB"),
+    }
+}
+
+/// The label for a ButtonPrompt's action and controller family. PlayStation face symbols are painted as icons.
 #[must_use]
 pub fn prompt_text(a: Action, key: Option<&str>, glyphs: u32) -> &str {
-    let pad = glyphs != 0;
+    use crate::icons::PlayStationButton::{Circle, Cross, Square, Triangle};
+    if let Some(button) = playstation_button(a, glyphs) {
+        return match button {
+            Cross => "\u{2715}",
+            Circle => "\u{25CB}",
+            Square => "\u{25A1}",
+            Triangle => "\u{25B3}",
+        };
+    }
+    let pad = glyphs & 0xff != 0;
     match a {
-        Action::Confirm => {
-            if !pad {
-                "Enter"
-            } else if glyphs == 2 {
-                "\u{2715}"
-            } else {
-                "A"
-            }
-        }
-        Action::Back => {
-            if !pad {
-                "Esc"
-            } else if glyphs == 2 {
-                "\u{25CB}"
-            } else {
-                "B"
-            }
-        }
+        Action::Confirm if pad => "A",
+        Action::Back if pad => "B",
+        Action::Compact if pad => "Y",
+        Action::Confirm => "Enter",
+        Action::Back => "Esc",
         Action::UpDown => "\u{2195}",
         Action::LeftRight => "\u{2194}",
-        Action::Tabs => {
-            if pad {
-                "LB RB"
-            } else {
-                "Q E"
-            }
-        }
-        Action::Compact => {
-            if !pad {
-                key.unwrap_or("Right Shift")
-            } else if glyphs == 2 {
-                "\u{25B3}"
-            } else {
-                "Y"
-            }
-        }
+        Action::Tabs => tab_keys(glyphs).1,
+        Action::Compact => key.unwrap_or("Right Shift"),
         Action::Key => key.unwrap_or("?"),
     }
 }

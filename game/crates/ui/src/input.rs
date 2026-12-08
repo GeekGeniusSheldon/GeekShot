@@ -504,6 +504,15 @@ impl Typed {
 }
 
 impl Input {
+    /// Add the effective Confirm, Back and Compact face-button positions for PlayStation prompts.
+    /// Positions are south, east, west and north in order. An out-of-range value uses the prompt's default.
+    pub fn set_playstation_action_buttons(&mut self, confirm: i32, back: i32, compact: i32) {
+        if self.glyphs == 2 {
+            let slot = |position| u32::try_from(position).ok().filter(|p| *p <= 3).map_or(0, |p| p + 1);
+            self.glyphs |= slot(confirm) << 8 | slot(back) << 12 | slot(compact) << 16;
+        }
+    }
+
     /// This present's input over `earlier`, a present the UI did not take yet: what happened in that one (its presses,
     /// its moves, its keys and text, its wheel, its time) is kept in this one, never lost because the UI's thread was
     /// behind; the state (the pointer, the buttons held, the flags, the host) is this one's. What went to another place
