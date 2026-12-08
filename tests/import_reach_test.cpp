@@ -81,6 +81,7 @@ static std::deque<std::map<uint64_t, Pool>::node_type> retired_pools, evicted_po
 static Pool* last_pool;
 static Pool* pool_cache[4096];
 static std::atomic<uint64_t> pools_gen{1};
+uint64_t imports_taken = 0;   // (imported_take's count; not static: nothing here reads it, no unused warning)
 static void update_bind_stamp_fast() {}   // (the read spans' stamp: tests/test_ubo_ssbo_fast.py)
 static std::mutex pools_mu, bg_mu;
 static std::condition_variable bg_cv, bg_done_cv;
