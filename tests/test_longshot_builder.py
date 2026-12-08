@@ -50,6 +50,17 @@ def pairs(flags):
     return [flags[i:i + 2] for i in range(len(flags) - 1)]
 
 
+def links_refused():
+    """Why this PC can't make a symbolic link, or None: Windows refuses one to an account without the privilege
+    (WinError 1314: Developer Mode off), and the Linux build links clang++ to the bundle's clang"""
+    with tempfile.TemporaryDirectory() as d:
+        try:
+            os.symlink(os.path.join(d, "to"), os.path.join(d, "l"))
+        except OSError as e:
+            return "links need a privilege on this Windows (%s)" % e
+    return None
+
+
 class Build(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="longshot-builder-")
@@ -93,6 +104,8 @@ class Build(unittest.TestCase):
         return rustc_flags(env), os.path.join(folder, "checkout", "builder"), work, sysroot
 
     def check(self, target, folder):
+        if target == "linux" and (why := links_refused()):
+            self.skipTest(why)
         flags, rust, work, sysroot = self.build(target, folder)
         self.assertIn("--remap-path-prefix=%s=rust" % rust, flags)
         self.assertIn("--remap-path-prefix=%s=crates" % os.path.join(work, "crates"), flags)

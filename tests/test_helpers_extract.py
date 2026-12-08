@@ -28,6 +28,17 @@ def tar(path, members):
                 t.addfile(info)
 
 
+def links_refused():
+    """Why this PC can't make a symbolic link, or None: Windows refuses one to an account without the privilege
+    (WinError 1314: Developer Mode off), and tarfile then leaves a folder link out without a word"""
+    with tempfile.TemporaryDirectory() as d:
+        try:
+            Path(d, "l").symlink_to(".", target_is_directory=True)
+        except OSError as e:
+            return "links need a privilege on this Windows (%s)" % e
+    return None
+
+
 class InsideFilter(unittest.TestCase):
     def unpack(self, members):
         with tempfile.TemporaryDirectory() as d:
@@ -38,6 +49,8 @@ class InsideFilter(unittest.TestCase):
             return sorted(p.relative_to(out).as_posix() for p in out.rglob("*"))
 
     def test_a_relative_link_in_a_subfolder_is_kept(self):
+        if why := links_refused():
+            self.skipTest(why)
         got = self.unpack([("m/generic/include/h.h", None), ("m/arch/include", "../generic/include")])
         self.assertIn("m/arch/include", got)
 
@@ -102,6 +115,8 @@ class InsideFilter(unittest.TestCase):
             self.assertEqual(helpers.inside_filter(link, str(out)).linkname, "inside")
 
     def test_extract_unpacks_it(self):
+        if why := links_refused():
+            self.skipTest(why)
         with tempfile.TemporaryDirectory() as d:
             tar(Path(d, "a.tar"), [("m/generic/include/h.h", None), ("m/arch/include", "../generic/include")])
             helpers.extract(str(Path(d, "a.tar")), str(Path(d, "out")))

@@ -31,6 +31,9 @@ obj_lookup counted). Checks:
   runs the game's), switches back, deletes the fiber and looks the same objects up again: the cache is still live and
   hits, nothing is written in freed memory (the harness keeps a freed allocation of 64 KB and up filled with 0xA5), and
   it is freed as the thread ends;
+- churn and fiber are skipped, saying so, when the compiler emulates thread-locals (__emutls: MinGW-w64's GCC): the
+  thread's sets are freed by the image's TLS callback, which reads them as the thread ends, and an emulated thread-local
+  is gone by then. The host's Windows compiler, llvm-mingw's clang, makes them native;
 - a lookup reads the cache mode inline, a load and a compare, as `main`'s two static reads were: the fixture's assembly
   has no call to obj_cache_mode_read (712ee7e7 made one on every lookup, in every mode, before the cache).
 
@@ -566,7 +569,8 @@ def main():
             sys.stderr.write(r.stdout + r.stderr)
             raise SystemExit("FAIL: the fixture's assembly does not build")
         failed = []   # (every check and run, then the failures together)
-        if re.search(r"\bcall[lq]?\s+\*?obj_cache_mode_read\b", Path(s).read_text(encoding="utf-8", errors="replace")):
+        assembly = Path(s).read_text(encoding="utf-8", errors="replace")
+        if re.search(r"\bcall[lq]?\s+\*?obj_cache_mode_read\b", assembly):
             print("FAIL: a lookup calls obj_cache_mode_read: the mode is to be read inline (a load and a compare)")
             failed.append("the mode read inline")
         else:
@@ -575,7 +579,13 @@ def main():
                                       [("check", v) for v in (None, "0", "256", "sets")] +
                                       [("reuse", v) for v in ("sets", None, "0", "off")] +
                                       [("churn", "sets"), ("fiber", "sets")])
+        emulated_tls = "__emutls_get_address" in assembly
         for mode, value in runs:
+            if emulated_tls and mode in ("churn", "fiber"):
+                print("skip: %s: %s emulates thread-locals (__emutls), which the image's TLS callback can't read as the "
+                      "thread ends; the game's Windows compiler, llvm-mingw's clang, doesn't (--cc it, or leave CC unset)"
+                      % (mode, cc))
+                continue
             env = dict(os.environ)
             for name in ("HOS_OBJ_CACHE", "HOS_NO_OBJ_CACHE", "HOS_KEEP_DEAD_OBJECTS", "HOS_SYNC_TABLE_LOCK",
                          "HOS_MUTEX_GUEST_ID"):

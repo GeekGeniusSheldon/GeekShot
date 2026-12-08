@@ -9,7 +9,11 @@ import argparse
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))   # (tests/compiler_command.py: python -I leaves this folder off)
+from compiler_command import compiler_command, parse_compiler   # noqa: E402
 
 RUN_ALL_ARGS = []
 ROOT = Path(__file__).resolve().parents[1]
@@ -164,13 +168,14 @@ int main(void) {
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--cc", default=os.environ.get("CC", "cc"))
+    parser.add_argument("--cc")
     args = parser.parse_args()
+    cc = parse_compiler(args.cc) if args.cc else compiler_command("CC", "cc", "gcc", "clang")   # (Windows has no cc)
     with tempfile.TemporaryDirectory() as tmp:
         source = Path(tmp) / "audio_source_test.c"
         source.write_text(FIXTURE, encoding="utf-8")
         exe = Path(tmp) / ("audio_source_test.exe" if os.name == "nt" else "audio_source_test")
-        subprocess.run([args.cc, "-std=c11", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined" if os.name != "nt" else "-O1",
+        subprocess.run([*cc, "-std=c11", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined" if os.name != "nt" else "-O1",
                         "-I", str(ROOT / "host"), str(source), "-o", str(exe)], check=True)
         subprocess.run([str(exe)], check=True)
 
