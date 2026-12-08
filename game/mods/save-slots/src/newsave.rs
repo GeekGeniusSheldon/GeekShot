@@ -38,7 +38,7 @@ const STATE_SYSTEM: u32 = 8;
 /// The guide the prompt takes (the game's System tab shows 0 and 1).
 const GUIDE: u64 = 2;
 /// The prompt's text.
-pub const SAVE_AS_NEW: &str = "另存为新存档";
+pub const SAVE_AS_NEW: &str = "Save as New";
 /// The System page's buttons' names: this and their number, Save's 00.
 const BUTTON_NAME: &str = "Pa_Button_";
 /// The System page's Save button.
