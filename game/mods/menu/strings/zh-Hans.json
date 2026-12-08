@@ -1212,5 +1212,13 @@
   "No priority asked: the game's GPU work at the driver's own, as on every PC by default.": "不请求额外优先级：游戏的 GPU 任务使用驱动程序默认的优先级，与普通电脑上的默认行为相同。",
   "With NVIDIA's driver on Windows and frame generation at 2x or more at the start: its frames more even, but the game much slower while another program uses the GPU. Nothing is asked elsewhere.": "仅在 Windows NVIDIA 驱动且启动时帧生成倍率为 2x 或更高的情况下生效：可让生成帧显示得更均匀，但其他程序使用 GPU 时，游戏速度可能明显下降。其他情况下不会请求此优先级。",
   "Gerudo's Card": "格鲁德通行证",
-  "Gold Skulltula Tokens": "黄金骷髅蜘蛛徽章"
+  "Gold Skulltula Tokens": "黄金骷髅蜘蛛徽章",
+  "Save and Quit": "保存并退出",
+  "Save and Restart": "保存并重新启动",
+  "Quit without saving": "不保存并退出",
+  "Restart without saving": "不保存并重新启动",
+  "Game saved.": "游戏已保存。",
+  "The game couldn't be saved now.": "现在无法保存游戏。",
+  "Saving…": "正在保存…",
+  "OK": "确定"
 }
