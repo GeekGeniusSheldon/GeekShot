@@ -397,6 +397,8 @@ export function ChecklistRows({ decls, page, target }: { decls: readonly Setting
     byKey.set(d.key, d);
     if (d.kind === "toggle")
       items.push({ ...common, kind: "check", value: s.value !== 0 });
+    else if (d.kind === "slider" && d.mod === "system/cheats" && d.key === "inv_rupees" && s.locked !== "")
+      items.push({ ...common, kind: "text", text: t("Unavailable") });
     else if (d.kind === "slider")
       items.push({ ...common, kind: "count", value: s.value, min: d.lo, max: d.hi, step: Math.max(d.step, 1) });
     else if (d.kind === "choice") {

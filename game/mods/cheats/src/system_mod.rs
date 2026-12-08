@@ -23,7 +23,7 @@
 //!   tab's list published ([`crate::tab`]).
 //! - `frame` (the acquire phase, once each frame the game presents): the switches the
 //!   Mods tab asked for, then the cheats that are on, from the 60th frame; while Enable cheats is on, every tenth
-//!   frame the inventory's rows and Time of day's hour put at what the game says, each locked while no save is loaded.
+//!   frame the inventory's rows and Time of day's hour put at what the game says, locked while unavailable.
 //! - `setting_changed`: the rows applied again.
 //! - `stop`: through the journal, the Debug knobs back to the game as shipped, the cheat action closed and the Mods
 //!   tab's list emptied.
@@ -45,6 +45,7 @@ use api::services::native::CheatFile;
 use api::services::{ModApi, ModStorage};
 use api::settings::{SettingKind, SettingValue};
 use api::storage::Scope;
+use game_core::travel::Inventory;
 
 use crate::cheats::{BuildId, CheatSource, Cheats, MAX_FILE_BYTES, SwitchStore};
 use crate::debug_tab::DebugData;
@@ -58,6 +59,8 @@ pub const ID: &str = "system/cheats";
 
 /// Why the inventory's rows and Time of day are locked while there is no save to read or change.
 const NO_SAVE: &str = "Load a save first.";
+/// Why Rupees is locked when the save is loaded but its balance or wallet cap is unknown.
+const RUPEES_UNAVAILABLE: &str = "Waiting for the game's rupee balance and wallet capacity.";
 /// Frames between two looks at the inventory and the clock for the rows.
 const FOLLOW_FRAMES: u32 = 10;
 /// How long a row keeps the player's value once the game has no edit left to make (the game's counts are read twice a
@@ -308,7 +311,8 @@ struct Changes {
 impl Changes {
     /// The edits to make now for the held changes, none while earlier ones are out: those are done once none is queued
     /// (`busy`) and the counts were read twice more, so that the later read began after the last of them.
-    fn edits(&mut self, data: &DebugData, counts: &[Option<i32>], read: u64, busy: bool) -> Vec<i32> {
+    fn edits(&mut self, data: &DebugData, inventory: &Inventory, busy: bool) -> Vec<i32> {
+        let read = inventory.read;
         if let Some(at) = self.out {
             if busy {
                 self.out = Some(read);
@@ -322,7 +326,7 @@ impl Changes {
         let held = std::mem::take(&mut self.held);
         let codes: Vec<i32> = held
             .into_iter()
-            .filter_map(|(i, want)| Some(data.rows.get(i)?.actions(data, counts, want)))
+            .filter_map(|(i, want)| Some(data.rows.get(i)?.actions(data, inventory, want)))
             .flatten()
             .collect();
         if !codes.is_empty() {
@@ -341,8 +345,8 @@ pub struct CheatsMod {
     changes: Changes,
     /// The hour of Time of day.
     clock: Follow,
-    /// Whether the inventory's rows and Time of day are locked, `None` not set since the start.
-    locked: Option<(bool, bool)>,
+    /// Whether the inventory, Rupees and Time of day are locked, `None` not set since the start.
+    locked: Option<(bool, bool, bool)>,
     /// Frames since the last look at the game for the rows.
     frames: u32,
     /// The rows as last applied (at the start and each setting's change): read every frame without asking the
@@ -379,11 +383,14 @@ impl CheatsMod {
     }
 
     fn apply(&mut self, cx: &mut ModCx<'_>) {
+        let tools_were_on = self.rows.tools;
         self.rows = self.rows(cx);
         Knobs::of(self.rows).apply();
         // (a change held while the tools were on is not made when they come back)
         if !self.rows.tools {
             self.changes = Changes::default();
+        } else if !tools_were_on {
+            self.follow(cx, &game_core::travel::inventory());
         }
     }
 
@@ -495,12 +502,21 @@ impl CheatsMod {
     }
 
     /// The inventory's rows and Time of day's hour at what the game says, and locked while it says nothing.
-    fn follow(&mut self, cx: &mut ModCx<'_>) {
-        let counts = game_core::travel::inventory().counts;
-        let loaded = Self::save_loaded(&counts);
+    fn follow(&mut self, cx: &mut ModCx<'_>, inventory: &Inventory) {
+        let loaded = Self::save_loaded(&inventory.counts);
+        let data = debug_tab::data();
+        let mut rupees_available = false;
+        if let Some(i) = data.rows.iter().position(|r| r.key == debug_tab::RUPEES) {
+            rupees_available =
+                loaded && data.rows[i].value(data, &inventory.counts, i64::from(debug_tab::RUPEE_MOST)).is_some();
+            if !rupees_available {
+                self.inventory[i] = Follow::default();
+                self.changes.held.remove(&i);
+            }
+        }
         #[allow(clippy::cast_possible_truncation, reason = "the clock's hours, 0 up to 24")]
         let hour = game_core::state::read().and_then(|s| s.hours).map(|h| (h as i64).clamp(0, 23));
-        self.lock(cx, !loaded, hour.is_none());
+        self.lock(cx, !loaded, !rupees_available, hour.is_none());
         let now = host_sys::time::now_ns();
         if let Some(hour) = hour
             && let Some(v) = self.clock.next(hour, false, now)
@@ -513,8 +529,7 @@ impl CheatsMod {
             self.changes = Changes::default();
             return;
         }
-        let data = debug_tab::data();
-        self.send_changes();
+        self.send_changes(inventory);
         let busy = game_core::debug::queued_actions() > 0;
         for (i, (row, follow)) in data.rows.iter().zip(&mut self.inventory).enumerate() {
             // (a held change stands until its edits are made)
@@ -522,7 +537,7 @@ impl CheatsMod {
                 continue;
             }
             let most = *follow.most.get_or_insert_with(|| Self::most(cx, &row.key));
-            let Some(game) = row.value(data, &counts, most) else { continue };
+            let Some(game) = row.value(data, &inventory.counts, most) else { continue };
             let Some(v) = follow.next(game, busy, now) else { continue };
             let toggle = matches!(cx.settings().get(&row.key), Ok(SettingValue::Bool(_)));
             let value = if toggle { SettingValue::Bool(v != 0) } else { SettingValue::Int(v) };
@@ -537,15 +552,20 @@ impl CheatsMod {
         }
     }
 
-    /// The inventory's rows locked or not (`inventory`), and Time of day (`clock`), when that changed.
-    fn lock(&mut self, cx: &mut ModCx<'_>, inventory: bool, clock: bool) {
-        if self.locked == Some((inventory, clock)) {
+    /// The reasons the inventory, Rupees and Time of day are locked, when that changed.
+    fn lock(&mut self, cx: &mut ModCx<'_>, inventory: bool, rupees: bool, clock: bool) {
+        if self.locked == Some((inventory, rupees, clock)) {
             return;
         }
-        self.locked = Some((inventory, clock));
-        let rows = debug_tab::data().rows.iter().map(|r| (r.key.as_str(), inventory));
-        for (key, locked) in rows.chain([(debug_tab::SET_TIME, clock)]) {
-            if let Err(e) = cx.settings().set_locked(key, locked.then_some(NO_SAVE)) {
+        self.locked = Some((inventory, rupees, clock));
+        let rows = debug_tab::data().rows.iter().map(|r| {
+            let why = inventory
+                .then_some(NO_SAVE)
+                .or_else(|| (rupees && r.key == debug_tab::RUPEES).then_some(RUPEES_UNAVAILABLE));
+            (r.key.as_str(), why)
+        });
+        for (key, why) in rows.chain([(debug_tab::SET_TIME, clock.then_some(NO_SAVE))]) {
+            if let Err(e) = cx.settings().set_locked(key, why) {
                 host_sys::log::warn(&format!("cheats: the row {key} could not be locked: {e}"));
             }
         }
@@ -560,22 +580,31 @@ impl CheatsMod {
         if follow.shown == Some(want) {
             return;
         }
-        let counts = game_core::travel::inventory().counts;
-        if !Self::save_loaded(&counts) {
+        let inventory = game_core::travel::inventory();
+        let loaded = Self::save_loaded(&inventory.counts);
+        if row.key == debug_tab::RUPEES {
+            if !loaded || row.value(data, &inventory.counts, i64::from(debug_tab::RUPEE_MOST)).is_none() {
+                self.follow(cx, &inventory);
+                return;
+            }
+            if self.locked.is_some_and(|(_, rupees, _)| rupees) {
+                return;
+            }
+        }
+        if !loaded {
             host_sys::log::info("cheats: load a save to edit the inventory");
             return;
         }
         follow.set(want, host_sys::time::now_ns());
         self.changes.held.insert(i, want);
-        self.send_changes();
+        self.send_changes(&inventory);
     }
 
     /// The edits for the held changes queued, when the earlier ones are in the game's counts.
-    fn send_changes(&mut self) {
-        let inventory = game_core::travel::inventory();
+    fn send_changes(&mut self, inventory: &Inventory) {
         let busy = game_core::debug::queued_actions() > 0;
         let sent: Vec<usize> = self.changes.held.keys().copied().collect();
-        let codes = self.changes.edits(debug_tab::data(), &inventory.counts, inventory.read, busy);
+        let codes = self.changes.edits(debug_tab::data(), inventory, busy);
         // (each row sent keeps the player's value while the game takes it, from now)
         let now = host_sys::time::now_ns();
         for i in sent.into_iter().filter(|i| !self.changes.held.contains_key(i)) {
@@ -618,7 +647,7 @@ impl Mod for CheatsMod {
             self.frames = self.frames.wrapping_add(1);
             if self.frames >= FOLLOW_FRAMES || self.locked.is_none() {
                 self.frames = 0;
-                self.follow(cx);
+                self.follow(cx, &game_core::travel::inventory());
             }
         }
         let Some((cheats, bases)) = self.cheats.as_mut() else { return };
@@ -719,39 +748,48 @@ mod tests {
     fn a_change_made_while_edits_are_out_is_worked_out_from_what_the_game_did() {
         let data = debug_tab::data();
         let at = |key: &str| data.rows.iter().position(|r| r.key == key).unwrap_or_else(|| panic!("{key} is a row"));
-        let mut counts = vec![Some(0); data.items.len()];
-        let edit = |i: usize, amount: bool, have: i32, want: i32| debug_tab::inventory_actions(i, amount, have, want);
-
+        let mut inventory = Inventory { counts: vec![Some(0); data.items.len()], ..Inventory::default() };
+        let edit = |i: usize, amount: bool, have: i32, want: i32| {
+            debug_tab::inventory_actions(i, amount, have, want, debug_tab::AMOUNT_MOST)
+        };
         // a count the game caps: 30 asked of a bag of 20, then 29 and, before that goes, 25
         let bombs = at("inv_bombs");
         let item = data.rows[bombs].items[0];
         let mut c = Changes::default();
         c.held.insert(bombs, 30);
-        assert_eq!(c.edits(data, &counts, 7, false), edit(item, true, 0, 30), "the first goes at once");
+        inventory.read = 7;
+        assert_eq!(c.edits(data, &inventory, false), edit(item, true, 0, 30), "the first goes at once");
         c.held.insert(bombs, 29);
-        assert_eq!(c.edits(data, &counts, 7, true), Vec::<i32>::new(), "still queued");
+        assert_eq!(c.edits(data, &inventory, true), Vec::<i32>::new(), "still queued");
         c.held.insert(bombs, 25);
-        assert_eq!(c.edits(data, &counts, 9, true), Vec::<i32>::new(), "still queued, however many reads");
-        counts[item] = Some(20);
+        inventory.read = 9;
+        assert_eq!(c.edits(data, &inventory, true), Vec::<i32>::new(), "still queued, however many reads");
+        inventory.counts[item] = Some(20);
+        inventory.read = 10;
         assert_eq!(
-            c.edits(data, &counts, 10, false),
+            c.edits(data, &inventory, false),
             Vec::<i32>::new(),
             "this read may have begun before the last edit"
         );
-        assert_eq!(c.edits(data, &counts, 11, false), edit(item, true, 20, 25), "from the 20 the game kept");
+        inventory.read = 11;
+        assert_eq!(c.edits(data, &inventory, false), edit(item, true, 20, 25), "from the 20 the game kept");
 
         // a thing had or not: checked and cleared again is two toggles once the first shows
         let sword = at("inv_kokiri_sword");
         let item = data.rows[sword].items[0];
         let mut c = Changes::default();
         c.held.insert(sword, 1);
-        assert_eq!(c.edits(data, &counts, 20, false), edit(item, false, 0, 1));
+        inventory.read = 20;
+        assert_eq!(c.edits(data, &inventory, false), edit(item, false, 0, 1));
         c.held.insert(sword, 0);
-        assert_eq!(c.edits(data, &counts, 21, false), Vec::<i32>::new());
-        counts[item] = Some(1);
-        assert_eq!(c.edits(data, &counts, 22, false), edit(item, false, 1, 0));
+        inventory.read = 21;
+        assert_eq!(c.edits(data, &inventory, false), Vec::<i32>::new());
+        inventory.counts[item] = Some(1);
+        inventory.read = 22;
+        assert_eq!(c.edits(data, &inventory, false), edit(item, false, 1, 0));
         // nothing to edit leaves nothing out
-        assert_eq!(c.edits(data, &counts, 24, false), Vec::<i32>::new());
+        inventory.read = 24;
+        assert_eq!(c.edits(data, &inventory, false), Vec::<i32>::new());
         assert_eq!(c.out, None);
     }
 

@@ -1046,15 +1046,16 @@ pub fn edit_pouch(g: &mut GuestCtx<'_>, code: i32) {
 /// it.
 pub fn inventory_edit(g: &mut GuestCtx<'_>, item: usize, op: u32) {
     let Some(&name) = travel::INVENTORY_ITEMS.get(item) else { return };
-    let have = travel::item_count(g, name);
-    let n = |v: Option<i32>| v.unwrap_or(-1);
     if name == travel::RUPEE_ITEM {
-        let Some(have) = have.filter(|_| op < 128) else { return };
-        let Some(cap) = travel::rupee_cap(g) else { return };
-        let delta = op as i32 - 64;
-        if delta == 0 {
+        if op >= 128 || op == 64 {
             return;
         }
+        let Some(cap) = travel::rupee_cap() else {
+            log::info("cheats: rupees: the wallet's size isn't set yet (PlayerStatus.MaxRupee), edit refused");
+            return;
+        };
+        let Some(have) = travel::rupee_balance() else { return };
+        let delta = op as i32 - 64;
         let target = (have + delta).clamp(0, cap);
         if target == have {
             return;
@@ -1069,6 +1070,8 @@ pub fn inventory_edit(g: &mut GuestCtx<'_>, item: usize, op: u32) {
         log::info(&format!("cheats: inventory {name} {delta:+} (had {have}, target {target})"));
         return;
     }
+    let have = travel::item_count(g, name);
+    let n = |v: Option<i32>| v.unwrap_or(-1);
     if let Some(song) = travel::song_flag(name) {
         let Some(have) = have.filter(|_| op == INVENTORY_TOGGLE) else { return };
         let mgr = GameData::current();
@@ -1425,18 +1428,19 @@ mod tests {
         queued_delta: std::rc::Rc<Cell<Option<i32>>>,
     }
 
+    const WALLET_UNAVAILABLE: &str =
+        "cheats: rupees: the wallet's size isn't set yet (PlayerStatus.MaxRupee), edit refused";
+
     impl RupeeGame {
-        fn new(rupees: i32, medium_wallet: Option<i32>, large_wallet: Option<i32>, has_adder: bool) -> Self {
+        fn new(rupees: i32, wallet_cap: Option<i32>, has_adder: bool) -> Self {
             const MEM: u64 = 0x8000_0000;
             const TABLE: u64 = 0x8001_0000;
             const ENTRIES: u64 = 0x8002_0000;
             const HOLDERS: u64 = 0x8003_0000;
             const ADDER: u64 = 0x8004_0000;
-            const POUCH_FN: u64 = 0x8005_0000;
-            const POUCH_MGR: u64 = 0x8006_0000;
             fake::reset();
             crate::locations::fake::reset();
-            for at in [MEM, TABLE, ENTRIES, HOLDERS, POUCH_MGR] {
+            for at in [MEM, TABLE, ENTRIES, HOLDERS] {
                 fake::map(at, 0x2000);
             }
             fake::map(0x8400_0000, 0x1_0000);
@@ -1446,33 +1450,22 @@ mod tests {
 
             let hash = crate::layout::player::FLAG_RUPEES;
             let c = FlagKind::Int.container();
-            fake::write_u32(MEM + c.at + 8, 1);
+            fake::write_u32(MEM + c.at + 8, if wallet_cap.is_some() { 2 } else { 1 });
             fake::write_u64(MEM + c.at + 16, ENTRIES);
             fake::write_u64(MEM + c.at + 24, TABLE);
             fake::write_u32(MEM + c.at + 36, 4);
-            fake::write_u32(TABLE + u64::from(hash % 4) * 8, hash);
+            let rupees_slot = hash % 4;
+            fake::write_u32(TABLE + u64::from(rupees_slot) * 8, hash);
             fake::write_u32(ENTRIES + c.value, rupees.cast_unsigned());
-
-            if medium_wallet.is_some() && large_wallet.is_some() {
-                fake::write_u64(HOLDERS + 0x200, POUCH_MGR);
-                crate::locations::fake::set(Location::items_pouchManager, HOLDERS + 0x200);
-                let med = medium_wallet.unwrap_or(0);
-                let lrg = large_wallet.unwrap_or(0);
-                fake::add_function(POUCH_FN, move |a| {
-                    // call::items::pouch_count passes (manager, frame) where [frame..frame+8] holds the name pointer.
-                    let ptr_bytes: [u8; 8] = fake::read(a[1], 8).try_into().unwrap();
-                    let name_ptr = u64::from_le_bytes(ptr_bytes);
-                    let bytes = fake::read(name_ptr, 32);
-                    let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
-                    let s = std::str::from_utf8(&bytes[..end]).unwrap_or("");
-                    let count = match s {
-                        "Item_Wallet_Large" => lrg,
-                        "Item_Wallet_Medium" => med,
-                        _ => 0,
-                    };
-                    host_sys::call::CallResult { x0: count as u64, ..Default::default() }
-                });
-                crate::locations::fake::set(Location::items_pouchCount, POUCH_FN);
+            if let Some(cap) = wallet_cap {
+                // The wallet's size as the game sets it (`PlayerStatus.MaxRupee`, #3475), entry 1: its slot follows
+                // the rupees' when the two hashes land on the same one.
+                let cap_hash = crate::layout::player::FLAG_MAX_RUPEES;
+                let start = cap_hash % 4;
+                let cap_slot = if start == rupees_slot { (start + 1) % 4 } else { start };
+                fake::write_u32(TABLE + u64::from(cap_slot) * 8, cap_hash);
+                fake::write_u32(TABLE + u64::from(cap_slot) * 8 + 4, 1);
+                fake::write_u32(ENTRIES + c.stride + c.value, cap.cast_unsigned());
             }
 
             let queued_delta = std::rc::Rc::new(Cell::new(None));
@@ -1502,25 +1495,50 @@ mod tests {
 
     #[test]
     fn rupee_edits_respect_wallet_caps_and_refuse_failed_lookups() {
-        // Failed wallet lookup must return None and refuse the edit without calling flags.addInt.
-        let missing = RupeeGame::new(350, None, None, true);
+        // The wallet's size flag being absent must return None and refuse the edit without calling flags.addInt.
+        let missing = RupeeGame::new(350, None, true);
         let mut raw = guest::Ctx::zeroed();
         raw.x[31] = 0x8400_8000;
-        assert_eq!(travel::rupee_cap(&mut GuestCtx::new(&mut raw)), None);
+        assert_eq!(travel::rupee_cap(), None);
         assert_eq!(travel::item_count(&mut GuestCtx::new(&mut raw), travel::RUPEE_ITEM), None);
         missing.edit(10);
         assert_eq!(missing.queued_delta.get(), None);
+        assert!(fake::log_lines().iter().any(|(_, line)| line == WALLET_UNAVAILABLE));
 
-        // Wallet caps: 99 (none), 200 (medium), 500 (large), clamped to [0, cap].
-        for (med, lrg, start, delta, expected) in [
-            (0, 0, 80, 50, Some(19)),   // 80 + 50 -> clamped to 99 (+19)
-            (1, 0, 180, 50, Some(20)),  // 180 + 50 -> clamped to 200 (+20)
-            (1, 1, 480, 50, Some(20)),  // 480 + 50 -> clamped to 500 (+20)
-            (1, 1, 10, -50, Some(-10)), // 10 - 50 -> clamped to 0 (-10)
+        // Wallet caps as the game sets them (the old release's 99 / 200 / 500), clamped to [0, cap].
+        for (cap, start, delta, expected) in [
+            (99, 80, 50, Some(19)),    // 80 + 50 -> clamped to 99 (+19)
+            (200, 180, 50, Some(20)),  // 180 + 50 -> clamped to 200 (+20)
+            (500, 480, 50, Some(20)),  // 480 + 50 -> clamped to 500 (+20)
+            (500, 10, -50, Some(-10)), // 10 - 50 -> clamped to 0 (-10)
         ] {
-            let g = RupeeGame::new(start, Some(med), Some(lrg), true);
+            let g = RupeeGame::new(start, Some(cap), true);
             g.edit(delta);
             assert_eq!(g.queued_delta.get(), expected);
+        }
+    }
+
+    #[test]
+    fn rupee_edits_reach_the_wallet_the_game_gives() {
+        // The Switch 2 release's Giant's Wallet holds 1000 (#3475: the HUD reads 1000/1000 and the item's own text
+        // says so), where the N64 and 3DS releases' table said 500; the game's own `PlayerStatus.MaxRupee` flag is
+        // the wallet's size, set when the game gives the wallet. 980 + 50 reaches 1000 (+20), not the old 500 (-480).
+        for (wallet, cap, start, delta, expected) in [
+            ("Giant's", 1000, 980, 50, Some(20)),
+            ("Adult's", 500, 480, 50, Some(20)),
+            ("starting", 200, 180, 50, Some(20)),
+        ] {
+            let g = RupeeGame::new(start, Some(cap), true);
+            g.edit(delta);
+            assert_eq!(g.queued_delta.get(), expected, "{wallet} wallet: cap {cap}");
+        }
+
+        // The wallet's size not set (0, as before the game gives one) or unreadable: refuse rather than guess a cap.
+        for cap in [None, Some(0)] {
+            let g = RupeeGame::new(100, cap, true);
+            g.edit(50);
+            assert_eq!(g.queued_delta.get(), None, "cap {cap:?}: the edit is refused");
+            assert!(fake::log_lines().iter().any(|(_, line)| line == WALLET_UNAVAILABLE), "cap {cap:?}");
         }
     }
 }
