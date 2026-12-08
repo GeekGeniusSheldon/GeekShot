@@ -142,7 +142,7 @@ HLE(_ZN2nn2vi15GetNativeWindowEPPvPNS0_5LayerE) {
    while every texture waits for the display. Here the acquire waits for the frame's display time: the present
    interval's vsyncs (1: 60 fps, 2: 30) after the last present, so the game runs at the display's rate.
    HOS_NO_PACING=1: as fast as it can. */
-static volatile int present_interval = 1;
+static int present_interval = 1;   /* (atomic relaxed: the game may set it on another thread) */
 /* (longshot) The frame rate cap past the console's 60, the Insert menu's Game frame rate cap (frame_rate_cap=): the display pacing's
    interval, the game's own limiter (+0xfc) and the vsync event go up to it, and the game's time step is the frames' own time
    (realtime_step), so the game is not sped up. Uncapped is a cap of 1000 (FPS_UNCAPPED), the pacing's 1 ms: the frames
@@ -162,10 +162,11 @@ enum { FPS_UNCAPPED = 1000, FPS_MOVIE = 240 };   /* (FPS_MOVIE: the game's limit
    any cap (a movie's pictures come at 60: under that it loses some, over it there is nothing more to show), so movies, the title screen and loads
    with a movie are not presented at up to 240 or the cap) */
 static const int64_t MOVIE_STALE_NS = 250000000LL;   /* (a quarter second: three 60 fps frames of grace) */
-static int fps_now;   /* (the cap this present runs at, 0 before the first: fps_refresh; atomic relaxed) */
-static int movie_raised;   /* (a movie plays: its presents are 60 a second unless a menu is up: atomic relaxed) */
-static int menu_mhz;   /* (a menu is up, presented at this rate in mHz, 0 none: atomic relaxed) */
-static int title_up;   /* (the title screen or the file select is up: presented at 60 a second: atomic relaxed) */
+static int fps_now;   /* (the ticker's cached cap, 0 before the first refresh: atomic relaxed) */
+static int movie_raised, menu_mhz, title_up;   /* (last refresh's state for rate-change logging: atomic relaxed) */
+typedef struct {
+    int cap, movie, menu_mhz, title, loading;
+} ViPacing;
 /* (the time between two presents' display times: the cap's, times the game's interval. A movie's raise is 60 a second whatever
    the interval: in Per frame the game asks for 3 or 4 for a moment after a long frame, in movies too, which over the raised
    240 still left 80 or 60 presents; over 60 it would be 20 or 15, and the movie's pictures skipped.
@@ -185,7 +186,7 @@ static int64_t present_period(int cap, int interval, int movie, int menu, int lo
    no burst) */
 static int64_t present_slack(int64_t period, int movie) { return movie ? 4 * period : 0; }
 static int fps_of(int want) { return want < 30 ? 60 : want > FPS_UNCAPPED ? FPS_UNCAPPED : want; }
-static void fps_refresh(void) {
+static ViPacing fps_refresh(void) {
     /* (stable frame_rate_cap= values, starting at -2 for 45 and -1 for 30, 7 Custom (frame_rate_cap_custom=30..240),
        8..14 display/FG divisor presets (40, 48, 50, 72, 80, 100, 180); unknown values use 60.
        The options file's until the renderer answers, HOS_FPS_MAX over both) */
@@ -229,9 +230,9 @@ static void fps_refresh(void) {
     /* (issue #73: while a movie's player is updating, pace at FPS_MOVIE even at the console's cap: its pictures come one
        per update and the updates follow the frame loop, so a 60 fps loop undersupplies a 59.95-picture-second movie.
        Raised at each present and lowered a quarter second after the movie's last update: a game not playing a movie
-       keeps exactly the cap it asked for, and one decision per present keeps the cap steady through the present (the
-       limiter's raise and restore below read fps_max() more than once). A cap above 60 is set to FPS_MOVIE the same
-       way, and a movie's presents are 60 a second under any. Measured on a Deck OLED at cap 240: intro skips 1,055 ->
+       keeps exactly the cap it asked for, and one decision per present keeps the cap steady through the present.
+       A cap above 60 is set to FPS_MOVIE the same way, and a movie's presents are 60 a second under any.
+       Measured on a Deck OLED at cap 240: intro skips 1,055 ->
        567 of 5,947, the title's looped movies 4-86 of 1,800, game clock 0.998-1.005; middle caps measured worse than both
        ends (cap 73 skipped 1,216, later movies 465/275), so jump straight to 240 rather than nudge past 60) */
     if (movie_pace) {
@@ -246,7 +247,8 @@ static void fps_refresh(void) {
        a map loads or in a run that records or plays an input recording. HOS_MENU_CAP=0: the title and every menu at
        the display's refresh, a refresh not known leaving the cap) */
     int menu = 0, title = 0;
-    if (!recorded && !game_loading()) {
+    const int loading = game_loading();
+    if (!recorded && !loading) {
         const int title_now = menu_cap && game_title_up(), insert = rx_menu_open();
         if (title_now && !insert) title = 1;
         else if (insert || game_menu_up()) {
@@ -263,11 +265,12 @@ static void fps_refresh(void) {
         const int hz = (menu + 500) / 1000;
         v = movie && hz < FPS_MOVIE ? FPS_MOVIE : fps_of(hz);
     }
+    const ViPacing pacing = {v, movie, menu, title, loading};
     const int was_movie = __atomic_exchange_n(&movie_raised, movie, __ATOMIC_RELAXED);
     const int was_menu = __atomic_exchange_n(&menu_mhz, menu, __ATOMIC_RELAXED);
     const int was_title = __atomic_exchange_n(&title_up, title, __ATOMIC_RELAXED);
     const int was = __atomic_load_n(&fps_now, __ATOMIC_RELAXED);
-    if (v == was && movie == was_movie && menu == was_menu && title == was_title) return;
+    if (v == was && movie == was_movie && menu == was_menu && title == was_title) return pacing;
     __atomic_store_n(&fps_now, v, __ATOMIC_RELAXED);
     /* (a line at each change of the game's rate or of what is up: a menu or the title over a movie changes the presents
        while the game stays at the movie's 240) */
@@ -279,14 +282,11 @@ static void fps_refresh(void) {
     else if (v == FPS_UNCAPPED) hos_log("vi: frame rate uncapped: pacing, the game's limiter and its time step follow the frames");
     else if (v != 60) hos_log("vi: frame rate cap %d: pacing, the game's limiter and its time step follow it", v);
     else if (was) hos_log("vi: frame rate cap 60: the game's own limiter and step");
+    return pacing;
 }
 static int fps_max(void) {
-    int v = __atomic_load_n(&fps_now, __ATOMIC_RELAXED);
-    if (!v) {
-        fps_refresh();
-        v = __atomic_load_n(&fps_now, __ATOMIC_RELAXED);
-    }
-    return v;
+    const int v = __atomic_load_n(&fps_now, __ATOMIC_RELAXED);
+    return v ? v : fps_refresh().cap;
 }
 static int64_t next_frame_at, window_start, frames_in_window;
 static volatile LONG64 presents;
@@ -302,8 +302,9 @@ int hos_vi_native_interval(Ctx *c, int requested) {
     const int clamped = requested < 1 ? 1 : requested > 4 ? 4 : requested;
     /* (longshot) A cap below 60 has its own display period; applying the game's interval would divide that rate again.
        Lower caps keep real time even when the saved Game speed is Per frame. */
-    fps_refresh();
-    present_interval = fps_max() < 60 ? 1 : game_interval || !HOS_SETTING(game_speed, 1) ? clamped : 1;
+    const int cap = fps_refresh().cap;
+    const int interval = cap < 60 ? 1 : game_interval || !HOS_SETTING(game_speed, 1) ? clamped : 1;
+    __atomic_store_n(&present_interval, interval, __ATOMIC_RELAXED);
     return requested;
 }
 /* (longshot) The window's textures as the console's display queue has them: each present is shown at its display
@@ -424,7 +425,7 @@ volatile uint32_t hos_frame_seconds_bits = 0;   /* (the frame's seconds as a flo
 volatile uint64_t hos_res_module = 0;   /* (f_831f3200's object, whose +0xe5c is the 3D's scale: the site render.fixedScaleFlags) */
 /* (cap: the rate this present was paced at, from its own fps_refresh: the game's step and limiter take the same decision
    as the present's schedule, not a second one a moment later) */
-static void realtime_step(int64_t now, int cap) {
+static uint32_t realtime_step(int64_t now, int cap) {
     /* (Resolution 100% from the start: the fixed path skipped the dynamic block from the first frame, its fields stayed
        unset and the 3D came out black. The dynamic path runs a few frames first, as when the menu turns it on in game) */
     const LsRendererStatus *st = rx_status();   /* (#2434: the renderer's status; with none, dynamic and SDR) */
@@ -465,7 +466,9 @@ static void realtime_step(int64_t now, int cap) {
     game_set_fast_forward(hos_fast_forward_percent());
     /* (the game's part: the Camera and Game speed rows read, the engine's frame limiter, its nominal rate and the frame's
        seconds: game/game.h game_presented, at the cap this present runs at) */
-    game_presented(now, (uint32_t)cap);
+    const uint32_t delivered_cap = (uint32_t)cap;
+    game_presented(now, delivered_cap);
+    return delivered_cap;
 }
 /* HOS_PRESENT_TRACE=<csv>: native game present-call returns, not GPU completion or display times.
    Uses the existing frame ID/clock; a kill without close work can lose buffered present records. */
@@ -533,12 +536,10 @@ void hos_vi_native_presented(const int64_t phases[4]) {
         if (ms) hos_sleep_ns(ms * 1000000LL);
     }
     const int64_t now = hos_now_ns();
-    fps_refresh();   /* (the menu's cap, in play: this present and the pacing after it run at it) */
-    const int cap = fps_max(), movie = __atomic_load_n(&movie_raised, __ATOMIC_RELAXED);
-    const int menu = __atomic_load_n(&menu_mhz, __ATOMIC_RELAXED),
-              title = __atomic_load_n(&title_up, __ATOMIC_RELAXED);
-    const int64_t period = present_period(cap, present_interval, movie || title, menu, game_loading()),
-                  slack = present_slack(period, movie);
+    const ViPacing pacing = fps_refresh();   /* (this present keeps its own cap and screen state) */
+    const int cap = pacing.cap, interval = __atomic_load_n(&present_interval, __ATOMIC_RELAXED);
+    const int64_t period = present_period(cap, interval, pacing.movie || pacing.title, pacing.menu_mhz, pacing.loading),
+                  slack = present_slack(period, pacing.movie);
     /* (behind by more than a frame and the slack: the next one is paced from now, with no burst to catch up) */
     next_frame_at = next_frame_at && now - next_frame_at < period + slack ? next_frame_at + period : now + period;
     int64_t shown;
@@ -556,8 +557,23 @@ void hos_vi_native_presented(const int64_t phases[4]) {
     static int no_pacing = -1, step_shown = -1;
     if (no_pacing < 0) no_pacing = env_on("HOS_NO_PACING");
     if (step_shown < 0) step_shown = env_on_or("HOS_STEP_SHOWN", 1);
-    realtime_step(!no_pacing && hos_ab_value("HOS_STEP_SHOWN", step_shown) ? shown : now, cap);
+    const int64_t step_at = !no_pacing && hos_ab_value("HOS_STEP_SHOWN", step_shown) ? shown : now;
+    const uint32_t delivered_cap = realtime_step(step_at, cap);
     const int64_t n = InterlockedIncrement64(&presents);
+    {   /* HOS_CAP_TRACE=1: compare the scheduled and delivered caps on the frame of each transition. */
+        static int enabled = -1;
+        static ViPacing prev;
+        static uint32_t prev_delivered;
+        if (enabled < 0) enabled = env_on("HOS_CAP_TRACE");
+        if (enabled && (cap != prev.cap || delivered_cap != prev_delivered || pacing.movie != prev.movie ||
+                        pacing.menu_mhz != prev.menu_mhz || pacing.title != prev.title || pacing.loading != prev.loading)) {
+            hos_log("vi: cap transition frame %lld: scheduled %d, delivered %u, period %lld ns, movie %d, menu %d mHz, title %d, loading %d",
+                    (long long)n, cap, (unsigned)delivered_cap, (long long)period, pacing.movie, pacing.menu_mhz,
+                    pacing.title, pacing.loading);
+            prev = pacing;
+            prev_delivered = delivered_cap;
+        }
+    }
     present_trace(n, now, phases);
     {   /* HOS_MKW_INTERVAL=<0|1|2>: the interval MKW's pacer is held at, through its own override (+0x210, any
            non-zero value is used as the interval): 1 (the default): a steady 60 fps; 2: 30; 0: the game's choice,
@@ -579,7 +595,7 @@ void hos_vi_native_presented(const int64_t phases[4]) {
     last_present = now;
     if (now - window_start >= 5000000000LL) {
         hos_log("vi: %lld frames presented (%.1f fps over the last %.1f s, interval %d)", (long long)n,
-                frames_in_window * 1e9 / (double)(now - window_start), (now - window_start) / 1e9, present_interval);
+                frames_in_window * 1e9 / (double)(now - window_start), (now - window_start) / 1e9, interval);
         hos_log("vi: present intervals: <15.5 ms %d, 15.5-17.8 %d, 17.8-22 %d, 22-30 %d, 30-40 %d, over 40 %d", hist[0],
                 hist[1], hist[2], hist[3], hist[4], hist[5]);
         memset(hist, 0, sizeof hist);

@@ -56,7 +56,7 @@ class RenderSitesTests(unittest.TestCase):
 
     def test_the_host_sets_the_switches_at_each_present(self):
         vi = read("host/nn_vi.c")
-        step = block(vi, "static void realtime_step(")
+        step = block(vi, "static uint32_t realtime_step(")
         self.assertIn("hos_scene_rgba16f = hos_scene_rgba16f_wanted && st && st->hdr_native;", step,
                       "the scene's RGBA16F is not taken at each present from a mod's ask and Native HDR alone")
         self.assertIn("volatile int hos_scene_rgba16f = 0;", vi, "host/nn_vi.c does not define hos_scene_rgba16f, off at start")

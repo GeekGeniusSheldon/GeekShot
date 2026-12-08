@@ -25,6 +25,7 @@ SW(HOS_AUDIO_WB_DUMP, diag, string, "no dump", "Writes the first 40 wave buffers
 SW(HOS_AV1_ASYNC, attempt, bool, "off: the synchronous (software) AV1 decoder is tried first", "=1 prefers the hardware asynchronous Media Foundation AV1 decoder.")
 SW(HOS_AV1_MISSING, diag, bool, "off", "=1 behaves as if the Media Foundation AV1 decoder were missing, to see the message a player gets.")
 SW(HOS_CACHE_CORES, hw, bool, "Windows: on CPUs whose L3 caches differ in size, the game is kept to the largest L3's cores", "=0 lets the game's threads run on every core.")
+SW(HOS_CAP_TRACE, diag, bool, "off", "Logs the frame number, scheduled and delivered caps, present period and screen state when the cap or screen state changes.")
 SW(HOS_CHAIN, diag, string, "off: one load and a branch per wait and signal", "Writes the guest threads' blocks and wake-ups to the given path, for the frame's critical path (scripts/perf.py chain).")
 SW(HOS_CLOTH_CAPTURE, diag, string, "off: no capture", "With HOS_NATIVE_CLOTH, writes up to HOS_CLOTH_CAPTURE_N calls a cloth pass that a kernel declined (registers and the memory the rest reads) into the given folder, cloth_<addr>.bin, for replay outside the game; counts the declines as HOS_CLOTH_DECLINES does (game/crates/cloth/src/declines.rs).")
 SW(HOS_CLOTH_CAPTURE_N, diag, int, "2000", "Calls HOS_CLOTH_CAPTURE writes a cloth pass at most (a quarter of them at most for one reason).")

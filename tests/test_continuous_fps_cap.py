@@ -22,8 +22,8 @@ static int mock_game_speed = 1;
 static int env_on(const char *k) { (void)k; return 0; }
 #define HOS_SETTING(field, def) (mock_game_speed)
 typedef struct Ctx Ctx;
-static void fps_refresh(void) {}
-static int fps_max(void) { return mock_fps_cap; }
+typedef struct { int cap; } ViPacing;
+static ViPacing fps_refresh(void) { return (ViPacing){mock_fps_cap}; }
 
 __FPS_OF__
 __NATIVE_INTERVAL__
