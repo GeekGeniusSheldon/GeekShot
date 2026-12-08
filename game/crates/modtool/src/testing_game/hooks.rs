@@ -927,6 +927,8 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
             g.world.answers(name).map(J::Object).ok_or_else(|| format!("answers(\"{name}\"): no such query"))
         }
         "rulesPublished" => Ok(json!(g.world.rules_published)),
+        // (Link's speed rate as his update takes it: the Cheats mod's Movement speed times a mod's player.setSpeedRate)
+        "speedRate" => Ok(json!(game_core::debug::speed_rate())),
         "writes" => {
             // (the game's trace of the mod's flag writes, oldest first: what became of each)
             let Some(s) = services else { return Ok(json!([])) };

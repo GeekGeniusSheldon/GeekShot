@@ -1,6 +1,6 @@
 //! The Debug tab's game access: the actions taken at Link's update (teleports, the age switch, the Inventory page's
-//! edits, the pouch edits, the hour, Mark and Return), the flight, the free camera and Movement speed; and Link's
-//! update itself, where they all run.
+//! edits, the pouch edits, the hour, Mark and Return), the flight, the free camera and Movement speed (with a mod's
+//! speed rate, `player.setSpeedRate`); and Link's update itself, where they all run.
 //!
 //! The Debug tab's page, the window and the input devices stay the host's: the menu sets the knobs below, and the
 //! host's input reaches here through `host_sys::input`.
@@ -13,7 +13,7 @@
 use std::cell::Cell;
 use std::collections::VecDeque;
 use std::f32::consts::TAU;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError, TryLockError};
 
 use game_sites::SiteCx;
@@ -87,6 +87,49 @@ pub fn set_speed_percent(percent: i32) {
 pub fn speed_percent() -> i32 {
     let percent = movie::get(movie::Knob::Speed).unwrap_or_else(|| SPEED_PERCENT.load(Ordering::Relaxed));
     if (100..=400).contains(&percent) { percent } else { 100 }
+}
+
+/// The slowest a mod's speed rate (`player.setSpeedRate`), and Link's speed with it, may be: a quarter of his own.
+pub const SPEED_RATE_MIN: f32 = 0.25;
+/// The fastest a mod's speed rate, and Link's speed with Movement speed and it together, may be: 4 times his own, as
+/// Movement speed's own top (400%).
+pub const SPEED_RATE_MAX: f32 = 4.0;
+
+/// A mod's speed rate (`player.setSpeedRate`), as f32 bits: 1 (none) by default.
+static MOD_SPEED_RATE: AtomicU32 = AtomicU32::new(1.0_f32.to_bits());
+
+/// Holds a mod's speed rate (`player.setSpeedRate`), multiplied into Movement speed's at Link's next update; `None`, or
+/// a rate that is not a number from [`SPEED_RATE_MIN`] to [`SPEED_RATE_MAX`], is 1 (none). The API keeps which mod holds
+/// it (one at a time).
+pub fn set_mod_speed_rate(rate: Option<f32>) {
+    let rate = rate.filter(|r| (SPEED_RATE_MIN..=SPEED_RATE_MAX).contains(r)).unwrap_or(1.0);
+    MOD_SPEED_RATE.store(rate.to_bits(), Ordering::Relaxed);
+}
+
+/// A mod's speed rate held (1: none).
+#[must_use]
+pub fn mod_speed_rate() -> f32 {
+    f32::from_bits(MOD_SPEED_RATE.load(Ordering::Relaxed))
+}
+
+/// Link's speed rate from Movement speed's `percent` and a mod's `rate`: their product, from [`SPEED_RATE_MIN`] to
+/// [`SPEED_RATE_MAX`] (Movement speed alone, 100 to 400%, is never changed by the bounds).
+#[must_use]
+#[allow(clippy::float_cmp, reason = "1 exactly is no mod's rate, as set_mod_speed_rate stores it")]
+pub fn combined_speed_rate(percent: i32, rate: f32) -> f32 {
+    // (the default, Movement speed at 100% and no mod's rate: his own speed, nothing worked out)
+    if percent == 100 && rate == 1.0 {
+        return 1.0;
+    }
+    #[allow(clippy::cast_precision_loss, reason = "a percent from 100 to 400")]
+    let cheat = percent as f32 / 100.0;
+    (cheat * rate).clamp(SPEED_RATE_MIN, SPEED_RATE_MAX)
+}
+
+/// Link's speed rate as his update takes it: Movement speed's (an input movie's while one holds it) times a mod's.
+#[must_use]
+pub fn speed_rate() -> f32 {
+    combined_speed_rate(speed_percent(), mod_speed_rate())
 }
 
 /// Sets heart protection (default off): Link takes no damage (read by the damage's site, `hos_game_hearts_enabled`).
@@ -527,14 +570,17 @@ impl Tools {
         }
     }
 
-    /// Movement speed (`game_player_speed`): Link's controller and the percent for [`cct_speed`], which scales the
-    /// forward speed the game sets on it. (The controller's speed rate beside it, +476, is no use: the game sets it
-    /// again before each step.)
+    /// Movement speed and a mod's speed rate (`game_player_speed`): Link's controller and the rate for [`cct_speed`],
+    /// which scales the forward speed the game sets on it. (The controller's speed rate beside it, +476, is no use: the
+    /// game sets it again before each step.)
+    /// (A mod's rate is not logged here: a mod may change it every frame; the API logs its hold and its release.)
+    #[allow(clippy::float_cmp, reason = "1 exactly is his own speed")]
     fn player_speed(&mut self, components: u64) {
         let percent = speed_percent();
-        let controller = if percent > 100 { player_controller(components).unwrap_or(0) } else { 0 };
+        let rate = combined_speed_rate(percent, mod_speed_rate());
+        let controller = if rate != 1.0 { player_controller(components).unwrap_or(0) } else { 0 };
         SPEED_CONTROLLER.store(controller, Ordering::Relaxed);
-        SPEED_NOW.store(percent, Ordering::Relaxed);
+        SPEED_NOW.store(rate.to_bits(), Ordering::Relaxed);
         if percent != self.speed_logged {
             log::info(&format!("cheats: movement speed {percent}%"));
         }
@@ -783,10 +829,11 @@ pub fn flight_pose(actor: u64, matrix: u64) {
 
 // ---- Movement speed ----
 
-/// Link's controller while Movement speed is above 1x (0: none), as his last update saw it.
+/// Link's controller while his speed rate (Movement speed's times a mod's) is not 1x (0: none), as his last update saw
+/// it.
 static SPEED_CONTROLLER: AtomicU64 = AtomicU64::new(0);
-/// The percent his last update saw.
-static SPEED_NOW: AtomicI32 = AtomicI32::new(100);
+/// The speed rate his last update saw, as f32 bits.
+static SPEED_NOW: AtomicU32 = AtomicU32::new(1.0_f32.to_bits());
 
 /// How a speed site gives its speed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -801,26 +848,27 @@ pub enum SpeedUnit {
 /// scaled threw him past the ledge.
 pub const SPEED_SCALED_MAX: f32 = 15.0;
 
-/// A speed scaled by Movement speed: `None` (left as it is) above [`SPEED_SCALED_MAX`] or not a number.
+/// A speed scaled by Link's speed rate: `None` (left as it is) above [`SPEED_SCALED_MAX`] or not a number.
 #[must_use]
-pub fn scaled_speed(speed: f32, percent: i32, unit: SpeedUnit) -> Option<f32> {
+pub fn scaled_speed(speed: f32, rate: f32, unit: SpeedUnit) -> Option<f32> {
     let per_second = speed.abs() * if unit == SpeedUnit::PerFrame { 60.0 } else { 1.0 };
     // (NaN is not <= anything: left alone)
-    (per_second <= SPEED_SCALED_MAX).then(|| speed * (percent as f32 / 100.0))
+    (per_second <= SPEED_SCALED_MAX).then_some(speed * rate)
 }
 
-/// A character controller's forward speed being set (`hos_game_cct_speed`, s0): Link's scaled by Movement speed while
-/// it is above 1x and the player steers him (a scene's walk, as the one into a map, keeps its pace), the physics step
-/// moving him by it with its collisions. Every other controller as it is.
+/// A character controller's forward speed being set (`hos_game_cct_speed`, s0): Link's scaled by his speed rate
+/// (Movement speed's times a mod's) while it is not 1x and the player steers him (a scene's walk, as the one into a
+/// map, keeps its pace), the physics step moving him by it with its collisions. Every other controller as it is.
+#[allow(clippy::float_cmp, reason = "1 exactly is his own speed")]
 pub fn cct_speed(g: &mut GuestCtx<'_>, controller: u64, unit: SpeedUnit) {
     if controller == 0 || controller != SPEED_CONTROLLER.load(Ordering::Relaxed) {
         return;
     }
-    let percent = SPEED_NOW.load(Ordering::Relaxed);
-    if percent <= 100 || percent > 400 || !host_sys::input::move_stick_held() {
+    let rate = f32::from_bits(SPEED_NOW.load(Ordering::Relaxed));
+    if rate == 1.0 || !(SPEED_RATE_MIN..=SPEED_RATE_MAX).contains(&rate) || !host_sys::input::move_stick_held() {
         return;
     }
-    if let Some(s) = scaled_speed(g.vreg_f32(0), percent, unit) {
+    if let Some(s) = scaled_speed(g.vreg_f32(0), rate, unit) {
         g.set_vreg_f32(0, s);
     }
 }
@@ -1254,11 +1302,36 @@ mod tests {
 
     #[test]
     fn movement_speed_scales_only_walking_speeds() {
-        assert_eq!(scaled_speed(4.5, 200, SpeedUnit::PerSecond), Some(9.0));
-        assert_eq!(scaled_speed(55.0, 200, SpeedUnit::PerSecond), None, "a ledge climb's frame");
-        assert_eq!(scaled_speed(0.2, 150, SpeedUnit::PerFrame), Some(0.3));
-        assert_eq!(scaled_speed(0.3, 150, SpeedUnit::PerFrame), None, "18 m/s");
-        assert_eq!(scaled_speed(f32::NAN, 200, SpeedUnit::PerSecond), None);
+        assert_eq!(scaled_speed(4.5, 2.0, SpeedUnit::PerSecond), Some(9.0));
+        assert_eq!(scaled_speed(55.0, 2.0, SpeedUnit::PerSecond), None, "a ledge climb's frame");
+        assert_eq!(scaled_speed(0.2, 1.5, SpeedUnit::PerFrame), Some(0.3));
+        assert_eq!(scaled_speed(0.3, 1.5, SpeedUnit::PerFrame), None, "18 m/s");
+        assert_eq!(scaled_speed(f32::NAN, 2.0, SpeedUnit::PerSecond), None);
+        assert_eq!(scaled_speed(4.5, 0.5, SpeedUnit::PerSecond), Some(2.25), "a mod's rate below 1 slows him");
+    }
+
+    /// A mod's speed rate multiplies Movement speed's, the two together kept from a quarter to 4 times his own;
+    /// Movement speed alone is as it was (100 to 400%), and a rate outside the bounds, or none, is 1.
+    #[test]
+    fn a_mods_speed_rate_multiplies_movement_speed_within_the_bounds() {
+        for percent in [100, 125, 150, 200, 300, 400] {
+            assert_eq!(combined_speed_rate(percent, 1.0), percent as f32 / 100.0, "Movement speed alone, {percent}%");
+        }
+        assert_eq!(combined_speed_rate(100, 1.5), 1.5);
+        assert_eq!(combined_speed_rate(200, 1.5), 3.0, "multiplied");
+        assert_eq!(combined_speed_rate(300, 2.0), SPEED_RATE_MAX, "6x capped at 4x");
+        assert_eq!(combined_speed_rate(200, 0.5), 1.0, "a slowing rate takes Movement speed back to his own");
+        assert_eq!(combined_speed_rate(100, 0.25), SPEED_RATE_MIN);
+        set_mod_speed_rate(Some(2.5));
+        assert_eq!(mod_speed_rate(), 2.5);
+        for bad in [0.1, 4.5, f32::NAN, f32::INFINITY] {
+            set_mod_speed_rate(Some(bad));
+            assert_eq!(mod_speed_rate(), 1.0, "{bad} is none");
+        }
+        set_mod_speed_rate(Some(0.25));
+        assert_eq!(mod_speed_rate(), 0.25);
+        set_mod_speed_rate(None);
+        assert_eq!(mod_speed_rate(), 1.0, "released");
     }
 
     #[test]
