@@ -31,6 +31,9 @@ pub const SERIAL_BIT: u32 = 0x8000_0000;
 /// A mod's first flush may run this long (part of its start, not counted in its frame).
 pub const FIRST_FLUSH_NS: i64 = 50_000_000;
 
+/// Maximum empty startup flushes a system UI mod may defer before its [`FIRST_FLUSH_NS`] allowance is consumed.
+const SYSTEM_EMPTY_FLUSH_LIMIT: u8 = 1;
+
 /// An engine tree's id starts with this (`engine:<name>`): no mod, never in the mods' list, the profile or the trust
 /// file.
 pub const ENGINE_PREFIX: &str = "engine:";
@@ -68,6 +71,7 @@ pub struct UiMod {
     on_events: Option<CallbackId>,
     flush: Option<CallbackId>,
     flushed: bool,
+    empty_flushes: u8,
     images: ImageSet,
     /// Its images' srcs and ids, and whether the UI thread has each one's pixels.
     srcs: HashMap<Arc<str>, (u32, bool)>,
@@ -672,16 +676,29 @@ impl Services {
     pub fn ui_update_end(&mut self, main: &MainThread, scripts: &mut dyn ScriptHost) {
         let order = Rc::clone(&self.load_order.borrow());
         for id in order.iter() {
+            let can_defer = self.is_system(id);
             let (cb, first) = {
                 let mut g = self.ui.borrow_mut();
                 let Some(u) = g.mods.get_mut(id) else { continue };
                 let Some(cb) = u.flush.take() else { continue };
                 let first = !u.flushed;
-                u.flushed = true;
+                if first && !can_defer {
+                    u.flushed = true;
+                }
                 (cb, first)
             };
             if first {
+                let c0 = host_sys::time::thread_user_ns();
                 scripts.call_kept_long(main, self, id, cb, &[], "longshot/ui flush", FIRST_FLUSH_NS);
+                let spent = host_sys::time::thread_user_ns() - c0;
+                if can_defer && let Some(u) = self.ui.borrow_mut().mods.get_mut(id) {
+                    let committed = !u.shadow.is_empty();
+                    if committed || spent > 5_000_000 || u.empty_flushes >= SYSTEM_EMPTY_FLUSH_LIMIT {
+                        u.flushed = true;
+                    } else {
+                        u.empty_flushes += 1;
+                    }
+                }
             } else {
                 scripts.call_kept(main, self, id, cb, &[], "longshot/ui flush");
             }
@@ -750,6 +767,220 @@ impl Services {
         };
         if changed {
             sink.send(Msg::HudHidden(hidden));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::disk::MemDisk;
+    use crate::script::ScriptHost;
+    use crate::value::CallbackId;
+
+    struct RecordingScripts {
+        calls: Vec<Option<i64>>,
+    }
+
+    impl ScriptHost for RecordingScripts {
+        fn start(
+            &mut self,
+            _: &MainThread,
+            _: &mut Services,
+            _: &crate::script::ScriptMod,
+        ) -> Result<(), crate::script::StartError> {
+            Ok(())
+        }
+        fn frame_begin(&mut self, _: &MainThread, _: u64) {}
+        fn fire(&mut self, _: &MainThread, _: &mut Services, _: u16, _: &Value, _: Option<&ModId>) {}
+        fn settle(&mut self, _: &MainThread, _: &mut Services) {}
+        fn frame_end(&mut self, _: &MainThread) {}
+        fn stop(&mut self, _: &MainThread, _: &ModId, _: &str) {}
+        fn reap(&mut self, _: &MainThread) -> Vec<(ModId, crate::script::Stop)> {
+            Vec::new()
+        }
+        fn call_kept(
+            &mut self,
+            _: &MainThread,
+            _: &mut Services,
+            _: &ModId,
+            _: CallbackId,
+            _: &[Value],
+            _: &str,
+        ) -> Option<Value> {
+            self.calls.push(None);
+            Some(Value::Null)
+        }
+        fn call_kept_long(
+            &mut self,
+            _: &MainThread,
+            _: &mut Services,
+            _: &ModId,
+            _: CallbackId,
+            _: &[Value],
+            _: &str,
+            budget_ns: i64,
+        ) -> Option<Value> {
+            self.calls.push(Some(budget_ns));
+            Some(Value::Null)
+        }
+        fn release_callback(&mut self, _: &ModId, _: CallbackId) {}
+    }
+
+    #[test]
+    fn empty_first_flush_defers_once_for_system_mod_and_consumes_on_consecutive_empty() {
+        let mut services = Services::for_tests(Arc::new(MemDisk::default()));
+        let main = MainThread::for_tests();
+        let id = ModId::new("system/menu");
+        services.running.borrow_mut().insert(id.clone(), true);
+        services.ui.borrow_mut().mods.insert(id.clone(), UiMod::default());
+        *services.load_order.borrow_mut() = Rc::new(vec![id.clone()]);
+        let mut scripts = RecordingScripts { calls: Vec::new() };
+
+        // Frame 1: empty startup flush -> uses FIRST_FLUSH_NS and defers once.
+        services.ui.borrow_mut().mods.get_mut(&id).unwrap().flush = Some(CallbackId(1));
+        services.ui_update_end(&main, &mut scripts);
+
+        // Frame 2: second consecutive empty flush -> uses FIRST_FLUSH_NS, then consumes the startup allowance.
+        services.ui.borrow_mut().mods.get_mut(&id).unwrap().flush = Some(CallbackId(2));
+        services.ui_update_end(&main, &mut scripts);
+
+        // Frame 3: returns to normal accounting.
+        services.ui.borrow_mut().mods.get_mut(&id).unwrap().flush = Some(CallbackId(3));
+        services.ui_update_end(&main, &mut scripts);
+
+        assert_eq!(scripts.calls, vec![Some(FIRST_FLUSH_NS), Some(FIRST_FLUSH_NS), None]);
+    }
+
+    #[test]
+    fn ordinary_ui_mod_keeps_one_shot_startup_allowance() {
+        let mut services = Services::for_tests(Arc::new(MemDisk::default()));
+        let main = MainThread::for_tests();
+        let id = ModId::new("me/hud");
+        services.running.borrow_mut().insert(id.clone(), false);
+        services.ui.borrow_mut().mods.insert(id.clone(), UiMod::default());
+        *services.load_order.borrow_mut() = Rc::new(vec![id.clone()]);
+        let mut scripts = RecordingScripts { calls: Vec::new() };
+
+        // Frame 1: empty flush still consumes the one-shot startup allowance for non-system mods.
+        services.ui.borrow_mut().mods.get_mut(&id).unwrap().flush = Some(CallbackId(1));
+        services.ui_update_end(&main, &mut scripts);
+
+        // Frame 2: normal accounting.
+        services.ui.borrow_mut().mods.get_mut(&id).unwrap().flush = Some(CallbackId(2));
+        services.ui_update_end(&main, &mut scripts);
+
+        assert_eq!(scripts.calls, vec![Some(FIRST_FLUSH_NS), None]);
+    }
+
+    #[test]
+    fn mounted_leaf_node_counts_as_real_ui_and_consumes_startup_allowance() {
+        struct LeafOnFlush {
+            commit_on: CallbackId,
+            calls: Vec<Option<i64>>,
+        }
+        impl ScriptHost for LeafOnFlush {
+            fn start(
+                &mut self,
+                _: &MainThread,
+                _: &mut Services,
+                _: &crate::script::ScriptMod,
+            ) -> Result<(), crate::script::StartError> {
+                Ok(())
+            }
+            fn frame_begin(&mut self, _: &MainThread, _: u64) {}
+            fn fire(&mut self, _: &MainThread, _: &mut Services, _: u16, _: &Value, _: Option<&ModId>) {}
+            fn settle(&mut self, _: &MainThread, _: &mut Services) {}
+            fn frame_end(&mut self, _: &MainThread) {}
+            fn stop(&mut self, _: &MainThread, _: &ModId, _: &str) {}
+            fn reap(&mut self, _: &MainThread) -> Vec<(ModId, crate::script::Stop)> {
+                Vec::new()
+            }
+            fn call_kept(
+                &mut self,
+                _: &MainThread,
+                _: &mut Services,
+                _: &ModId,
+                _: CallbackId,
+                _: &[Value],
+                _: &str,
+            ) -> Option<Value> {
+                self.calls.push(None);
+                Some(Value::Null)
+            }
+            fn call_kept_long(
+                &mut self,
+                _: &MainThread,
+                services: &mut Services,
+                id: &ModId,
+                cb: CallbackId,
+                _: &[Value],
+                _: &str,
+                budget_ns: i64,
+            ) -> Option<Value> {
+                self.calls.push(Some(budget_ns));
+                if cb == self.commit_on {
+                    // Commit a single mounted leaf node (len == 1, mounts == 1).
+                    let batch = serde_json::json!([
+                        ["create", 1, "Text", {}],
+                        ["text", 1, "leaf"],
+                        ["mount", 1, "settings", {}]
+                    ]);
+                    let grants = Grants { hud: false, window: false, settings: true, world: false };
+                    let mut g = services.ui.borrow_mut();
+                    let u = g.mods.get_mut(id).unwrap();
+                    u.shadow.commit(&batch, grants, &|_| Ok(())).expect("leaf mount commits");
+                    assert_eq!(u.shadow.len(), 1);
+                    assert_eq!(u.shadow.mounts().count(), 1);
+                }
+                Some(Value::Null)
+            }
+            fn release_callback(&mut self, _: &ModId, _: CallbackId) {}
+        }
+
+        // Case 1: mounted leaf on the very first flush (empty_flushes == 0 < SYSTEM_EMPTY_FLUSH_LIMIT)
+        // must immediately consume FIRST_FLUSH_NS so Frame 2 uses normal accounting.
+        {
+            let mut services = Services::for_tests(Arc::new(MemDisk::default()));
+            let main = MainThread::for_tests();
+            let id = ModId::new("system/menu");
+            services.running.borrow_mut().insert(id.clone(), true);
+            services.ui.borrow_mut().mods.insert(id.clone(), UiMod::default());
+            *services.load_order.borrow_mut() = Rc::new(vec![id.clone()]);
+            let mut scripts = LeafOnFlush { commit_on: CallbackId(1), calls: Vec::new() };
+
+            services.ui.borrow_mut().mods.get_mut(&id).unwrap().flush = Some(CallbackId(1));
+            services.ui_update_end(&main, &mut scripts);
+
+            services.ui.borrow_mut().mods.get_mut(&id).unwrap().flush = Some(CallbackId(2));
+            services.ui_update_end(&main, &mut scripts);
+
+            assert_eq!(scripts.calls, vec![Some(FIRST_FLUSH_NS), None]);
+        }
+
+        // Case 2: empty startup flush -> leaf mount -> ordinary update.
+        {
+            let mut services = Services::for_tests(Arc::new(MemDisk::default()));
+            let main = MainThread::for_tests();
+            let id = ModId::new("system/menu");
+            services.running.borrow_mut().insert(id.clone(), true);
+            services.ui.borrow_mut().mods.insert(id.clone(), UiMod::default());
+            *services.load_order.borrow_mut() = Rc::new(vec![id.clone()]);
+            let mut scripts = LeafOnFlush { commit_on: CallbackId(2), calls: Vec::new() };
+
+            // Frame 1: empty flush -> deferred once.
+            services.ui.borrow_mut().mods.get_mut(&id).unwrap().flush = Some(CallbackId(1));
+            services.ui_update_end(&main, &mut scripts);
+
+            // Frame 2: commits a single mounted leaf node -> consumes FIRST_FLUSH_NS.
+            services.ui.borrow_mut().mods.get_mut(&id).unwrap().flush = Some(CallbackId(2));
+            services.ui_update_end(&main, &mut scripts);
+
+            // Frame 3: ordinary update -> normal accounting.
+            services.ui.borrow_mut().mods.get_mut(&id).unwrap().flush = Some(CallbackId(3));
+            services.ui_update_end(&main, &mut scripts);
+
+            assert_eq!(scripts.calls, vec![Some(FIRST_FLUSH_NS), Some(FIRST_FLUSH_NS), None]);
         }
     }
 }

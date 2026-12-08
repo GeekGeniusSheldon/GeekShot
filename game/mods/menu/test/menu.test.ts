@@ -1718,6 +1718,20 @@ export default {
     await reread(game);
   },
 
+  "switching between zh-Hans and zh-Hant updates laid-out headings": async (game: Game, assert: Assert) => {
+    game.menu.setLang("zh-Hans");
+    await started(game, [
+      { page: "gameplay", section: "interface", kind: "choice", key: "menu_language", label: "Menu language", opens: "", lo: 0, hi: 1 },
+    ]);
+    await showTabOf(game, "gameplay");
+    assert.ok(shows(game, "界面"), `zh-Hans heading: ${JSON.stringify(texts(game))}`);
+    game.menu.setLang("zh-Hant");
+    await reread(game);
+    assert.ok(shows(game, "介面"), `zh-Hant heading after switch: ${JSON.stringify(texts(game))}`);
+    game.menu.setLang("en");
+    await reread(game);
+  },
+
   "About lists the credits, and a vendor's mark only while its upscaler is in use": async (game: Game, assert: Assert) => {
     await started(game, [
       { page: "", kind: "tab", key: "debug", label: "Debug", opens: "" },
