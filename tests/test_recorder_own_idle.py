@@ -245,8 +245,9 @@ def source_problems(replay, draw, others):
     if any(undefines_vk(t) for t in files.values()):
         p.append("vk_replay.cpp, vk_draw.cpp, vk_gprof.cpp, vk_texture.cpp: no vk* name undefined (vk_work.h's boundary "
                  "wrappers in force for every call)")
-    if [len(re.findall(r"vkx::|\(\s*(?:::)?vk[A-Z]\w*\s*\)\s*\(", code(t))) for t in files.values()] != [11, 0, 0, 0]:
-        p.append("a call past vk_work.h's wrappers ((f)(...), vkx::) only where pinned: 11 in vk_replay.cpp, none in "
+    if [len(re.findall(r"vkx::|\(\s*(?:::)?vk[A-Z]\w*\s*\)\s*\(", code(t))) for t in files.values()] != [12, 0, 0, 0]:
+        p.append("a call past vk_work.h's wrappers ((f)(...), vkx::) only where pinned: 12 in vk_replay.cpp (the 12th the "
+                 "present gate's watch's wait, a thread that records nothing), none in "
                  "vk_draw.cpp, vk_gprof.cpp or vk_texture.cpp (a helper's call reaches the driver in the ring's order)")
     for name, head in RECORD_FUNCS:
         if PAST_WRAPPER.search(no_strings(code(body(files[name], head, name)))):

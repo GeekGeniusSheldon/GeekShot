@@ -218,10 +218,20 @@ Elsewhere the call returns at once and the thread costs a hand-off.
   thread waits for the gate: the next frame's work is submitted as before and starts on the GPU ~0.15 ms after the copy.
   An idle-wait of the whole device (`device_wait_idle_locked`, which holds the presents' queue's lock the presenter would
   signal under) signals every value handed over first (`present_gate_release_locked`), and the presenter skips a value already
-  signalled: for that one frame the next frame's work may start before its present. Every signal of the gate goes on the
-  presents' queue, so they run in increasing order; one refused is signalled from the CPU once that queue is idle, and the
+  signalled: for that one frame the next frame's work may start before its present. Every signal of the gate but the
+  watch's below goes on the presents' queue, so they run in increasing order; one refused is signalled from the CPU once that queue is idle, and the
   gate's value for a present is armed before the replay's queue lock is let go after the copy (`present_gate_arm`), so no
   submit slips in between.
+  A FIFO present call the gate waits for is timed (`present_gate_watch`): NVIDIA's driver on Wayland does not come
+  back from `vkQueuePresentKHR` while the window is not shown (another workspace, a locked screen), and a gate held for that
+  call held every later submit until the GPU hang watch ended the game, 30 s after the window was hidden ("the GPU hung").
+  Once a call has been held 100 ms (`kPresentGateHoldMs`), the watch's thread attempts a CPU release. It waits first for
+  earlier signals queued on the presents' queue (a CPU signal may not overtake a queued one), outside the gate's lock.
+  After the release, the frame's work goes on without its present's order. The presenter waits for the window in its
+  present call as it did before the gate.
+  The presenter publishes each gated FIFO call with no lock or system call (a sequence lock the watch reads every 50 ms
+  or at the call's deadline). For the first four calls that reach the threshold, the log names FIFO at the first attempt,
+  records its outcome, and records any later release by the watch.
   Without the gate a second queue took turns with the replay on the GPU and presents came 2 to 4 ms later
   ([architecture.md, Frame generation's presents](architecture.md#frame-generations-presents)); held still, the replay
   leaves the GPU to the present. Frame generation's presents stay on the replay's queue (or the Present queue row's
