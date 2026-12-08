@@ -1467,6 +1467,11 @@ int game_prompts_font_bind(uint8_t *otf, size_t n, int face, const int *bind);
 // close of the window for a restart (`host/hos_close.c`), any thread.
 int game_restart_via_builder(void);
 
+#if defined(_WIN32)
+// Windows window close: -1 when refused, 0 when accepted without a foreground handoff, else the builder's PID.
+int64_t game_restart_window(int foreground);
+#endif
+
 // The ReShade presets installed now, the caller's own until [`game_reshade_release`]. Any thread, after the game's
 // start.
 const struct GameReshadeList *game_reshade_presets(void);

@@ -136,6 +136,19 @@ pub fn run_game_with(
     imp::run_game(cmd, started, block, start.unwrap_or(&own))
 }
 
+/// Pass the builder's Windows foreground permission to the replacement game process.
+#[allow(unsafe_code)]
+pub fn allow_game_foreground(pid: u32) {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow;
+        // SAFETY: a specific PID from the game start callback. Windows checks our foreground permission.
+        unsafe { AllowSetForegroundWindow(pid) };
+    }
+    #[cfg(not(windows))]
+    let _ = pid;
+}
+
 /// Windows: `text` in a message box titled `title` (an error's icon when `error`), until the player closes it: true
 /// when it was shown. Nothing elsewhere (false).
 pub fn message_box(title: &str, text: &str, error: bool) -> bool {

@@ -247,24 +247,28 @@ pub enum Restart {
     Build,
 }
 
+/// The accepted request for the next game process.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct RestartRequest {
+    /// Whether to start the game again, and whether to build it first.
+    pub action: Restart,
+    /// Whether the game intends to pass Windows foreground permission to the builder.
+    pub foreground: bool,
+}
+
 /// The game's `restart`, shared by the serving thread and the caller that waits for the game.
 #[derive(Clone, Debug, Default)]
-pub struct RestartAsk(Arc<std::sync::atomic::AtomicU8>);
+pub struct RestartAsk(Arc<Mutex<RestartRequest>>);
 
 impl RestartAsk {
-    /// The game asked `r`.
-    pub fn set(&self, r: Restart) {
-        self.0.store(r as u8, Ordering::SeqCst);
+    fn set(&self, r: RestartRequest) {
+        *self.0.lock().unwrap_or_else(|p| p.into_inner()) = r;
     }
 
     /// What the game asked last.
     #[must_use]
-    pub fn get(&self) -> Restart {
-        match self.0.load(Ordering::SeqCst) {
-            x if x == Restart::Build as u8 => Restart::Build,
-            x if x == Restart::Start as u8 => Restart::Start,
-            _ => Restart::No,
-        }
+    pub fn get(&self) -> RestartRequest {
+        *self.0.lock().unwrap_or_else(|p| p.into_inner())
     }
 }
 
@@ -725,6 +729,11 @@ pub fn serve_with(
                     shared.send(&Reply::err("bad_args", "restart's build is true or false").line(Some(id)));
                     continue;
                 };
+                let Some(foreground) = args.get("foreground").map_or(Some(false), Value::as_bool) else {
+                    shared.send(&Reply::err("bad_args", "restart's foreground is true or false").line(Some(id)));
+                    continue;
+                };
+                let foreground = cfg!(windows) && foreground;
                 // (`longshot-builder game` builds nothing: a build asked there is a start again as it is, its answer
                 // `build: false` and said, so the game says the change waits for a play)
                 let build = asked && !shared.cfg.any_stamp;
@@ -734,8 +743,13 @@ pub fn serve_with(
                          is (start it with play to apply the change)"
                     );
                 }
-                shared.restart.set(if build { Restart::Build } else { Restart::Start });
-                shared.send(&Reply::Ok(json!({ "build": build })).line(Some(id)));
+                let action = if build { Restart::Build } else { Restart::Start };
+                shared.restart.set(RestartRequest { action, foreground });
+                let mut result = json!({ "build": build });
+                if foreground {
+                    result["builder_pid"] = json!(std::process::id());
+                }
+                shared.send(&Reply::Ok(result).line(Some(id)));
             }
             "cancel" => {
                 let flag = args
@@ -789,7 +803,7 @@ pub fn serve_with(
     // (a clip the builder held for the game let go: the game is gone, crashed or not)
     build_core::cursor_clip::release();
     shared.settings.flush();
-    Served { restart: shared.restart.get(), requests }
+    Served { restart: shared.restart.get().action, requests }
 }
 
 /// The most bytes of the settings file `settings_write` takes (longshot-game builder_link.rs `SETTINGS_MAX`).

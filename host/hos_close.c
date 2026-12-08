@@ -1,15 +1,14 @@
 /* (longshot) The game's close: the window's (host/display.c's WM_CLOSE, host/posix/display_sdl.c's quit), the control
    bridge's quit and relaunch (host/control.c) and the game's own quit (hos_quit) end here. The Insert menu's Restart now
-   has the options and the pipeline cache saved, then the game asks the window to close for a restart (hos_window_restart: WM_APP + 9, hos_restart_ask); the
-   window closes as when the player closes it, and at its end the game asks the builder that started it to start it again
-   (the channel's restart op, game/game.h game_restart_via_builder), then exits normally. The game never starts a process
-   of itself: only the builder starts it (docs/dev/reference/build.md, "Only the builder starts the game"). */
+   has the options and the pipeline cache saved, then asks the window to close for a restart (hos_window_restart).
+   Windows asks the builder before hiding the window. Linux asks at the end of the close. Both use the channel's
+   restart op, then exit normally. Only the builder starts the game (docs/dev/reference/build.md). */
 #include "hos.h"
-#include "../game/game.h"   /* (the game's hooks this file calls: game_shutdown, game_restart_via_builder) */
+#include "../game/game.h"
 #include <windows.h>
 
-/* (1: the menu asked for a restart, the builder is asked at the window's close; 2: the builder took it already,
-   hos_restart_now: the control bridge's relaunch, which says the outcome before the close) */
+/* (1: the menu asked for a restart, the builder is asked at the window's close; 2: the builder took it already;
+   3: the Windows window asked before closing and the builder did not take it) */
 static volatile LONG restart_asked;
 
 void hos_restart_ask(void) { InterlockedCompareExchange(&restart_asked, 1, 0); }
@@ -19,6 +18,16 @@ int hos_restart_now(void) {
     InterlockedExchange(&restart_asked, 2);
     return 1;
 }
+
+#ifdef _WIN32
+uint32_t hos_restart_window(int foreground) {
+    if (InterlockedCompareExchange(&restart_asked, 0, 0) == 2) return 0;
+    const int64_t builder = game_restart_window(foreground);
+    if (builder < 0) InterlockedCompareExchange(&restart_asked, 3, 0);
+    else InterlockedExchange(&restart_asked, 2);
+    return builder > 0 ? (uint32_t)builder : 0;
+}
+#endif
 
 /* Shared tail after rx_close_asked returned. No process exit or restart here: the Windows stop worker must
    keep its watchdog alive until all explicit close work and the log flush have returned. */
@@ -75,11 +84,11 @@ void hos_quit(int code) {
 
 /* The window was closed (host/display.c's WM_CLOSE, host/posix/display_sdl.c's quit): the game exits, and when the
    menu asked for a restart, the builder is asked once to start it again (to build it first when a mod's code waits for
-   that). Asked before the close, so its log line is in the close's flush */
+   that). The close flushes the outcome. */
 void hos_window_closed_exit(void) {
     const LONG again = restart_asked;
     hos_log(again ? "display: window closed for a restart (the Insert menu's Restart now)" : "display: window closed, exiting");
-    if (again == 1 && !game_restart_via_builder())
+    if (again == 3 || (again == 1 && !game_restart_via_builder()))
         hos_log("restart: the builder did not take the restart: the game only exits");
     hos_close_finish();
     ExitProcess(0);
