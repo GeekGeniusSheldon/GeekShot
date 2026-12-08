@@ -13,7 +13,7 @@
 // recorded had it (memory_read_as_submitted).
 //
 // THE PASS (shaders/rt_lamps.comp), once a frame, at the scene's size, after the last lit draw and before the fog's composite
-// (the draw whose program is kFog; where a map has none, the first draw to another target after the lit ones, as vk_rt_gi.cpp's
+// (the world's lighting composite, program_is_world_composite; where a map has none, the first draw to another target after the lit ones, as vk_rt_gi.cpp's
 // capture): a ray query a lamp a pixel against the scene's top level, then the light of the lamps whose ray was stopped is taken
 // out of the lit colour (B10G11R11, or Native HDR's RGBA16F: linear). The trace joins each frame's rays to the frames before's through the frame before's
 // view-projection, and the apply pass writes the result, smoothed over the pixel's neighbours at its depth.
@@ -22,6 +22,7 @@
 // Off and free without the bit: the hook is one load.
 #include "vk_builtin_spv.h"
 #include "vk_rt.h"
+#include "vk_program_hooks.h"   // (program_is_world_composite: the game side tells which program)
 
 #include <algorithm>
 #include <cmath>
@@ -57,7 +58,6 @@ VkResult shared_compute_pipeline(const VkComputePipelineCreateInfo* ci, VkPipeli
 namespace mkwvk::rt {
 namespace {
 
-constexpr uint64_t kFog = 0x1a7482c0ec9991eaull;   // (the fog's composite: vk_rt_gi.cpp's kFog)
 constexpr int kMaxLamps = 8;                         // (lights the pass takes)
 constexpr int kTable = 256;                         // (records read: the table's size in the game)
 constexpr float kReachLimit = 60.0f;                // (a light whose reach ends further than this from the camera is left out)
@@ -543,7 +543,7 @@ void lamps_before_draw(VkCommandBuffer cmd, const NvnState& s, const Program& p,
     }
     if (!k.lit_seen) return;
     const bool on_lit = sized && at.color[0] == k.lit;
-    if (p.key == kFog && on_lit) {
+    if (on_lit && program_is_world_composite(p.key)) {
         k.fog_seen = true;
         run_pass(cmd, k, at.color[0], at.color_level[0], at.color_layer[0]);
     } else if (!on_lit && !k.fog_before && k.lit && k.lit_gen == texture_destroy_generation()) {

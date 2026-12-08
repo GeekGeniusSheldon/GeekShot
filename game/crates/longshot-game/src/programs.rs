@@ -10,6 +10,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use api::services::host::{PipelineMatch, ProgramHook, ProgramHookKind, ProgramSink};
 
+use crate::sysmods::world_program;
+
 /// A hook's kind (`GameProgramHook.kind`): its program's draws watched (`game_programs_seen`).
 pub const GAME_HOOK_WATCH: u32 = 1;
 /// The depth bias of the draws of a program, or of a shape of targets.
@@ -20,6 +22,9 @@ pub const GAME_HOOK_CURVE: u32 = 3;
 pub const GAME_HOOK_CONSTANT: u32 = 4;
 /// A program's first colour target blended with its own last result.
 pub const GAME_HOOK_HISTORY: u32 = 5;
+/// Which program is the world's lighting composite (`system/scene`'s), by which the renderer's ray tracing knows the
+/// opaque world is lit.
+pub const GAME_HOOK_WORLD: u32 = 6;
 /// A `GameTargetShape` field that matches anything.
 pub const GAME_HOOK_ANY: u32 = 0xFFFF_FFFF;
 
@@ -199,15 +204,22 @@ fn entry(h: &ProgramHook, owner: *const c_char) -> GameProgramHook {
     e
 }
 
-fn make(generation: u64, hooks: &[ProgramHook]) -> Arc<Published> {
+/// The list of the mods' `hooks`, and after them the world's lighting composite (`world`; 0 none).
+fn make(generation: u64, hooks: &[ProgramHook], world: u64) -> Arc<Published> {
     let held = hooks.to_vec();
     let mut texts = Vec::with_capacity(held.len());
-    let mut out = Vec::with_capacity(held.len());
+    let mut out = Vec::with_capacity(held.len() + 1);
     for h in &held {
         // (a CString's buffer does not move when the CString is moved into the Vec: the pointer stays valid)
         let owner = CString::new(h.owner.replace('\0', "")).unwrap_or_default();
         out.push(entry(h, owner.as_ptr()));
         texts.push(owner);
+    }
+    if world != 0 {
+        let h = ProgramHook { id: 0, owner: String::new(), kind: ProgramHookKind::Watch { program: world } };
+        let mut e = entry(&h, world_program().1.as_ptr());
+        e.kind = GAME_HOOK_WORLD;
+        out.push(e);
     }
     let list = GameProgramHookList { generation, count: u32::try_from(out.len()).unwrap_or(0), hooks: out.as_ptr() };
     Arc::new(Published { list, _hooks: out, _held: held, _texts: texts })
@@ -221,7 +233,7 @@ static SEEN: Mutex<BTreeMap<u64, u64>> = Mutex::new(BTreeMap::new());
 pub fn publish(hooks: &[ProgramHook]) {
     let mut g = LISTS.lock().unwrap_or_else(PoisonError::into_inner);
     let generation = g.as_ref().map_or(1, |l| l.current.list.generation + 1);
-    let new = make(generation, hooks);
+    let new = make(generation, hooks, world_program().0);
     let before = g.take().map(|l| l.current);
     *g = Some(Lists { current: new, _before: before });
 }
@@ -230,7 +242,8 @@ pub fn publish(hooks: &[ProgramHook]) {
 #[unsafe(no_mangle)]
 pub extern "C" fn game_program_hooks() -> *const GameProgramHookList {
     let mut g = LISTS.lock().unwrap_or_else(PoisonError::into_inner);
-    let l = g.get_or_insert_with(|| Lists { current: make(0, &[]), _before: None });
+    // (generation 1 before any mod's hooks: the world's composite is told whether or not one ever publishes)
+    let l = g.get_or_insert_with(|| Lists { current: make(1, &[], world_program().0), _before: None });
     &raw const l.current.list
 }
 
@@ -341,6 +354,7 @@ mod tests {
                 ),
                 hook(4, ProgramHookKind::Constant { program: 9, buffer: 3, word: 46, factor: 2.0, power: -1 }),
             ],
+            0,
         );
         assert_eq!(p.list.generation, 3);
         assert_eq!(p.list.count, 4);
@@ -355,6 +369,15 @@ mod tests {
         assert_eq!((e[2].kind, e[2].curve_find, e[2].curve_find_count), (GAME_HOOK_CURVE, find.as_ptr(), 2));
         assert_eq!((e[2].curve_weights, e[2].curve_ops, e[2].curve_op_count), ([0.3, 0.6, 0.1], ops.as_ptr(), 3));
         assert_eq!((e[3].kind, e[3].buffer, e[3].word, e[3].factor, e[3].power), (GAME_HOOK_CONSTANT, 3, 46, 2.0, -1));
+    }
+
+    #[test]
+    fn the_list_ends_with_the_worlds_composite() {
+        let p = make(2, &[hook(1, ProgramHookKind::Watch { program: 7 })], world_program().0);
+        assert_eq!(p.list.count, 2);
+        // SAFETY: two entries, as made.
+        let e = unsafe { core::slice::from_raw_parts(p.list.hooks, 2) };
+        assert_eq!((e[1].kind, e[1].program), (GAME_HOOK_WORLD, 0x1a74_82c0_ec99_91ea));
     }
 
     #[test]

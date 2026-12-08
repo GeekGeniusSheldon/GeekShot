@@ -18,7 +18,7 @@
 // THE FRAME.
 //   before the first lit draw into the scene's colour: rt::scene_tlas, and the frame's block (camera, sun, switches)
 //   every lit pixel: rt_refl_lookup.frag (a ray query, a march against the kept depth, the hit's colour)
-//   after the fog's composite (1a7482c0ec9991ea; or when the game leaves the scene's target, where there is no fog):
+//   after the fog's composite (the world's lighting composite; or when the game leaves the scene's target, where there is no fog):
 //     rt_refl_capture.comp  the lit colour and depth kept for the next frame's rays (the colour's levels: blits)
 //   at the first dispatch after that (the exposure's): rt_refl_debug.comp, for RX_VK_RT_DEBUG's pictures only
 //
@@ -36,6 +36,7 @@
 // Off and free without the bit: no module is changed, no set made, and each hook is one load.
 #include "vk_builtin_spv.h"
 #include "vk_rt.h"
+#include "vk_program_hooks.h"   // (program_is_world_composite: the game side tells which program)
 
 #include <algorithm>
 #include <atomic>
@@ -78,7 +79,6 @@ VkResult shared_compute_pipeline(const VkComputePipelineCreateInfo* ci, VkPipeli
 namespace mkwvk::rt {
 namespace {
 
-constexpr uint64_t kFog = 0x1a7482c0ec9991eaull;   // (the fog's composite: the opaque scene is lit and hazed after its draws)
 constexpr uint32_t kLightBlock = 0x4240;           // (the fragment stage's light block, by its size: docs/dev/reference/ray-tracing.md)
 constexpr uint32_t kSceneBlock = 0x3500;           // (the scene's block, fragment uniform buffer 0: docs/dev/reference/ray-tracing.md)
 
@@ -758,8 +758,9 @@ void new_frame(State& k, uint64_t now) {
     if (best.tex) k.scene = best.tex, k.scene_id = best.id;
     for (State::Vote& v : k.votes) v = {};
     if (log_on() && now % 600 == 0)
-        logf("vk: rt refl: status: prepared %d, %u lit draws into the scene (%u with the frame's set), fog %d, kept: %s, debug picture: %s, "
-             "linked %lld of %lld modules", (int)k.prepared, k.lit_draws, k.bound, (int)k.fog_seen, k.capture_why, k.show_why,
+        logf("vk: rt refl: status: prepared %d, %u lit draws into the scene (%u with the frame's set), fog %d (the world's composite told: %d), kept: %s, "
+             "debug picture: %s, linked %lld of %lld modules", (int)k.prepared, k.lit_draws, k.bound, (int)k.fog_seen,
+             (int)program_world_composite_told(), k.capture_why, k.show_why,
              (long long)k.patched.load(), (long long)k.modules.load());
     k.lit_draws = k.bound = 0;
     k.fog_before = k.fog_seen;
@@ -857,6 +858,7 @@ void refl_before_draw(VkCommandBuffer cmd, const NvnState& s, const Program& p, 
     if (!k.ready) return;
     const bool lit = p.rt_refl != 0;
     const bool sized = scene_sized(at);
+    const bool fog = program_is_world_composite(p.key);   // (asked once a draw)
     if (sized && lit) {   // (which full-size target the lit draws go to: the scene's colour, for the next frame)
         for (State::Vote& v : k.votes)
             if (v.tex == at.color[0] || !v.tex) {
@@ -865,7 +867,7 @@ void refl_before_draw(VkCommandBuffer cmd, const NvnState& s, const Program& p, 
             }
     }
     // (the fog has drawn, and this draw is no longer its: the opaque scene is whole, the translucents and the water not yet in)
-    if (k.fog_seen && !k.captured && p.key != kFog) capture(cmd, k);
+    if (k.fog_seen && !k.captured && !fog) capture(cmd, k);
     // (the debug picture: once the game goes on to its bloom, the first target an eighth of the scene's width or less after
     // the picture was kept. Everything is in the scene's colour by then, the water too, and nothing has read it yet: the
     // copy the tone map reads is drawn after the bloom)
@@ -877,12 +879,12 @@ void refl_before_draw(VkCommandBuffer cmd, const NvnState& s, const Program& p, 
             if (made >= 0) k.asked = true, k.prepared = made > 0;
         }
         if (lit) k.lit_draws++;
-        if ((lit && k.asked) || p.key == kFog) {
+        if ((lit && k.asked) || fog) {
             k.lit_started = true, k.lit = at.color[0], k.lit_level = at.color_level[0], k.lit_layer = at.color_layer[0];
             if (!k.captured) k.lit_depth = at.depth, k.lit_depth_level = at.depth_level, k.lit_depth_layer = at.depth_layer;
             k.lit_gen = texture_destroy_generation();
         }
-        if (p.key == kFog) k.fog_seen = true;
+        if (fog) k.fog_seen = true;
     } else if (k.lit_started && !k.captured && !k.fog_before && !k.fog_seen && k.lit) {
         // (a map with no fog composite: the game has left the scene's target, the opaque world is lit)
         capture(cmd, k);

@@ -216,6 +216,10 @@ struct MkwUiOutput;
 // A program's first colour target blended with its own last result.
 #define GAME_HOOK_HISTORY 5
 
+// Which program is the world's lighting composite (`system/scene`'s), by which the renderer's ray tracing knows the
+// opaque world is lit.
+#define GAME_HOOK_WORLD 6
+
 // A `GameTargetShape` field that matches anything.
 #define GAME_HOOK_ANY 4294967295
 

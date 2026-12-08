@@ -321,6 +321,16 @@ void seen_counts_presents_and_carries_over() {
     assert(ago[0] == 1 && ago[1] == -1);
 }
 
+// (the world's composite, told by the game side: kept apart from what a draw asks the table for)
+void the_world_hook_names_the_composite() {
+    const auto none = table({hook(GAME_HOOK_WATCH, 7)});
+    assert(none->world == 0);
+    const auto t = table({hook(GAME_HOOK_WORLD, 42)});
+    assert(t->world == 42 && t->refused.empty() && t->empty() && !t->is_watched(42));
+    const auto bad = table({hook(GAME_HOOK_WORLD, 0)});
+    assert(bad->world == 0 && bad->refused.size() == 1);
+}
+
 } // namespace
 
 int main() {
@@ -338,5 +348,6 @@ int main() {
     a_small_shader_does_not_shadow_a_later_matching_curve();
     an_unmatched_curve_warns_once_and_a_match_prevents_a_warning();
     seen_counts_presents_and_carries_over();
+    the_world_hook_names_the_composite();
     return 0;
 }

@@ -9,7 +9,10 @@ use api::{Mod, ModCx, ModError};
 
 /// The mod's id.
 pub const ID: &str = "system/scene";
-/// The world's lighting composite: drawn in every frame of play, and in no menu, map, loading screen or movie.
+/// [`ID`] as the program hooks' list names an owner.
+pub const OWNER: &std::ffi::CStr = c"system/scene";
+/// The world's lighting composite: drawn in every frame of play, and in no menu, map, loading screen or movie. The game
+/// side also tells the renderer its key (`GAME_HOOK_WORLD`), for the ray tracing passes' place in the frame.
 pub const WORLD: &str = "1a7482c0ec9991ea";
 /// Seen in the last 4 presents: 3 presents' grace for a frame the world skips.
 pub const GRACE: i64 = 4;
@@ -76,6 +79,7 @@ mod tests {
     fn its_manifest_is_the_scene_mods() {
         let m = manifest();
         assert_eq!(m.id, ID);
+        assert_eq!(OWNER.to_str(), Ok(ID));
     }
 
     #[test]
