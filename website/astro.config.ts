@@ -42,7 +42,7 @@ export default defineConfig({
       },
     }] },
     title: 'Longshot',
-    description: 'Longshot by Team MagicBean. Guides, project updates, and practical help for your PC adventure.',
+    description: 'Longshot by Team MagicBean: a static recompilation (recomp) that builds a native PC port from your own copy. Guides, project updates, and practical help.',
     favicon: '/branding/longshot.png',
     // The picture a shared link shows (Discord, Reddit, social sites); Starlight adds the title and description.
     head: [
