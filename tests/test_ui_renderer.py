@@ -66,7 +66,7 @@ def check_header_compiles(cxx, tmp, c):
 
 def check_wiring(c):
     ui = (VK / "vk_ui.cpp").read_text(encoding="utf-8")
-    for fn in ("void ui_tick() {", "void ui_draw(paint::List* dl) {"):
+    for fn in ("void ui_tick() {", "static void draw_ui(paint::List* dl, bool draw_popouts) {"):
         body = block(ui, fn)
         c.true("vk_ui.cpp: %s does nothing with a host that has no UI (its first line)" % fn.split("(")[0],
                body.split("\n")[1].strip().startswith("if (!usable()"), body[:300])
@@ -74,7 +74,7 @@ def check_wiring(c):
     c.true("vk_ui.cpp: a page uploads its dirty rect alone, an image only when fresh",
            "(int)p.dirty[0], (int)p.dirty[1], (int)p.dirty[2], (int)p.dirty[3], p.pixels" in tex
            and "if (!im.fresh || !im.rgba) continue;" in tex)
-    draw = block(ui, "void ui_draw(paint::List* dl) {")
+    draw = block(ui, "static void draw_ui(paint::List* dl, bool draw_popouts) {")
     c.true("vk_ui.cpp: a frame with the same lists takes no texture change again",
            "if (!f->same || f->serial != serial_taken)" in draw)
     c.true("vk_ui.cpp: with the menu closed, ui_draw draws a hosted root (and what goes over it) only for the debug page "
@@ -94,7 +94,9 @@ def check_wiring(c):
     menu = renderer_text()
     record = block(menu, "void record_overlays(")
     c.true("tick.cpp: a frame of UI's begins a painter's frame (its textures are taken each present)",
-           "!start && !ui_has) {" in record and "ui_draw(ui::frame_list());" in record, record[:400])
+           "!start && !ui_has && !test) {" in record
+           and record.index("ui::idle();") < record.index("if (!ui::begin(w, h)) return;")
+           < record.index("ui_draw(ui::frame_list());") < record.index("draw_test_context(w, h);"), record[:400])
     tick = block(menu, "void renderer_tick() {")
     c.true("tick.cpp: UI's tick first", tick[tick.index("{") + 1:].lstrip().startswith("ui_tick();"), tick[:300])
     api = (VK / "vk_api.h").read_text(encoding="utf-8")
@@ -194,10 +196,12 @@ def check_popouts(c, cxx, tmp):
            and "if (pop_host && host->popouts_able()) in.flags |= MKW_UI_IN_POPOUTS;" in tick)
     c.true("vk_ui.cpp: a popped-out window's pointer and keys are its own (pointer_in, focus_in)",
            "in.pointer_in = pop_ptr->key;" in tick and "in.focus_in = pop_focus ? pop_focus->key : 0;" in tick)
-    draw = block(ui, "void ui_draw(paint::List* dl) {")
+    draw = block(ui, "static void draw_ui(paint::List* dl, bool draw_popouts) {")
     pop = draw.find("if (g.kind == MKW_UI_ROOT_POPOUT) {")
     c.true("vk_ui.cpp: a popped-out root drawn into its own picture, before anything draws it over the game's",
-           0 <= pop < draw.find("draw_batches(dl, f, g.first, g.count);") and "draw_popout(f, g);" in draw[pop:pop + 120])
+           0 <= pop < draw.find("draw_batches(dl, f, g.first, g.count);") and "if (draw_popouts) draw_popout(f, g);" in draw[pop:pop + 120])
+    c.true("vk_ui.cpp: only the live draw may publish popouts",
+           "draw_ui(dl, true);" in ui and "draw_ui(dl, false);" in block(ui, "void ui_draw_capture("))
     paint = (VK / "vk_paint.cpp").read_text(encoding="utf-8")
     collect = block(paint, "void popouts_collect(void (*show)(uint64_t, const void*, uint32_t, uint32_t, uint32_t)) {")
     c.true("vk_paint.cpp: a pop-out's picture read once its present's fence has signaled, the newest done one alone, with "

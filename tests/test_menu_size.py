@@ -13,6 +13,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # (tests/srccut.py: python -I leaves this folder off the path)
 from menu_model_fixture import menu_sources  # noqa: E402
 from area_settings import setting  # noqa: E402
+from srccut import block  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -43,9 +44,13 @@ def main():
 
     # (the banner is the game side's now: the menu's frame, longshot-game screens/menu_frame.rs, at the menu's unit)
     frame = (ROOT / "game/crates/longshot-game/src/screens/menu_frame.rs").read_text(encoding="utf-8")
-    view = menu[menu.index("int fill_startup_view(LsStartupView* out) {"):]
-    check("version_text(LONGSHOT_VERSION)" in view and 'getenv("LONGSHOT_BUILD_NAME")' in view,
-          "the banner's version (as players see it, version_text) and a run's LONGSHOT_BUILD_NAME are not handed over")
+    view = block(menu, "int fill_startup_view(LsStartupView* out) {")
+    run_name = block(menu, "const std::string& test_run_name() {")
+    check("version_text(LONGSHOT_VERSION)" in view and "run_name = test_run_name();" in view
+          and "put(out->run_name, sizeof out->run_name, run_name);" in view
+          and 'getenv("LONGSHOT_BUILD_NAME")' in run_name and 'getenv("RX_VK_TEST_LABEL")' in run_name
+          and "if (name && *name) return std::string(name);" in run_name,
+          "the banner's version and run name, with the older Test Farm fallback, are not handed over")
     check('"Longshot"' in frame and '"longshot.png"' in frame and '"longshot-standalone.png"' in frame
           and 'js(LOGOS[usize::from(f.branded())].1)' in frame and "&f.version" in frame and "&f.run_name" in frame,
           "the banner is not the Longshot logo and name at its left, the version and the run's name at its right")

@@ -52,7 +52,7 @@ def main():
     args = p.parse_args()
     source = (ROOT / "gpu/vk/vk_replay.cpp").read_text(encoding="utf-8")
     code = (ROOT / "tests/png_publication_test.cpp").read_text(encoding="utf-8")
-    actual = block(source, "uint32_t crc32(") + "\n" + block(source, "bool write_png(")
+    actual = block(source, "uint32_t crc32(") + "\n" + block(source, "static bool write_png_file(") + "\n" + block(source, "bool write_png(")
     start = source.index("std::thread([px, path, at_present] {")
     body = block(source[start:], "std::thread(")
     body = body[body.index("{")+1:-1]

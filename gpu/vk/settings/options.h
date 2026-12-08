@@ -143,6 +143,8 @@ void record_overlays(VkCommandBuffer cmd, uint32_t index, uint32_t w, uint32_t h
 /// (headless shots, RX_VK_SHOT_MENU) What record_overlays draws over the window, the same way, over another image:
 /// TRANSFER_DST_OPTIMAL before and after, R8G8B8A8_UNORM with colour-attachment use, view a view of it
 void record_overlays_image(VkCommandBuffer cmd, VkImage image, VkImageView view, uint32_t w, uint32_t h, int colour_vision = 0);
+bool test_hud_enabled();
+bool record_test_capture(VkCommandBuffer cmd, VkImage image, VkImageView view, uint32_t w, uint32_t h);
 /// (longshot) The start-up screen while the shaders are prepared (vk_main.cpp, vk_progress.h), drawn by record_overlays under the
 /// counter and the menu. Null takes it away.
 struct StartupView;

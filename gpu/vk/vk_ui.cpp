@@ -1126,7 +1126,7 @@ void draw_hosted(paint::List* dl, const MkwUiFrame* f) {
 }
 }  // namespace
 
-void ui_draw(paint::List* dl) {
+static void draw_ui(paint::List* dl, bool draw_popouts) {
     if (!usable() || !dl) return;
     const MkwUiFrame* f = frame;
     if (!f) return;
@@ -1186,7 +1186,7 @@ void ui_draw(paint::List* dl) {
             // (drawn after the rest, draw_hosted; but the debug page in play, the menu closed, is drawn here)
             // (a window popped out is drawn into its own system window, never over the game's picture)
             if (g.kind == MKW_UI_ROOT_POPOUT) {
-                draw_popout(f, g);
+                if (draw_popouts) draw_popout(f, g);
                 continue;
             }
             if (g.kind == MKW_UI_ROOT_HOSTED_BAR
@@ -1224,6 +1224,22 @@ bool ui_hosted() {
     for (uint32_t i = 0; f && f->roots && i < f->nroots; i++)
         if (f->roots[i].kind == MKW_UI_ROOT_HOSTED) return true;
     return false;
+}
+
+void ui_draw(paint::List* dl) { draw_ui(dl, true); }
+
+void ui_draw_capture(paint::List* dl, uint32_t w, uint32_t h) {
+    const MkwUiFrame* f = usable() ? frame : nullptr;
+    if (!dl || !f || !f->width || !f->height || !w || !h) return;
+    const float source_w = (float)f->width, source_h = (float)f->height;
+    const float scale = std::min(w / source_w, h / source_h);
+    const Vec2 offset((w - source_w * scale) * 0.5f, (h - source_h * scale) * 0.5f);
+    // Capture draws into a newly begun list. Its first command can be filled in place; the cached
+    // UI's explicit clips and its full-screen clips all start in the live UI's pixel coordinates.
+    dl->set_full_clip(source_w, source_h);
+    draw_ui(dl, false);
+    transform_since(dl, 0, 0, {0.0f, 0.0f}, offset, scale, 1.0f);
+    dl->set_full_clip((float)w, (float)h);
 }
 
 }  // namespace mkwvk

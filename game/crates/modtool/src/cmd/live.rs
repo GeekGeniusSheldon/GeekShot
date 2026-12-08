@@ -435,6 +435,23 @@ fn staged_at(path: &str, name: &str) -> bool {
         && parts[parts.len() - 2] == "temp"
 }
 
+/// Verify the companion belongs to this request and to the same game-owned staging directory.
+fn staged_scene_at(path: &str, primary: &str, stage: &str) -> bool {
+    let Some(nonce) = stage.strip_prefix("shot-").and_then(|s| s.strip_suffix(".png")) else {
+        return false;
+    };
+    let Some(leaf) = Path::new(path).file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    let Some(counter) = leaf.strip_prefix(&format!("ls-scene-{nonce}-")).and_then(|s| s.strip_suffix(".png")) else {
+        return false;
+    };
+    counter.len() == 32
+        && counter.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        && staged_at(path, leaf)
+        && Path::new(path).parent() == Path::new(primary).parent()
+}
+
 /// The staged shot moved to `to`: read through no link (the game can write its folder, so it could put one there:
 /// `O_NOFOLLOW`, and the open file's own metadata), a plain file of at most [`SHOT_MAX`] bytes, written whole at `to`
 /// (a new `.part`, then a rename); the staged file removed either way. scripts/longshot_bridge.py `take_shot` is the
@@ -476,6 +493,51 @@ fn take_shot(staged: &Path, to: &Path) -> Result<()> {
     taken
 }
 
+/// Take a verified pair privately, then publish the annotated destination once. If the name was occupied,
+/// the earlier pair remains intact and this request's private files are removed.
+fn take_pair(staged: &Path, scene: &Path, to: &Path) -> Result<PathBuf> {
+    let mut private = None;
+    let result = (|| {
+        let parent = to.parent().unwrap_or(Path::new("."));
+        std::fs::create_dir_all(parent).map_err(|e| Error::io(parent, e))?;
+        let folder = parent.join(format!("scene-{}", stage_name()));
+        std::fs::create_dir(&folder).map_err(|e| Error::io(&folder, e))?;
+        let folder = private.insert(folder);
+        let clean = folder.join("scene.png");
+        let marked = folder.join("annotated.png");
+        take_shot(scene, &clean)?;
+        take_shot(staged, &marked)?;
+        std::fs::hard_link(&marked, to).map_err(|e| Error::io(to, e))?;
+        let _ = std::fs::remove_file(&marked);
+        Ok(clean)
+    })();
+    if result.is_err() {
+        for path in [staged, scene] {
+            let _ = std::fs::remove_file(path);
+        }
+        if let Some(folder) = private {
+            for file in ["scene.png", "scene.png.part", "annotated.png", "annotated.png.part"] {
+                let _ = std::fs::remove_file(folder.join(file));
+            }
+            let _ = std::fs::remove_dir(&folder);
+        }
+    }
+    result
+}
+
+#[cfg(test)]
+#[test]
+fn a_missing_companion_removes_the_staged_primary() {
+    let s = crate::testing::Scratch::new("live-pair-missing");
+    let marked = s.write("temp/annotated.png", "marked");
+    let clean = s.path().join("temp/missing.png");
+    let to = s.write("shots/requested.png", "previous");
+    assert!(take_pair(&marked, &clean, &to).is_err());
+    assert_eq!(std::fs::read(&to).expect("previous primary survives"), b"previous");
+    assert!(!marked.exists());
+    assert_eq!(std::fs::read_dir(to.parent().unwrap()).unwrap().count(), 1);
+}
+
 /// A shot: the game writes it under a name of this client's in its user folder's `temp/` (a confined game writes
 /// nothing where the socket is, nor a path the client names) and the client moves it to `PATH`, else to `shots/` beside
 /// the socket; on Windows (a pipe, no folder) a shot with no `PATH` goes where the game puts it.
@@ -512,7 +574,15 @@ fn shot(args: &[OsString], cx: &BuilderCx<'_>, out: &mut Out) -> Result<()> {
                 .join("shots")
                 .join(format!("shot_f{:06}_{ms}.png", r["present"].as_u64().unwrap_or(0)))
         });
-        take_shot(Path::new(&staged), &to)?;
+        if let Some(scene) = r["scene_path"].as_str() {
+            if !staged_scene_at(scene, &staged, s) {
+                return Err(bridge::failure("shot_refused", "the staged companion does not belong to this request"));
+            }
+            let clean = take_pair(Path::new(&staged), Path::new(scene), &to)?;
+            r["scene_path"] = json!(clean);
+        } else {
+            take_shot(Path::new(&staged), &to)?;
+        }
         r["game_path"] = json!(staged);
         r["path"] = json!(to.display().to_string());
     }
@@ -1327,6 +1397,32 @@ mod tests {
         {
             assert!(!staged_at(&bad, &stage), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_staged_pair_is_bound_to_its_request_and_cannot_replace_an_earlier_pair() {
+        let s = Scratch::new("live-pair");
+        let stage = "shot-cccccccccccccccccccccccccccccccc.png";
+        let stem = "ls-scene-cccccccccccccccccccccccccccccccc-";
+        let clean_name = format!("{stem}aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.png");
+        let marked = s.write(&format!("temp/{stage}"), "marked");
+        let clean = s.write(&format!("temp/{clean_name}"), "clean");
+        assert!(super::staged_scene_at(&clean.to_string_lossy(), &marked.to_string_lossy(), stage));
+        assert!(!super::staged_scene_at(
+            &clean.to_string_lossy(),
+            &s.path().join("other").join(stage).to_string_lossy(),
+            stage
+        ));
+        let to = s.path().join("shots/requested.png");
+        let companion = super::take_pair(&marked, &clean, &to).expect("the pair is taken");
+        assert_eq!(std::fs::read(&to).expect("marked"), b"marked");
+        assert_eq!(std::fs::read(&companion).expect("clean"), b"clean");
+        let marked = s.write(&format!("temp/{stage}"), "new marked");
+        let clean = s.write(&format!("temp/{clean_name}"), "new clean");
+        assert!(super::take_pair(&marked, &clean, &to).is_err());
+        assert_eq!(std::fs::read(&to).expect("marked survives"), b"marked");
+        assert_eq!(std::fs::read(&companion).expect("clean survives"), b"clean");
+        assert!(!marked.exists() && !clean.exists());
     }
 
     #[test]

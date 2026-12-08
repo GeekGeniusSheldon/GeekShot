@@ -37,6 +37,17 @@ pub fn env() -> BTreeMap<(String, String), String> {
 #[must_use]
 pub fn switches(read: impl Fn(&str) -> Option<String>) -> BTreeMap<(String, String), String> {
     let mut set = BTreeMap::new();
+    if read("RX_VK_TEST_AGENT").is_some_and(|agent| !agent.trim().is_empty()) {
+        // Options-file indices: Dev and Bottom left in system/fps-counter.
+        for (key, value) in [("fps_counter", "5"), ("fps_counter_position", "3")] {
+            set.insert(("system/fps-counter".into(), key.into()), value.into());
+        }
+        // A copied checkpoint is named by the run profile. An agent label
+        // alone must not make the game pick the player's most recent save.
+        if read("HOS_START_SLOT").is_some_and(|slot| slot.parse::<u32>().is_ok()) {
+            set.insert(("system/skip-title".into(), "skip_title_screen".into()), "1".into());
+        }
+    }
     for m in &crate::registry::NATIVE_MODS {
         let id = m.manifest().id.to_string();
         for d in m.manifest().settings.iter() {
@@ -123,6 +134,30 @@ mod tests {
             assert_eq!(got.keys().next().map(|(_, k)| k.as_str()), Some(&*d.key), "{name} sets its own setting");
         }
         assert!(switches(|_| None).is_empty(), "no switch, nothing set");
+    }
+
+    #[test]
+    fn an_agent_autoloads_only_when_the_run_has_a_start_slot() {
+        let skip = ("system/skip-title".to_owned(), "skip_title_screen".to_owned());
+        let hud = ("system/fps-counter".to_owned(), "fps_counter".to_owned());
+        let corner = ("system/fps-counter".to_owned(), "fps_counter_position".to_owned());
+        let for_run = |agent: Option<&str>, slot: Option<&str>| {
+            switches(|name| match name {
+                "RX_VK_TEST_AGENT" => agent.map(str::to_owned),
+                "HOS_START_SLOT" => slot.map(str::to_owned),
+                _ => None,
+            })
+        };
+        let ready = for_run(Some("renderer"), Some("0"));
+        assert_eq!(ready.get(&skip).map(String::as_str), Some("1"));
+        assert_eq!(ready.get(&hud).map(String::as_str), Some("5"));
+        assert_eq!(ready.get(&corner).map(String::as_str), Some("3"));
+        for missing in [None, Some(""), Some("unavailable")] {
+            assert!(!for_run(Some("renderer"), missing).contains_key(&skip));
+        }
+        for ordinary in [None, Some(""), Some(" ")] {
+            assert!(for_run(ordinary, Some("0")).is_empty());
+        }
     }
 
     #[test]

@@ -122,7 +122,44 @@ def staged_at(path, name):
     return parts[-1] == name and len(parts) >= 3 and parts[-2] == "temp"
 
 
-def take_shot(stage, want):
+def staged_scene_at(path, staged, name):
+    """A clean companion belongs to the same staged request and directory."""
+    if not isinstance(path, str):
+        return False
+    leaf = os.path.basename(path)
+    prefix = "ls-scene-" + name[5:-4] + "-"
+    return (re.fullmatch(re.escape(prefix) + r"[0-9a-f]{32}\.png", leaf) is not None
+            and staged_at(path, leaf)
+            and os.path.normcase(os.path.dirname(path)) == os.path.normcase(os.path.dirname(staged)))
+
+
+def take_pair(staged, scene, want):
+    """Take both files through the same regular-file and size checks as one shot."""
+    private = None
+    taken = False
+    try:
+        folder = Path(want).parent
+        folder.mkdir(parents=True, exist_ok=True)
+        private = Path(tempfile.mkdtemp(prefix="scene-", dir=folder))
+        clean = private / "scene.png"
+        taken = take_shot(scene, str(clean)) and take_shot(staged, want, exclusive=True)
+        return str(clean) if taken else None
+    except OSError:
+        return None
+    finally:
+        if not taken:
+            for path in (staged, scene):
+                with contextlib.suppress(OSError):
+                    os.unlink(path)
+            if private is not None:
+                for name in ("scene.png", "scene.png.part"):
+                    with contextlib.suppress(OSError):
+                        (private / name).unlink(missing_ok=True)
+                with contextlib.suppress(OSError):
+                    private.rmdir()
+
+
+def take_shot(stage, want, *, exclusive=False):
     """The staged shot moved to `want`, the path the caller asked for: read through no link (the game can write the
     folder, so it could put one there), a plain file of at most SHOT_MAX bytes, written whole at `want` (.part, then a
     rename), the staged file removed either way. False when there was nothing to take. The builder's `mod shot`
@@ -151,13 +188,29 @@ def take_shot(stage, want):
         folder = os.path.dirname(os.path.abspath(want))
         if folder:
             os.makedirs(folder, exist_ok=True)
-        part = want + ".part"
-        with contextlib.suppress(FileNotFoundError):
-            os.unlink(part)   # (one a cut write left; a link there is taken away, never followed)
-        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
-        with os.fdopen(os.open(part, flags, 0o644), "wb") as out:
-            out.write(data)
-        os.replace(part, want)
+        if exclusive:
+            # A second caller using the same local destination must never replace the annotated half of an earlier pair.
+            part = None
+            try:
+                with tempfile.NamedTemporaryFile(dir=folder, prefix=".shot-", delete=False) as out:
+                    part = out.name
+                    out.write(data)
+                if WINDOWS:
+                    os.rename(part, want)
+                else:
+                    os.link(part, want)
+            finally:
+                if part:
+                    with contextlib.suppress(OSError):
+                        os.unlink(part)
+        else:
+            part = want + ".part"
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(part)   # (one a cut write left; a link there is taken away, never followed)
+            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+            with os.fdopen(os.open(part, flags, 0o644), "wb") as out:
+                out.write(data)
+            os.replace(part, want)
         return True
     finally:
         if fd is not None:
@@ -285,7 +338,15 @@ class Bridge:
                             self.shots += 1
                             want = os.path.join(shots_folder(self.path), "shot_%04d_f%06d.png" %
                                                 (self.shots, int(msg.get("present") or 0)))
-                        if not take_shot(staged, want):
+                        scene = msg.get("scene_path")
+                        if scene is not None:
+                            clean = take_pair(staged, scene, want) if staged_scene_at(scene, staged, stage) else None
+                            if clean is None:
+                                msg = {"id": rid, "ok": False, "frame": msg.get("frame"), "error": "shot_refused",
+                                       "message": "the staged screenshot pair could not be verified and taken"}
+                            else:
+                                msg = dict(msg, path=want, game_path=staged, scene_path=clean)
+                        elif not take_shot(staged, want):
                             msg = {"id": rid, "ok": False, "frame": msg.get("frame"), "error": "shot_missing",
                                    "message": "the game said the shot was written, but %s held no picture" % staged}
                         else:
@@ -514,7 +575,7 @@ class Session:
         if cmd != "shot":
             return
         # (Only metadata from the reply: an untrusted game must not make the client open an arbitrary file)
-        artifact = {k: reply.get(k) for k in ("path", "frame", "present", "width", "height")}
+        artifact = {k: reply.get(k) for k in ("path", "frame", "present", "width", "height", "scene_path")}
         artifact["kind"] = "shot"
         with run_lock(self.folder):
             value = self._read()
@@ -1197,7 +1258,7 @@ def socket_listens(path):
 @session_call
 def start_session(game_dir, *, run=None, root=None, exe=None, image=None, romfs=None, user=None, cwd=None, data=None,
                   save=None, slot=None, profile="default", headless=False, sock=None, env=None, ready="bridge",
-                  timeout=600, wrapper=None, repo_save=None, repo=None, options=None):
+                  timeout=600, wrapper=None, repo_save=None, repo=None, options=None, agent=None, test_label=None):
     """Start a durable supervisor, optionally through an admission wrapper (argv, never a shell command). The game plays a
     profile, the one place it takes its settings, saves and start slot from (LONGSHOT_PROFILE): the run folder's own
     (<run>/profile, made by make_profile: options its settings.ini, a save copied into its saves/), or the one env's
@@ -1216,11 +1277,21 @@ def start_session(game_dir, *, run=None, root=None, exe=None, image=None, romfs=
         raise Failed("unknown profile or ready level", 2)
     if not math.isfinite(timeout) or timeout <= 0:
         raise Failed("launch timeout must be positive seconds", 2)
+    if agent is not None or test_label is not None:
+        if not agent or not agent.strip() or not test_label or not test_label.strip():
+            raise Failed("--agent and --test-label are required together", 2)
+        if not re.fullmatch(r"[ -~]{1,32}", agent) or not re.fullmatch(r"[ -~]{1,80}", test_label):
+            raise Failed("use a public ASCII agent identifier (32 characters) and test label (80 characters)", 2)
+        if not (repo_save or (save and slot)):
+            raise Failed("an agent test needs --repo-save or --save with one --slot", 2)
+        profile, ready = "test", "play"
     if profile == "test" and (user or data):
         raise Failed("test profile owns its user folder; use --save or --repo-save for a copy, not --user or --data", 2)
     if cwd and not image:
         raise Failed("--cwd needs --image (otherwise the game changes back to its image folder)", 2)
     changes = test_run_env(env)
+    if agent is not None and changes.get("LONGSHOT_PROFILE"):
+        raise Failed("an agent test uses its own disposable profile", 2)
     if any(not k or "=" in k or "\0" in k + v for k, v in changes.items()):
         raise Failed("--env NAME=VALUE", 2)
     if wrapper is not None and (not isinstance(wrapper, list) or not all(isinstance(s, str) and s for s in wrapper)):
@@ -1256,6 +1327,11 @@ def start_session(game_dir, *, run=None, root=None, exe=None, image=None, romfs=
         copy_save(save, saves, slot)
     elif repo_save:
         copy_repo_save(repo_save, saves, repo=repo)
+    if agent is not None:
+        meta = Path(game_profile) / PROFILE_FILE
+        value = json.loads(meta.read_text(encoding="utf-8"))
+        value["start_slot"] = "slot_00" if repo_save else slot_name(slot)
+        write_json(meta, value)
     if user:
         Path(user).mkdir(parents=True, exist_ok=True)
     if data:
@@ -1281,7 +1357,10 @@ def start_session(game_dir, *, run=None, root=None, exe=None, image=None, romfs=
     if profile == "test":
         empty = folder / "empty-env.txt"
         empty.touch()
-        changes.update(HOS_HEADLESS="1", HOS_AUDIO="0", HOS_ENV_FILE=str(empty))
+        changes.update(HOS_HEADLESS="1" if agent is None or headless else "0", HOS_AUDIO="0",
+                       HOS_ENV_FILE=str(empty))
+    if agent is not None:
+        changes.update(RX_VK_TEST_AGENT=agent, LONGSHOT_BUILD_NAME=test_label)
     command = game_command(game, executable, environ=dict(os.environ, **changes))
     if image:
         command.append(os.path.abspath(image))

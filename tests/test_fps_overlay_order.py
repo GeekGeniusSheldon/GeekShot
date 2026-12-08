@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))   # (tests/srccut.py: p
 from srccut import block   # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
+RUN_ALL_ARGS = ["--cxx", "{cxx}"]
 
 
 def main():
@@ -27,7 +28,7 @@ def main():
     fn = block(src, "void record_overlays(") + "\n" + block(src, "void record_overlays_image(")
     replay = (ROOT / "gpu/vk/vk_replay.cpp").read_text(encoding="utf-8")
     # (the shot path: renderer_tick (ui_tick first) each present, and record_overlays_image with the window's colour mode)
-    assert "if (shot_menu && dev.offscreen) renderer_tick();" in replay, "the headless shot path no longer ticks the menu and UI"
+    assert "if ((shot_menu || test_hud_enabled()) && dev.offscreen) renderer_tick();" in replay, "the headless shot path no longer ticks the menu and UI"
     assert 'record_overlays_image(r.cmd, shot_image, shot_view, kShotW, kShotH,\n' \
         '                                      fx_output_ran_of("system/colour-vision") ? colour_vision_mode() : 0);' in replay, \
         "the headless shot's overlays are not drawn with the window's Colour vision mode"
@@ -45,7 +46,9 @@ using VkImageView = int;
 void ui_shot_size(uint32_t w, uint32_t h) { CHECK(w == 640 && h == 360); }
 std::atomic<bool> startup_on{false};
 std::string calls;
-bool can_draw = true;
+bool can_draw = true, test_hud = false;
+bool test_hud_enabled() { return test_hud; }
+void draw_test_context(uint32_t, uint32_t) { calls += "t"; }
 float ease_step = 0;
 int64_t prof_now() { return 1000; }
 namespace paint { struct List; }
@@ -74,33 +77,34 @@ void ui_draw(paint::List*) { calls += "2"; }
 ''' + fn + r'''
 int main() {
     for (bool startup : {false, true})
-    for (bool can : {true, false}) for (bool ui : {false, true}) {
+    for (bool can : {true, false}) for (bool ui : {false, true}) for (bool test : {false, true}) {
+        test_hud = test;
+        const bool banner = test && !startup;
         ui_on = ui;
         startup_on = startup;
         can_draw = can;
         calls.clear();
         record_overlays(1, 2, 640, 360);
-        if (!startup && !ui) {   // (nothing shows: no painter's frame at all, only the reaping)
+        if (!startup && !ui && !banner) {   // (nothing shows: no painter's frame at all, only the reaping)
             CHECK(calls == "i");
             continue;
         }
         if (!can) { CHECK(calls == "b"); continue; }                           // (no painter here: nothing recorded)
         std::string want = "b";
         if (ui) want += "2";
-        want += "dr";   // (the recorder boundary right before the recording)
-        CHECK(calls == want);
+        CHECK(calls == want + (banner ? "t" : "") + "dr");
         // (a headless shot: the same overlays, in the same order, into its own image; nothing while neither shows)
         calls.clear();
         record_overlays_image(1, 3, 4, 640, 360, EXPECTED_COLOUR_MODE);
         if (!ui) CHECK(calls.empty());
-        else CHECK(calls == want);
+        else CHECK(calls == want + "dr");
     }
     std::printf("PASS: one painter's frame and recording for whatever shows, in order, nothing while nothing shows; a headless shot's the same\n");
 }
 '''
     with tempfile.TemporaryDirectory(prefix="fps-overlay-") as tmp:
         cpp = Path(tmp) / "fixture.cpp"
-        exe = Path(tmp) / "fixture"
+        exe = Path(tmp) / "fixture.exe"
         if colour_mode:
             fixture = fixture.replace("record_overlays(1, 2, 640, 360)", "record_overlays(1, 2, 640, 360, EXPECTED_COLOUR_MODE)")
         cpp.write_text(fixture, encoding="utf-8")

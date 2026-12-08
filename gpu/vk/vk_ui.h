@@ -28,6 +28,7 @@ bool ui_modal();
 bool ui_shown();
 /// The frame taken drawn into dl (the painter's frame list: over the game), the game's page last, its textures' changes taken first. Call it every present the frame was taken, so no change is missed
 void ui_draw(paint::List* dl);
+void ui_draw_capture(paint::List* dl, uint32_t w, uint32_t h);
 /// Headless: the size the shots are drawn at (record_overlays_image), which the UI is laid out for from the next tick
 void ui_shot_size(uint32_t w, uint32_t h);
 /// The frame taken has the page the game hosts (its settings page, or a mod's debug page)
