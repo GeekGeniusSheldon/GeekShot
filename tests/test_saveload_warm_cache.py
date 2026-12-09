@@ -11,6 +11,10 @@ Checks the behaviors behind save-load warm-cache stalls and skipped 3D draws (no
   - No cache probe: a pipeline state new to play goes to the background build as on `main`, with no non-compiling ask of
     the caches first (that probe is left to its own change); a noted state the loader yielded to first use is still asked
     of its cache once, as on `main`.
+  - A pipeline made ahead and let go undrawn (pipelines_undrawn_tick_at, tests/test_undrawn_pipelines.py): its draw makes
+    its program's modules again where they went, asks its cache, and never counts it as a load the caches lacked.
+  - The record of drawn pipelines (longshot_pipelines_drawn.bin, tests/test_pipelines_drawn.py): a key's first draw this
+    session is written once, however its pipeline is made; a later draw is not, and a lit variant's never.
 
 python -I -B tests/test_saveload_warm_cache.py [--cxx g++] [--source-dir .]
 """
@@ -174,6 +178,8 @@ static std::unordered_map<uint64_t, std::unique_ptr<PipeEntry>> pipelines;
 static std::mutex kept_ready_mu;
 static std::unordered_map<uint64_t, VkPipeline> kept_ready;
 static std::atomic<size_t> kept_ready_n{0};
+[[maybe_unused]] static std::unordered_set<uint64_t> kept_released;
+[[maybe_unused]] static std::atomic<int64_t> kept_rebuilt{0}, kept_rebuilt_cold{0};
 
 std::mutex note_mu, state_mu;
 FILE* note_file = nullptr;
@@ -253,6 +259,7 @@ inline void play_cache_begin() {
     stub_pcache_ready_at_play_begin = (pcache != nullptr);
 }
 inline void programs_play_begin() { ++stub_programs_play_begin_calls; }
+inline void programs_start_measure(bool) {}
 
 #ifdef __linux__
 inline bool prepare_left_workers() { return true; }
@@ -261,7 +268,7 @@ inline bool read_meminfo(uint64_t*, uint64_t*, uint64_t*, uint64_t*, bool*) { re
 inline uint64_t avail_reserve(const char*) { return 0; }
 inline uint64_t commit_reserve(const char*) { return 0; }
 inline uint64_t shortfall(uint64_t, uint64_t, uint64_t, uint64_t, bool) { return 0; }
-inline bool should_drop_modules(uint64_t, uint64_t, const char*, const char*) { return false; }
+inline bool should_drop_modules(uint64_t, uint64_t, const char*, const char*, bool = false) { return false; }
 }
 inline size_t program_cache_drop_modules() { return 0; }
 #if defined(__GLIBC__)
@@ -283,11 +290,18 @@ inline uint64_t pipeline_key(const Program& p, const NvnState&, const Targets&, 
 inline bool pipeline_note(uint64_t, const Program&, const NvnState&, const Targets&, VkPrimitiveTopology, const uint8_t*) {
     return stub_fresh_note;
 }
+static std::vector<uint64_t> stub_drawn;   // (pipeline_drawn's keys, in order)
+inline void pipeline_drawn(uint64_t key) { stub_drawn.push_back(key); }
 inline bool predicted_key(uint64_t) { return stub_predicted; }
 inline void predicted_use(int how) { ++stub_predicted_use_calls; stub_predicted_use_how = how; }
 inline bool gpl_wanted() { return stub_gpl; }
 inline bool program_modules_dropped(const Program& p) { return p.modules_dropped; }
-inline bool program_cache_complete_graphics(const Program&) { return true; }
+static int stub_complete_calls = 0;
+inline bool program_cache_complete_graphics(const Program& p) {   // (the modules made again: build_graphics can use them)
+    ++stub_complete_calls;
+    const_cast<Program&>(p).modules_dropped = false;
+    return true;
+}
 inline VkPipeline gpl_link(const Program&, const NvnState&, const Targets&, VkPrimitiveTopology, uint64_t[2]) { return nullptr; }
 inline void gpl_build_cold(const Program&, const NvnState&, const Targets&, VkPrimitiveTopology, int, uint64_t) {}
 inline uint64_t texture_frame_no() { return stub_frame_no; }
@@ -544,6 +558,34 @@ int main() {
     CHECK(e2 && !e2->ready.load());
     CHECK(stub_build_probe_calls == 1 && census.load_pipes_cold.load() == 1 && stub_jobs_pushed == 1);
 
+    // 6b. A noted state whose pipeline was made ahead and let go undrawn (pipelines_undrawn_tick_at), its program's modules
+    //     let go too since (load_work): the modules made again on this thread, the pipeline made from its cache at once, and
+    //     not counted as one the caches lacked at a load (programs_frames_note would write the start marker from that).
+    reset_pipe_counters();
+    stub_probe_hits = true;
+    stub_complete_calls = 0;
+    Program p2b{0x17, 1, false, false};
+    p2b.modules_dropped = true;
+    const uint64_t k2b = pipeline_key(p2b, s, at, 3);
+    kept_ready[k2b] = nullptr;
+    kept_released.insert(k2b);
+    kept_ready_n.store(kept_ready.size(), std::memory_order_release);
+    PipeEntry* e2b = graphics_pipeline(p2b, s, at, 3, types);
+    CHECK(e2b && e2b->ready.load() && e2b->pipeline.load() != nullptr);
+    CHECK(stub_complete_calls == 1 && stub_build_probe_calls == 1 && stub_jobs_pushed == 0);
+    CHECK(census.load_pipes_cold.load() == 0 && !kept_released.count(k2b));
+    //     ... and one whose cache has it no more goes to the background build, still not counted as a load's.
+    reset_pipe_counters();
+    stub_probe_hits = false;
+    Program p2c{0x18, 1, false, false};
+    const uint64_t k2c = pipeline_key(p2c, s, at, 3);
+    kept_ready[k2c] = nullptr;
+    kept_released.insert(k2c);
+    kept_ready_n.store(kept_ready.size(), std::memory_order_release);
+    PipeEntry* e2c = graphics_pipeline(p2c, s, at, 3, types);
+    CHECK(e2c && !e2c->ready.load() && stub_jobs_pushed == 1);
+    CHECK(census.load_pipes_cold.load() == 0);
+
     // 7. RX_VK_PIPE_FAST=1 fast L1 path: creates once and hits L1 on repeat without re-probing or pushing jobs.
     reset_pipe_counters();
     pipe_fast_mode = 1;
@@ -551,6 +593,37 @@ int main() {
     PipeEntry* e3a = graphics_pipeline(p3, s, at, 3, types);
     PipeEntry* e3b = graphics_pipeline(p3, s, at, 3, types);
     CHECK(e3a && e3a == e3b && stub_jobs_pushed == 1);
+
+    // 8. A key's first draw this session is written in the record of drawn pipelines (pipeline_drawn), once, whichever way
+    //    it is made (new, kept ready, deferred, let go); a later draw of it is not; a lit variant's (not in the notes) never.
+    pipe_fast_mode = 0;
+    reset_pipe_counters();
+    const size_t drawn_before = stub_drawn.size();
+    CHECK(std::count(stub_drawn.begin(), stub_drawn.end(), k2b) == 1);   // (6b: one let go, drawn)
+    CHECK(std::count(stub_drawn.begin(), stub_drawn.end(), k2) == 1);    // (6: one deferred, drawn)
+    Program p4{0x31, 1, false, false};
+    const uint64_t k4 = pipeline_key(p4, s, at, 3);
+    kept_ready[k4] = reinterpret_cast<VkPipeline>(static_cast<uintptr_t>(0x4444));   // (made ahead: kept ready)
+    kept_ready_n.store(kept_ready.size(), std::memory_order_release);
+    PipeEntry* e4 = graphics_pipeline(p4, s, at, 3, types);
+    PipeEntry* e4b = graphics_pipeline(p4, s, at, 3, types);
+    CHECK(e4 && e4 == e4b && e4->ready.load());
+    Program p5{0x32, 1, false, false};
+    const uint64_t k5 = pipeline_key(p5, s, at, 3);
+    graphics_pipeline(p5, s, at, 3, types);   // (new to play: the background build)
+    graphics_pipeline(p5, s, at, 3, types);
+    Program p6{0x33, 1, false, false};
+    p6.rt_gi = true;
+    kept_ready[pipeline_key(p6, s, at, 3)] = reinterpret_cast<VkPipeline>(static_cast<uintptr_t>(0x6666));   // (taken)
+    kept_ready_n.store(kept_ready.size(), std::memory_order_release);
+    CHECK(graphics_pipeline(p6, s, at, 3, types)->ready.load());
+    Program p7{0x34, 1, false, false};
+    p7.rt_refl = 1;
+    kept_ready[pipeline_key(p7, s, at, 3)] = reinterpret_cast<VkPipeline>(static_cast<uintptr_t>(0x7777));   // (taken)
+    kept_ready_n.store(kept_ready.size(), std::memory_order_release);
+    CHECK(graphics_pipeline(p7, s, at, 3, types)->ready.load());
+    CHECK(stub_drawn.size() == drawn_before + 2);
+    CHECK(std::count(stub_drawn.begin(), stub_drawn.end(), k4) == 1 && std::count(stub_drawn.begin(), stub_drawn.end(), k5) == 1);
 
     if (fails) {
         std::fprintf(stderr, "FAIL: %d checks failed\n", fails);

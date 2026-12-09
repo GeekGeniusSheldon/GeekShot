@@ -138,10 +138,11 @@ typedef struct LsCapabilities {
    game runs to, or the display's refresh uncapped) */
 enum {
     LS_LOAD_NONE = 0,      /* nothing measured yet */
-    LS_LOAD_OVER = 1,      /* frames missed (under 95% of the cap), the GPU over 90% of the cap's frame time */
-    LS_LOAD_CPU = 2,       /* frames missed, the GPU under 90% of it and idle a quarter of the frame shown: the CPU holds it */
+    LS_LOAD_OVER = 1,      /* frames missed (under 95% of the cap), the GPU over 90% of the cap's frame time, and a smaller
+                              picture (two steps down) would reach the cap */
+    LS_LOAD_CPU = 2,       /* else frames missed, the GPU idle a quarter of the frame shown: the CPU holds it */
     LS_LOAD_ROOM = 3,      /* the cap held, the GPU under 50% of its frame time */
-    LS_LOAD_HELD = 4       /* neither */
+    LS_LOAD_HELD = 4       /* none of them (the GPU the limit where no smaller picture reaches the cap among them) */
 };
 
 /* (LsRendererStatus.upscaler: the vendor's upscaler that runs now) */

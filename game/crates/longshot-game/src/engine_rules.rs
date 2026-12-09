@@ -332,13 +332,14 @@ pub fn auto_resolution_for(auto: AutoChoice, running: i64, res: i64) -> Option<i
 /// `measure`): a fact, whatever the settings say; what to do with it is [`auto_tune`]'s.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Load {
-    /// Frames missed (under 95 % of the cap) with the GPU over 90 % of the cap's frame time.
+    /// Frames missed (under 95 % of the cap) with the GPU over 90 % of the cap's frame time, where a smaller picture (two
+    /// steps down) would reach the cap.
     Over,
-    /// Frames missed, the GPU under 90 % of it and idle a quarter of the frame shown or more: the CPU holds it.
+    /// Else frames missed, the GPU idle a quarter of the frame shown or more: the CPU holds it.
     CpuBound,
     /// The cap held, the GPU under 50 % of its frame time.
     Room,
-    /// Neither.
+    /// None of them (the GPU the limit where no smaller picture reaches the cap among them).
     Held,
 }
 

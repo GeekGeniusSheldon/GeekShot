@@ -25,6 +25,18 @@ bool programs_load_at_create();
 /// (vk_main.cpp, once the device is up) RX_VK_LOAD or the default decided. native_mesh: the GPU draws mesh programs itself, so
 /// a start keeps no mesh fallback programs ready
 void programs_load_decide(bool native_mesh);
+/// (start only) begin: as the loads before the title begin (vk_draw.cpp precompile_run); else as they end
+/// (pipeline_cache_play): what they took in private memory goes in longshot_load_start_cost.txt (load_default.h)
+void programs_start_measure(bool begin);
+/// (start the marker took, vk_draw.cpp precompile_run) Whether its loads have taken more private memory than the RAM's room
+/// (ram_budget.h): then the precompile takes no new pipeline and calls programs_start_brake, which writes what they took in
+/// longshot_load_start_cost.txt, so that the next starts load programs at create
+bool programs_start_over();
+void programs_start_brake();
+/// (the window closed or the game quit: mkwvk_close_asked) A start the marker took, closed in order before the title, is not one
+/// that died (out of memory): the cost found at its start goes back in longshot_load_start_cost.txt, in place of its 0. Any
+/// thread, once a process: from then on no start arms that file, and neither the title nor the brake writes it
+void programs_start_closed();
 /// (the replay thread, with each frame line) the safety net's second part: the listed pipelines this session's loads found in
 /// no cache (load_default.h caches_lacked). Draws left out for pipelines no list names are not this mode's and not counted
 void programs_frames_note();

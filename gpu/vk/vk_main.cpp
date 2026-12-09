@@ -905,13 +905,8 @@ bool create_device() {
         }
 #ifdef _WIN32
         pf.windows = true;
-        MEMORYSTATUSEX ram{};
-        ram.dwLength = sizeof ram;
-        if (GlobalMemoryStatusEx(&ram)) pf.ram = ram.ullTotalPhys;
-#else
-        const long pages = sysconf(_SC_PHYS_PAGES), page = sysconf(_SC_PAGE_SIZE);
-        if (pages > 0 && page > 0) pf.ram = (uint64_t)pages * (uint64_t)page;
 #endif
+        pf.ram = (uint64_t)ram_total_mb() << 20;   // (a cgroup's limit, or RX_VK_TEST_RAM_MB's, where lower)
         pf.cpus_all = std::thread::hardware_concurrency();
         pf.cpus_usable = usable_cpus();
         pf.cores_usable = usable_cores();   // (longshot: Threaded rendering's Auto counts by it)
@@ -2275,9 +2270,6 @@ void auto_profile() {
     hw.xess_ready = xess_library_loaded();
     hw.threads = (int)std::thread::hardware_concurrency();
 #ifdef _WIN32
-    MEMORYSTATUSEX m{};
-    m.dwLength = sizeof m;
-    if (GlobalMemoryStatusEx(&m)) hw.ram_mb = (uint32_t)(m.ullTotalPhys >> 20);
     MONITORINFOEXW mi{};
     mi.cbSize = sizeof mi;
     DEVMODEW dm{};
@@ -2291,12 +2283,11 @@ void auto_profile() {
         if (!main_window && dm.dmDisplayFrequency > 1) hw.refresh_hz = (int)dm.dmDisplayFrequency;   // (as display_refresh_mhz)
     }
 #else
-    const long pages = sysconf(_SC_PHYS_PAGES), page = sysconf(_SC_PAGE_SIZE);
-    if (pages > 0 && page > 0) hw.ram_mb = (uint32_t)(((uint64_t)pages * (uint64_t)page) >> 20);
     const MkwVkWindow* w = (const MkwVkWindow*)main_window;
     if (w && w->version >= 3 && w->desktop_size) w->desktop_size(w->window, &hw.screen_w, &hw.screen_h);
 #endif
     if (main_window || !hw.refresh_hz) hw.refresh_hz = (display_refresh_mhz() + 500) / 1000;
+    hw.ram_mb = ram_total_mb();
     auto_for_gpu(p, hw);
 }
 
@@ -2440,6 +2431,7 @@ void mkwvk_close_asked(void) {
     // player who quits again then ends the process (Force Quit, End task), and so does the system at a log-out: that end comes
     // after a quit, and must not count as a crash either)
     crash_markers::close();
+    programs_start_closed();   // (before the title: closed, not out of memory)
     const auto close_t0 = std::chrono::steady_clock::now();
     struct CloseTimer {
         std::chrono::steady_clock::time_point t0;

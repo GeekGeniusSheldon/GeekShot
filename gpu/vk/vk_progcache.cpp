@@ -1399,7 +1399,7 @@ std::string program_cache_path() {
 /// (the precompile, before the game: vk_draw.cpp) the kept compute programs and those named, ready, each given to fn. The rest of the
 /// game's programs stay on disk until a draw asks for one
 size_t program_cache_load_some(const std::unordered_set<uint64_t>& wanted, const std::function<void(Program&)>& fn, bool computes,
-                               bool fallbacks) {
+                               bool fallbacks, const std::function<bool()>& stop) {
     disk_init();
     // (read and made on several threads, each with a handle of its own on the file: one after the other, the few hundred records
     // (about 200 MB) were a second or more of the start before the first pipeline was built, a CPU or the disk at a time)
@@ -1423,11 +1423,20 @@ size_t program_cache_load_some(const std::unordered_set<uint64_t>& wanted, const
     }
     std::vector<std::vector<std::unique_ptr<Program>>> made(work.size());
     std::atomic<size_t> next{0};
+    // (stop: a start the marker took whose loads outgrew the RAM's room, vk_draw.cpp precompile_run. Asked before each record,
+    // so that a large cache is not read whole first: the review of #3370)
+    std::atomic<bool> stopped{false};
+    std::vector<char> read(work.size(), 0);
     const auto worker = [&] {
         FILE* in = fopen(disk_path.c_str(), "rb");
         for (;;) {
+            if (stop && (stopped.load(std::memory_order_relaxed) || stop())) {
+                stopped.store(true, std::memory_order_relaxed);
+                break;
+            }
             const size_t i = next++;
             if (i >= work.size()) break;
+            read[i] = 1;
             if (in) program_cache_read(in, nullptr, work[i].first, work[i].second, made[i]);
             else program_cache_read(disk_in, &disk_mu, work[i].first, work[i].second, made[i]);
         }
@@ -1439,6 +1448,25 @@ size_t program_cache_load_some(const std::unordered_set<uint64_t>& wanted, const
         for (unsigned i = 1; i < std::min({cpus, 16u, (unsigned)work.size()}); i++) threads.emplace_back(worker);
         worker();
         for (std::thread& t : threads) t.join();
+    }
+    // (the records not read when stop said so: back in the list as they were, read when a draw first asks for them)
+    if (stopped.load(std::memory_order_relaxed)) {
+        size_t left = 0;
+        {
+            std::lock_guard lk(disk_mu);
+            for (size_t i = 0; i < work.size(); i++) {
+                if (read[i]) continue;
+                auto taken = disk_taken.find(work[i].first);
+                if (taken != disk_taken.end()) {
+                    taken->second.resize(taken->second.size() - std::min(taken->second.size(), work[i].second.size()));
+                    if (taken->second.empty()) disk_taken.erase(taken);
+                }
+                disk_records[work[i].first] = std::move(work[i].second);
+                left++;
+            }
+        }
+        logf("vk: programs: %zu of %zu programs left on disk: read when first drawn (the loads before the title outgrew the RAM's "
+             "room)", left, work.size());
     }
     std::lock_guard lk(shader_mu);
     size_t n = 0;

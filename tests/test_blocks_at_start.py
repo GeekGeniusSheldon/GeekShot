@@ -149,10 +149,10 @@ int main(int argc, char** argv) {
     if (fail_all) {
         CHECK(!utility && !sampled && !texture_pool_kept);
         // (the images' pool, the textures' with blocks and without, then the small textures', which keeps none)
-        CHECK(calls == 4 && requested[0] == 0 && requested[1] == 9 && requested[2] == 0 && requested[3] == 0);
+        CHECK(calls == 4 && requested[0] == 0 && requested[1] == 5 && requested[2] == 0 && requested[3] == 0);
         CHECK(!texture_small_pool && requested_block[3] == vram_size_class::kSmallBlockBytes);
     } else {
-        const size_t wanted = prealloc_env ? size_t(std::atoi(prealloc_env)) : integrated ? 0 : 9;
+        const size_t wanted = prealloc_env ? size_t(std::atoi(prealloc_env)) : integrated ? 0 : 5;   // (8% of an 8 GB heap in 128 MB blocks)
         CHECK(utility && sampled);
         CHECK(utility->info.minBlockCount == (compact || fail_prealloc ? 0 : wanted));
         CHECK(sampled->info.minBlockCount == (fail_prealloc ? 0 : wanted));
@@ -162,7 +162,7 @@ int main(int argc, char** argv) {
         CHECK(utility->info.priority == 0.5f);
         CHECK(sampled->info.priority == (priority && compact ? 0.25f : 0.5f));
         if (compact) CHECK(texture_pool_kept == sampled->info.minBlockCount * image_block());
-        if (fail_prealloc) CHECK(calls == 4 && requested[1] == 9 && requested[2] == 0 && requested[3] == 0);
+        if (fail_prealloc) CHECK(calls == 4 && requested[1] == 5 && requested[2] == 0 && requested[3] == 0);
         // (the small textures': blocks of its own size, none kept at the start, the textures' priority)
         CHECK(!compact == !texture_small_pool);
         if (compact) CHECK(texture_small_pool->info.memoryTypeIndex == 7 && texture_small_pool->info.minBlockCount == 0 &&

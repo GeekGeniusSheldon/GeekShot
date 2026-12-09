@@ -265,7 +265,12 @@ void test_give_back(const std::string& dir) {
     // the state lists' programs read in whole, as state_list_prepare reads them (their layouts made for the notes' keys)
     const std::unordered_set<uint64_t> keys{kTwo, kOne, kFallback, kLetGo, 0x9999};
     size_t layouts = 0;
-    CHECK(program_cache_load_some(keys, [&](Program& p) { p.layout = 7, p.set_layout = 9, layouts++; }, false, false) == 5);
+    // (a start the marker took whose loads outgrew the RAM's room before the first record, vk_draw.cpp precompile_run: nothing
+    // read, every record back in the list where it was and none left among those taken, the review of #3370)
+    CHECK(program_cache_load_some(keys, [&](Program&) { layouts++; }, false, false, [] { return true; }) == 0 && layouts == 0);
+    CHECK(places(disk_records, kTwo) == two_before && places(disk_records, kOne) == one_before);
+    CHECK(disk_records.count(kFallback) == 1 && disk_records.count(kLetGo) == 1 && disk_taken.empty() && active_modules == 0);
+    CHECK(program_cache_load_some(keys, [&](Program& p) { p.layout = 7, p.set_layout = 9, layouts++; }, false, false, {}) == 5);
     CHECK(layouts == 5 && active_modules == 11);   // (four graphics variants' two modules each, the fallback's three)
     CHECK(disk_records.count(kTwo) == 0 && disk_records.count(kOne) == 0 && places(disk_taken, kTwo) == two_before);
     CHECK(disk_records.count(kCompute) == 1 && disk_records.count(kNotAsked) == 1);

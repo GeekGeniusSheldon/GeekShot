@@ -46,7 +46,8 @@ inline uint64_t run_from(uint64_t min_free, bool is_pressed) { return is_pressed
 /// was not made and the device was lost (the Deku Tree's last cutscene)
 inline uint64_t blocks_at_start(uint64_t heap, uint64_t block, bool holds_textures, bool integrated) {
     if (!holds_textures || !block || integrated) return 0;
-    if (heap < GLOBAL_MIN_GRAPHICS_REQ) return std::clamp<uint64_t>(heap / 100 * 8 / block, 2, 12);
+    // (8 GB or less, as vma_block's: an 8 GB card reports 8176 to 8192 MB, and every one of them is an 8 GB card here)
+    if (heap <= GLOBAL_MIN_GRAPHICS_REQ) return std::clamp<uint64_t>(heap / 100 * 8 / block, 2, 12);
     return std::clamp<uint64_t>(heap / 100 * 15 / block, 2, 24);
 }
 

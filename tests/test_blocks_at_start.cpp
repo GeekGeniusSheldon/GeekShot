@@ -24,8 +24,8 @@ uint64_t held(uint64_t allowed, uint64_t other, uint64_t textures, uint64_t at_s
 
 int main() {
     using namespace vram_compact;
-    // 8% (2 to 12 blocks) below 8 GB to limit pinned preallocs, 15% (2 to 24 blocks) at >= 8 GB
-    const struct { uint64_t gb, blocks; } cards[] = {{2, 2}, {4, 2}, {6, 3}, {8, 9}, {12, 14}, {16, 19}, {24, 24}, {32, 24}};
+    // 8% (2 to 12 blocks) at 8 GB and below to limit pinned preallocs, 15% (2 to 24 blocks) above
+    const struct { uint64_t gb, blocks; } cards[] = {{2, 2}, {4, 2}, {6, 3}, {8, 5}, {12, 14}, {16, 19}, {24, 24}, {32, 24}};
     for (const auto& c : cards) {
         CHECK(blocks_at_start(c.gb * GB, kBlock, true, false) == c.blocks);
         // and none in a pool the sampled textures are not made in: nothing would fill them
@@ -33,9 +33,12 @@ int main() {
         // nor on an integrated GPU, whose heap is the PC's RAM: VMA would keep them for the whole run
         CHECK(blocks_at_start(c.gb * GB, kBlock, true, true) == 0);
     }
-    CHECK(blocks_at_start(8 * GB, 32 * MB, true, false) == 24);    // (RX_VK_IMAGE_BLOCK_MB=32: #2690's first table)
+    CHECK(blocks_at_start(8 * GB, 32 * MB, true, false) == 12);    // (RX_VK_IMAGE_BLOCK_MB=32, vma_block's on 8 GB)
+    // an 8 GB card reports 8176 to 8192 MB: the same blocks for each, as VMA's block sizes (vma_block) have it
+    CHECK(blocks_at_start(8176 * MB, 32 * MB, true, false) == 12 && blocks_at_start(8188 * MB, 32 * MB, true, false) == 12);
+    CHECK(blocks_at_start(8176 * MB, kBlock, true, false) == blocks_at_start(8 * GB, kBlock, true, false));
     CHECK(blocks_at_start(8 * GB, 0, true, false) == 0);
-    // a UHD Graphics with 16 GB of RAM: its driver reports about 8 GB, five blocks (640 MB) on a dedicated card's < 8 GB rule,
+    // a UHD Graphics with 16 GB of RAM: its driver reports about 8 GB, five blocks (640 MB) on a dedicated card's 8 GB rule,
     // and zero on an integrated GPU
     CHECK(blocks_at_start(8061 * MB, kBlock, true, false) == 5);
     CHECK(blocks_at_start(8061 * MB, kBlock, true, true) == 0);

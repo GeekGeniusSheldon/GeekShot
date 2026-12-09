@@ -78,6 +78,7 @@ struct StartNoteRefs {};   // (vk_draw.cpp: the start's kept references of the n
 static StartNoteRefs start_note_refs_kept;
 static bool prepare_stopped() { return false; }
 static size_t program_cache_fallback_steps() { return steps_guess; }
+static void pipelines_drawn_open() {}   // (vk_draw.cpp: the record of the keys play draws, opened before play)
 static void precompile_warm(Progress progress) {
     for (size_t d = 0; d <= warm_n; d += 997) if (progress) progress(d, warm_n);
     if (progress) progress(warm_n, warm_n);

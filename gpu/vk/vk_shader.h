@@ -134,8 +134,10 @@ uint64_t program_cache_stamp();   // (what the kept programs and pipelines are g
 bool pipelines_stamp_ok(uint64_t stamp);   // (a pipeline-side file of this translator, any program cache format up to this one)
 /// (longshot) RX_VK_MESH_FB_LAYOUT, read once (mesh_mode.h mesh_rule::fb_layout): the compute fallback's record layout
 uint32_t mesh_fallback_layout();
+/// (computes: and every kept compute program. stop: asked before each record is read; once it says so, the records not read yet
+/// go back in the list, read when first drawn)
 size_t program_cache_load_some(const std::unordered_set<uint64_t>& wanted, const std::function<void(Program&)>& fn,
-                               bool computes = true, bool fallbacks = false);   // (computes: and every kept compute program)
+                               bool computes = true, bool fallbacks = false, const std::function<bool()>& stop = {});
 /// The precompile of every shader of the game (longshot_shaders.bin, from builder/crates/build-assets/src/census.rs): how many programs it names, 0: none
 size_t seed_open();
 std::string seed_path();   // (longshot_shaders.bin, beside the game)

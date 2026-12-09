@@ -49,6 +49,9 @@ bool pipeline_keep_ready(uint64_t key, VkPipeline pl);
 bool note_key_holds(const Program& p, const PipeNote& n);
 /// Remember a noted state whose cache probe the waiting draw can take on first use.
 void pipeline_defer(uint64_t key);
+/// The same for a key whose pipeline was made ahead and destroyed before any draw took it: counted as let go
+/// (kept_released), so its first draw makes it again from the caches as one pipelines_undrawn_tick_at let go
+void pipeline_let_go(uint64_t key);
 void program_layout(Program& p);   // (ensure_layout)
 /// The compute program variants this install's play dispatched before (longshot_compute_variants.bin): key, variant
 std::vector<std::pair<uint64_t, uint64_t>> compute_variants_learned();

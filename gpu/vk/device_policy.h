@@ -41,6 +41,7 @@
 #include "intel_compiles.h"
 #include "mesh_mode.h"
 #include "mirror_budget.h"
+#include "pcache_load.h"
 #include "retired_give_back.h"
 #include "target_pool.h"
 #include "texture_budget.h"
@@ -677,7 +678,8 @@ struct DevicePolicy {
     // generation is, an off word none. Read (vk_main.cpp create_device: a level the queue's family does not list is not
     // asked, and is 0 after)
     uint32_t replay_queue_priority = 0;
-    // Linux with NVIDIA's own driver and 20 GB of RAM or less: the pipeline cache's file may be left unread, where
+    // Linux with NVIDIA's own driver and RAM with no room for it (ram_budget.h): the pipeline cache's file may be left
+    // unread, where
     // NVIDIA's own cache is warm and programs load at create (pcache_load.h decides with those). RX_VK_PCACHE_LOAD. Site
     // (vk_draw.cpp pcache_load_off), step 4
     bool pcache_small_pc = false;
@@ -759,7 +761,8 @@ struct DevicePolicy {
     // off, ...), and without buffer-pool mirrors keeps only the recorder thread (without_mirrors), which these flags do not
     // say. Site (gpu/vk/settings/), step 7
     bool threaded_auto_render = false, threaded_auto_recorder = false;
-    // Linux with 20 GB of RAM or less: the shader modules are let go after the precompile (1.5-1.8 GB); a memory shortfall
+    // Linux with RAM that has no room for them (ram_budget.h): the shader modules are let go after the precompile
+    // (1.5-1.8 GB); a memory shortfall
     // then does the same on any PC, at the site. RX_VK_DROP_MODULES, RX_VK_KEEP_MODULES. Site (vk_draw.cpp), step 2
     bool drop_modules_small_ram = false;
     // An unset HOS_NATIVE_ZSTD keeps the zstd decode's virtual core on an Intel integrated GPU (#1632's load freezes) and gives
@@ -859,7 +862,8 @@ inline DevicePolicy device_policy(const DeviceFacts& f) {
     p.present_gate = !f.windows && f.driver_id == VK_DRIVER_ID_NVIDIA_PROPRIETARY;
     p.vsync_auto_fifo = !f.windows && f.driver_id == VK_DRIVER_ID_NVIDIA_PROPRIETARY;
     p.replay_queue_priority = policy_rule::replay_queue_priority(f.game_queue_low, f.windows, f.driver_id, f.framegen);
-    p.pcache_small_pc = !f.windows && f.driver_id == VK_DRIVER_ID_NVIDIA_PROPRIETARY && (f.ram >> 20) && (f.ram >> 20) <= 20480;
+    p.pcache_small_pc = !f.windows && f.driver_id == VK_DRIVER_ID_NVIDIA_PROPRIETARY &&
+                        pcache_load::no_room((uint32_t)(f.ram >> 20), pcache_load::kFileMb);
     p.bc_small_runs = f.radv() || f.driver_id == VK_DRIVER_ID_NVIDIA_PROPRIETARY || f.amd_win();
 
     // sizes
@@ -897,7 +901,8 @@ inline DevicePolicy device_policy(const DeviceFacts& f) {
         const threaded::Choice cpu = threaded::auto_picks(f.cores_usable);
         p.threaded_auto_render = cpu.render_thread, p.threaded_auto_recorder = cpu.recorder_thread;
     }
-    p.drop_modules_small_ram = !f.windows && f.ram > 0 && f.ram <= 20 * kGB;
+    p.drop_modules_small_ram =
+        !f.windows && f.ram > 0 && !mkwvk::ram_budget::plan((uint32_t)(f.ram >> 20), 0, false).keep_modules;
     p.native_zstd_keep_core = f.intel() && f.integrated();
     return p;
 }
