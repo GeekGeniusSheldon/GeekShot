@@ -51,6 +51,7 @@ static int locked;
 #define LOCK() (locked++)
 #define UNLOCK() (locked--)
 static void pages_mark_used_locked(uint64_t addr, uint64_t size) { (void)addr, (void)size; }
+static void given_back_locked(uint64_t addr, uint64_t size, int back) { (void)addr, (void)size, (void)back; }
 
 /* what hos_region_alloc needs besides: the window, and the heap below the regions (no holes under it) */
 #define HOS_SPACE_END 0x8000000000ULL

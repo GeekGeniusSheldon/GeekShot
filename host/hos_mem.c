@@ -35,6 +35,53 @@ static uint64_t output_boot_addr, output_boot_bytes;
 static int output_boot_enabled;
 static unsigned output_page_changes;
 static int64_t pages_count_locked(uint64_t addr, uint64_t size, int map);
+/* (longshot, #3496) The pages the game has given back (FreeMemoryPages, a freed address region, svc UnmapPhysicalMemory, a smaller
+   heap) until it maps them again (AllocateMemoryPages, a new region, svc MapPhysicalMemory, a larger heap). A page given back may
+   still read: Linux keeps the window mapped and zeroes it, and pages under a Vulkan import stay committed, zeroed, on either
+   system. So a read that succeeds is no proof the game still keeps bytes there: hos_pages_given_back answers for a range (the
+   renderer's copy of a released program's code, nvn_native.c nvn_gpu_snapshot). Marked before the pages are zeroed or handed to
+   the system, so a copy that ends after that sees the mark. Given back: the pages wholly in the range (a free and a smaller heap
+   let go of those alone); mapped again: every page the range touches. A bit a 4 KB page, kept a GB of the window at a time (a GB
+   with none given back has no leaf). A leaf that cannot be made loses no mark: every range answers given back from then on */
+static uint64_t *given_bits[(HOS_GUEST_SPACE + (1ULL << 30) - 1) >> 30];
+static int given_lost;
+static void given_back_locked(uint64_t a, uint64_t n, int back) {
+    if (!n) return;
+    const uint64_t end = back ? (a + n) >> 12 : (a + n + 0xFFF) >> 12;
+    for (uint64_t p = back ? (a + 0xFFF) >> 12 : a >> 12; p < end && p < (HOS_GUEST_SPACE >> 12); p++) {
+        uint64_t **leaf = &given_bits[p >> 18];
+        if (!*leaf) {
+            if (!back) {   /* (none given back in this GB: on to the next) */
+                p |= (1ULL << 18) - 1;
+                continue;
+            }
+            if (!(*leaf = (uint64_t *)calloc(1ULL << 12, sizeof(uint64_t)))) {
+                given_lost = 1;
+                continue;
+            }
+        }
+        const uint64_t bit = 1ULL << (p & 63);
+        if (back) (*leaf)[(p >> 6) & 0xFFF] |= bit;
+        else (*leaf)[(p >> 6) & 0xFFF] &= ~bit;
+    }
+}
+void hos_pages_mark_given_back(uint64_t a, uint64_t n, int back) {
+    LOCK();
+    given_back_locked(a, n, back);
+    UNLOCK();
+}
+int hos_pages_given_back(uint64_t a, uint64_t n) {
+    if (!n) return 0;
+    LOCK();
+    int any = given_lost;
+    for (uint64_t p = a >> 12; !any && p < (a + n + 0xFFF) >> 12 && p < (HOS_GUEST_SPACE >> 12); p++) {
+        const uint64_t *leaf = given_bits[p >> 18];
+        if (!leaf) p |= (1ULL << 18) - 1;
+        else any = (leaf[(p >> 6) & 0xFFF] >> (p & 63)) & 1;
+    }
+    UNLOCK();
+    return any;
+}
 #define OUTPUT_BOOT_BYTES 0x790000ULL  /* 7.5 MiB of textures plus descriptors, rounded to 64 KiB */
 
 /* Address regions are handed out top-down from HOS_SPACE_END; the heap grows up from HOS_HEAP_BASE. A region being freed
@@ -219,6 +266,7 @@ static uint64_t region_alloc(uint64_t size, uint64_t align, int boot_output, int
         regions[at].addr = found;
         regions[at].size = size;
         regions[at].freeing = 0;   /* (the slot still holds the entry moved up from it, which may be being freed) */
+        given_back_locked(found, size, 0);
         nregions++;
         if (found < region_floor && found >= HOS_HEAP_BASE) region_floor = found;   /* (not the holes below) */
     }
@@ -315,6 +363,7 @@ void hos_region_free(uint64_t addr) {
         if (regions[i].addr == addr && !regions[i].freeing) {
             regions[i].freeing = 1;
             pages_mark_used_locked(regions[i].addr, regions[i].size);
+            given_back_locked(regions[i].addr, regions[i].size, 1);
             size = regions[i].size;
             found = 1;
             break;
@@ -386,6 +435,8 @@ HLE(_ZN2nn2os17SetMemoryHeapSizeEm) {
         RET(0xCA01);   /* svc::ResultOutOfMemory */
         return;
     }
+    if (size < hos_heap_size) hos_pages_mark_given_back(HOS_HEAP_BASE + size, hos_heap_size - size, 1);   /* (longshot) */
+    else if (size > hos_heap_size) hos_pages_mark_given_back(HOS_HEAP_BASE + hos_heap_size, size - hos_heap_size, 0);
     if (size < hos_heap_size) {
         memset(GP(HOS_HEAP_BASE + size), 0, hos_heap_size - size);
         HOS_WRITTEN(GP(HOS_HEAP_BASE + size), hos_heap_size - size);
@@ -537,6 +588,7 @@ HLE(_ZN2nn2os19AllocateMemoryPagesEmm) {
             return;
         }
         mapped_bytes += (uint64_t)pages_count_locked(a, n, 1);
+        given_back_locked(a, n, 0);
         pages_report_locked();
         UNLOCK();
     }
@@ -596,6 +648,7 @@ HLE(_ZN2nn2os15FreeMemoryPagesEmm) {
     }
     LOCK();   /* (longshot: no longer counted against the console's total, AllocateMemoryPages above) */
     mapped_bytes -= (uint64_t)pages_count_locked(ARG(0), ARG(1), 0);
+    given_back_locked(ARG(0), ARG(1), 1);
     pages_report_locked();
     UNLOCK();
     if (ARG(0) + ARG(1) > (1ULL << 32)) {   /* (mkw-recomp: the pair of AllocateMemoryPages' commit above) */

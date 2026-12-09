@@ -2209,6 +2209,13 @@ void release_rebound() {
     for (auto it = rebound.begin(); it != rebound.end();)
         if (bound_now(it->first)) ++it;
         else program_released(&it->second), it = rebound.erase(it);
+    // (and the released programs' code no live recording or queue's state binds: program_keep), timed: what it let go, said
+    const auto t0 = std::chrono::steady_clock::now();
+    const KeptDropped d = program_kept_drop(bound_now);
+    if (static int64_t n = 0; d.programs && (++n <= 20 || n % 1000 == 0))
+        logf("vk: kept program code let go at a present: %zu programs, %zu bytes, in %lld us (%zu programs kept now) (%lld)", d.programs,
+             d.bytes, (long long)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count(),
+             d.now, (long long)n);
 }
 
 /// The state ops (vk_state.h's NvnState, and the ubo gens kept beside it): s as op leaves it; false for an op that is not
@@ -10677,6 +10684,16 @@ void texture_released_of(const nvn_tex* t) {
 }
 void program_released_locked(const nvn_prog* p) {
     if (!p) return;
+    {   // (its code while a recording may bind it, read before the game can write its memory again), timed
+        const auto t0 = std::chrono::steady_clock::now();
+        const ProgramKept k = program_keep(p);
+        static std::atomic<int64_t> n{0};
+        if (const int64_t i = k.kept ? ++n : 0; i && (i <= 20 || i % 1000 == 0))
+            logf("vk: program serial %llx released while a recording may bind it: its code kept (%zu bytes, %u stages unread, read in "
+                 "%lld us; %zu programs kept now) (%lld)", (unsigned long long)p->serial, k.bytes, k.unread,
+                 (long long)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count(), k.now,
+                 (long long)i);
+    }
     programs_freed(p);   // (the program's life: the game's call, now; the replay's part follows in order below)
     if (!async_on()) {
         if (sync_waits_on() && blocked_n.load()) {   // (as texture releases, on held_mu)

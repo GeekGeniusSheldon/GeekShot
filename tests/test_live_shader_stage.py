@@ -24,23 +24,25 @@ FIXTURE = r'''
 #include <vector>
 
 constexpr uint32_t kControlSize = 216;
-struct Code { bool ok = false; uint64_t key = 0; uint8_t source_byte = 0; };
+struct Code { bool ok = false; uint64_t key = 0; uint8_t source_byte = 0; std::array<uint8_t, kControlSize> control{}; };
 struct nvn_stage_data { uint64_t control, data; };
 struct GuestProgram { uint64_t serial; uint32_t nstage; nvn_stage_data sd[6]; };
 struct NvnState { GuestProgram prog; };
 struct Program { bool failed = false; std::atomic<bool> ready{false}; };
 struct { bool native_mma = false; } dev;
+int guest_read(uint64_t p, void* out, uint64_t n);
 struct Guest {
     std::vector<uint8_t> ctl = std::vector<uint8_t>(kControlSize);
     std::vector<uint8_t> data = std::vector<uint8_t>(128);
     bool readable = true;
-    bool gpu_read(uint64_t p, void* out, size_t n) const {
-        const auto& bytes = (p & 1) ? ctl : data;
-        if (!readable || !p || n > bytes.size()) return false;
-        std::memcpy(out, bytes.data(), n);
-        return true;
-    }
+    int (*gpu_read)(uint64_t p, void* out, uint64_t n) = guest_read;   // (MkwVkHost's, which read_stage_bytes takes)
 } guest;
+int guest_read(uint64_t p, void* out, uint64_t n) {
+    const auto& bytes = (p & 1) ? guest.ctl : guest.data;
+    if (!guest.readable || !p || n > bytes.size()) return 0;
+    std::memcpy(out, bytes.data(), n);
+    return 1;
+}
 auto* host = &guest;
 bool control_end(const uint8_t* ctl, uint32_t* end) {
     *end = uint32_t(guest.data.size());
@@ -56,6 +58,7 @@ Code fake_parse(const uint8_t* ctl, const std::vector<uint8_t>& area) {
 @READERS@
 @LOWERER@
 @CODES@
+bool kept_codes(uint64_t, std::vector<SharedCode>&) { return false; }   // (HOS_NVN_PROG_KEEP's released programs: none here)
 @CODES_OF@
 std::function<void()> pending;
 void jobs_push(std::function<void()> work, bool, std::atomic<bool>*, std::function<void()>) {

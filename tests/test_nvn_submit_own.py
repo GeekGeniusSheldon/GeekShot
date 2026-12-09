@@ -243,6 +243,9 @@ static uint64_t held_count(void);   /* (the held submits come after the copies i
 @TYPES@
 static cmd_rec host_rec;
 static cmd_rec *cmd_host(nvn_cmd *o) { (void)o; return &host_rec; }
+static SRWLOCK cmd_lock = SRWLOCK_INIT;   /* (recording_lists': the one command buffer, slot 1) */
+static uint32_t cmd_next = 2;
+static cmd_rec *cmd_slot(uint32_t s) { return s == 1 ? &host_rec : NULL; }
 @NVN@
 static void check_handle(uint64_t h) {
     if (((const copy_prefix *)(uintptr_t)h - 1)->magic != COPY_MAGIC) die("command handle %#llx is not a live recording", (unsigned long long)h);
@@ -265,7 +268,7 @@ static uint64_t fx_end(nvn_cmd *o) {   /* (EndRecording's END and copy; the live
     put_hdr(cmd_alloc(o, 8), NOP_END, 8);
     o->hw_used -= 8;
     o->recording = 0;
-    return (uint64_t)(uintptr_t)flatten(host_rec.seg, (size_t)(host_rec.cur - host_rec.seg));
+    return (uint64_t)(uintptr_t)flatten(host_rec.seg, (size_t)(host_rec.cur - host_rec.seg), NULL, 0);
 }
 uint64_t fx_recording(void) {   /* (the game's: deferred texture binds of stage 1 and deferred uniform buffers of stage 1, two each) */
     Ctx c;
@@ -426,6 +429,10 @@ static std::mutex replay_mu;
 static int fx_erased;   // (program_released's: the program codes let go)
 static uint64_t fx_erased_serial;
 static void program_released(const nvn_prog *p) { fx_erased++, fx_erased_serial = p->serial; }
+struct KeptDropped {   // (HOS_NVN_PROG_KEEP's kept code: tests/test_nvn_program_keep.py)
+    size_t programs = 0, bytes = 0, now = 0;
+};
+static KeptDropped program_kept_drop(bool (*)(uint64_t)) { return {}; }
 struct State {
     nvn_prog prog{};
     bool has_prog = false;
@@ -987,7 +994,8 @@ BROKEN = [
 def sources():
     nvn = (ROOT / "host" / "nvn_native.c").read_text(encoding="utf-8")
     vk = (ROOT / "gpu" / "vk" / "vk_replay.cpp").read_text(encoding="utf-8")
-    types = "\n".join((between(nvn, "#define OP_RESERVE", "\n"), between(nvn, "typedef struct { uint64_t owner;", "\n")))
+    types = "\n".join((between(nvn, "#define OP_RESERVE", "\n"),   # (cmd_rec, then PSEEN)
+                       between(nvn, "typedef struct { uint64_t owner;", "\n#define CMD_CHUNK_BITS")))
     parts = [
         between(nvn, "#define NV(name)", "\n"),
         between(nvn, "#define NVN_OBJ_MIN", "\n"),

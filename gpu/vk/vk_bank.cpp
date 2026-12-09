@@ -24,6 +24,7 @@ namespace mkwvk {
 // (longshot) the seed's compute programs (vk_shader.cpp seed_program) have no bound program to read their layout from. Translated
 // with Maxwell's table instead, one kept the right key and the wrong storage buffers, and play would have used it as it was
 thread_local const uint8_t* seed_cs_control = nullptr;
+int kept_control(uint64_t serial, uint16_t stage, uint8_t* ctl);   // (vk_shader.cpp: a released program's kept control section)
 namespace {
 
 struct TexReg {
@@ -75,14 +76,16 @@ CsLayout cs_layout_of(const uint8_t* c) {   // (c: the control section from +0x5
     l.push = ((uint32_t)c[0xa9 - 0x58] * 4 + 15) & ~15u;
     return l;
 }
+std::mutex cs_mu;   // (cs_layout's layouts by program serial; a kept program's let go at the replay's turn for its release)
+std::unordered_map<uint64_t, CsLayout> cs_by_serial;
 CsLayout cs_layout(const NvnState& s) {
     if (seed_cs_control) return cs_layout_of(seed_cs_control + 0x58);
-    static std::mutex mu;
-    static std::unordered_map<uint64_t, CsLayout> by_serial;
-    std::lock_guard lk(mu);
-    if (auto it = by_serial.find(s.prog.serial); it != by_serial.end()) return it->second;
+    std::lock_guard lk(cs_mu);
+    if (auto it = cs_by_serial.find(s.prog.serial); it != cs_by_serial.end()) return it->second;
     CsLayout l;
-    for (uint32_t i = 0; i < s.prog.nstage && i < 6; i++) {
+    uint8_t kc[0xd8];   // (released after a recording bound it: the control section read at the release, as its code)
+    int kept = kept_control(s.prog.serial, 5, kc);
+    for (uint32_t i = 0; kept < 0 && i < s.prog.nstage && i < 6; i++) {
         uint8_t c[0x60];
         uint32_t magic = 0;
         uint16_t st = 0;
@@ -103,12 +106,22 @@ CsLayout cs_layout(const NvnState& s) {
         }
         break;
     }
-    if (by_serial.size() > 4096) by_serial.clear();
-    by_serial[s.prog.serial] = l;
+    if (kept < 0) kept = kept_control(s.prog.serial, 5, kc);   // (released during that read: the release's bytes)
+    if (kept >= 0) l = kept ? cs_layout_of(kc + 0x58) : CsLayout{};
+    if (cs_by_serial.size() > 4096) cs_by_serial.clear();
+    cs_by_serial[s.prog.serial] = l;
     return l;
 }
 
 } // namespace
+
+/// (longshot) A kept program's layout let go, at the replay's turn for its release (vk_shader.cpp's program_released): a look
+/// before that turn found the release's bytes, or a live read of a control section the game wrote before the release; from
+/// that turn on, a dispatch runs the code kept_control gives the control section of
+void cs_layout_forget(uint64_t serial) {
+    std::lock_guard lk(cs_mu);
+    cs_by_serial.erase(serial);
+}
 
 /// (EvilOOT) where the bound compute program's storage buffer table is in c0, and how many slots it has (vk_shader.cpp gives
 /// them to the translator: Eden's Maxwell layout had it at 0x310, NVN2 compute right after the uniform buffer table)

@@ -236,6 +236,23 @@ double shader_translate_ms();
 /// the jobs' behind the game included)
 double shader_translate_wait_ms();
 void program_released(const nvn_prog* p);
+/// (longshot) HOS_NVN_PROG_KEEP: at a program's release, on the game's thread, its stages' bytes if a recording may have bound
+/// it (MkwVkHost::nvn_program_bound), read by MkwVkHost::nvn_gpu_snapshot, for the draws after the release (codes_of, cs_layout);
+/// kept: a new entry (unread: its stages that did not read, which have no code); program_kept_drop, at a present, lets them go,
+/// and their code by serial, once no live recording and no queue's state binds them (bound: a queue's state has it bound)
+struct ProgramKept {
+    bool kept = false;
+    uint32_t unread = 0;
+    size_t bytes = 0, now = 0;   // (now: the programs kept)
+};
+ProgramKept program_keep(const nvn_prog* p);
+struct KeptDropped {
+    size_t programs = 0, bytes = 0, now = 0;
+};
+KeptDropped program_kept_drop(bool (*bound)(uint64_t serial));
+/// a kept program's control section (kControlSize bytes into ctl) of its stage of that type (5: compute): 1; 0 kept without
+/// one; -1 not kept (the program's memory, then)
+int kept_control(uint64_t serial, uint16_t stage, uint8_t* ctl);
 /// (longshot) A guest program as the game makes it (nvnProgramSetShaders), before any draw (vk_programs.cpp): its stages' code keys
 /// as Program::codes has them (vertex or mesh, fragment, task, the header-only stage; a compute program's stage in codes[0]),
 /// read from the game's memory now and hashed, nothing lowered. ok: it has a stage a draw or dispatch can use
