@@ -235,6 +235,18 @@ pub struct Session {
 }
 
 impl Session {
+    /// The game's services, for a check to read.
+    #[cfg(test)]
+    pub(super) fn services(&self) -> &Services {
+        &self.services
+    }
+
+    /// The game's services, for a check to set up.
+    #[cfg(test)]
+    pub(super) fn services_mut(&mut self) -> &mut Services {
+        &mut self.services
+    }
+
     /// A new game for the mod at `root` (its manifest read), nothing started.
     pub fn new(root: &Path, manifest: Arc<ModManifest>) -> Self {
         let world = World::new();

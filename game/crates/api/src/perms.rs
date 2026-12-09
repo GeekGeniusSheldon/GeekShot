@@ -308,6 +308,8 @@ struct Runner {
     setup: Grants,
     /// Its setup calls the game now.
     in_setup: bool,
+    /// Which run it is: each runner made takes the next ([`Perms::setup_run`]).
+    run: u64,
 }
 
 /// The permissions service.
@@ -320,6 +322,8 @@ pub struct Perms {
     any_bits: u64,
     /// The test runners ([`Perms::runner_of`]) by their ids.
     runners: BTreeMap<String, Runner>,
+    /// The runners made so far: the last one's run.
+    runs: u64,
     /// `permissions.changed` to fire: (mod, permission, granted).
     changed: Vec<(String, ManifestPermission, bool)>,
     /// The Mods tab draws the prompt (`Hosts::drawn`): without it nothing is asked, and a mod is told where to grant.
@@ -463,7 +467,9 @@ impl Perms {
         for old in std::mem::take(&mut self.runners).into_keys() {
             self.running.remove(&old);
         }
-        self.runners.insert(runner.to_owned(), Runner { of: of.to_owned(), setup, in_setup: false });
+        self.runs += 1;
+        let run = self.runs;
+        self.runners.insert(runner.to_owned(), Runner { of: of.to_owned(), setup, in_setup: false, run });
         self.follow();
     }
 
@@ -480,6 +486,20 @@ impl Perms {
     #[must_use]
     pub fn delivers(&self, id: &str, p: Permission) -> bool {
         self.holds_p(id, p) || self.runners.get(id).is_some_and(|r| r.setup.holds(p))
+    }
+
+    /// The run of the runner `id` while its setup calls the game, `None` otherwise: what the call leaves to do later
+    /// is marked with it ([`Perms::setup_runs`]).
+    #[must_use]
+    pub fn setup_run(&self, id: &str) -> Option<u64> {
+        self.runners.get(id).filter(|r| r.in_setup).map(|r| r.run)
+    }
+
+    /// The runners alive now whose setup holds `p`, as (their mod, their run): what their setup's calls left to do
+    /// (marked with [`Perms::setup_run`]) is done while they are, though the mod lacks `p` (`game.give`'s grants, given
+    /// by the frame's items step). The mod's other work still needs `p` of its own.
+    pub fn setup_runs(&self, p: Permission) -> impl Iterator<Item = (&str, u64)> {
+        self.runners.values().filter(move |r| r.setup.holds(p)).map(|r| (r.of.as_str(), r.run))
     }
 
     /// Each runner's grants made again from its mod's (and its setup's while it calls); then the bits.

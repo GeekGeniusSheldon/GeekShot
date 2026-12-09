@@ -34,11 +34,13 @@
 //! none, and a saved one with a key as known in every slot (`*`), so nothing granted before is granted twice in any slot.
 //!
 //! **A mod's tests** call as `tests:<id>` and hold their mod's grants: their grants and `pending()` are their mod's
-//! ([`owner_of`]), given while it runs, its keys theirs. A grant a test made is kept for that test run only: never in
-//! the file (a test run's grant, given or never saved, is not given again in a later game's play), and dropped when the
-//! run ends (a second run in the same game finds none of its keys known). A test's row makes none of the mod's own
-//! grants `known`, as it goes when the run ends; one given whose add is reported after the run ended is kept by its tag
-//! (`unreported`) through the poll that reports it, or for a while when none comes.
+//! ([`owner_of`]), given while it runs, its keys theirs; a Promise of theirs is the runner's. A grant their setup API
+//! made (`game.give`, with the runner's own `items.grant`) is given while its run goes on, though the mod lacks
+//! `items.grant`; the mod's others are not. A grant a test made is kept for that test run only: never in the file (a
+//! test run's grant, given or never saved, is not given again in a later game's play), and dropped when the run ends (a
+//! second run in the same game finds none of its keys known). A test's row makes none of the mod's own grants `known`,
+//! as it goes when the run ends; one given whose add is reported after the run ended is kept by its tag (`unreported`)
+//! through the poll that reports it, or for a while when none comes.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -148,11 +150,17 @@ pub struct Grant {
     told_full: bool,
     /// Made by a mod's tests: kept for this session only, not written to the file.
     from_tests: bool,
+    /// Made by a test runner's setup (`game.give`), its run: given while that runner is, though the mod lacks
+    /// `items.grant` ([`crate::perms::Perms::setup_runs`]).
+    setup_run: Option<u64>,
     /// Given, and the game's add of it reported (its `items.granted` fired).
     reported: bool,
     /// The game's pickup window shows it once given (`GrantOptions.show`; not kept in the file).
     show: bool,
     promise: Option<Promise>,
+    /// The runtime whose Promise it is (a mod's tests' grant is the mod's, its Promise the runner's): let go when that
+    /// one stops.
+    promise_of: String,
 }
 
 impl Grant {
@@ -169,9 +177,11 @@ impl Grant {
             given_at: 0,
             told_full: false,
             from_tests: false,
+            setup_run: None,
             reported: false,
             show: false,
             promise: None,
+            promise_of: String::new(),
         }
     }
 
@@ -547,10 +557,11 @@ impl ItemsService {
                         continue;
                     }
                     let mut n = Grant::new(&g.owner, &g.item, g.count, &g.key, g.state);
-                    (n.slot, n.from_tests) = (Some(to), g.from_tests);
+                    (n.slot, n.from_tests, n.setup_run) = (Some(to), g.from_tests, g.setup_run);
                     if g.state == GrantState::Given {
                         // (the playthrough saved as `to` has it; `from`'s file does not)
                         (n.tag, n.given_at, n.reported, n.promise) = (g.tag, g.given_at, g.reported, g.promise.take());
+                        n.promise_of.clone_from(&g.promise_of);
                         (g.state, g.tag) = (GrantState::Queued, 0);
                     }
                     copies.push(n);
@@ -619,13 +630,19 @@ impl ItemsService {
         (self.settled, self.window_seen, self.window_same) = (0, None, 0);
     }
 
-    /// A mod stopped: its windows go, and its grants still queued will show none (given at its next start, long after
-    /// it asked).
+    /// A runtime stopped (a mod): its windows go, its grants still queued will show none (given at its next start, long
+    /// after it asked), and the Promises it holds go (a test's grant of the mod's keeps the runner's).
     fn stopped(&mut self, owner: &str) {
         self.shows.retain(|s| s.owner != owner);
-        for g in self.grants.iter_mut().filter(|g| g.owner == owner) {
-            g.promise = None;
-            g.show = false;
+        // (one pass: show by the row's owner, the Promise by whose it is; a test's grant is the mod's, its Promise the
+        // runner's, let go when the run ends)
+        for g in &mut self.grants {
+            if g.owner == owner {
+                g.show = false;
+            }
+            if g.promise_of == owner {
+                g.promise = None;
+            }
         }
     }
 
@@ -652,6 +669,20 @@ fn knows(kept: Option<i32>, slot: Option<i32>) -> bool {
     kept == slot || kept == Some(EVERY_SLOT)
 }
 
+/// Whose grants the frame may give: the running mods that hold `items.grant`, and the grants of a running test
+/// runner's setup (its mod, its run).
+struct Granting<'a> {
+    mods: &'a [ModId],
+    setup: &'a [(ModId, u64)],
+}
+
+impl Granting<'_> {
+    fn may_give(&self, g: &Grant) -> bool {
+        self.mods.iter().any(|m| m.as_str() == g.owner)
+            || g.setup_run.is_some_and(|run| self.setup.iter().any(|(m, r)| *r == run && m.as_str() == g.owner))
+    }
+}
+
 /// The mod whose grants a caller's are: a mod's tests (`tests:<id>`) grant as their mod, which is the one that runs (a
 /// grant queued for `tests:<id>` would wait for ever).
 fn owner_of(id: &ModId) -> &str {
@@ -665,11 +696,11 @@ pub fn for_slot(slot: Option<i32>, now: Option<i32>) -> bool {
 }
 
 impl Services {
-    /// An item a mod's content declared, by its id (`"owner/name:id"`, `":id"` the mod's own), as its game name; any
-    /// other text as it is.
+    /// An item a mod's content declared, by its id (`"owner/name:id"`, `":id"` the mod's own, its tests' their mod's),
+    /// as its game name; any other text as it is.
     fn item_name(&self, id: &ModId, item: &str) -> String {
         if item.contains(':')
-            && let Some(n) = self.content_resolve(id, item)
+            && let Some(n) = self.content_resolve(&ModId::new(owner_of(id)), item)
         {
             return n;
         }
@@ -686,7 +717,18 @@ impl Services {
         } else {
             Vec::new()
         };
-        let grant = !grant_ids.is_empty();
+        // (a mod whose tests run: their setup API holds items.grant for its calls alone, and the grants it made
+        // (`game.give`) are given while the mod runs, though it lacks items.grant; its other grants are not. No runner
+        // in play)
+        let setup: Vec<(ModId, u64)> = self
+            .perms
+            .borrow()
+            .setup_runs(Permission::ItemsGrant)
+            .filter(|(of, _)| self.runs_id(of))
+            .map(|(of, run)| (ModId::new(of), run))
+            .collect();
+        let granting = Granting { mods: &grant_ids, setup: &setup };
+        let grant = !grant_ids.is_empty() || !setup.is_empty();
         let f = game_core::items::features();
         let has = f.checked || f.granted || f.give || f.held;
         let watch = (read || grant) && has;
@@ -725,7 +767,7 @@ impl Services {
             let serial = self.storage.get_mut().save_serial();
             if self.items.get_mut().may_give(serial, reloaded) && grant && f.give {
                 let now = self.storage.get_mut().slot(main);
-                self.give_one(main, &grant_ids, now, f.show);
+                self.give_one(main, &granting, now, f.show);
             }
             if f.show {
                 self.show_one(main);
@@ -889,14 +931,11 @@ impl Services {
     }
 
     /// Gives the first grant that may be given now; `show`: this build can show the pickup window.
-    fn give_one(&mut self, main: &MainThread, granting: &[ModId], now: Option<i32>, show: bool) {
+    fn give_one(&mut self, main: &MainThread, granting: &Granting<'_>, now: Option<i32>, show: bool) {
         let it = self.items.get_mut();
         let frames = it.frames;
         let Some(i) = it.grants.iter().position(|g| {
-            g.state == GrantState::Queued
-                && g.retry <= frames
-                && for_slot(g.slot, now)
-                && granting.iter().any(|m| m.as_str() == g.owner)
+            g.state == GrantState::Queued && g.retry <= frames && for_slot(g.slot, now) && granting.may_give(g)
         }) else {
             return;
         };
@@ -1073,7 +1112,9 @@ impl ItemsApi for Services {
         g.slot = slot;
         g.from_tests = test;
         g.show = options.show.unwrap_or(false);
+        g.setup_run = self.perms.borrow().setup_run(cx.mod_id.as_str());
         g.promise = Some(promise);
+        cx.mod_id.as_str().clone_into(&mut g.promise_of);
         it.grants.push(g);
         it.dirty = true;
         Ok(())
@@ -1879,6 +1920,31 @@ mod tests {
         assert!(!it.grants[1].show, "its waiting grant shows none when its mod starts again");
         it.taken(1, 2, true);
         assert_eq!(windows(&it), [("other/mod", 3)]);
+    }
+
+    /// A mod's stop: the rows it owns show nothing more, and the Promises it holds go, each by its own owner (a test's
+    /// grant is the mod's row with the runner's Promise; the last row, of another mod with the mod's Promise, pins the
+    /// two apart).
+    #[test]
+    fn a_stop_takes_the_shows_it_owns_and_the_promises_it_holds() {
+        let mut h = Host(std::sync::Arc::default());
+        let mut row = |owner: &str, promise_of: &str| {
+            let mut g = Grant::new(owner, "Item_Bomb", 1, "", GrantState::Queued);
+            (g.show, g.promise) = (true, Some(h.promise()));
+            promise_of.clone_into(&mut g.promise_of);
+            g
+        };
+        let rows = [
+            row("me/mod", "me/mod"),
+            row("me/mod", "tests:me/mod"),
+            row("other/mod", "other/mod"),
+            row("other/mod", "me/mod"),
+        ];
+        let mut it = ItemsService::default();
+        it.grants.extend(rows);
+        it.stopped("me/mod");
+        let left: Vec<_> = it.grants.iter().map(|g| (g.show, g.promise.is_some())).collect();
+        assert_eq!(left, [(false, false), (false, true), (true, true), (true, false)], "(show, a Promise) of each row");
     }
 
     #[test]

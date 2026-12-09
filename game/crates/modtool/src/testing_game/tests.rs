@@ -1786,6 +1786,171 @@ export default {
     assert_eq!(t.status, Status::Passed, "{t:?}");
 }
 
+/// The setup API's `game.give` gives its item though the mod lacks `items.grant`: the runner's setup holds it, and its
+/// grant is given while the mod's tests run. (Its setup held `items.grant` only for the call that queued the grant, so
+/// the frame's give never counted the mod: the grant waited for ever, never given, its Promise never settled.)
+#[test]
+fn game_give_is_given_though_the_mod_lacks_items_grant() {
+    let s = Scratch::new("give-without-grant");
+    s.write(
+        "mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/n", "name": "N", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "permissions": [], "multiplayer": "all" }"#,
+        ),
+    );
+    s.write("src/main.js", "export {};");
+    s.write(
+        "test/t.test.js",
+        r#"export default {
+  "game.give's item is given": async (game, assert) => {
+    game.enterMap("test-field");
+    await game.frames(1);
+    let result = null;
+    game.give("Item_Bomb", 2).then((r) => { result = r; });
+    await game.frames(3);
+    assert.deepEqual(game.grants.map((g) => [g.item, g.count, g.state]), [["Item_Bomb", 2, "given"]]);
+    assert.equal(result, "given");
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    let t = status_of(&r, "game.give's item is given");
+    assert_eq!(t.status, Status::Passed, "{t:?}");
+}
+
+/// The setup API's grant is given though the mod lacks `items.grant`, but no other grant of the mod's is: one the mod
+/// queued before its `items.grant` was taken back stays queued. (Every queued grant of the mod's was given while its
+/// tests ran.)
+#[test]
+fn game_give_gives_its_own_grant_alone() {
+    let s = Scratch::new("give-own-alone");
+    s.write(
+        "mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/o", "name": "O", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "permissions": ["items.grant"], "multiplayer": "all",
+  "settings": [{ "id": "key", "type": "text", "label": "Key" }] }"#,
+        ),
+    );
+    s.write(
+        "src/main.js",
+        r#"import { grant } from "longshot/items";
+import settings, { changed } from "longshot/settings";
+changed.on(() => void grant("Item_Arrow", { key: settings.get("key") }));"#,
+    );
+    s.write(
+        "test/t.test.js",
+        r#"export default {
+  "game.give's alone": async (game, assert) => {
+    game.enterMap("test-field");
+    game.setState({ mode: "movie" });
+    await game.frames(1);
+    game.setSetting("key", "old");
+    await game.frames(1);
+    game.revoke("items.grant");
+    await game.frames(1);
+    let result = null;
+    game.give("Item_Bomb").then((r) => { result = r; });
+    game.setState({ mode: "play" });
+    await game.frames(4);
+    assert.deepEqual(game.grants.map((g) => [g.item, g.state]), [["Item_Arrow", "queued"], ["Item_Bomb", "given"]]);
+    assert.equal(result, "given");
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    let t = status_of(&r, "game.give's alone");
+    assert_eq!(t.status, Status::Passed, "{t:?}");
+}
+
+/// A test run whose files throw as they load leaves no runner behind: its setup's grants reach nothing after, and a
+/// grant its files made as they loaded goes with it (as when a run ends), never given. (The mod runs first, holding
+/// `items.grant`, as in the game, where a mod's tests start once it runs.)
+#[test]
+fn a_runner_that_did_not_start_is_gone() {
+    let s = a_mod(
+        "runner-fails",
+        "export {};",
+        r#"import items from "longshot/items";
+items.grant("Item_Bomb", { key: "at-load" });
+throw new Error("at load");"#,
+    );
+    let text =
+        api::manifest::file::read(s.path(), usize::MAX).expect("read").expect("a mod.toml").json().expect("json");
+    let manifest = Arc::new(api::manifest::parse(&text, api::manifest::Reader::Player).expect("a manifest"));
+    let _one = ONE_GAME.lock().unwrap_or_else(PoisonError::into_inner);
+    let root = std::fs::canonicalize(s.path()).expect("the folder");
+    let mut session = session::Session::new(&root, manifest);
+    let grants = api::perms::Grants::from_names(["items.grant"]);
+    session.services_mut().perms.get_mut().started("local/t", grants);
+    let r = session.run(find_tests(s.path()), None, 0, &mut |_| {});
+    let why = r.expect_err("the runner failed to start");
+    assert!(why.contains("at load"), "its files threw, after their grant: {why}");
+    assert_eq!(session.services().grants_of("local/t"), [], "the failed run's grant is gone");
+    let perms = session.services().perms.borrow();
+    assert!(!perms.delivers("tests:local/t", api::bindings::Permission::ItemsGrant), "no runner left");
+}
+
+/// A Promise of `game.give`'s is the runner's: the mod turned off and on again before it is given, it is still
+/// settled. (The mod's stop let go of every Promise of its queue's, the runner's too.)
+#[test]
+fn game_give_s_promise_outlives_the_mod_s_stop() {
+    let s = a_mod(
+        "give-turn-off",
+        "export {};",
+        r#"export default {
+  "settled after a restart": async (game, assert) => {
+    game.enterMap("test-field");
+    game.setState({ mode: "movie" });
+    await game.frames(1);
+    let result = null;
+    game.give("Item_Bomb").then((r) => { result = r; });
+    await game.turnOff();
+    await game.turnOn();
+    game.setState({ mode: "play" });
+    await game.frames(4);
+    assert.deepEqual(game.grants.map((g) => [g.item, g.state]), [["Item_Bomb", "given"]]);
+    assert.equal(result, "given");
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    let t = status_of(&r, "settled after a restart");
+    assert_eq!(t.status, Status::Passed, "{t:?}");
+}
+
+/// A test's `game.give(":id")` names an item of its mod's content, as the mod's own `items.grant(":id")` does.
+#[test]
+fn game_give_takes_the_mod_s_own_item() {
+    let s = a_mod(
+        "give-own-item",
+        "export {};",
+        r#"export default {
+  "its own item": async (game, assert) => {
+    game.enterMap("test-field");
+    await game.frames(1);
+    assert.equal(game.content.error, null);
+    const result = await game.give(":Seven");
+    assert.equal(result, "given");
+    assert.deepEqual(game.grants.map((g) => [g.item, g.state]), [[game.content.names.Seven, "given"]]);
+  },
+};"#,
+    );
+    s.write(
+        "mod.toml",
+        crate::testing::toml_of(
+            &MANIFEST
+                .replace("\"state.read\", \"ui.hud\"", "\"content.add\"")
+                .replace("\"settings\":", "\"content\": \"src/content.js\", \"multiplayer\": \"all\", \"settings\":"),
+        ),
+    );
+    s.write("src/content.js", r#"import { item } from "longshot/content"; item({ id: "Seven", from: "Item_Test" });"#);
+    let r = run_dir(&s, None);
+    let t = status_of(&r, "its own item");
+    assert_eq!(t.status, Status::Passed, "{t:?}");
+}
+
 /// The two mods of the lib-and-dependent example (each in a folder of its own, beside the other) pass their tests.
 #[test]
 fn the_library_and_its_dependent_pass_their_tests() {
