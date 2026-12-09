@@ -66,7 +66,7 @@ struct DeviceFacts {
     // then: VK_EXT_memory_budget's budgets, or without the extension VMA's own estimate, 80% of the heaps; 0: not known)
     uint64_t allowed_at_start = 0;
     uint64_t ram = 0;               // (physical RAM; 0: not known)
-    bool rebar = false;             // (a discrete card with a DEVICE_LOCAL | HOST_VISIBLE memory type on its VRAM heap; no rule reads it yet)
+    bool rebar = false;             // (a discrete card with a DEVICE_LOCAL | HOST_VISIBLE memory type on its largest VRAM heap)
     // CPU
     unsigned cpus_all = 0, cpus_usable = 0;   // (hardware_concurrency; usable_cpus, the affinity mask's count)
     unsigned cores_usable = 0;   // (longshot: usable_cores, the physical cores among those, SMT siblings counted once; 0 unknown)
@@ -600,6 +600,7 @@ struct DevicePolicy {
     // lanes (sg32_stages: not GCN's, nor Vega's) and are full and a test shader on the device gives the shuffles' words. RX_VK_MMA_STAGE_B. Site (vk_coopmat.cpp
     // software_stage_b_wanted, choose_staged_b), step 7
     bool mma_stage_b_try = false;
+    bool cached_page_table = false;   // RADV 26.3.1, RX 6600 XT: virtual binding checks read hundreds of consecutive entries a frame
     // Mesa's Intel driver, with dynamic indexing of storage buffer arrays: the tables searched in loops, as Mesa inlines
     // the written-out form (Windows not tried). RX_VK_GM_LOOP. Site (vk_coopmat.cpp table_loop_wanted), step 7
     bool global_table_loop = false;
@@ -848,6 +849,10 @@ inline DevicePolicy device_policy(const DeviceFacts& f) {
     p.batch_submits = f.radv() && !f.radv_gcn() && !(f.rdna4() && f.discrete());
     p.mma_unroll_try = f.radv() || (f.rdna4() && f.driver_id == VK_DRIVER_ID_AMD_PROPRIETARY);
     p.mma_stage_b_try = f.radv() && (f.sg32_stages & VK_SHADER_STAGE_COMPUTE_BIT);
+    // 0x73ff is also used by mobile parts. Keep other models, drivers and large-BAR placements on the normal allocator.
+    p.cached_page_table = f.radv() && f.device_id == 0x73ff && f.discrete() && !f.rebar &&
+                          f.driver_version == VK_MAKE_API_VERSION(0, 26, 3, 1) &&
+                          std::strcmp(f.device_name, "AMD Radeon RX 6600 XT (RADV NAVI23)") == 0;
     p.global_table_loop = f.driver_id == VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA && f.storage_buffer_array_dynamic_indexing;
     p.occ_copy = f.driver_id == VK_DRIVER_ID_INTEL_PROPRIETARY_WINDOWS && f.discrete();
     const bool amd_prop_compiler = f.amd_win() && f.driver_info && std::strstr(f.driver_info, "proprietary shader compiler");
@@ -1111,6 +1116,7 @@ template <class Line> void device_policy_log(const DevicePolicy& p, const Device
         l.flag("batch_submits", p.batch_submits, p.set(Sw::batch_submits));
         l.flag("mma_unroll_try", p.mma_unroll_try);
         l.flag("mma_stage_b_try", p.mma_stage_b_try);
+        l.flag("cached_page_table", p.cached_page_table);
         l.flag("global_table_loop", p.global_table_loop);
         l.flag("occ_copy", p.occ_copy, p.set(Sw::occ_copy), "101.9154");
         l.flag("intel_side_by_side_auto", p.intel_side_by_side_auto, false, "101.9154");

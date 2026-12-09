@@ -131,6 +131,16 @@ int main() {
         CHECK(!c.wrong);
         c = page_table_cover(e.data(), other, 1, a, 4 * KB, 0xabc000ull);   // (another binding's run this submission)
         CHECK(c.wrong == 1 && c.conflicts == 1);
+        // Each prefix is a different visible set of writes. A newer partial unmap wins
+        // over a complete mapping; dropping pending writes exposes the backing entries again.
+        const PageTableRun ordered[] = {{0, 4, 0xabc000}, {1, 2, 0}, {2, 1, 0x123000}, {0, 4, 0xabc000}};
+        for (size_t prefix = 0; prefix <= 4; ++prefix) {
+            c = page_table_cover(e.data(), ordered, prefix, a + 4095, 8194, 0xabcfff);
+            const unsigned wrong[] = {0, 0, 2, 2, 0};
+            CHECK(c.pages == 4 && !c.outside && c.wrong == wrong[prefix] && c.conflicts == (prefix == 3));
+        }
+        e[1] = 0;
+        CHECK(page_table_cover(e.data(), nullptr, 0, a, 16 * KB, 0xabc000).wrong == 1);
     }
     {   // (PR #2103's review, L1: "the table-only path returns zero for a valid bound buffer outside the two windows or in a
         // virtual pool, whereas the old search reads the binding". Both cases as the game had them, through the renderer's rules)

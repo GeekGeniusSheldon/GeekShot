@@ -48,7 +48,7 @@ amd_retry_no_optimizer amd_cloth_no_optimizer fault_gate_serial task_mesh_fallba
 pcache_fetch_lock split_before_draw astc_on_cpu inline_deku_web_loads networks_left_out dma_buf_imports nv_checkpoints
 maxwell_bc4_pass_split
 allowance_at_count_rule
-mirrors ub_snapshot split_ub_flush native_float_add warp64 mesh_shared_warp batch_submits mma_unroll_try mma_stage_b_try global_table_loop occ_copy
+mirrors ub_snapshot split_ub_flush native_float_add warp64 mesh_shared_warp batch_submits mma_unroll_try mma_stage_b_try cached_page_table global_table_loop occ_copy
 intel_side_by_side_auto fsr4_tune fsr4_arrays_to_buffer fsr4_postpass_wave64 fsr4_compact_builds gpu_clock_adapt readback_late_newest acquire_ahead present_gate vsync_auto_fifo pcache_small_pc bc_small_runs small_vram_textures astc_bc_all
 room_in_blocks_rule squeeze_damped linux_hold_caps_budget dlss_cnn auto_render_third rtx rdna4 threaded_auto_render
 threaded_auto_recorder drop_modules_small_ram native_zstd_keep_core""".split()
@@ -586,6 +586,13 @@ RULES = [
     ("(long long)policy_rule::native_fadd_listed(VK_DRIVER_ID_AMD_PROPRIETARY, 0x7550, 0xFFFFFFFFu, true)", 0),
     ("(long long)[] { DeviceFacts f{}; f.driver_id = VK_DRIVER_ID_AMD_PROPRIETARY; f.device_id = 0x1114; f.driver_version = 0x8001a0; f.float32_atomic_add = true; f.windows = false; return device_policy(f).native_float_add; }()", 0),
     ("(long long)[] { DeviceFacts f{}; f.driver_id = VK_DRIVER_ID_AMD_PROPRIETARY; f.device_id = 0x1114; f.driver_version = 0x8001a0; f.float32_atomic_add = true; f.windows = true; return device_policy(f).native_float_add; }()", 1),
+    *[("(long long)[] { DeviceFacts f{}; f.driver_id = VK_DRIVER_ID_MESA_RADV; f.device_id = 0x73ff; "
+       'f.device_name = "AMD Radeon RX 6600 XT (RADV NAVI23)"; f.driver_version = 0x6803001; '
+       f"f.device_type = VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU; {change} return device_policy(f).cached_page_table; }}()", expected)
+      for change, expected in [("", 1), ("f.rebar = true;", 0), ('f.device_name = "AMD Radeon RX 6600M (RADV NAVI23)";', 0),
+                               ("++f.driver_version;", 0), ("f.device_id = 0x73bf;", 0),
+                               ("f.device_type = VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;", 0),
+                               ("f.driver_id = VK_DRIVER_ID_AMD_PROPRIETARY;", 0)]],
     # (equal_depth_bias: 0 on discrete Battlemage 0xE2xx and Mesa ANV; 64 on older/integrated Intel Windows families)
     ("(long long)policy_rule::equal_depth_bias(VK_DRIVER_ID_INTEL_PROPRIETARY_WINDOWS, 0xE20Cu)", 0),
     ("(long long)policy_rule::equal_depth_bias(VK_DRIVER_ID_INTEL_PROPRIETARY_WINDOWS, 0xE20Bu)", 0),
