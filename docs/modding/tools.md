@@ -426,6 +426,9 @@ input's when it is a dump's folder; with the game's own readers. It fetches noth
   code such as `USen`, or a language such as `en-US`; default: the game's).
 - The document: `{"data": 1, "notice", "longshot", "made", "game": {"language", "languages"}, "lists": {name:
   [rows]}}`, each row an object with a `"name"`, each list sorted, so two runs on one game give the same lists.
+- The game's files name its flags by hash only: a row of `flags` is named from Longshot's [flag name
+  list](flag-names.md) when the list has its hash, with its `category` and `meaning`, else by the hash; its `hash`
+  is always there.
 
 **Never share it.** It carries a notice near its start: *"longshot mod data: made on this PC from the player's own game
 (its names and texts). Keep it on this PC: never put it in a mod, a package, a repository, an issue or a chat."*

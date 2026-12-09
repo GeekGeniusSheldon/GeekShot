@@ -54,6 +54,7 @@ How to do one thing, each starting with an example:
 - [Rules](rules.md): data rules for damage, an actor's life and rewards, applied by the game on its own threads.
 - [Writes](writes.md): changing the game's flags and Link's values, and what a write means for a save.
 - [The game's moments](game-events.md): maps loading, saves, flags changing, the pause.
+- [Flag names](flag-names.md): the game's flags by name, by category, for trackers and achievements.
 - [Content](content.md): adding items, actors (and their components), models, placements, texts and flags.
 - [Assets](assets.md): skins (PNG images on a copied actor's model), models of your own and animations (glTF, through
   `Longshot.exe mod anim`).

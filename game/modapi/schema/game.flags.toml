@@ -12,7 +12,8 @@
 name = "game.flags"
 since = "0.1"
 doc = """The game's flags, by name. The game's files do not name its flags, so Longshot ships a name list that the \
-community extends (spec 9.2); a name that is not in it is refused rather than guessed."""
+community extends (spec 9.2): [flag-names.md](flag-names.md), with each flag's kind, category and what is known of \
+it. A name is checked against the game's own flags by its hash: one the game does not have is refused rather than guessed."""
 
 [[function]]
 name = "get"
@@ -31,7 +32,7 @@ name = "has"
 since = "0.1"
 permission = "state.read"
 contexts = ["mod"]
-doc = "Whether a flag of that name is in this build's name list."
+doc = "Whether the game has a flag of that name that `get` reads (a switch, a counter or an enum; a BoolExp is `evaluate`'s, a text `text`'s)."
 params = [{ name = "name", type = "string", doc = "The flag's name, as `get` takes it." }]
 returns = { type = "bool", doc = "True when `get` would find it." }
 
