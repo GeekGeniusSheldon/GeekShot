@@ -179,6 +179,8 @@ typedef struct { int32_t value; int32_t index; } nvn_p_flag;
 typedef struct { int32_t mode; int32_t snapped; uint64_t addr, x, y; } nvn_p_render_cond;   /* render when the counters at addr, addr + 16 are equal (0) / differ (1) */
 typedef struct { float n, f; } nvn_p_depth_range;
 typedef struct { const nvn_prog *prog; int32_t stages; } nvn_p_bind_program;
+/* (longshot) a bind with the program as it was at the bind: a NOP_BIND_PROGRAM record this long carries it (nvn_native.c) */
+typedef struct { nvn_p_bind_program b; nvn_prog prog; } nvn_p_bind_program_at;
 typedef struct { int32_t kind; uint8_t bytes[0x18]; } nvn_p_bind_state;   /* kind: 0 blend 1 color 2 channel mask 3 multisample 4 polygon 5 depth-stencil */
 typedef struct { int32_t first, n; uint32_t st[16]; } nvn_p_bind_vattr;
 typedef struct { int32_t first, n; nvn_vs_st st[16]; } nvn_p_bind_vstream;

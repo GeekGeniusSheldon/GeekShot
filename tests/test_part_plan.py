@@ -15,6 +15,9 @@ replay (the same state ops, conditions read from a fake guest memory) gives the 
   - uniform updates: an update of no bytes, or with fewer bytes than it says, is not counted
   - occlusion: the walk takes queries in its copy of the state only (no queries noted for the part, no runs queued)
   - fault: =check-fault's walk, which leaves out the texture binds, differs from the replay
+  - program copy: a program bind whose record carries the program as it was at the bind (nvn_p_bind_program_at) gives
+    the walk that program, not the object as it is now; the same program again keeps bind_gen; a record of the pointer
+    alone gives the object
   - fields: the compare names each NvnState member that differs; vk_state.h's members are all compared but grid
 
 Then the controls: each with one piece of the walk broken must fail.
@@ -101,6 +104,7 @@ static bool occ_queries_on() { return occ_on_now; }
 static int64_t ub_gen = 0;
 static uint64_t the_gens[8] = {1, 2, 3, 4, 5, 6, 7, 8};
 static const uint64_t* ubo_gen_for(const NvnState&) { return the_gens; }
+static void note_rebound(const nvn_prog&) {}   // (apply_state<true>'s alone: the walk's <false> never calls it)
 """
 
 HARNESS = r"""
@@ -515,6 +519,56 @@ static void occlusion() {
     occ_host = nullptr;
 }
 
+/// A program bind's record that carries the program as it was at the bind (nvn_p_bind_program_at, HOS_NVN_PROG_COPY): the
+/// walk's state takes that copy, as the replay does, not the object the record points at (the game set it again since). The
+/// model replay runs the same apply_state, so the program each cut must begin with is checked here as a value: serial 0x11
+/// is the bind's, 0x12 the object's now
+static void program_copy() {
+    static nvn_prog at_bind, live;
+    std::memset(&at_bind, 0, sizeof at_bind);
+    std::memset(&live, 0, sizeof live);
+    at_bind.nstage = 2, at_bind.serial = 0x11;
+    live.nstage = 2, live.serial = 0x12;
+    const nvn_p_bind_program_at with_copy{{&live, 0x1f}, at_bind};
+    fresh();
+    Stream st;
+    st.op(NOP_BIND_PROGRAM, with_copy);
+    tail(st);
+    plan_run(plan, s0, gens0, st.at(0), nullptr, false);
+    CHECK(plan.n == 1, "the copy: %d cuts, not 1", (int)plan.n);
+    if (plan.n == 1) {
+        const NvnState& c = plan.cuts[0].s;
+        CHECK(c.has_prog && c.prog.serial == 0x11, "the walk begins the part with serial 0x%llx, the bind's was 0x11",
+              (unsigned long long)c.prog.serial);
+        CHECK(c.bind_gen == s0.bind_gen + 1, "the copy: bind_gen %llu, not %llu", (unsigned long long)c.bind_gen,
+              (unsigned long long)s0.bind_gen + 1);
+    }
+    CHECK(replay_model(st, 0, s0, gens0, plan) == 0, "the copy: the walk's cut differs from the replay");
+    // the same program bound again, its object set again since: its descriptors stand, bind_gen kept
+    static NvnState bound;
+    std::memcpy(&bound, &s0, sizeof bound);
+    bound.prog = at_bind, bound.has_prog = true;
+    fresh();
+    Stream again;
+    again.op(NOP_BIND_PROGRAM, with_copy);
+    tail(again);
+    plan_run(plan, bound, gens0, again.at(0), nullptr, false);
+    CHECK(plan.n == 1 && plan.cuts[0].s.bind_gen == bound.bind_gen && plan.cuts[0].s.prog.serial == 0x11,
+          "the same program again: %d cuts, bind_gen %llu (was %llu), serial 0x%llx", (int)plan.n,
+          plan.n ? (unsigned long long)plan.cuts[0].s.bind_gen : 0ull, (unsigned long long)bound.bind_gen,
+          plan.n ? (unsigned long long)plan.cuts[0].s.prog.serial : 0ull);
+    // the pointer alone (HOS_NVN_PROG_COPY=0, or an older exe): the object as it is
+    fresh();
+    Stream pointer;
+    pointer.op(NOP_BIND_PROGRAM, nvn_p_bind_program{&live, 0x1f});
+    tail(pointer);
+    plan_run(plan, s0, gens0, pointer.at(0), nullptr, false);
+    CHECK(plan.n == 1 && plan.cuts[0].s.has_prog && plan.cuts[0].s.prog.serial == 0x12,
+          "the pointer alone: %d cuts, serial 0x%llx, not the object's 0x12", (int)plan.n,
+          plan.n ? (unsigned long long)plan.cuts[0].s.prog.serial : 0ull);
+    CHECK(replay_model(pointer, 0, s0, gens0, plan) == 0, "the pointer alone: the walk's cut differs from the replay");
+}
+
 static void fault() {
     fresh();
     Stream st;
@@ -561,6 +615,7 @@ int main() {
     conditions();
     wait();
     uniform_updates();
+    program_copy();
     occlusion();
     clears();
     hooks();
@@ -639,6 +694,8 @@ VARIANTS = {
                                "    if (const char* what = nullptr) {"),
     "before-draw-ignored": ("            if (part_ends_before_draw()) want = true;\n            else cut(p + h.size);",
                             "            cut(p + h.size);"),
+    "bind-copy-ignored": ("        if (prog && avail >= sizeof(nvn_p_bind_program_at)) {", "        if (false) {"),
+    "bind-copy-unguarded": ("prog && avail >= sizeof(nvn_p_bind_program_at)", "prog"),
     "grid-compared": ("    PLAN_FIELD(occ_overflow), PLAN_FIELD(occ_color),", "    PLAN_FIELD(occ_overflow), PLAN_FIELD(occ_color), PLAN_FIELD(grid),"),
 }
 
