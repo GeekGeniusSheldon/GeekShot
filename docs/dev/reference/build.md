@@ -482,9 +482,12 @@ linux-x64|windows-x64] [--output json|text]` installs a release's `longshot-buil
 manifest's stamps). The launcher calls it for every version it installs; the steps and the delta rules are
 [releases](releases.md#deltas-applied)'s:
 
-1. The forge's published releases listed (`https://git.magicbean.dev/api/v1/repos/MagicBeanDev/Longshot/releases`,
-   50 a page), asked of `git-cdn.magicbean.dev` first, then of git.magicbean.dev itself; `stable` and `nightly` are
-   their channel's newest, a tag not in the list is asked for by its tag.
+1. The published releases listed: the release mirror's `https://releases.magicbean.dev/MagicBeanDev/Longshot/releases.json`
+   first (one file, no Worker in front; MagicBeanDev/Release's `scripts/mirror.py` writes it after each release),
+   else the forge's (`https://git.magicbean.dev/api/v1/repos/MagicBeanDev/Longshot/releases`, 50 a page), asked of
+   `git-cdn.magicbean.dev` first, then of git.magicbean.dev itself; `stable` and `nightly` are their channel's newest,
+   a tag not in the list is asked for by its tag. A release taken from the mirror's list is confirmed with
+   git.magicbean.dev itself before it is installed: one the forge no longer publishes is refused (`no_such_release`).
 2. Its `SHA256SUMS` checked against `SHA256SUMS.sig` with the release key the builder carries
    (`scripts/release_keys.json`; `LONGSHOT_LAUNCHER_TRUST` or `LONGSHOT_TRUST` naming one more PEM key, for a test
    release).
@@ -498,7 +501,10 @@ manifest's stamps). The launcher calls it for every version it installs; the ste
 
 Every download is an anonymous `GET` over https by the system's curl (Windows' own `System32\curl.exe`), redirects
 followed over https only; no token or cookie is sent, so none can follow a redirect to the forge's storage.
-`LONGSHOT_NO_CDN=1` (or `LONGSHOT_LAUNCHER_NO_CDN=1`) asks git.magicbean.dev alone. It is cancellable (the progress
+`LONGSHOT_NO_CDN=1` (or `LONGSHOT_LAUNCHER_NO_CDN=1`) asks git.magicbean.dev alone. A file linked on the mirror that
+fails is asked of the forge's same path (edge first); `LONGSHOT_NO_MIRROR=1` (or `LONGSHOT_LAUNCHER_NO_MIRROR=1`) skips the mirror, and so do the CDN switches: with those,
+git.magicbean.dev alone. The forge has 10 seconds to confirm a release taken from the mirror's list: a 404, a
+draft or another release answered refuse it; a timeout or another HTTP error leaves the mirror's signed release taken. It is cancellable (the progress
 window's Cancel in the builder's windows; a launcher ends the process, and the next fetch clears what was left). With
 `--output json` it says `fetch_progress` events, its `log` lines (which delta, why a fall back), then `fetched` or an
 `error` ([events](build-events.md#the-events)). Exit status 0 done, 1 stopped.

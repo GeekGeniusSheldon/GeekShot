@@ -92,7 +92,7 @@ impl Curl {
             if self.cancel.is_set() {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(NetError { text: "cancelled".into(), cancelled: true });
+                return Err(NetError { text: "cancelled".into(), cancelled: true, status: None });
             }
             match child.try_wait() {
                 Ok(Some(s)) => break s,
@@ -118,15 +118,30 @@ impl Curl {
             Ok(answer)
         } else {
             let why = said.trim().lines().last().unwrap_or("").trim_start_matches("curl: ").to_string();
-            Err(NetError::new(if why.is_empty() { format!("curl failed ({status})") } else { why }))
+            let why = if why.is_empty() { format!("curl failed ({status})") } else { why };
+            // (-f: an error answer is "The requested URL returned error: <status>")
+            Err(match http_status(&said) {
+                Some(code) => NetError::http(code, why),
+                None => NetError::new(why),
+            })
         }
     }
 }
 
+/// The HTTP status curl -f reports for an error answer.
+fn http_status(said: &str) -> Option<u16> {
+    let rest = said.rsplit_once("returned error: ")?.1;
+    rest.get(..3)?.parse().ok()
+}
+
 impl Net for Curl {
     fn text(&self, url: &str, max: u64) -> Result<String, NetError> {
-        let most = max.to_string();
-        let args = ["--max-time", "120", "-H", "Accept: application/json", "--max-filesize", &most, url];
+        self.text_within(url, max, 120)
+    }
+
+    fn text_within(&self, url: &str, max: u64, seconds: u64) -> Result<String, NetError> {
+        let (most, time) = (max.to_string(), seconds.to_string());
+        let args = ["--max-time", &time, "-H", "Accept: application/json", "--max-filesize", &most, url];
         let bytes = self.run(&args, None, max, &mut |_| {})?;
         String::from_utf8(bytes).map_err(|_| NetError::new(format!("{url}: not text")))
     }
@@ -134,5 +149,18 @@ impl Net for Curl {
     fn download(&self, url: &str, to: &Path, max: u64, progress: &mut dyn FnMut(u64)) -> Result<(), NetError> {
         let _ = std::fs::remove_file(to);
         self.run(&["--max-filesize", &max.to_string(), url], Some(to), max, progress).map(|_| ())
+    }
+}
+
+#[cfg(test)]
+mod status_tests {
+    #[test]
+    fn an_error_answer_s_status() {
+        assert_eq!(super::http_status("curl: (22) The requested URL returned error: 404\n"), Some(404));
+        assert_eq!(
+            super::http_status("curl: (22) The requested URL returned error: 503 Service Unavailable"),
+            Some(503)
+        );
+        assert_eq!(super::http_status("curl: (6) Could not resolve host: v4.0.404.example"), None);
     }
 }
