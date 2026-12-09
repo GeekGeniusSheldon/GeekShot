@@ -47,13 +47,13 @@ class Schedule(unittest.TestCase):
     def test_times_file(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "times.json")
-            self.assertEqual(run_all.load_times(path), {})   # (missing)
+            self.assertEqual(run_all.load_times(path, root=None), {})   # (missing)
             with open(path, "w", encoding="utf-8") as f:
                 f.write("{not json")
-            self.assertEqual(run_all.load_times(path), {})   # (unreadable)
+            self.assertEqual(run_all.load_times(path, root=None), {})   # (unreadable)
             with open(path, "w", encoding="utf-8") as f:
                 json.dump({run_all.OS: {"a": 3, "b": "x", "c": True, "d": 2.5}, "other": {"a": 9}}, f)
-            self.assertEqual(run_all.load_times(path), {"a": 3.0, "d": 2.5})
+            self.assertEqual(run_all.load_times(path, root=None), {"a": 3.0, "d": 2.5})
 
             class Ran:
                 def __init__(self, name, secs):

@@ -970,20 +970,27 @@ impl World {
         locations::set(Location::items_addOrRemove, change);
         // the pickup window: the UI's screens (a holder of their manager), the manager's look-up of the window's
         // screen by its key, and the event action that asks the window to show an item
+        // (in a region of their own, as the animations' are: allocated with the world's, they moved every later fake
+        // address, and the expressions and statues examples' animation and pose tests failed on main from #3615)
         PICKUP.with_borrow_mut(|p| *p = PickUp::default());
-        let screen = self.alloc(0x400);
-        let manager = self.alloc(8);
-        let holder = self.alloc(8);
+        host_sys::fake::map(PICKUP_BASE, 0x2000);
+        let (screen, manager, holder, global, look, window) = (
+            PICKUP_BASE,
+            PICKUP_BASE + 0x1000,
+            PICKUP_BASE + 0x1010,
+            PICKUP_BASE + 0x1020,
+            PICKUP_BASE + 0x1030,
+            PICKUP_BASE + 0x1040,
+        );
         host_sys::fake::write_u64(holder, manager);
-        self.global(Location::saves_screenMgrRef, holder);
-        let look = self.alloc(8);
+        host_sys::fake::write_u64(global, holder);
+        locations::set(Location::saves_screenMgrRef, global);
         host_sys::fake::add_function(look, move |a| {
             use game_core::layout::items as li;
             let found = a[0] == manager && a[1] == li::PICKUP_SCREEN_KEY;
             host_sys::call::CallResult { x0: if found { screen } else { 0 }, ..Default::default() }
         });
         locations::set(Location::items_uiScreen, look);
-        let window = self.alloc(8);
         host_sys::fake::add_function(window, move |a| {
             use game_core::layout::items as li;
             let event = a[0];
@@ -2236,6 +2243,8 @@ const BASE_STATES: [&str; 3] = ["Idle", "Walk", "Roll"];
 
 /// Where the animation controllers and their texts live: a region of their own, so that no other fake address moves.
 const ANIM_BASE: u64 = 0x20_0000_0000;
+/// Where the pickup window's screen, its manager and the two functions live (make_items): a region of their own too.
+const PICKUP_BASE: u64 = 0x30_0000_0000;
 
 thread_local! {
     static ANIM_MEM: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };

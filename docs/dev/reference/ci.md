@@ -19,12 +19,146 @@ tools ([`longshot-tools.yml`](https://git.magicbean.dev/MagicBeanAdmin/Release/s
 
 | Workflow | When | What it does |
 |---|---|---|
-| `ci.yml` | Pull request, push to `main` | `changes`: what the rest needs (the [CI images](#the-ci-images), and whether the compiling jobs run); `lint`: pre-commit on the changed files, ShellCheck on `scripts/` and actionlint; `third-party`: `scripts/check_third_party.py` and the guide screenshots' source review; `rust`: rustfmt, clippy, the generated files compared (`schema-gen --check`, `ffi-gen --check`), `cargo test` (with clang, lld and llvm-mc), then the synthetic game end to end from the same build; `host-windows`: the host's C for Windows with llvm-mingw; `renderer`: the renderer built alone (`longshot-builder dev compile --only renderer`, a developer's builder from cargo, tools.lock's compilers), for Linux and for Windows, each without and with AMD FSR 4; `tests`: `tests/run_all.py --strict` in 2 parts (1200 s a check; every part builds the developer `longshot-builder` first, for the site-hook checks, and runs the checks that declare `RUN_ALL_ALONE` (they measure time or CPU) one at a time after the others; the part whose checks run the release `longshot-builder` or `tests/test_lifter.py` builds those first; the shader recompiler's SPIR-V fixtures are three of its checks); `website`: the website's checks (`scripts/website_check.sh`), its `dist/` kept for the preview. On a pull request, `changes` skips `rust` and `host-windows` when [only docs change](#what-a-pull-request-runs), and `renderer` when no renderer file does |
-| `pr-description.yml` | Pull request (opened, edited, pushed) | The title (a Conventional Commit) and the description against the template (`scripts/check_pr_description.py`), with main's script: no code of the pull request's runs. The title is here, not in `ci.yml`, because a title edit runs this file, and an edit's run of `ci.yml` would cancel the code's checks |
+| `ci.yml` | Pull request (opened, pushed, reopened, edited), push to `main`, by hand | The checks, in [three tiers](#the-tiers): `Fast` on every push, `Full` once the pull request is ready, the rest on `main` |
+| `pr-description.yml` | Pull request (opened, edited, pushed) | The title (a Conventional Commit) and the description against the template (`scripts/check_pr_description.py`), with main's script: no code of the pull request's runs |
 | `third-party.yml` | Nightly, by hand | The third-party parts compared with their upstream archives (`check_third_party.py --upstream`); the per-change check is `ci.yml`'s `third-party` |
 | `tools-check.yml` | By hand (any branch) | Check tools: the build tools named made twice from their pins (`builder/tools/make.sh --check`) on a check runner, nothing uploaded ([bumping a tool](releases.md#bumping-a-tool)) |
 | `vulkan-dlss.yml` | By hand | The Windows Vulkan back end built with NVIDIA's DLSS SDK, NVIDIA Streamline's MIT headers (DLSS Frame Generation, `third_party/streamline`) and AMD FSR 4 |
 | `vulkan-fixtures.yml` | By hand | The authored Vulkan fixtures on Mesa's software driver |
+
+### The tiers
+
+The runners are few, so `ci.yml` spends them where they count: a quick answer on every push, the whole set once a pull
+request is ready, the most expensive checks only on `main`.
+
+| Tier | When | Jobs |
+|---|---|---|
+| **Fast** | every pull request event, work in progress too; `main` | `plan`, `lint`, `third-party`, `website`, `quick` |
+| **Full** | a pull request that is not WIP; `main` | `build`, then `rust`, `windows-compile`, `renderer` and `tests` (in parts) |
+| **Main** | a push to `main`; a run by hand with **tier** `main` | Full, and in the same jobs: the renderer for Windows and with AMD FSR 4 on both, the checks that declare `RUN_ALL_ALONE`, the builder end to end, the checks' timings (`times`), every cache write |
+
+A run by hand (*Actions > CI > Run workflow*, any branch) takes a **tier**: `fast`, `full` or `main`. `main` is how a
+branch tries what only `main` runs; it writes no cache.
+
+### The jobs
+
+| Job | Tier | What it does |
+|---|---|---|
+| `plan` | every run | What the rest needs ([scripts/ci_changes.py](../../../scripts/ci_changes.py), the base's on a pull request; never the pull request's own): the tier, what [passes through](#an-edit-runs-nothing-twice), whether the compiling jobs, the renderer and its FSR 4 compile are needed ([below](#what-a-pull-request-runs)), the tests' parts (3), whether caches are written; the [CI images](#the-ci-images); mise.toml's Rust |
+| `lint` | Fast | pre-commit on the changed files, ShellCheck on `scripts/`, actionlint |
+| `third-party` | Fast | `scripts/check_third_party.py` and the guide screenshots' source review |
+| `website` | Fast | the website's checks (`scripts/website_check.sh`), its `dist/` kept for the [preview](#the-websites-preview) |
+| `quick` | Fast | rustfmt; `cargo check --workspace --all-targets`; on a pull request, the game-free checks the change touches that took 30 s or less on `main` (`run_all.py --changed <base> --budget 30 --skip-alone --strict`, by the newest timings `main` left, else the committed `tests/run_all_times.json`) |
+| `build` | Full | what the later jobs would each build, [built once](#the-build-artifact): the generated shaders, `longshot-builder` (dev and release), crash's `record_child`, the tests' libraries (`run_all.py --build-libs`) |
+| `rust` | Full, when code changes | clippy, the generated files compared (`schema-gen --check`, `ffi-gen --check`), `cargo nextest run` (with clang, lld and llvm-mc) and `cargo test --doc`; on `main`, the synthetic game end to end from the same build (`LONGSHOT_E2E=1`: the image's clang, which targets AArch64, and lld, or it fails), and the tests and doc tests again in release |
+| `windows-compile` | Full, when code changes | every unit of `host/`, `game/` and `gpu/` a player's Windows build compiles, with its flags, `-fsyntax-only` with llvm-mingw (`check_host_compile.py --dirs host,game,gpu`) |
+| `renderer` | Full, when the renderer changes | the renderer built alone (`longshot-builder dev compile --only renderer`, the build job's builder, tools.lock's compilers) for Linux, and again with AMD FSR 4 when the change touches it; on `main`, for Linux and Windows, each without and with AMD FSR 4, one after another |
+| `tests` | Full | `tests/run_all.py --strict --shard K/3` (1200 s a check; `--deadline` 10 minutes before the job's 90, so its summary is always printed), with the build job's builder, `record_child` and libraries; a pull request skips the checks that declare `RUN_ALL_ALONE` (they measure time or CPU) |
+| `times` | Main | each part's timings put together; a push to `main` saves them as the cache the next runs' parts split by, a run by hand keeps them as the artifact `run-all-times` (a day) |
+| `Fast`, `Full` | every run | the summaries, `main`'s [required checks](#required-checks) |
+
+### Gating: WIP, Fast and Full
+
+A pull request whose title starts with `WIP:` or `[WIP]` (in any case, after any leading spaces: the prefixes of
+`check_pr_description.py`'s `is_draft` and `strip_wip`, which `forge.py` and `pr-description.yml` use too) runs Fast
+alone; `Full` shows as skipped, which Forgejo counts as passed. That is fine: Forgejo itself refuses to merge a WIP pull
+request (its merge check, `ErrIsWorkInProgress`), so a skipped `Full` never lets one in. Taking `WIP:` off
+(`forge.py pr ready`) is an `edited` event: it runs Full on the same commit. A new push runs Fast, and Full when the
+pull request is ready.
+
+`Fast` and `Full` are jobs of their own that run whatever happened (`if: always()`). Each fails when a job of its tier
+failed or was cancelled, or the plan failed; `Full` also fails when a job the plan wanted was skipped. A job the plan
+didn't want (`rust` for a change of docs alone, `renderer` for a change that touches no renderer file) is skipped and
+fine.
+
+### An edit runs nothing twice
+
+`ci.yml` runs on `edited`: a title, a description or the base changed. Forgejo's event says which only for the base
+(`changes.ref`); a title's or a description's edit carries no `changes`, so taking `WIP:` off looks like any other edit.
+So a pull request's run leaves a **pass marker** when it has passed, and an edit's run looks for it:
+
+- **Saved:** when a pull request's run (not WIP, not itself a pass-through, not superseded) ran Fast and Full in full
+  and both succeeded: every Fast job a success, and every Full job the plan wanted a success (one it didn't want, such
+  as `rust` for a change of docs alone, skipped). A run is superseded when its `plan` finds the pull request's head or
+  base (`GET /repos/{repo}/pulls/{n}`, read before anything passes through, again after the file list, and once more
+  just before a pass-through, after the statuses and their runs) no longer the event's any time, or can't read them:
+  it passes nothing through (an edit queued while `main` moved on is checked against the live base, not the old one),
+  it still runs its checks, every one (its file list may be newer than its head, so nothing is skipped by it: `code`,
+  `renderer` and `fsr4` all run), and a newer run comes, so it saves nothing. The `Full` summary then saves a tiny
+  cache, `full-passed-<pull request>-<head commit>-<base commit>`, the base as the event names it
+  (`pull_request.base.sha`). It holds one line, the run's number, that nothing reads.
+- **Looked for:** an `edited` run's `plan` restores that exact key (`actions/cache/restore`, no `restore-keys`, and only
+  its `cache-hit`, which is set for the exact key alone, counts) and hands the answer to `ci_changes.py`
+  (`--passed-marker true|false`).
+- **Checked against the head's statuses:** a marker says which pull request and base passed, not that no later run on
+  the same head and base failed since. So on a hit `ci_changes.py` reads the head commit's statuses
+  (`GET /repos/{repo}/commits/{sha}/statuses`, every page) and takes those of `CI / Fast (pull_request)` and
+  `CI / Full (pull_request)`, leaving out the pending and running ones, the cancelled ones and this run's own. A
+  status is the commit's, and another pull request (or this one on another base) may share the head, so each status's
+  run is looked up by the number in its link (`GET /repos/{repo}/actions/runs?run_number=<n>`) and kept only when it is
+  a run of `ci.yml` (`workflow_id`) on a `pull_request` event whose payload (`event_payload`) names this pull request,
+  this head and this event's base. The newest kept of each must be a success that ran (not "Has been skipped"):
+  another pull request's newer pass doesn't count, nor does its newer failure block. A status whose run can't be found
+  or read is unknown, and the tier runs. The marker gives the pull request and the base, the statuses how recent the
+  pass is.
+- **Passed through** when both hold: the Fast and Full jobs are skipped and the summaries succeed with "passed in an
+  earlier run of this pull request, on this commit and this base". A WIP title still runs no Full.
+- **Anything else runs the tier for real:** no marker (that head and base never passed in full, the run failed, was
+  cancelled or was WIP, or the marker is on another runner: [each runner keeps its own cache](#caches)); a newer
+  finished Fast or Full of this pull request on the head and base that failed or was skipped; statuses or their runs
+  the API doesn't give within the plan's 150 s, or none of this pull request's found; and a base change (`changes.ref`), whatever passed. A new base commit is a new key too, so a pull request whose base moved on
+  since it passed runs again on an edit.
+- When the base's `scripts/ci_changes.py` has none of this yet (`--head-sha`), `plan` decides in the step itself,
+  conservatively: the tier from the title as above, every job, nothing passed through, no marker saved. The pull request's own script
+  never runs there: that step has the job's token.
+
+A status alone wouldn't do: a commit's statuses are the commit's, not the pull request's, so a pass there may be
+another pull request's at the same head, or one on another base. The marker is the pull request's own (see
+[Caches](#caches) for why no other run can write it), and each status is matched to its run's event, so a
+pass-through needs both.
+
+**Concurrency:** one group per pull request (or ref, per event), every event of it: an edit and a push share it, and
+only a `pull_request` event that isn't an edit cancels (`tests/test_ci_changes.py` holds `ci.yml` to this, and an edit's
+plan to reading no more of its `changes` than the base). A push cancels whatever runs for
+the pull request, its head superseded. An edit cancels nothing: it queues behind the running run (Forgejo keeps one
+pending run per group), and plans once that run has ended, so a description edited right after `forge.py pr ready`
+waits for that Full, which saves its marker, and then passes it through. Runs of `main` are never cancelled, they queue.
+
+### Required checks
+
+`main` requires the summaries `Fast` and `Full` (*Settings > Branches*, `main`'s protection, *Enable status check*;
+admins may override). Forgejo names a job's status `<workflow> / <job> (<event>)`: a pull request's runs post
+`CI / Fast (pull_request)` and `CI / Full (pull_request)` (an edit's run posts the same contexts, so its pass-through
+succeeds rather than being skipped), a push to `main` `... (push)`, a run by hand `... (workflow_dispatch)`. The
+protection's *Status check patterns* are glob patterns matched against those contexts; enter exactly these two:
+
+```
+CI / Fast (*)
+CI / Full (*)
+```
+
+They match every event's context of the two jobs and nothing else (not another workflow's, not a job whose name only
+starts with `Fast`); a run by hand's status on a pull request's head commit matches too, so a failed one there can
+hold the merge. A pattern without a wildcard, such as `CI / Full`, matches no context and leaves the pull request
+waiting for a check that never comes. Tooling's `forge.py pr merge` refuses a pull request whose checks failed or are
+pending. A WIP pull request's `Full` is skipped, which Forgejo counts as passed, but Forgejo refuses to merge a WIP pull
+request.
+
+### The build artifact
+
+The `build` job builds what the later jobs would each build, and keeps it as the artifact `build-<commit>` for a day
+(one tar file, so the programs keep their modes: [scripts/ci_build_artifact.sh](../../../scripts/ci_build_artifact.sh)):
+
+| In the artifact | The later jobs find it at |
+|---|---|
+| `longshot-builder`, cargo's dev build | `LONGSHOT_BUILDER` (`renderer`, the site-hook checks) |
+| `longshot-builder`, the release build | `LONGSHOT_BUILDER_RELEASE` (`tests/test_lifter_semantics.py`) |
+| crash's `record_child` example | `LONGSHOT_RECORD_CHILD` (`tests/test_crash_record.py`) |
+| the tests' libraries (`run_all.py --build-libs`) | `LONGSHOT_TEST_LIBS` |
+| `gen/shaders/`, the outputs its `STAMP` names, `toolchain/` (tools.lock's glslang and shaderc) | where `scripts/ci_shaders.sh` made them; glslang on `PATH` |
+| the newest timings `main` left, when there are some | `run_all.py --times`, the same for every part |
+
+The checks read those variables before they fall back to cargo, so a local run is unchanged.
 
 ### Runners
 
@@ -33,34 +167,54 @@ started under Wine. The labels the workflows ask for, all on the image `docker:/
 
 | Label | For |
 |---|---|
-| `ci` | every check, short ones too (`changes`, `lint`, `third-party`, the title and description). No secrets: a runner anyone in the team lends can carry these |
-
-The short jobs had a `quick` label and a runner of their own on the server until 2026-11-30.
+| `ci` | every check, short ones too (`plan`, `lint`, `third-party`, the summaries, the title and description). No secrets: a runner anyone in the team lends can carry these |
 
 Register a runner with `forgejo-runner register --instance https://git.magicbean.dev --token <token> --labels ...` from
-MagicBeanDev's *Settings > Actions > Runners*, and run `forgejo-runner daemon`. A runner lent by someone else gets
-`ci` only. The label is ours, not the runner's OS: any x86-64 Linux with Docker can carry it, mapped to the image above
-(`ci:docker://ghcr.io/catthehacker/ubuntu:act-24.04`). Until 2026-12-09 it was `ubuntu-latest` and `ubuntu-24.04`.
+MagicBeanDev's *Settings > Actions > Runners*, and run `forgejo-runner daemon`. **A runner lent by someone else gets
+`ci` only.** The label is ours, not the runner's OS: any x86-64 Linux with Docker can carry it, mapped to the image above
+(`ci:docker://ghcr.io/catthehacker/ubuntu:act-24.04`). Until 2026-12-09 it was `ubuntu-latest` and `ubuntu-24.04`; the
+short jobs had a `quick` label and a runner of their own on the server until 2026-11-30. A Full run has up to six
+jobs at once (`rust`, `windows-compile`, `renderer` and three `tests` parts, after `build`); a runner's `capacity`
+(its config) says how many of them it takes at a time.
 
 ### Caches
 
 Each runner keeps its own cache (forgejo-runner's, on its disk): `ci.yml`'s jobs read it on every run and write it only
-on a push to `main`. forgejo-runner 13 keeps a pull request's writes to that pull request (its write isolation key), so a
-pull request can't put anything there that another run reads. The jobs that sign or publish a release read no cache at
-all; the jobs that build a release read only [their own](#the-releases-cache).
+on a push to `main` (the plan's `save`; a run by hand writes nothing). forgejo-runner 13 keeps a pull request's writes to
+that pull request (its write isolation key, the pull request's ref `refs/pull/<n>/head`: an entry written with it is
+found only by runs with the same key, while every run also finds the entries written with none, by pushes and runs by
+hand), so a pull request can't put anything there that another run reads. The jobs that sign or publish a release read
+no cache at all; the jobs that build a release read only [their own](#the-releases-cache).
+
+**The one exception, the pass marker.** A pull request's `Full` summary saves `full-passed-<pull request>-<head>-<base>`
+once its run passed Fast and Full in full ([An edit runs nothing twice](#an-edit-runs-nothing-twice)). It holds no build
+output, nothing any job runs or reads but `plan`'s check that it is there, and the write isolation key keeps it to that
+pull request: no other pull request's run finds it, so none can forge one for another, and the key's head and base keep
+it to the commit and base that passed. Could a pull request's author make one without passing? Yes, but only for their
+own pull request, and that is no new power: on `pull_request` the workflow file is the pull request's own (`ci.yml` at
+its head), so a pull request can rewrite its own CI anyway, to save the marker or to make `Full` pass outright. What
+keeps it honest is the same as for any change to `ci.yml`: the review, and the base's planner, which decides the tiers
+(a pull request's own `ci_changes.py` never runs). The worst a forged marker does is skip its own pull request's Full on
+an edit, saying so in that run. Pushes and runs by hand could write the same key with no isolation, but those are people
+who may write to the repository, and no workflow here does.
 
 | Cache (key) | What it holds | Who reads it |
 |---|---|---|
-| `git-base` | main's tree, a bare repository at depth 1 ([scripts/ci_git_base.sh](../../../scripts/ci_git_base.sh)) | `rust`, `host-windows`, `renderer`, `tests`, `website`: before `actions/checkout`, the workspace borrows its objects, so the fetch takes only what the commit adds (a lent runner fetched the whole tree, 26 MB, through Cloudflare in 2 to 4.5 minutes: now seconds). After the checkout every object is copied in and checked against its name (`git fsck`) |
-| `rust-deps-<Rust>-<Cargo.lock>` | the registry crates (`/opt/cargo/registry`, the image's `CARGO_HOME`), downloaded and built, without the workspace's own: a checkout's new file times make cargo build those again whatever a cache holds ([scripts/ci_cargo_prune.py](../../../scripts/ci_cargo_prune.py)). One entry per lock, written when missing. When the lock has changed, the newest entry for the same Rust is restored instead, and cargo builds only the crates that changed | `rust`; `host-windows` and `renderer` read it |
-| `<llvm-mingw>-archive`, `windows-tools-downloads-<tools.lock>` | the downloads, each checked by its size and SHA-256 when taken, written when missing | `host-windows`; `renderer` (Windows) reads `<llvm-mingw>-archive` |
-| `renderer-tools-downloads-<system>-<tools.lock>` | tools.lock's archives the renderer compiles with (linux-x64's llvm, sysroot and headers; windows-x64's headers), each checked by its size and SHA-256 when taken, written when missing | `renderer` |
-| `renderer-store-<system>-<renderer files>` | the renderer's compiled objects (`dev compile --store`), each by its key: its compiler, flags, source and headers (build-compile's store.rs), so an object of another tree is the one this compile would make. Written by a push to `main` whose renderer files have no entry yet, from an empty store, so an entry holds one tree's objects; a pull request restores the newest | `renderer` |
-| `ccache-tests-part<K>of<N>-...` | ccache's objects, keyed by the compilers' versions and the shader recompiler's sources; the nearest older key is restored | `tests` (one per part) |
-| `ccache-host-windows-<llvm-mingw>-<host/, game/, tools.lock>` | ccache's results of the host's `-fsyntax-only` compiles for Windows (`check_host_compile.py --launcher ccache`; `CCACHE_BASEDIR` the checkout and the work folder in it, the compiler checked by llvm-mingw's name, so the commands are the same every run: all 66 units hit on a second run, 12 s down to 2 s); the nearest older key is restored | `host-windows` |
+| `git-base` | main's tree, a bare repository at depth 1, with a copy of [scripts/ci_git_base.sh](../../../scripts/ci_git_base.sh) | every job that builds, and `website`: before `actions/checkout`, the copy's `seed` makes the workspace borrow its objects, so the fetch takes only what the commit adds (a lent runner fetched the whole tree, 26 MB, through Cloudflare in 2 to 4.5 minutes: now seconds). After the checkout every object is copied in and checked against its name (`git fsck`). Written by `build` |
+| `cargo-quick-<Rust>-<Cargo.lock>`, `cargo-build-...`, `cargo-rust-...` | each cargo job's registry crates (`/opt/cargo/registry`, the image's `CARGO_HOME`) and target folder, the workspace's own crates too. A checkout makes every file new, so [scripts/ci_source_times.py](../../../scripts/ci_source_times.py) records each file's SHA-256 before the save and dates the unchanged ones back after a restore, as [the release's cache](#the-releases-cache) does: cargo compiles again only the crates whose files changed. [scripts/ci_cargo_prune.py](../../../scripts/ci_cargo_prune.py) drops tests' scratch and incremental state. One entry per lock, written when missing; when the lock has changed, the newest for the same Rust is restored | `quick`, `build`, `rust` their own; `windows-compile` and `tests` read `cargo-build` |
+| `<llvm-mingw>-archive`, `windows-tools-downloads-<tools.lock>` | the downloads, each checked by its size and SHA-256 when taken, written when missing | `windows-compile`; `renderer` (Windows, `main`) reads `<llvm-mingw>-archive` |
+| `renderer-tools-downloads-linux-x64-<tools.lock>` | tools.lock's archives the renderer compiles with (linux-x64's llvm, sysroot and headers; Windows' headers are the same archive), each checked by its size and SHA-256 when taken, written when missing | `renderer` |
+| `renderer-store-<system>-<renderer files>` | the renderer's compiled objects (`dev compile --store`), each by its key: its compiler, flags, source and headers (build-compile's store.rs), so an object of another tree is the one this compile would make. Written by a push to `main` whose renderer files have no entry yet, from an empty store, so an entry holds one tree's objects; a pull request restores the newest | `renderer` (Windows' on `main` only) |
+| `ccache-libs-<compilers>-<sources>` | ccache's objects of the tests' libraries (the sources: theirs and `tests/check_libs.py`, which has their flags); the nearest older key is restored | `build` |
+| `ccache-tests-<compilers>-<recompiler sources>` | ccache's objects of the checks' own compiles, one for every part, written by part 1; the nearest older key is restored | `tests` |
+| `ccache-windows-compile-<llvm-mingw>-<host/, game/, gpu/, tools.lock>` | ccache's results of the `-fsyntax-only` compiles for Windows (`check_host_compile.py --launcher ccache`; `CCACHE_BASEDIR` the checkout and the work folder in it, the compiler checked by llvm-mingw's name, so the commands are the same every run); the nearest older key is restored | `windows-compile` |
+| `run-all-times-<run>` | the checks' timings of a full run on `main`, its parts' put together by `times`; the newest is restored | `build`, which hands it to every part in [the artifact](#the-build-artifact), and `quick` (its `--budget`); none, and they go by the committed `tests/run_all_times.json` |
+| `full-passed-<pull request>-<head>-<base>` | a pull request's pass marker, one line (above): written by that pull request's `Full` summary, not by `main` | `plan` of that pull request's `edited` runs, the exact key alone |
 
-The tools themselves are no cache: they are [the CI images](#the-ci-images). `ci.yml`'s jobs run with `CARGO_INCREMENTAL=0` and `CARGO_PROFILE_DEV_DEBUG=0`: incremental state is only ever
-written in CI, and the dev builds link faster without debug info (a failing test still names its file and line).
+A runner's cache is its own, so a job that restores nothing (a new runner, or `main`'s first run after a lock changed)
+builds from the start, as a local build would. The tools themselves are no cache: they are [the CI images](#the-ci-images).
+`ci.yml`'s jobs run with `CARGO_INCREMENTAL=0` and `CARGO_PROFILE_DEV_DEBUG=0`: incremental state is only ever written in
+CI, and the dev builds link faster without debug info (a failing test still names its file and line).
 
 ### The CI images
 
@@ -69,7 +223,7 @@ anything:
 
 | Image | Jobs | Parts (layers) | Size |
 |---|---|---|---|
-| `git.magicbean.dev/magicbeandev/longshot-ci-checks:<tag>` | `rust`, `host-windows`, `renderer`, `tests` | `system` (g++, clang, lld, llvm-mc, the sanitizer runtimes, spirv-tools, ccache, cmake, libdav1d: 943 MB), `python` (the tests' packages, pre-commit: 181 MB), `headers` (the SPIR-V and Vulkan headers), `node` (138 MB), `tools` (actionlint, ShellCheck, gitleaks: 37 MB), `rust` (mise.toml's Rust, minimal, rustfmt and clippy: 667 MB) | 2.1 GB |
+| `git.magicbean.dev/magicbeandev/longshot-ci-checks:<tag>` | `quick`, `build`, `rust`, `windows-compile`, `renderer`, `tests` | `system` (g++, clang, lld, llvm-mc, the sanitizer runtimes, spirv-tools, ccache, cmake, libdav1d: 943 MB), `python` (the tests' packages, pre-commit: 181 MB), `headers` (the SPIR-V and Vulkan headers), `node` (138 MB), `tools` (actionlint, ShellCheck, gitleaks: 37 MB), `rust` (mise.toml's Rust, minimal, rustfmt and clippy: 667 MB; mise.toml's cargo-nextest: 37 MB) | 2.1 GB |
 | `git.magicbean.dev/magicbeandev/longshot-ci-lite:<tag>` | `lint`, `website` | `system-lite` (git, curl, Python: 128 MB), `python`, `node`, `tools`, `hooks` (pre-commit's hooks fetched: 63 MB) | 0.6 GB |
 
 (Sizes unpacked, on the 78 MB Ubuntu base. `node` is in both: the actions run in it.)
@@ -77,13 +231,13 @@ anything:
 own caches (apt's lists, docs and translations, pip's); [scripts/linux/checks.Dockerfile](../../../scripts/linux/checks.Dockerfile)
 has a stage per image and a `RUN` per part on its pinned Ubuntu 24.04, and `tests/run_all.py --container` builds
 `checks` locally (`scripts/linux/checks.sh`). Every download is pinned: the distribution's signed lists for apt,
-mise.lock's files and SHA-256 for Node, actionlint, ShellCheck and gitleaks, [scripts/ci_rust.sh](../../../scripts/ci_rust.sh)'s
+mise.lock's files and SHA-256 for Node, actionlint, ShellCheck, gitleaks and cargo-nextest, [scripts/ci_rust.sh](../../../scripts/ci_rust.sh)'s
 pinned rustup for Rust. gitleaks is mise.toml's prebuilt release, run by pre-commit's `gitleaks-system` hook: the
 `golang` hook built it with a Go toolchain it downloaded, 300 MB.
 
 - **A tag is its inputs' hash** ([scripts/linux/ci_image.sh](../../../scripts/linux/ci_image.sh) `tag NAME`: the
   image's name, the Dockerfile, `ci_setup.sh`, `ci_image.sh`, `ci_rust.sh`, `fetch_commit.sh`, `mise.toml`,
-  `mise.lock`, `.pre-commit-config.yaml`). `ci.yml`'s `changes` job hashes the commit's inputs and asks the registry
+  `mise.lock`, `.pre-commit-config.yaml`). `ci.yml`'s `plan` job hashes the commit's inputs and asks the registry
   for both tags, anonymously (the organization is public: no credentials are needed to pull).
 - **A change to the inputs checks itself without pushing.** Its tags are not in the registry yet, so its jobs run on
   the runners' own image (`ghcr.io/catthehacker/ubuntu:act-24.04`, Ubuntu 24.04 with Node) and run their image's
@@ -112,30 +266,31 @@ new, so the build records each tracked file's SHA-256 in the target folder (`scr
 dates unchanged files back after a restore (`apply`). The generated shaders (`gen/shaders/` and the outputs its `STAMP`
 names) are written anew in each run and watched by build scripts (`game/crates/api`'s), so they are recorded and dated
 the same way: without it, api and every crate above it, the builder too, compile again on each run. A stable restores
-and saves the downloads alone: no target folder ([releases](releases.md)).
+and saves the downloads alone: no target folder ([releases](releases.md)). `ci.yml`'s cargo caches do the same.
 
 ### What a pull request runs
 
-`ci.yml`'s `changes` job reads the pull request's changed files from the API ([scripts/ci_changes.py](../../../scripts/ci_changes.py))
-and skips `rust` and `host-windows` when every one of them is in a place those jobs never read: `website/`,
+`plan` reads the pull request's changed files from the API ([scripts/ci_changes.py](../../../scripts/ci_changes.py)):
+the compare at the event's exact base and head (`GET /repos/{repo}/compare/{base}...{head}`, every commit's files, a
+superset of the net change), never the pull request's live list, which may be a newer head's. A compare that may be
+incomplete (fewer commits than its `total_commits`, a merge among them) runs everything. It skips `rust` and `windows-compile` when every one of them is in a place those jobs never read: `website/`,
 `docs/` (but `docs/dev/reference/build-events.md`, which the builder's tests compare with its codes), the
 other workflows' files and the top-level documents. The Rust workspace's tests and build scripts read `host/`, `gpu/`,
 `game/`, `assets/`, `third_party/`, `scripts/`, `tests/` and `tools.lock`, so any other change runs them all. Anything
 unsure runs them too: a push to `main`, a run by hand, an API that doesn't answer. `renderer` runs only when a changed
 file is one `compile --only renderer` reads, or what builds it (`ci_changes.py`'s `RENDERER`: `gpu/`, the host and game
 headers and the host files the renderer compiles, its third-party parts, its logo and profile, `builder/`, the Rust
-pins, `tools.lock`, the CI image's tools, and its job's own files); anything unsure runs it too. `lint`, `third-party`, `tests` and
-the website's checks run on every pull request (the checks and the site read files from all over the repository).
-
-A skipped job is not a failed one: `main` requires no status checks, and Tooling's `forge.py pr status` counts
-`skipped` as passed. A pull request's newer push cancels its older runs of `ci.yml` and `pr-description.yml` (one run per pull request at a time, the newest). Runs of `main` are never cancelled.
+pins, `tools.lock`, the CI image's tools, and its job's own files); its compile with AMD FSR 4 only when a changed file
+is one of `FSR4` (`gpu/vk/vk_fsr4*`, `gpu/vk/fsr4_*`, `third_party/fidelityfx/`, build-compile, `tools.lock`, its job's
+own files). Anything unsure runs them too. `lint`, `third-party`, `quick`, `build`, `tests` and the website's checks
+run whatever the files (the checks and the site read files from all over the repository).
 
 ### The website's preview
 
 A pull request that changes the site's sources (`website/`, `docs/`, `CONTRIBUTING.md`) gets a preview of the built site,
 a version of the Worker with the alias `pr-<number>`, and the link is posted on it. The site is built once, by `ci.yml`'s
-`website` job (`pull_request`, no secrets), which keeps `dist/` as the artifact `website-dist-<head commit>`. The upload
-is MagicBeanAdmin/Release's [`longshot-website-preview.yml`](https://git.magicbean.dev/MagicBeanAdmin/Release/src/branch/main/.forgejo/workflows/longshot-website-preview.yml):
+`website` job (`pull_request`, no secrets, Fast: a WIP pull request has it too), which keeps `dist/` as the artifact
+`website-dist-<head commit>`. The upload is MagicBeanAdmin/Release's [`longshot-website-preview.yml`](https://git.magicbean.dev/MagicBeanAdmin/Release/src/branch/main/.forgejo/workflows/longshot-website-preview.yml):
 Release's workflows never run on a pull request, so MagicBeanDev/Infra's `release-trigger` starts it from the pull
 request's webhook, with its number and head commit, once that artifact is kept. It is for a pull request from a branch
 of Longshot on every push, or for a fork's when a maintainer adds the label `preview` after reading it (the label approves
@@ -144,7 +299,8 @@ for the pull request as it is then (open, to main, that commit, changing what th
 artifact of `ci.yml`'s `pull_request` run at that commit, as files (a link, an absolute name or `..` is refused, the
 number and size are capped), and uploads it beside main's `wrangler.jsonc` and Worker script with its own pinned
 Wrangler. Nothing of the pull request is checked out or run where the Cloudflare token is; a change to the Worker itself
-shows in its preview only once merged. If the `website` job failed or was cancelled, there is no preview.
+shows in its preview only once merged. If the `website` job failed or was cancelled, there is no preview; an `edited`
+run that passed Fast through builds no site, and the code run's artifact stays the one.
 
 ### The website's deploy
 
@@ -159,11 +315,12 @@ None is kept here. The signing key, the packages token and the Cloudflare token 
 [MagicBeanAdmin/Release](https://git.magicbean.dev/MagicBeanAdmin/Release), whose runners are registered to that repository alone and whose workflows run only on a
 schedule or by hand, so no job of a branch or a pull request here reaches them. The jobs here run with the job's own
 token (`forgejo.token`), which on a push may write to the repository (releases, tags): none of the jobs that run a pull
-request's code is given more.
+request's code is given more. `plan` uses it to read the pull request's files.
 
 Lend runners only to people you'd trust that far.
 
 ## Before you push
 
 Run `mise run lint` and `mise run test` and say so in the pull request. CI's runs and logs are in the repository's
-*Actions* tab ([CONTRIBUTING.md](../../../CONTRIBUTING.md#ci)).
+*Actions* tab ([CONTRIBUTING.md](../../../CONTRIBUTING.md#ci)). Open a pull request as WIP while you work: each push gets
+the Fast checks; `forge.py pr ready` starts Full.

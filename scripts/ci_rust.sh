@@ -1,8 +1,8 @@
 #!/bin/bash
 # CI's Rust: mise.toml's pinned version (the one pin), through rustup, which checks every part it downloads against the
 # release's manifest. rustup itself, when the machine has none, is rustup-init at a pinned version, checked by its
-# SHA-256 before it runs (not sh.rustup.rs's script, which fetches whatever is newest). CI's jobs run it
-# (.forgejo/workflows/ci.yml):
+# SHA-256 before it runs (not sh.rustup.rs's script, which fetches whatever is newest). The CI image's rust part runs it
+# (scripts/linux/ci_setup.sh), and scripts/ci_shaders.sh on a runner without mise.toml's Rust:
 #
 #   scripts/ci_rust.sh [components] [targets]      e.g. scripts/ci_rust.sh rustfmt,clippy
 #

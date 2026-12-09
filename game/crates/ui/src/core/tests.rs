@@ -3154,7 +3154,9 @@ fn click(u: &mut Ui, base: &Input, p: [f32; 2]) {
 #[test]
 fn a_window_has_no_pop_out_box_unless_its_mod_gives_it_pop_out() {
     let mut u = Ui::new();
-    u.commit(json!([["create", 1, "Window", {"title": "W", "onClose": true}], ["mount", 1, "window", {"focus": true}]]));
+    u.commit(
+        json!([["create", 1, "Window", {"title": "W", "onClose": true}], ["mount", 1, "window", {"focus": true}]]),
+    );
     let can = Input { flags: flag::POPOUTS, ..Input::default() };
     u.tick(&can);
     assert_eq!(u.core.pop_box((1, 1)), None, "left out: no box, the window stays in the game's picture");
@@ -3456,8 +3458,10 @@ fn a_click_from_a_desktop_window_brought_back_that_tick_reaches_no_window_in_the
     let mut u = Ui::new();
     window(&mut u);
     // (a second window, its close box where the popped-out window's own pixels will be pressed)
-    u.commit(json!([["create", 10, "Window", {"title": "B", "onClose": true, "x": 0, "y": 0, "width": 300, "popOut": true}],
-        ["mount", 10, "window", null]]));
+    u.commit(
+        json!([["create", 10, "Window", {"title": "B", "onClose": true, "x": 0, "y": 0, "width": 300, "popOut": true}],
+        ["mount", 10, "window", null]]),
+    );
     let can = Input { flags: flag::POPOUTS, ..Input::default() };
     u.tick(&can);
     pop_box_pressed(&mut u, &can);

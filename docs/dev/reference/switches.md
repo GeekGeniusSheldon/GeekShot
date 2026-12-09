@@ -176,6 +176,11 @@ Upscaler switches are in [upscalers](upscalers.md#switches).
 | Switch | What it does |
 |---|---|
 | `LONGSHOT_CHECK_CACHE=<folder>\|0` | Where `tests/run_all.py` keeps compiled checks, shared across worktrees. Unset: `%LOCALAPPDATA%\Longshot\check-cache` on Windows when available, else `$XDG_CACHE_HOME/longshot-checks` or `~/.cache/longshot-checks`. Set a folder to move it, or `0` to turn it off. |
+| `LONGSHOT_TEST_LIBS=<folder>` | Libraries of `tests/check_libs.py` (the shader recompiler, Sirit) built already, by `tests/run_all.py --build-libs --libs-out <folder>`: `run_all.py` takes each from there when its key (compiler, flags, files) matches, and builds the rest in the compile cache's `libs/`. Unset: built there, or found from an earlier run. |
+| `LONGSHOT_CHECK_JOBS=<n>` | The compilers a check runs at once. `tests/run_all.py` sets it for each check to its share of the CPUs (the CPUs over `--jobs`, at least 1; all of them for a `RUN_ALL_ALONE` check); a check run alone uses every CPU when it is unset. |
+| `LONGSHOT_BUILDER=<path>` | A developer `longshot-builder` built already, for the site-hook checks (`tests/sitehooks.py`) instead of `cargo run` of the checkout's. |
+| `LONGSHOT_BUILDER_RELEASE=<path>` | A release `longshot-builder` built already, for `tests/test_lifter_semantics.py` instead of `cargo build --release`. |
+| `LONGSHOT_RECORD_CHILD=<path>` | The crash crate's `record_child` example built already, for `tests/test_crash_record.py` instead of `cargo build`. |
 
 ### Switches for test runs
 

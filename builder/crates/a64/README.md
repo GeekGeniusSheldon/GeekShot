@@ -42,7 +42,8 @@ The unit tests cover the bitmask immediates, the kinds and a few decodes. `tests
 against `llvm-mc --disassemble -mcpu=cortex-a78c -M no-aliases` word for word: random words in every encoding group,
 both must agree on whether each is an instruction and on its text. It uses the llvm-mc that `LLVM_MC` names, else the
 one on PATH, and passes saying so with neither. `LIFTER_WORDS=<n>` sets the words per group (40000 by default).
-`tests/test_lifter.py` runs it with the rest of the workspace.
+CI's `rust` job runs it with the rest of the workspace, with `LLVM_MC` set; `LIFTER_WORDS=1000000 cargo test -p a64 --test
+llvm_mc` runs a longer one.
 
 See [the parts](../../../docs/dev/reference/builder.md#the-parts) and
 [what it decodes](../../../docs/dev/reference/builder.md#what-it-decodes).

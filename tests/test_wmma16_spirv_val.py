@@ -14,9 +14,13 @@ A workgroup whose X width is not a multiple of 32, or a device without full subg
 import argparse
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
-RUN_ALL_ARGS = ["--cxx", "{cxx}", "--headers", "{spirv_headers}", "--spirv-val", "{spirv_val}"]
+sys.path.insert(0, str(Path(__file__).resolve().parent))   # (python -I leaves this folder off the path)
+import check_libs  # noqa: E402
+
+RUN_ALL_ARGS = ["--cxx", "{cxx}", "--headers", "{spirv_headers}", "--spirv-val", "{spirv_val}", "--lib", "{lib:sirit}"]
 # (spirv-val: SPIRV-Tools comes with the Linux runner's packages, not on Windows)
 RUN_ALL_SKIP = {"windows": "needs spirv-val: checked on Linux"}
 
@@ -285,6 +289,7 @@ CASES = (
 def main():
 	p = argparse.ArgumentParser(description=__doc__)
 	p.add_argument("--headers", type=Path, required=True)
+	p.add_argument("--lib", help="libsirit.a (tests/check_libs.py; built here when not given)")
 	p.add_argument("--cxx", default="g++")
 	p.add_argument("--spirv-val", default="spirv-val")
 	p.add_argument("--source", type=Path, default=ROOT)
@@ -305,7 +310,7 @@ def main():
 		cpp.write_text(fixture, encoding="utf-8")
 		r = subprocess.run([args.cxx, "-std=c++20", "-O1", "-I" + str(sirit / "include"), "-I" + str(sirit / "src"),
 							"-I" + str(args.headers), "-I" + str(vk / "eden"), str(cpp),
-							*map(str, sorted((sirit / "src").rglob("*.cpp"))), "-o", str(exe)],
+							*check_libs.inputs("sirit", args.cxx, args.headers, given=args.lib, tree=args.source), "-o", str(exe)],
 						   capture_output=True, text=True, timeout=600)
 		if r.returncode:
 			print(r.stdout + r.stderr)

@@ -7,35 +7,33 @@ python -I -B tests/test_lens_eye_pass.py [--cxx clang++]
 """
 # SPDX-License-Identifier: GPL-3.0-or-later
 import argparse
-import concurrent.futures
-import os
 import re
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
-RUN_ALL_ARGS = ["--cxx", "{cxx}"]
+sys.path.insert(0, str(Path(__file__).resolve().parent))   # (python -I leaves this folder off the path)
+import check_libs  # noqa: E402
+import fixture_build  # noqa: E402
+
+RUN_ALL_ARGS = ["--cxx", "{cxx}", "--lib", "{lib:recompiler_ir}"]
 
 ROOT = Path(__file__).resolve().parents[1]
 VK = ROOT / "gpu" / "vk"
 ENV_ON_H = str(VK / "compat" / "longshot_env.h")
 
 
-def build_and_run(cxx):
-    sources = sorted((VK / "eden" / "shader_recompiler" / "frontend" / "ir").glob("*.cpp"))
+def build_and_run(cxx, lib=None):
     flags = ["-std=c++20", "-include", ENV_ON_H, "-O1", "-D_CRT_SECURE_NO_WARNINGS", "-DMKWVK_INCLUDES=2"]
     for header in ("algorithm", "cstdio", "cstdlib", "cstring", "functional", "string", "vector"):
         flags += ["-include", header]
     flags += ["-I" + str(p) for p in (VK / "compat", ROOT / "gpu" / "compat", VK / "eden", ROOT / "gpu" / "third_party" / "suyu")]
     with tempfile.TemporaryDirectory(prefix="lens-eye-") as temp:
         folder = Path(temp)
-        sources = [ROOT / "tests" / "lens_eye_ir.cpp", *sources]
-        objs = [folder / ("%03d.o" % i) for i in range(len(sources))]
-        with concurrent.futures.ThreadPoolExecutor(os.cpu_count() or 2) as pool:
-            list(pool.map(lambda job: subprocess.run([cxx, *flags, "-c", str(job[0]), "-o", str(job[1])], check=True),
-                          zip(sources, objs)))
         exe = folder / "fixture.exe"
-        subprocess.run([cxx, *map(str, objs), "-o", str(exe)], check=True)
+        lib = check_libs.inputs("recompiler_ir", cxx, given=lib)
+        fixture_build.build_fixture(cxx, flags, [ROOT / "tests" / "lens_eye_ir.cpp"], exe, libs=lib)
         run = subprocess.run([str(exe)], capture_output=True, text=True)
         print(run.stdout, end="")
         print(run.stderr, end="")
@@ -58,9 +56,10 @@ def wiring():
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--cxx", default="clang++")
+    p.add_argument("--lib", help="librecompiler_ir.a (tests/check_libs.py; built here when not given)")
     a = p.parse_args()
     wiring()
-    build_and_run(a.cxx)
+    build_and_run(a.cxx, a.lib)
     print("PASS: the Lens of Truth eye pass")
 
 

@@ -39,7 +39,8 @@ class MiseBuildTest(unittest.TestCase):
         for check in ("cargo fmt --all --check",
                       "cargo clippy --workspace --exclude modtool --all-targets --locked -- -D warnings",
                       "cargo clippy -p modtool --all-targets --locked -- -D warnings",
-                      "cargo test --workspace --exclude modtool --locked", "cargo test -p modtool --locked"):
+                      "cargo nextest run --workspace --exclude modtool --locked", "cargo nextest run -p modtool --locked",
+                      "cargo test --doc --workspace --exclude modtool --locked"):
             self.assertIn(check, t["rust"]["run"])
         # (a non-Linux setup goes on without the checks' Linux tools)
         self.assertIn("exit 0", t["test-deps"]["run"].split("fi", 1)[0])

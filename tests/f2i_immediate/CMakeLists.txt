@@ -8,10 +8,17 @@ endif()
 file(TO_CMAKE_PATH "${REPO_ROOT}" REPO_ROOT)
 file(TO_CMAKE_PATH "${SPIRV_HEADERS_ROOT}" SPIRV_HEADERS_ROOT)
 set(SHADER "${REPO_ROOT}/gpu/vk/eden/shader_recompiler")
-file(GLOB_RECURSE BACKEND_SOURCES CONFIGURE_DEPENDS "${SHADER}/backend/spirv/*.cpp")
-file(GLOB_RECURSE IR_SOURCES CONFIGURE_DEPENDS "${SHADER}/frontend/ir/*.cpp")
-file(GLOB_RECURSE OPTIMIZATION_SOURCES CONFIGURE_DEPENDS "${SHADER}/ir_opt/*.cpp")
-file(GLOB_RECURSE SIRIT_SOURCES CONFIGURE_DEPENDS "${REPO_ROOT}/gpu/vk/sirit/src/*.cpp")
+# (LONGSHOT_TEST_LIB: the recompiler as tests/check_libs.py built it, an archive tests/run_all.py names; unset, its
+# sources are compiled here)
+if(LONGSHOT_TEST_LIB)
+    set(RECOMPILER_SOURCES)
+else()
+    file(GLOB_RECURSE BACKEND_SOURCES CONFIGURE_DEPENDS "${SHADER}/backend/spirv/*.cpp")
+    file(GLOB_RECURSE IR_SOURCES CONFIGURE_DEPENDS "${SHADER}/frontend/ir/*.cpp")
+    file(GLOB_RECURSE OPTIMIZATION_SOURCES CONFIGURE_DEPENDS "${SHADER}/ir_opt/*.cpp")
+    file(GLOB_RECURSE SIRIT_SOURCES CONFIGURE_DEPENDS "${REPO_ROOT}/gpu/vk/sirit/src/*.cpp")
+    set(RECOMPILER_SOURCES ${BACKEND_SOURCES} ${IR_SOURCES} ${OPTIMIZATION_SOURCES} ${SIRIT_SOURCES})
+endif()
 set(IMPL "${SHADER}/frontend/maxwell/translate/impl")
 add_executable(f2i_immediate
     "${REPO_ROOT}/tests/f2i_immediate/fixture.cpp"
@@ -21,7 +28,10 @@ add_executable(f2i_immediate
     "${IMPL}/floating_point_conversion_integer.cpp" "${IMPL}/integer_floating_point_conversion.cpp"
     "${IMPL}/floating_point_compare_and_set.cpp" "${IMPL}/floating_point_min_max.cpp"
     "${IMPL}/logic_operation.cpp"
-    ${BACKEND_SOURCES} ${IR_SOURCES} ${OPTIMIZATION_SOURCES} ${SIRIT_SOURCES})
+    ${RECOMPILER_SOURCES})
+if(LONGSHOT_TEST_LIB)
+    target_link_libraries(f2i_immediate PRIVATE "${LONGSHOT_TEST_LIB}")
+endif()
 target_include_directories(f2i_immediate PRIVATE
     "${REPO_ROOT}/gpu/vk/compat" "${REPO_ROOT}/gpu/compat"
     "${REPO_ROOT}/gpu/vk/eden" "${REPO_ROOT}/gpu/third_party/suyu"

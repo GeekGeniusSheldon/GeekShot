@@ -21,8 +21,9 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from srccut import block  # noqa: E402
+import check_libs  # noqa: E402
 
-RUN_ALL_ARGS = ["--cxx", "{cxx}", "--headers", "{spirv_headers}"]
+RUN_ALL_ARGS = ["--cxx", "{cxx}", "--headers", "{spirv_headers}", "--lib", "{lib:sirit}"]
 
 ROOT = Path(__file__).resolve().parents[1]
 SPIRV = ROOT / "gpu" / "vk" / "eden" / "shader_recompiler" / "backend" / "spirv"
@@ -145,6 +146,7 @@ def check_wiring():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--headers", type=Path, required=True)
+    parser.add_argument("--lib", help="libsirit.a (tests/check_libs.py; built here when not given)")
     parser.add_argument("--cxx", default="g++")
     args = parser.parse_args()
 
@@ -162,7 +164,7 @@ def main():
         cpp.write_text(fixture, encoding="utf-8")
         r = subprocess.run(
             [args.cxx, "-std=c++20", "-O1", "-I" + str(sirit / "include"), "-I" + str(sirit / "src"),
-             "-I" + str(args.headers), str(cpp), *map(str, sorted((sirit / "src").rglob("*.cpp"))), "-o", str(exe)],
+             "-I" + str(args.headers), str(cpp), *check_libs.inputs("sirit", args.cxx, args.headers, given=args.lib), "-o", str(exe)],
             capture_output=True, text=True, timeout=600)
         if r.returncode:
             print(r.stdout + r.stderr)

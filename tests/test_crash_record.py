@@ -147,6 +147,8 @@ def build(cc, cargo, temp):
     subprocess.run([cc, "-std=gnu11", "-O1", "-fno-omit-frame-pointer", "-Wall", "-Wextra", "-Werror", "-I", str(ROOT / "host"),
                     str(ROOT / "tests/crash_record_test.c"), str(ROOT / "host/hos_report_run.c"), "-o", str(exe)],
                    check=True, timeout=120)
+    if os.environ.get("LONGSHOT_RECORD_CHILD"):   # (built already: CI's build job hands the checks crash's example)
+        return exe, Path(os.environ["LONGSHOT_RECORD_CHILD"])
     subprocess.run([cargo, "build", "-q", "-p", "crash", "--example", "record_child"], cwd=ROOT / "builder", check=True,
                    timeout=1800)
     # (where cargo put it: CARGO_TARGET_DIR, relative to the folder cargo ran in, else the workspace's target/)

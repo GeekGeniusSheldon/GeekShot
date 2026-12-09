@@ -8,21 +8,27 @@ if(NOT DEFINED REPO_ROOT OR NOT DEFINED SPIRV_HEADERS_ROOT)
     message(FATAL_ERROR "REPO_ROOT and SPIRV_HEADERS_ROOT are required")
 endif()
 
-file(GLOB_RECURSE BACKEND_SOURCES CONFIGURE_DEPENDS
-    "${REPO_ROOT}/gpu/vk/eden/shader_recompiler/backend/spirv/*.cpp")
-file(GLOB_RECURSE IR_SOURCES CONFIGURE_DEPENDS
-    "${REPO_ROOT}/gpu/vk/eden/shader_recompiler/frontend/ir/*.cpp")
-file(GLOB_RECURSE OPTIMIZATION_SOURCES CONFIGURE_DEPENDS
-    "${REPO_ROOT}/gpu/vk/eden/shader_recompiler/ir_opt/*.cpp")
-file(GLOB_RECURSE SIRIT_SOURCES CONFIGURE_DEPENDS
-    "${REPO_ROOT}/gpu/vk/sirit/src/*.cpp")
-
-add_executable(global_load_16_ir
-    "${REPO_ROOT}/tests/global_load_16_ir.cpp"
-    ${BACKEND_SOURCES}
-    ${IR_SOURCES}
-    ${OPTIMIZATION_SOURCES}
-    ${SIRIT_SOURCES})
+# (LONGSHOT_TEST_LIB: the recompiler as tests/check_libs.py built it, an archive tests/run_all.py names; unset, its
+# sources are compiled here)
+if(LONGSHOT_TEST_LIB)
+    add_executable(global_load_16_ir "${REPO_ROOT}/tests/global_load_16_ir.cpp")
+    target_link_libraries(global_load_16_ir PRIVATE "${LONGSHOT_TEST_LIB}")
+else()
+    file(GLOB_RECURSE BACKEND_SOURCES CONFIGURE_DEPENDS
+        "${REPO_ROOT}/gpu/vk/eden/shader_recompiler/backend/spirv/*.cpp")
+    file(GLOB_RECURSE IR_SOURCES CONFIGURE_DEPENDS
+        "${REPO_ROOT}/gpu/vk/eden/shader_recompiler/frontend/ir/*.cpp")
+    file(GLOB_RECURSE OPTIMIZATION_SOURCES CONFIGURE_DEPENDS
+        "${REPO_ROOT}/gpu/vk/eden/shader_recompiler/ir_opt/*.cpp")
+    file(GLOB_RECURSE SIRIT_SOURCES CONFIGURE_DEPENDS
+        "${REPO_ROOT}/gpu/vk/sirit/src/*.cpp")
+    add_executable(global_load_16_ir
+        "${REPO_ROOT}/tests/global_load_16_ir.cpp"
+        ${BACKEND_SOURCES}
+        ${IR_SOURCES}
+        ${OPTIMIZATION_SOURCES}
+        ${SIRIT_SOURCES})
+endif()
 
 target_include_directories(global_load_16_ir PRIVATE
     "${REPO_ROOT}/gpu/vk/compat"

@@ -37,8 +37,11 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # (python -I leaves this folder off the path)
 from area_settings import SETTINGS_CXX  # noqa: E402
+import check_libs  # noqa: E402
+import fixture_build  # noqa: E402
 
-RUN_ALL_ARGS = ["--cxx", "{cxx}", "--headers", "{spirv_headers}", "--spirv-val", "{spirv_val}"]
+RUN_ALL_ARGS = ["--cxx", "{cxx}", "--headers", "{spirv_headers}", "--spirv-val", "{spirv_val}",
+                "--lib", "{lib:recompiler}"]
 # (spirv-val: SPIRV-Tools comes with the Linux runner's packages, not on Windows)
 RUN_ALL_SKIP = {"windows": "needs spirv-val: checked on Linux"}
 
@@ -94,16 +97,6 @@ def profile_cut(tree):
             + 'template <class Add> void stamp_section(Add&& add) {\n    (void)add;\n' + word + '}\n')
 
 
-def build_fixture(cxx, flags, sources, exe, jobs):
-    """One object a source, jobs at once, then linked"""
-    (exe.parent / 'obj').mkdir()
-    objs = [exe.parent / 'obj' / ('%03d.o' % i) for i in range(len(sources))]
-    with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
-        list(pool.map(lambda job: subprocess.run([cxx, *flags, '-c', str(job[0]), '-o', str(job[1])], check=True),
-                      zip(sources, objs)))
-    subprocess.run([cxx, *map(str, objs), '-o', str(exe)], check=True)
-
-
 def emit(args, tree, folder):
     """The fixture built against tree's profile and back end and run into folder:
     ({'device.program': words or 'refused: ...'}, {device: stamp words})"""
@@ -111,9 +104,6 @@ def emit(args, tree, folder):
     cut = folder / 'cut'
     cut.mkdir()
     (cut / 'nonuniform_profile.inc').write_text(profile_cut(tree), encoding='utf-8')
-    sources = sorted({p for directory in ('eden/shader_recompiler/backend/spirv',
-                      'eden/shader_recompiler/frontend/ir', 'eden/shader_recompiler/ir_opt', 'sirit/src')
-                      for p in (vk / directory).rglob('*.cpp')})
     flags = ['-std=c++20', '-include', str(vk / 'compat' / 'longshot_env.h'), '-O1', '-D_CRT_SECURE_NO_WARNINGS',
              '-DVK_NO_PROTOTYPES', '-DMKWVK_INCLUDES=2']
     for header in ('algorithm', 'cstdio', 'cstdlib', 'cstring', 'functional', 'string', 'vector'):
@@ -121,7 +111,9 @@ def emit(args, tree, folder):
     flags += ['-I' + str(p) for p in (cut, vk / 'compat', tree / 'gpu/compat', vk / 'eden',
               tree / 'gpu/third_party/suyu', vk / 'sirit/include', vk / 'sirit/src', args.headers)]
     exe = folder / 'fixture.exe'
-    build_fixture(args.cxx, flags, [ROOT / 'tests/nonuniform_image_arrays_ir.cpp', *sources], exe, args.jobs)
+    lib = check_libs.inputs('recompiler', args.cxx, args.headers, given=args.lib, tree=tree)
+    fixture_build.build_fixture(args.cxx, flags, [ROOT / 'tests/nonuniform_image_arrays_ir.cpp'], exe, libs=lib,
+                                jobs_=args.jobs)
     modules = folder / 'modules'
     env = {k: v for k, v in os.environ.items() if not k.startswith('RX_VK_')}   # (make_profile's test switches unset)
     run = subprocess.run([str(exe), str(modules)], check=True, capture_output=True, text=True, env=env)
@@ -266,7 +258,9 @@ def main():
     parser.add_argument('--tree', type=Path, default=ROOT, help='the checkout whose profile and back end are tested')
     parser.add_argument('--base-tree', type=Path, help='a checkout whose modules must be the same where no feature applies')
     parser.add_argument('--keep', type=Path, help='a folder to copy the modules to')
-    parser.add_argument('--jobs', type=int, default=os.cpu_count() or 2, help='compilers at once')
+    parser.add_argument('--jobs', type=int, default=fixture_build.jobs(), help='compilers at once')
+    parser.add_argument('--lib', help='librecompiler.a for this checkout (tests/check_libs.py; built here when not '
+                        'given, and for another --tree)')
     args = parser.parse_args()
     tree = args.tree.resolve()
     with tempfile.TemporaryDirectory(prefix='nonuniform-arrays-') as temp:

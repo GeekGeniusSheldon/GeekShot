@@ -54,7 +54,8 @@ class VersionTests(unittest.TestCase):
             self.assertNotIn("glslang", text)
         pre_commit = re.search(r'"pypi:pre-commit" = "([\d.]+)"', (ROOT / "mise.toml").read_text(encoding="utf-8")).group(1)
         self.assertIn("pre-commit==" + pre_commit, SETUP)
-        for tool in ("node", "github:rhysd/actionlint", "github:koalaman/shellcheck", "github:gitleaks/gitleaks"):
+        for tool in ("node", "github:rhysd/actionlint", "github:koalaman/shellcheck", "github:gitleaks/gitleaks",
+                     "github:nextest-rs/nextest"):
             self.assertIn("lock %s)" % tool, SETUP)   # (mise.lock's file and SHA-256)
         self.assertIn("scripts/ci_rust.sh rustfmt,clippy", SETUP)   # (mise.toml's Rust)
 
@@ -99,9 +100,9 @@ class VersionTests(unittest.TestCase):
         jobs = re.findall(r"\n  ([\w-]+):\n((?:(?:    .*)?\n)+)", CI)
         for name, job in jobs:
             if "container:" in job:
-                image = re.search(r"image: \$\{\{ needs\.changes\.outputs\.(\w+) \}\}", job).group(1)
+                image = re.search(r"image: \$\{\{ needs\.plan\.outputs\.(\w+) \}\}", job).group(1)
                 self.assertIn(image, ("checks", "lite"), name)
-                self.assertIn("if: needs.changes.outputs.%s_ready != 'true'\n        run: scripts/linux/ci_setup.sh "
+                self.assertIn("if: needs.plan.outputs.%s_ready != 'true'\n        run: scripts/linux/ci_setup.sh "
                               "--github-env --image %s" % (image, image), job, name)
 
     def test_ci_pushes_no_image(self):
@@ -223,7 +224,8 @@ class RunTests(unittest.TestCase):
         self.engine("podman")
         self.run_all("--container", CXX="g++")
         run = self.command()
-        self.assertEqual([run[i + 1] for i, a in enumerate(run) if a == "-e"], ["CXX"])
+        # (cargo offline always: the container has no network)
+        self.assertEqual([run[i + 1] for i, a in enumerate(run) if a == "-e"], ["CARGO_NET_OFFLINE=true", "CXX"])
 
     def test_what_fails_is_the_result(self):
         self.engine("podman")

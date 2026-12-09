@@ -616,20 +616,25 @@ fn a_settings_file_that_may_still_be_written_is_left() {
 #[cfg(unix)]
 #[test]
 fn a_file_that_cannot_be_rewritten_is_said_with_what_to_do() {
-    use std::os::unix::fs::PermissionsExt;
+    // (a settings file whose name is as long as a name may be (250 bytes; 255 is the most): the rewrite's temporary
+    // name beside it, `<name>.<pid>-<n>.tmp`, is longer still, so writing it fails (ENAMETOOLONG) for any user, root
+    // in the CI container included, where a read-only folder would not stop it)
     let started = store::now() - 60;
-    let (paths, file) = with_settings("fg-locked", SETTINGS_8X);
+    let (mut paths, short) = with_settings("fg-locked", SETTINGS_8X);
+    let file = short.with_file_name(format!("{}.toml", "s".repeat(245)));
+    assert_eq!(file.file_name().unwrap().len(), 250);
+    std::fs::rename(&short, &file).unwrap();
+    paths.options = Some(file.clone());
     start_log(&paths.game);
-    let folder = file.parent().unwrap();
-    std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o555)).unwrap();
     let s = crash::after_run(
         &paths,
         &Run { pid: 62, started, exit: Exit { code: None }, oom: false, end: crashed(started) },
     );
-    std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o755)).unwrap();
     assert_eq!(std::fs::read_to_string(&file).unwrap(), SETTINGS_8X);
     let text = s.expect("a crash").text();
     assert!(text.contains("could not be turned off") && text.contains("by hand"), "{text}");
+    let left: Vec<_> = std::fs::read_dir(file.parent().unwrap()).unwrap().map(|e| e.unwrap().file_name()).collect();
+    assert_eq!(left, [file.file_name().unwrap().to_owned()], "nothing left beside it");
 }
 
 #[test]

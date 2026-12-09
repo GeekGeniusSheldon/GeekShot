@@ -1,0 +1,6 @@
+# cargo-nextest's settings for this workspace (CI's rust job and `mise run rust` run the tests with it: each test in a process
+# of its own). The system mods whose tests time their own script CPU (ceilings times cpuScale, testing_game/cpu_ref.rs) run
+# with the machine to themselves: beside the other tests' processes they measured a loaded CPU, not their own cost.
+[[profile.default.overrides]]
+filter = 'package(modtool) & (test(=testing_game::tests::the_menu_passes_its_tests) | test(=testing_game::tests::the_mod_inspector_passes_its_tests) | test(=testing_game::tests::the_fps_counter_passes_its_tests))'
+threads-required = "num-cpus"

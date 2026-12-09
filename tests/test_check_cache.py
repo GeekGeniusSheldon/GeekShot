@@ -1,6 +1,7 @@
 """The checks' compile cache (tests/check_cache.py): the same compile twice is a hit that gives the same program, a changed
 header is a miss, a failed compile is not kept, path-independent sources in a new temporary folder still hit, what it can't key
-goes to the compiler untouched, and a check started through check_cache_boot.py has its compiler calls cached.
+goes to the compiler untouched, and a check started through check_cache_boot.py has its compiler calls cached. A
+--cxx that is a ccache link (CI's) is taken as the compiler behind it.
 
     python -I -B tests/test_check_cache.py [--cxx clang++]
 """
@@ -20,6 +21,20 @@ RUN_ALL_ARGS = ["--cxx", "{cxx}"]
 HERE = os.path.dirname(os.path.abspath(__file__))
 CXX = ["clang++"]
 PROGRAM = '#include "value.h"\n#include <cassert>\n#include <cstdio>\nint main(){assert(VALUE>0);std::printf("%d\\n",VALUE);}\n'
+
+
+def real_compiler(name):
+    """The compiler itself, not a ccache (or sccache) that stands for it: CI puts ccache's links, named clang++ and g++,
+    first on PATH. check_cache.py passes a wrapper's compiles through untouched (it cannot key what the wrapper runs),
+    so a check of its hits and misses needs the compiler ccache would run, the next of that name on PATH"""
+    found = shutil.which(name)
+    if not found or os.path.basename(os.path.realpath(found)).split(".")[0] not in ("ccache", "sccache"):
+        return name
+    for folder in os.environ.get("PATH", "").split(os.pathsep):
+        candidate = shutil.which(os.path.basename(name), path=folder) if folder else None
+        if candidate and os.path.basename(os.path.realpath(candidate)).split(".")[0] not in ("ccache", "sccache"):
+            return candidate
+    return name
 
 
 class CompileCache(unittest.TestCase):
@@ -245,5 +260,5 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--cxx", default="clang++")
     a, rest = p.parse_known_args()
-    CXX[0] = a.cxx
+    CXX[0] = real_compiler(a.cxx)
     unittest.main(argv=[sys.argv[0]] + rest)

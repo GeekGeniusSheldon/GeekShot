@@ -1,9 +1,9 @@
 # Checks a pull request's title and description against the rules in scripts/check_pr_description.py. The title: a
 # squash-merged pull request's title is its commit on main, a line of the next release's notes, and what decides the next
 # version, so it must be a Conventional Commit (TITLE, which `forge.py pr create` checks too); it is read from the event's
-# file, never put in the shell's text. (The title is checked here, not in ci.yml: this file also
-# runs when a title is edited, and ci.yml's pull_request run on every edit would cancel and replace the code's checks.
-# This file runs main's script, never the pull request's code, so the job's token is no risk.)
+# file, never put in the shell's text. (The title is checked here, not in ci.yml: this file runs main's script, never
+# the pull request's code, so the job's token is no risk. ci.yml runs on an edit too, apart from the code's run, and
+# passes through what the commit has passed: docs/dev/reference/ci.md, An edit runs nothing twice.)
 # A PR in work in progress (WIP: or [WIP] at the start of the title) passes with a notice: it is checked once it is
 # marked ready. `forge.py pr ready` runs the same check before it takes the WIP: off. Only the description is read, from
 # the API, with main's script: the pull request's code is never checked out, so pull_request_target, which also runs

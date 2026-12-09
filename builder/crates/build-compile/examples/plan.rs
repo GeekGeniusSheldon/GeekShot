@@ -3,8 +3,12 @@
 //!
 //! ```text
 //! cargo run -p build-compile --example plan -- --work <work folder> [--root <tree>] [--store <dir>]
-//!     [--mode game|game-only|renderer|dry-run] [--commands]
+//!     [--mode game|game-only|renderer|dry-run] [--commands | --json]
 //! ```
+//!
+//! `--commands` prints each unit's command under it, its arguments joined by spaces, for a person to read. `--json` is
+//! for a program (scripts/check_host_compile.py): a JSON object a line, `{"fate", "name", "source", "argv"}`, `argv`
+//! the command's arguments one by one (a path with spaces in it stays one), and the count on stderr.
 
 use build_compile::{Fate, Mode, Options};
 use build_core::report::{Format, Reporter};
@@ -13,13 +17,14 @@ use std::path::PathBuf;
 fn main() {
     let mut args = std::env::args().skip(1);
     let mut root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..");
-    let (mut work, mut store, mut mode, mut commands) = (None, None, Mode::Game, false);
+    let (mut work, mut store, mut mode, mut commands, mut json) = (None, None, Mode::Game, false, false);
     while let Some(a) = args.next() {
         match a.as_str() {
             "--root" => root = args.next().map(PathBuf::from).unwrap_or(root),
             "--work" => work = args.next().map(PathBuf::from),
             "--store" => store = args.next().map(PathBuf::from),
             "--commands" => commands = true,
+            "--json" => json = true,
             "--mode" => {
                 mode = match args.next().as_deref() {
                     Some("game-only") => Mode::GameOnly,
@@ -29,7 +34,7 @@ fn main() {
                 }
             }
             _ => {
-                eprintln!("usage: plan --work <dir> [--root <dir>] [--store <dir>] [--mode ...] [--commands]");
+                eprintln!("usage: plan --work <dir> [--root <dir>] [--store <dir>] [--mode ...] [--commands | --json]");
                 std::process::exit(2);
             }
         }
@@ -60,6 +65,16 @@ fn main() {
                         "compile"
                     }
                 };
+                if json {
+                    let line = serde_json::json!({
+                        "fate": fate,
+                        "name": p.unit.name,
+                        "source": p.unit.source.display().to_string(),
+                        "argv": build_compile::compile::command(&p.unit),
+                    });
+                    println!("{line}");
+                    continue;
+                }
                 println!(
                     "{fate:<10} {:<40} base {} key {}",
                     p.unit.name,
@@ -70,7 +85,13 @@ fn main() {
                     println!("    {}", build_compile::compile::command(&p.unit).join(" "));
                 }
             }
-            println!("{} units: {fresh} up to date, {stored} from the store, {compile} to compile", units.len());
+            let count =
+                format!("{} units: {fresh} up to date, {stored} from the store, {compile} to compile", units.len());
+            if json {
+                eprintln!("{count}");
+            } else {
+                println!("{count}");
+            }
         }
         Err(e) => {
             eprintln!("{} ({})", e, e.code());

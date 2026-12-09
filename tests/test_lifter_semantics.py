@@ -488,13 +488,21 @@ def compile_flags(a):
     return flags + (["-march=" + a.march] if a.march else [])
 
 
+def release_builder(a):
+    """The release longshot-builder: LONGSHOT_BUILDER_RELEASE (one built already, as CI's build job hands the checks),
+    else built here with cargo (a no-op when it is current)"""
+    if os.environ.get("LONGSHOT_BUILDER_RELEASE"):
+        return os.environ["LONGSHOT_BUILDER_RELEASE"]
+    subprocess.run([a.cargo, "build", "--locked", "--release", "-q", "-p", "longshot-builder"],
+                   cwd=os.path.join(ROOT, "builder"), check=True)
+    return os.path.join(os.environ.get("CARGO_TARGET_DIR", os.path.join(ROOT, "target")), "release", "longshot-builder")
+
+
 def build(a, tmp, word_list, seq_words, flags=(), name="words", pc=CODE):
     """The module of `word_list` (from `pc`) and `seq_words` (from SEQ_CODE), lifted with `dev words`'s `flags`
     (and --hot-split's), compiled (compile_flags) and loaded; the count of fast paths given a middle path, and of those
     left without their check (each None: not asked)"""
-    lifter = os.path.join(ROOT, "builder")
-    subprocess.run([a.cargo, "build", "--locked", "--release", "-q", "-p", "longshot-builder"], cwd=lifter, check=True)
-    exe = os.path.join(os.environ.get("CARGO_TARGET_DIR", os.path.join(ROOT, "target")), "release", "longshot-builder")
+    exe = release_builder(a)
     words_in, seq_in, ll, listing = (os.path.join(tmp, name + n) for n in (".txt", ".seq.txt", ".ll", ".list.txt"))
     with open(words_in, "w") as f:
         f.write("".join("%08x\n" % w for w in word_list))
@@ -530,9 +538,7 @@ def build(a, tmp, word_list, seq_words, flags=(), name="words", pc=CODE):
 
 def lift_listing(a, tmp, word_list):
     """The listing of `dev words` for `word_list` alone: which words lift, and their operands"""
-    exe = os.path.join(os.environ.get("CARGO_TARGET_DIR", os.path.join(ROOT, "target")), "release", "longshot-builder")
-    subprocess.run([a.cargo, "build", "--locked", "--release", "-q", "-p", "longshot-builder"],
-                   cwd=os.path.join(ROOT, "builder"), check=True)
+    exe = release_builder(a)
     words_in, ll, listing = (os.path.join(tmp, n) for n in ("words.txt", "listing.ll", "list.txt"))
     with open(words_in, "w") as f:
         f.write("".join("%08x\n" % w for w in word_list))

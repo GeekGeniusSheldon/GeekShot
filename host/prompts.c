@@ -959,12 +959,13 @@ static int startup_guide_files(const char *locale, char paths[3][MAX_PATH]) {
     GuideStart guide = {0};
     if (!setup(dir, sizeof dir, &guide.face) || guide.face == HOS_PROMPT_KEYBOARD) return 0;
     if (!made_dir(made, sizeof made) || snprintf(lock, sizeof lock, "%sSystemGuide.lock", made) >= (int)sizeof lock) return 0;
-    snprintf(path, sizeof path, "%sprompts/%s/guide.bin", dir, faces[guide.face]);
-    long geom_size, meta_size;
+    if (snprintf(path, sizeof path, "%sprompts/%s/guide.bin", dir, faces[guide.face]) >= (int)sizeof path) return 0;
+    long geom_size, meta_size = 0;
     uint8_t *geom = read_all(path, "HPGF", &geom_size);
     if (!geom) return 0;
-    snprintf(path, sizeof path, "%sprompts/guides.bin", dir);
-    uint8_t *meta = read_all(path, "HPGD", &meta_size);
+    /* (a path cut short reads no file: no meta, no guide) */
+    uint8_t *meta = snprintf(path, sizeof path, "%sprompts/guides.bin", dir) < (int)sizeof path
+                        ? read_all(path, "HPGD", &meta_size) : NULL;
     int guide_pads[HOS_SW_N];
     if (meta && game_base(dir, "Common.blarc", LAYOUTS_ROMFS, &lay_base) &&
         game_base(dir, "Common.bntx", TEXTURES_ROMFS, &tex_base)) {

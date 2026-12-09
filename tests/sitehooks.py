@@ -19,7 +19,8 @@ Every other form, and a rule, is called. pc puts the site's function at the game
 pc + 4, as the bl would set it); callee is the function a replaced bl calls, which the hook tells the callback in
 hos_site_callee; call=True makes a replace a call with no callee told (a blr's: X30 set, hos_site_callee left).
 A callee is a call, and a pc alone is not. objects(tmp, *texts): the object of the wrappers the texts name, made in tmp (a folder): [its path], or
-[] when they name none; SystemExit("FAIL: ...") when the builder or clang does not make it.
+[] when they name none; SystemExit("FAIL: ...") when the builder or clang does not make it. The builder is
+LONGSHOT_BUILDER when it is set (a developer longshot-builder built already: CI's), else `cargo run` of this checkout's.
 
 The fixture defines what the hooks refer to with external linkage: `volatile uint8_t hos_site_on_<ident>`,
 `int (*volatile hos_site_fn_<ident>)(Ctx *)` (tests/sitecheck.py's slot()), `_Thread_local uint64_t hos_site_callee` (a
@@ -90,15 +91,22 @@ def line(x, pc=None, callee=None, call=None):
     return "    { %s %s(c); }%s" % (d, fn, note)
 
 
+def builder_command(cargo=None):
+    """The developer longshot-builder's command: LONGSHOT_BUILDER (one built already, as CI's build job hands the checks),
+    else `cargo run` of it from this checkout"""
+    if os.environ.get("LONGSHOT_BUILDER"):
+        return [os.environ["LONGSHOT_BUILDER"]]
+    return [cargo or CARGO or shutil.which("cargo") or "cargo", "run", "-q", "-p", "longshot-builder", "--"]
+
+
 def build(tmp, specs, cargo=None, clang=None, build_id=BUILD):
     """The object of these specs' wrappers, made in tmp (a folder): its path. Stops with SystemExit when the builder or
     clang does not make it"""
     tmp = Path(tmp)
     ll, obj = tmp / "site_hooks.ll", tmp / "site_hooks.o"
-    cargo = cargo or CARGO or shutil.which("cargo") or "cargo"
-    made = subprocess.run([cargo, "run", "-q", "-p", "longshot-builder", "--", "dev", "site-hooks", "--tables",
-                           str(ROOT / "game"), "--build", build_id, "--out", str(ll), *specs],
-                          cwd=ROOT, capture_output=True, text=True)
+    builder = builder_command(cargo)
+    made = subprocess.run([*builder, "dev", "site-hooks", "--tables", str(ROOT / "game"), "--build", build_id,
+                           "--out", str(ll), *specs], cwd=ROOT, capture_output=True, text=True)
     if made.returncode:
         raise SystemExit("FAIL: longshot-builder dev site-hooks: " + made.stderr)
     cc = clang_program(clang or CLANG) or "clang"

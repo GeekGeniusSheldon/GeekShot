@@ -5,17 +5,27 @@ python tests/test_draw_parameters.py --headers <SPIRV-Headers/include> [--cxx cl
 import argparse
 from pathlib import Path
 import subprocess,tempfile
+import sys
 
-RUN_ALL_ARGS = ["--headers", "{spirv_headers}", "--spirv-val", "{spirv_val}"]
+sys.path.insert(0, str(Path(__file__).resolve().parent))   # (python -I leaves this folder off the path)
+import check_libs  # noqa: E402
+
+RUN_ALL_ARGS = ["--cxx", "{cxx}", "--headers", "{spirv_headers}", "--spirv-val", "{spirv_val}", "--lib", "{lib:sirit}"]
 # (spirv-val: SPIRV-Tools comes with the Linux runner's packages, not on Windows)
 RUN_ALL_SKIP = {"windows": "needs spirv-val: checked on Linux"}
 
 ROOT=Path(__file__).resolve().parents[1]
 def main():
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--headers',type=Path,required=True);p.add_argument('--cxx',default='clang++');p.add_argument('--spirv-val',default='spirv-val');a=p.parse_args()
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--headers',type=Path,required=True)
+    p.add_argument('--lib', help='libsirit.a (tests/check_libs.py; built here when not given)')
+    p.add_argument('--cxx',default='clang++')
+    p.add_argument('--spirv-val',default='spirv-val')
+    a=p.parse_args()
     source=(ROOT/'gpu/vk/eden/shader_recompiler/backend/spirv/emit_spirv.cpp').read_text(encoding='utf-8')
     end=source.index('ctx.AddCapability(spv::Capability::DrawParameters);')
-    start=source.rfind('\n    if (',0,end)+1;end=source.index('\n    }',end)+6
+    start=source.rfind('\n    if (',0,end)+1
+    end=source.index('\n    }',end)+6
     capability=source[start:end]
     fixture='''#include <array>
 #include <cstdio>
@@ -56,11 +66,19 @@ int main(int argc,char**argv) {
     }
 }
 '''
-    work=ROOT/'work';work.mkdir(exist_ok=True)
+    work=ROOT/'work'
+    work.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='draw-parameters-',dir=work) as temp:
-        directory=Path(temp).resolve();directory.relative_to(work.resolve());cpp=directory/'fixture.cpp';exe=directory/'fixture.exe';cpp.write_text(fixture,encoding='utf-8');sirit=ROOT/'gpu/vk/sirit'
-        subprocess.run([a.cxx,'-std=c++20','-O1','-I'+str(sirit/'include'),'-I'+str(sirit/'src'),'-I'+str(a.headers),str(cpp),*map(str,sorted((sirit/'src').rglob('*.cpp'))),'-o',str(exe)],check=True)
+        directory=Path(temp).resolve()
+        directory.relative_to(work.resolve())
+        cpp=directory/'fixture.cpp'
+        exe=directory/'fixture.exe'
+        cpp.write_text(fixture,encoding='utf-8')
+        sirit=ROOT/'gpu/vk/sirit'
+        subprocess.run([a.cxx,'-std=c++20','-O1','-I'+str(sirit/'include'),'-I'+str(sirit/'src'),'-I'+str(a.headers),str(cpp),*check_libs.inputs('sirit', a.cxx, a.headers, given=a.lib),'-o',str(exe)],check=True)
         subprocess.run([str(exe),str(directory)],check=True)
-        for case in range(64):subprocess.run([a.spirv_val,'--target-env','vulkan1.3',str(directory/f'{case}.spv')],check=True)
+        for case in range(64):
+            subprocess.run([a.spirv_val,'--target-env','vulkan1.3',str(directory/f'{case}.spv')],check=True)
     print('PASS:64 draw-parameter input/profile combinations')
-if __name__=='__main__':main()
+if __name__=='__main__':
+    main()

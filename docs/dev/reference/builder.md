@@ -727,11 +727,11 @@ in, `libstdc++.a` or llvm-mingw's `libc++.a` (`scripts/longshot_builder.py`); CI
 
 ```
 cargo build --release -p longshot-builder                                   # target/release/longshot-builder
-python -I tests/test_lifter.py --cargo cargo --llvm-mc llvm-mc          # (tests/run_all.py runs both where their
-python -I tests/test_lifter_semantics.py --cargo cargo --cxx clang++    #  tools are found)
+mise run rust                                                               # rustfmt, clippy, cargo test: CI's rust job
+python -I tests/test_lifter_semantics.py --cargo cargo --cxx clang++        # (tests/run_all.py runs it where its tools are)
 ```
 
-- `tests/test_lifter.py` runs rustfmt's check, clippy with warnings as errors, and `cargo test`. The workspace lints
+- `mise run rust` (CI's `rust` job) runs rustfmt's check, clippy with warnings as errors, and `cargo test`. The workspace lints
   deny `unsafe` and ask for docs on every public item. A module or function that reaches the system itself (a call
   into the system or a C library, or a raw handle or descriptor taken, a file mapped into memory) allows it
   (`#[allow(unsafe_code)]`): `build-core/src/sys.rs`'s Windows module (Win32), `vulkan.rs` (the Vulkan loader asked

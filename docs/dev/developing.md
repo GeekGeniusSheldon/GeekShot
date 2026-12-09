@@ -294,9 +294,6 @@ or use `--container`: `scripts/linux/checks.sh` builds an image with the tools a
 With `--container`, a `--junit` report must be inside the checkout; relative paths are resolved from the directory
 where you invoked the command. Other destinations are rejected before the image is built.
 
-`tests/test_lifter.py` runs the Rust tests under
-`cargo-nextest` where it is installed (`LONGSHOT_NEXTEST=0`: `cargo test`, as CI does).
-
 `tests/run_all.py` runs every `tests/test_*.py` in its own process, the C++ unit tests under
 `gpu/vk/tests` and a byte-compile of every tracked Python file. It keeps going after a failure and ends with a table and
 every failure's output. `mise run test-changed` (`dev.py test-changed [--base REV] [--dry-run]`) runs, as one build job
@@ -313,6 +310,27 @@ The checks' compiles are cached by what they compile (the preprocessed source, t
 every clone and worktree on the PC shares, so a second run, or a run in another worktree, compiles only what changed;
 the run's last lines count the hits. `LONGSHOT_CHECK_CACHE=<dir>` moves the cache, and `LONGSHOT_CHECK_CACHE=0` turns
 it off (`tests/check_cache.py` says what it keys on and what it leaves alone).
+
+The sources many checks share are built once a run, as libraries (`tests/check_libs.py`: the shader recompiler, its
+IR alone, Sirit), before the checks start, and kept in the cache's `libs/` by a key of the compiler, the flags and the
+files, so a run whose tree did not change them builds none. `--build-libs [--libs-out DIR]` builds every library the
+checks need into `DIR` and prints their paths, and fails when one is not there in the end (a missing tool, such as
+the SPIR-V headers, too; one found in `LONGSHOT_TEST_LIBS` is copied in); `LONGSHOT_TEST_LIBS=DIR` takes them from
+there, as CI's parts take its build job's.
+Each check gets `LONGSHOT_CHECK_JOBS`, its share of the CPUs, for the compilers it runs at once.
+
+Run controls, for CI and for a quick pass:
+
+| Option | What it does |
+|---|---|
+| `--budget S` | Leaves out the checks that took longer than `S` seconds by the times (a check with no time: 1 s) |
+| `--skip-alone` | Leaves out the `RUN_ALL_ALONE` checks (they measure time or CPU) |
+| `--deadline S` | `S` seconds from the start: the preparation (gen-shaders, the libraries) is stopped at it with every process it started, no check starts after it, the running ones are stopped at it, the summary is printed whole and says what it stopped, and the run fails |
+| `--times FILE` | The checks' times from `FILE` instead of `tests/run_all_times.json` (again for more: merged, a later file wins). Times order the checks, slowest first, and split `--shard` |
+| `--times-out FILE` | Writes this run's times (2 s or more) for this OS to `FILE` (`--write-times` writes the committed file, after a full run) |
+
+A failure's name and first error line are printed as soon as it ends, its whole output again at the end. A check that
+took more than 60 s is named in the run's last lines and in CI's summary: keep checks to seconds.
 
 `tests/run_vulkan_fixtures.py` runs write-back, copy and aspect/crop cases on Mesa's software Vulkan driver (lavapipe)
 with validation. It needs the loader, headers, `vulkaninfo`, lavapipe and the validation layer, and is CPU Vulkan, not
@@ -355,6 +373,22 @@ the order of the work is the [fix-with-test skill](../../.claude/skills/fix-with
                                                                         # {dav1d}, {cargo}, {llvm_mc}
   RUN_ALL_MODULES = ["zstandard"]                                       # packages it imports
   RUN_ALL_SKIP = {"windows": "POSIX signals: the Linux guard"}          # OS -> why it can't run there
+  RUN_ALL_READS = ["gpu/vk/eden/**"]                                    # files it reads but does not name
+  ```
+
+  `--changed` picks a test whose text names a changed file; `RUN_ALL_READS` adds globs (`*` within a folder, `**`
+  across) for what it reads without naming it.
+- **Link a library rather than compile its sources.** A check of the shader recompiler or of Sirit links the library
+  `tests/check_libs.py` builds (`recompiler`, `recompiler_maxwell`, `recompiler_ir`, `sirit`) and compiles only its
+  own fixture: `{lib:NAME}` in `RUN_ALL_ARGS` is the archive's path (and declares the library, as `RUN_ALL_LIBS` does),
+  and `tests/fixture_build.py` compiles and links. Run alone, with no `--lib`, the test builds the library itself;
+  where there is no archive (Windows, no `ar`), `check_libs.inputs()` gives the sources and the test compiles them as
+  before. `tests/test_depth_sample_types.py` is one to start from:
+
+  ```python
+  RUN_ALL_ARGS = ["--cxx", "{cxx}", "--headers", "{spirv_headers}", "--lib", "{lib:recompiler}"]
+  lib = check_libs.inputs("recompiler", args.cxx, args.headers, given=args.lib)    # [archive], or its sources
+  fixture_build.build_fixture(args.cxx, flags, [ROOT / "tests/x_ir.cpp"], exe, libs=lib)
   ```
 
 - **Cut from the real source** with `tests/srccut.py`, and compile or run the cut with stand-ins. Never paste a copy of

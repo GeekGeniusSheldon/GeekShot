@@ -6,13 +6,20 @@ if(NOT DEFINED REPO_ROOT OR NOT DEFINED SPIRV_HEADERS_ROOT)
     message(FATAL_ERROR "REPO_ROOT and SPIRV_HEADERS_ROOT are required")
 endif()
 set(SHADER "${REPO_ROOT}/gpu/vk/eden/shader_recompiler")
-file(GLOB_RECURSE SOURCES CONFIGURE_DEPENDS
-    "${SHADER}/backend/spirv/*.cpp"
-    "${SHADER}/frontend/ir/*.cpp"
-    "${SHADER}/frontend/maxwell/*.cpp"
-    "${SHADER}/ir_opt/*.cpp"
-    "${REPO_ROOT}/gpu/vk/sirit/src/*.cpp")
-add_executable(native_suatom "${REPO_ROOT}/tests/native_suatom.cpp" ${SOURCES})
+# (LONGSHOT_TEST_LIB: the recompiler with the Maxwell front end as tests/check_libs.py built it, an archive tests/run_all.py names; unset, its
+# sources are compiled here)
+if(LONGSHOT_TEST_LIB)
+    add_executable(native_suatom "${REPO_ROOT}/tests/native_suatom.cpp")
+    target_link_libraries(native_suatom PRIVATE "${LONGSHOT_TEST_LIB}")
+else()
+    file(GLOB_RECURSE SOURCES CONFIGURE_DEPENDS
+        "${SHADER}/backend/spirv/*.cpp"
+        "${SHADER}/frontend/ir/*.cpp"
+        "${SHADER}/frontend/maxwell/*.cpp"
+        "${SHADER}/ir_opt/*.cpp"
+        "${REPO_ROOT}/gpu/vk/sirit/src/*.cpp")
+    add_executable(native_suatom "${REPO_ROOT}/tests/native_suatom.cpp" ${SOURCES})
+endif()
 target_include_directories(native_suatom PRIVATE
     "${REPO_ROOT}/gpu/vk/compat" "${REPO_ROOT}/gpu/compat"
     "${REPO_ROOT}/gpu/vk/eden" "${REPO_ROOT}/gpu/third_party/suyu"

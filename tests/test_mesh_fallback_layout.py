@@ -14,15 +14,20 @@ And the wiring: the switch is a name under RX_VK_MESH, which the program cache's
 a run without it keeps its caches), and the translation hands it to the mesh stage and its vertex stage alike.
 
     python -I -B tests/test_mesh_fallback_layout.py --headers <SPIRV-Headers/include> [--spirv-val spirv-val] [--cxx g++] [--jobs N]
+        [--lib librecompiler.a]
 """
 import argparse
-import concurrent.futures
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
-RUN_ALL_ARGS = ["--cxx", "{cxx}", "--headers", "{spirv_headers}", "--spirv-val", "{spirv_val}"]
+sys.path.insert(0, str(Path(__file__).resolve().parent))   # (python -I leaves this folder off the path)
+import check_libs  # noqa: E402
+import fixture_build  # noqa: E402
+
+RUN_ALL_ARGS = ["--cxx", "{cxx}", "--headers", "{spirv_headers}", "--spirv-val", "{spirv_val}",
+                "--lib", "{lib:recompiler}"]
 RUN_ALL_SKIP = {"windows": "builds the SPIR-V back end with POSIX compiler flags and needs spirv-val: checked on Linux"}
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -50,23 +55,15 @@ def flags(args):
 
 
 def build(args, folder):
-    sources = sorted({p for d in ("eden/shader_recompiler/backend/spirv", "eden/shader_recompiler/frontend/ir",
-                                  "eden/shader_recompiler/ir_opt", "sirit/src") for p in (VK / d).rglob("*.cpp")})
     f = flags(args)
-    all_sources = [ROOT / "tests" / "mesh_fallback_layout_ir.cpp", *sources]
-    objs = [folder / ("%03d-%s.o" % (i, s.stem)) for i, s in enumerate(all_sources)]
-    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
-        results = list(pool.map(lambda so: subprocess.run([args.cxx, *f, "-c", str(so[0]), "-o", str(so[1])],
-                                                          capture_output=True, text=True), zip(all_sources, objs)))
-    for source, result in zip(all_sources, results):
-        if result.returncode:
-            print(result.stdout, result.stderr, end="")
-            return None, "%s does not compile" % source.name
+    # (the recompiler as tests/check_libs.py builds it, C++20 with its asserts: the fixture alone takes this check's flags)
+    lib = check_libs.inputs("recompiler", args.cxx, args.headers, given=args.lib)
     exe = folder / "mesh_fallback_layout_ir.exe"
-    linked = subprocess.run([args.cxx, *f, *map(str, objs), "-o", str(exe)], capture_output=True, text=True)
-    if linked.returncode:
-        print(linked.stdout, linked.stderr, end="")
-        return None, "the fixture does not link"
+    try:
+        fixture_build.build_fixture(args.cxx, f, [ROOT / "tests" / "mesh_fallback_layout_ir.cpp"], exe, libs=lib,
+                                    jobs_=args.jobs, link_flags=f)
+    except subprocess.CalledProcessError as e:
+        return None, "the fixture does not build (%s exited %d)" % (Path(e.cmd[0]).name, e.returncode)
     model = folder / "mesh_fallback_layout_model.exe"
     made = subprocess.run([args.cxx, *f, "-O2", str(ROOT / "tests" / "mesh_fallback_layout_model.cpp"), "-o", str(model)],
                           capture_output=True, text=True)
@@ -96,7 +93,8 @@ def main():
     p.add_argument("--headers", type=Path, required=True)
     p.add_argument("--spirv-val", default="spirv-val")
     p.add_argument("--cxx", default="g++")
-    p.add_argument("--jobs", type=int, default=4)
+    p.add_argument("--jobs", type=int, default=fixture_build.jobs())
+    p.add_argument("--lib", help="librecompiler.a (tests/check_libs.py; built here when not given)")
     a = p.parse_args()
     fails = []
     wiring(fails)

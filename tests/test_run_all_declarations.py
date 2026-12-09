@@ -45,7 +45,8 @@ class Reader(unittest.TestCase):
 
     def test_nothing_declared(self):
         self.assertEqual(self.read('"""RUN_ALL_ARGS in the docstring is not a declaration"""\nimport os\n'),
-                         {"args": [], "modules": [], "skip": {}, "alone": False, "unparsed": None})
+                         {"args": [], "modules": [], "skip": {}, "alone": False, "libs": [], "reads": [],
+                          "unparsed": None})
 
     def test_all_three(self):
         d = self.read('''
