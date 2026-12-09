@@ -225,6 +225,10 @@ fn named_with(name: &str, kind: FeatureKind, audio_groups: bool, drawn: Drawn, p
         "player.state.skulltulas" => player_has(game_core::player::field::TOKENS),
         "player.state.heartPieces" => player_has(game_core::player::field::PIECES),
         "player.state.airPeakY" => player_has(game_core::player::field::AIR_PEAK),
+        // (the attention system's variable named in this build; the actor named through the list)
+        "player.target" => player_has(game_core::player::field::TARGET) && actors_have(Actors::LIST),
+        // (Navi's owner and class named in this build; the actor named through the list)
+        "player.attention" => player_has(game_core::player::field::ATTENTION) && actors_have(Actors::LIST),
         "player.resetAirPeak" => player_has(game_core::player::field::PRESENT | game_core::player::field::AIR_PEAK),
         "player.set" => {
             use game_core::player::field as p;

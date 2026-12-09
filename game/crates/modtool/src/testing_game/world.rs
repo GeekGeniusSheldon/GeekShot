@@ -182,6 +182,10 @@ pub struct World {
     link_controller: u64,
     /// The actor links' ids handed out.
     link_ids: u32,
+    /// The attention system (`player.attention`'s object): its lock-on link names what Link is locked on to.
+    attention: u64,
+    /// Navi's part (`player.attention`'s): her attention link names what she attends to.
+    navi: u64,
     /// The hit record a fake block is handed in, made once and used again (the guard site reads it at once).
     guard_hit: u64,
     /// The actors' ids handed out (the engine's, in their handles).
@@ -379,6 +383,8 @@ impl World {
             link_controller: 0,
             link_held: false,
             link_ids: 0,
+            attention: 0,
+            navi: 0,
             guard_hit: 0,
             actor_ids: 1000,
             model_bind_class: 0,
@@ -402,6 +408,8 @@ impl World {
         game_core::action_prompt::lack_for_tests(false);
         w.make_flags();
         w.make_link();
+        w.make_attention();
+        w.make_navi();
         w.make_clock();
         w.make_events();
         w.make_items();
@@ -632,6 +640,65 @@ impl World {
             Self::link_to_own(s + lr::ACTOR_CREATOR_AT, own.filter(|o| *o != s));
         }
         game_core::guard::site(component + gl::RECORD_IN_LIFE, hit);
+    }
+
+    /// The attention system, held by the variable `player.attention` names: locked on to nothing.
+    fn make_attention(&mut self) {
+        let system = self.alloc(lp::ATTENTION_LOCK_ON + 0x20);
+        Self::link_to_own(system + lp::ATTENTION_LOCK_ON, None);
+        self.attention = system;
+        self.global(Location::player_attention, system);
+    }
+
+    /// Navi, found as the game finds her: the variable `player.naviOwner` names holds an object whose parts table
+    /// holds her part, of the class `player.naviClass` names, at her index: attending to nothing.
+    fn make_navi(&mut self) {
+        let count = lp::NAVI_PART + 1;
+        let array = self.alloc(8 * count);
+        let class = self.method(Location::player_naviClass);
+        let vtable = self.alloc(8);
+        host_sys::fake::write_u64(vtable, class);
+        let part = self.alloc(lp::NAVI_MODE.offset() + 0x10);
+        host_sys::fake::write_u64(part, vtable);
+        Self::link_to_own(part + lp::NAVI_ATTENTION, None);
+        host_sys::fake::write_u32(part + lp::NAVI_MODE.offset(), lp::NAVI_MODE_ATTEND);
+        host_sys::fake::write_u64(array + 8 * lp::NAVI_PART, part);
+        let parts = self.alloc(lp::NAVI_PARTS.offset() + 8);
+        host_sys::fake::write_u32(parts + lp::NAVI_PARTS_COUNT.offset(), count as u32);
+        host_sys::fake::write_u64(parts + lp::NAVI_PARTS.offset(), array);
+        let owner = self.alloc(lp::NAVI_OWNER_PARTS.offset() + 8);
+        host_sys::fake::write_u64(owner + lp::NAVI_OWNER_PARTS.offset(), parts);
+        self.navi = part;
+        self.global(Location::player_naviOwner, owner);
+    }
+
+    /// What Navi attends to (`game.setAttention`): the actor of `key` ("Player" too) with the game's `kind`, or none.
+    /// False when there is no actor of that key.
+    pub fn set_attention(&mut self, key: Option<&str>, kind: u32) -> bool {
+        let actor = match key {
+            Some(k) => match self.actor_address(k) {
+                Some(a) => Some(a),
+                None => return false,
+            },
+            None => None,
+        };
+        Self::link_to_own(self.navi + lp::NAVI_ATTENTION, actor);
+        host_sys::fake::write_u32(self.navi + lp::NAVI_KIND.offset(), if actor.is_some() { kind } else { 0 });
+        true
+    }
+
+    /// What Link is locked on to (`game.setTarget`): the actor of `key` ("Player" too), or none. False when there is
+    /// no actor of that key.
+    pub fn set_target(&mut self, key: Option<&str>) -> bool {
+        let actor = match key {
+            Some(k) => match self.actor_address(k) {
+                Some(a) => Some(a),
+                None => return false,
+            },
+            None => None,
+        };
+        Self::link_to_own(self.attention + lp::ATTENTION_LOCK_ON, actor);
+        true
     }
 
     /// An actor's address in the fake game's memory, by its key ("Player" is Link, while he is here), `None` for no

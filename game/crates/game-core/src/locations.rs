@@ -158,6 +158,12 @@ locations! {
     rules_lifeInit = "rules.lifeInit",
     /// Adds or takes off a name in a life component's no-reaction invincibility list (crate::invincible).
     player_lifeInvincible = "player.lifeInvincible",
+    /// The variable holding the attention system, whose link names what Link is locked on to (crate::player::target).
+    player_attention = "player.attention",
+    /// The variable holding the object Navi is found from (crate::player::attention).
+    player_naviOwner = "player.naviOwner",
+    /// Slot 0 of Navi's part's vtable: tells her part (crate::player::attention).
+    player_naviClass = "player.naviClass",
     /// Where a shop's price is read.
     rules_priceRead = "rules.priceRead",
     /// A heal pickup.

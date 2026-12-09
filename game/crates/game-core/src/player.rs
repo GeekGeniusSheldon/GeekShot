@@ -45,15 +45,30 @@ pub mod field {
     pub const PIECES: u32 = 1 << 9;
     /// The highest y he reached since he last stood on the ground.
     pub const AIR_PEAK: u32 = 1 << 10;
+    /// What he is locked on to ([`super::target`]).
+    pub const TARGET: u32 = 1 << 11;
+    /// What Navi attends to ([`super::attention`]).
+    pub const ATTENTION: u32 = 1 << 12;
     /// All of them.
-    pub const ALL: u32 = (1 << 11) - 1;
+    pub const ALL: u32 = (1 << 13) - 1;
 }
 
 /// The fields this build can provide, as [`field`] bits (`game_player_features`): every one, on this game; his air
-/// peak where the build names the life components' class, which tells his life component.
+/// peak where the build names the life components' class, which tells his life component; what he is locked on to
+/// where it names the attention system's variable; what Navi attends to where it names her owner and her class.
 #[must_use]
 pub fn features() -> u32 {
-    if Location::rules_lifeVtable.addr() == 0 { field::ALL & !field::AIR_PEAK } else { field::ALL }
+    let mut f = field::ALL;
+    if Location::rules_lifeVtable.addr() == 0 {
+        f &= !field::AIR_PEAK;
+    }
+    if Location::player_attention.addr() == 0 {
+        f &= !field::TARGET;
+    }
+    if Location::player_naviOwner.addr() == 0 || Location::player_naviClass.addr() == 0 {
+        f &= !field::ATTENTION;
+    }
+    f
 }
 
 /// Link now, as [`read`] reads him. A field that was not read is `None`.
@@ -85,8 +100,36 @@ pub struct Player {
 }
 
 /// The last update's actor and when it was (both written by it, read by anyone: each whole).
-static ACTOR: AtomicU64 = AtomicU64::new(0);
-static SEEN_NS: AtomicI64 = AtomicI64::new(0);
+struct LastSeen {
+    actor: AtomicU64,
+    ns: AtomicI64,
+}
+
+impl LastSeen {
+    const fn new() -> Self {
+        Self { actor: AtomicU64::new(0), ns: AtomicI64::new(0) }
+    }
+}
+
+#[cfg(not(any(test, feature = "fake")))]
+static LAST_SEEN: LastSeen = LastSeen::new();
+
+// (a fake game's memory and clock are its thread's, and so is its Link: the tests run fake games side by side)
+#[cfg(any(test, feature = "fake"))]
+std::thread_local! {
+    static LAST_SEEN: LastSeen = const { LastSeen::new() };
+}
+
+fn with_seen<R>(f: impl FnOnce(&LastSeen) -> R) -> R {
+    #[cfg(not(any(test, feature = "fake")))]
+    {
+        f(&LAST_SEEN)
+    }
+    #[cfg(any(test, feature = "fake"))]
+    {
+        LAST_SEEN.with(f)
+    }
+}
 /// [`progress`]'s counts, -1 until counted.
 static TOKENS: AtomicI32 = AtomicI32::new(-1);
 static PIECES: AtomicI32 = AtomicI32::new(-1);
@@ -102,9 +145,9 @@ pub fn progress(tokens: Option<u32>, pieces: Option<u32>) {
 
 /// Link's update, after its checks (`game_player_seen`): his actor, his air peak as his own thread has it, and now.
 pub fn seen(actor: u64) {
-    ACTOR.store(actor, Ordering::Relaxed);
+    with_seen(|l| l.actor.store(actor, Ordering::Relaxed));
     sample_air_peak(actor);
-    SEEN_NS.store(host_sys::time::now_ns(), Ordering::Release);
+    with_seen(|l| l.ns.store(host_sys::time::now_ns(), Ordering::Release));
 }
 
 /// His air peak as his last update's site sampled it, with the actor it is his for: written by [`sample_air_peak`]
@@ -160,7 +203,7 @@ fn sample_air_peak(actor: u64) {
 /// When Link's update last ran, the host's clock in ns (`game_player_seen_ns`): `None` never.
 #[must_use]
 pub fn seen_ns() -> Option<i64> {
-    Some(SEEN_NS.load(Ordering::Acquire)).filter(|&t| t != 0)
+    Some(with_seen(|l| l.ns.load(Ordering::Acquire))).filter(|&t| t != 0)
 }
 
 /// A pointer field to follow: read whole, 8-aligned, not 0 (a torn record's is anything).
@@ -298,22 +341,33 @@ pub fn number(mgr: GameData, flag: u32) -> Option<i64> {
     mgr.number(FlagKind::Int, flag)
 }
 
-/// Whether `actor` is Link's actor: his vtable, and his movement pointing back at him.
-fn is_link(actor: u64) -> bool {
+/// Whether `actor` is Link's actor: his vtable, and his movement pointing back at him, each field read with `read`.
+fn is_link_by(actor: u64, read: impl Fn(mem::Field<u64>, u64) -> Option<u64>) -> bool {
     let vtable = Location::actors_vtable.addr();
-    if vtable == 0 || layout::ACTOR_VTABLE.read(actor) != Some(vtable) {
+    if vtable == 0 || read(layout::ACTOR_VTABLE, actor) != Some(vtable) {
         return false;
     }
-    let Some(components) = layout::COMPONENTS.read(actor) else { return false };
-    let Some(movement) = layout::COMPONENTS_MOVEMENT.read(components) else { return false };
-    layout::MOVEMENT_ACTOR.read(movement) == Some(actor)
+    let Some(components) = read(layout::COMPONENTS, actor) else { return false };
+    let Some(movement) = read(layout::COMPONENTS_MOVEMENT, components) else { return false };
+    read(layout::MOVEMENT_ACTOR, movement) == Some(actor)
 }
 
-/// The last updated actor while it still is Link and was updated within [`PLAYER_PRESENT_NS`].
+/// The last updated actor while it still is Link and was updated within [`PLAYER_PRESENT_NS`]: bounded reads.
 fn now_actor() -> Option<u64> {
+    now_actor_by(|f, base| f.read(base))
+}
+
+/// [`now_actor`] in copies that never fault (`Field::copy`): for the reads made at any moment, which may meet his
+/// records given back by a map change within the presence window ([`target`], [`attention`]); on Windows a plain read
+/// of a decommitted page would commit it.
+fn now_actor_copied() -> Option<u64> {
+    now_actor_by(|f, base| f.copy(base))
+}
+
+fn now_actor_by(read: impl Fn(mem::Field<u64>, u64) -> Option<u64>) -> Option<u64> {
     let seen = seen_ns()?;
-    let actor = ACTOR.load(Ordering::Relaxed);
-    (host_sys::time::now_ns() - seen < PLAYER_PRESENT_NS && is_link(actor)).then_some(actor)
+    let actor = with_seen(|l| l.actor.load(Ordering::Relaxed));
+    (host_sys::time::now_ns() - seen < PLAYER_PRESENT_NS && is_link_by(actor, read)).then_some(actor)
 }
 
 /// Link's actor while he is present, as [`read`] tells it (`game_player_actor`), `None` when he is not: for code that
@@ -321,6 +375,81 @@ fn now_actor() -> Option<u64> {
 #[must_use]
 pub fn actor() -> Option<u64> {
     now_actor()
+}
+
+/// The actor Link is locked on to now (Z-targeting), `None` when he is locked on to none, is not present, or the
+/// build does not name the attention system: the actor the attention system's lock-on link names
+/// ([`layout::ATTENTION_LOCK_ON`]), with its serial, as the game's own QueryAttentionSenderGetCheckIsLockedOn tests it
+/// (an id, the handle's the same, an actor there not being torn down, the handle again after the serial: [`linked`]).
+/// No lock, any thread, every read a copy that never faults, his presence check ([`now_actor_copied`]) included: the
+/// system updates on the game's job threads, so it may be a frame late; a link read while it changes has a handle and
+/// an id that do not agree, and reads as none.
+#[must_use]
+pub fn target() -> Option<crate::actors::ActorRef> {
+    now_actor_copied()?;
+    let var = Location::player_attention.addr();
+    if var == 0 {
+        return None;
+    }
+    let system = mem::copy::<u64>(var, 0).filter(|&p| p != 0 && p & 7 == 0)?;
+    linked(system.checked_add(layout::ATTENTION_LOCK_ON)?)
+}
+
+/// The actor a link the game keeps on its own threads names now, with its serial: [`crate::rules::link_state`]'s test
+/// (the serial read while the handle still names the actor, so a handle given to another actor between the reads is
+/// none, not the new actor), in copies that never fault (the game may give the records back meanwhile: on Windows a
+/// plain read of a decommitted page would commit it).
+fn linked(link: u64) -> Option<crate::actors::ActorRef> {
+    match crate::rules::link_state(link, crate::rules::Reads::Copied) {
+        crate::rules::Linked::Actor { actor, serial } => Some(crate::actors::ActorRef { address: actor, serial }),
+        _ => None,
+    }
+}
+
+/// What Navi attends to now: the actor she flies to, which the target button would lock on to, and its kind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Attention {
+    /// The actor, with its serial.
+    pub target: crate::actors::ActorRef,
+    /// QueryNaviAttentionType's answer: the kind of what she attends to while she attends (seen: 1 a Kokiri or Saria, 2
+    /// a sign), her mode otherwise ([`layout::NAVI_MODE`]).
+    pub kind: u32,
+}
+
+/// Navi's part, as f_80ccf800 finds it: the owner's parts table's [`layout::NAVI_PART`], of her class.
+fn navi() -> Option<u64> {
+    let var = Location::player_naviOwner.addr();
+    let class = Location::player_naviClass.addr();
+    if var == 0 || class == 0 {
+        return None;
+    }
+    // (each pointer followed in a copy that never faults: the game may give the records back meanwhile)
+    let ptr = |base: u64, off: u64| mem::copy::<u64>(base, off).filter(|&p| p != 0 && p & 7 == 0);
+    let owner = ptr(var, 0)?;
+    let parts = ptr(owner, layout::NAVI_OWNER_PARTS.offset())?;
+    if u64::from(layout::NAVI_PARTS_COUNT.copy(parts)?) <= layout::NAVI_PART {
+        return None;
+    }
+    let array = ptr(parts, layout::NAVI_PARTS.offset())?;
+    let part = ptr(array, 8 * layout::NAVI_PART)?;
+    let vtable = ptr(part, 0)?;
+    (mem::copy::<u64>(vtable, 0)? == class).then_some(part)
+}
+
+/// What Navi attends to now (`None` when nothing, Link is not present, or the build does not name her): the actor her
+/// attention link names ([`layout::NAVI_ATTENTION`]), as QueryNaviGetAttentionActorLink reads it, and the kind
+/// QueryNaviAttentionType answers. She attends to what Link can Z-target near him before the button is held, and to
+/// what he is locked on to while it is. No lock, any thread, every read a copy that never faults (his presence check
+/// included, as [`target`]'s): she updates on the game's threads, so a change may show a frame late; a link read while it changes reads as none. The kind is read after the link: when she
+/// turns to another actor between the two reads, the kind may be the new one's for a frame.
+#[must_use]
+pub fn attention() -> Option<Attention> {
+    now_actor_copied()?;
+    let part = navi()?;
+    let target = linked(part.checked_add(layout::NAVI_ATTENTION)?)?;
+    let mode = layout::NAVI_MODE.copy(part)?;
+    let kind = if mode == layout::NAVI_MODE_ATTEND { layout::NAVI_KIND.copy(part)? } else { mode };
+    Some(Attention { target, kind })
 }
 
 /// Link now (`game_player_read`). When he is not present, the position and velocity are not read; life, rupees and
@@ -370,6 +499,13 @@ mod tests {
         fake::write_u64(LINK + 624, COMPONENTS);
         fake::write_u64(COMPONENTS + 800, MOVEMENT);
         fake::write_u64(MOVEMENT + 24, LINK);
+    }
+
+    /// [`is_link_by`] with bounded reads, checked to agree with the copied reads [`target`] and [`attention`] use.
+    fn is_link(actor: u64) -> bool {
+        let read = is_link_by(actor, |f, b| f.read(b));
+        assert_eq!(read, is_link_by(actor, |f, b| f.copy(b)), "bounded and copied reads agree");
+        read
     }
 
     fn put_floats(at: u64, v: [f32; 3]) {
@@ -524,5 +660,110 @@ mod tests {
             let f = facing_of(r);
             assert!((-180.0..180.0).contains(&f), "{r} -> {f}");
         }
+    }
+
+    /// The lock-on is the actor the attention system's link names, with its serial; none while the link's id is
+    /// none, its handle names another id, the actor is being torn down, Link is absent, or the build names no
+    /// attention system.
+    #[test]
+    fn the_target_is_the_attention_systems_lock_on_link() {
+        const VAR: u64 = 0x8050_0000;
+        const SYSTEM: u64 = 0x8051_0000;
+        const HANDLE: u64 = 0x8052_0000;
+        const NPC: u64 = 0x8053_0000;
+        link();
+        for a in [VAR, SYSTEM, HANDLE, NPC] {
+            fake::map(a, 0x1000);
+        }
+        fake::write_u64(VAR, SYSTEM);
+        let lock = SYSTEM + layout::ATTENTION_LOCK_ON;
+        fake::write_u64(lock + 8, HANDLE);
+        fake::write_u32(lock + 0x10, 7);
+        fake::write_u32(HANDLE + 0x48, 7);
+        fake::write_u64(HANDLE + 0x40, NPC);
+        fake::write_u32(NPC + 0x2c, 4);
+        fake::write_u32(NPC + 0x458, 1234);
+        fake::set_now(1_000);
+        seen(LINK);
+        assert_eq!(target(), None, "the build names no attention system");
+        assert_eq!(features() & field::TARGET, 0);
+        locations::set(Location::player_attention, VAR);
+        assert_ne!(features() & field::TARGET, 0);
+        assert_eq!(target(), Some(crate::actors::ActorRef { address: NPC, serial: 1234 }));
+        fake::write_u32(lock + 0x10, u32::MAX);
+        assert_eq!(target(), None, "locked on to nothing");
+        fake::write_u32(lock + 0x10, 8);
+        assert_eq!(target(), None, "a handle of another id: a link read while it changes");
+        fake::write_u32(lock + 0x10, 7);
+        fake::write_u32(NPC + 0x2c, 9);
+        assert_eq!(target(), None, "an actor being torn down");
+        fake::write_u32(NPC + 0x2c, 4);
+        fake::write_u64(VAR, 0);
+        assert_eq!(target(), None, "no attention system yet");
+        fake::write_u64(VAR, SYSTEM);
+        assert!(target().is_some());
+        fake::write_u64(MOVEMENT + 24, LINK + 8);
+        assert_eq!(target(), None, "no Link");
+    }
+
+    /// Navi's attention is the actor her part's link names, with the kind while she attends (her mode otherwise); none
+    /// while the link is empty, the part is not of her class, the table is too short, Link is absent, or the build
+    /// does not name her.
+    #[test]
+    fn navis_attention_is_her_parts_link_and_kind() {
+        const VAR: u64 = 0x8060_0000;
+        const OWNER: u64 = 0x8061_0000;
+        const PARTS: u64 = 0x8062_0000;
+        const ARRAY: u64 = 0x8063_0000;
+        const PART: u64 = 0x8064_0000;
+        const VTABLE: u64 = 0x8065_0000;
+        const HANDLE: u64 = 0x8066_0000;
+        const NPC: u64 = 0x8067_0000;
+        const CLASS: u64 = 0x8068_0000;
+        link();
+        for a in [VAR, OWNER, PARTS, ARRAY, PART, VTABLE, HANDLE, NPC] {
+            fake::map(a, 0x2000);
+        }
+        fake::write_u64(VAR, OWNER);
+        fake::write_u64(OWNER + layout::NAVI_OWNER_PARTS.offset(), PARTS);
+        fake::write_u32(PARTS + layout::NAVI_PARTS_COUNT.offset(), 41);
+        fake::write_u64(PARTS + layout::NAVI_PARTS.offset(), ARRAY);
+        fake::write_u64(ARRAY + 8 * layout::NAVI_PART, PART);
+        fake::write_u64(PART, VTABLE);
+        fake::write_u64(VTABLE, CLASS);
+        let at = PART + layout::NAVI_ATTENTION;
+        fake::write_u64(at + 8, HANDLE);
+        fake::write_u32(at + 0x10, 7);
+        fake::write_u32(HANDLE + 0x48, 7);
+        fake::write_u64(HANDLE + 0x40, NPC);
+        fake::write_u32(NPC + 0x2c, 4);
+        fake::write_u32(NPC + 0x458, 99);
+        fake::write_u32(PART + layout::NAVI_MODE.offset(), layout::NAVI_MODE_ATTEND);
+        fake::write_u32(PART + layout::NAVI_KIND.offset(), 2);
+        fake::set_now(1_000);
+        seen(LINK);
+        assert_eq!(attention(), None, "the build does not name her");
+        assert_eq!(features() & field::ATTENTION, 0);
+        locations::set(Location::player_naviOwner, VAR);
+        assert_eq!(features() & field::ATTENTION, 0, "her class not named");
+        locations::set(Location::player_naviClass, CLASS);
+        assert_ne!(features() & field::ATTENTION, 0);
+        let npc = crate::actors::ActorRef { address: NPC, serial: 99 };
+        assert_eq!(attention(), Some(Attention { target: npc, kind: 2 }));
+        fake::write_u32(PART + layout::NAVI_MODE.offset(), 6);
+        assert_eq!(attention(), Some(Attention { target: npc, kind: 6 }), "not attending: her mode");
+        fake::write_u32(PART + layout::NAVI_MODE.offset(), layout::NAVI_MODE_ATTEND);
+        fake::write_u32(at + 0x10, u32::MAX);
+        assert_eq!(attention(), None, "attending to nothing");
+        fake::write_u32(at + 0x10, 7);
+        fake::write_u64(VTABLE, CLASS + 8);
+        assert_eq!(attention(), None, "not her class");
+        fake::write_u64(VTABLE, CLASS);
+        fake::write_u32(PARTS + layout::NAVI_PARTS_COUNT.offset(), 34);
+        assert_eq!(attention(), None, "a table without her index");
+        fake::write_u32(PARTS + layout::NAVI_PARTS_COUNT.offset(), 41);
+        assert!(attention().is_some());
+        fake::write_u64(MOVEMENT + 24, LINK + 8);
+        assert_eq!(attention(), None, "no Link");
     }
 }

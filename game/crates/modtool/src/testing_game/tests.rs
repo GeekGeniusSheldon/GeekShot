@@ -140,6 +140,161 @@ changed.on("try", () => log.info(`reset: ${player.resetAirPeak()}`));
     assert_eq!(cutscene.status, Status::Passed, "{r:#?}");
 }
 
+/// `player.target()` through the script API: the fake game's lock-on (`setTarget`) read as the list's snapshot of that
+/// actor, null when locked on to nothing, outside play and for an actor gone.
+#[test]
+fn the_lock_on_target_is_read_as_the_lists_actor() {
+    let s = Scratch::new("ztarget");
+    s.write(
+        "mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/ztarget", "name": "Z", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "multiplayer": "all", "permissions": ["actors.read", "state.read"] }"#,
+        ),
+    );
+    s.write("src/main.js", "");
+    s.write(
+        "test/t.test.js",
+        r#"import player from "longshot/player";
+import actors from "longshot/actors";
+import { update } from "longshot/game";
+export default {
+  "locked on, then not": async (game, assert) => {
+    game.enterMap("test-field").setPlayer({ position: { x: 0, y: 0, z: 0 } });
+    game.setActor("kokiri", { type: "NpcCommon", file: "Npc_Kokiri_Boy", position: { x: 2, y: 0, z: 0 } });
+    game.setActor("pot", { type: "Pot", file: "Obj_Pot_A_01" });
+    await game.frames(1);
+    assert.equal(player.target(), null, "locked on to nothing");
+    const byFile = (f) => actors.list({ file: f })[0];
+    game.setTarget("kokiri");
+    await game.frames(1);
+    const t = player.target();
+    assert.equal(t?.key, byFile("Npc_Kokiri_Boy").key, "the Kokiri, as the list has it");
+    assert.equal(t?.file, "Npc_Kokiri_Boy");
+    assert.equal(actors.info(t.actor)?.file, "Npc_Kokiri_Boy", "its actor asks again");
+    game.setTarget(null);
+    await game.frames(1);
+    assert.equal(player.target(), null, "let go");
+    game.setTarget("kokiri");
+    game.removeActor("kokiri");
+    await game.frames(1);
+    assert.equal(player.target(), null, "an actor the list no longer has");
+  },
+  "none outside play": async (game, assert) => {
+    game.enterMap("test-field").setPlayer({ position: { x: 0, y: 0, z: 0 } });
+    game.setActor("kokiri", { file: "Npc_Kokiri_Boy" });
+    game.setTarget("kokiri");
+    await game.frames(1);
+    assert.equal(player.target()?.file, "Npc_Kokiri_Boy");
+    game.toTitle();
+    await game.frames(1);
+    assert.equal(player.target(), null, "no Link on the title");
+    game.enterMap("test-field").setPlayer({ position: { x: 0, y: 0, z: 0 } });
+    await game.frames(1);
+    assert.equal(player.target(), null, "back in play: no lock-on until one is made again");
+    game.setTarget("kokiri");
+    await game.frames(1);
+    assert.equal(player.target()?.file, "Npc_Kokiri_Boy");
+    assert.throws(() => game.setTarget("nobody"), /no actor "nobody"/);
+  },
+  "an actor spawned this frame: null at update, there from its spawned event": async (game, assert) => {
+    game.enterMap("test-field").setPlayer({ position: { x: 0, y: 0, z: 0 } });
+    await game.frames(1);
+    const seen = [];
+    const sub1 = update.on(() => seen.push(["update", player.target()?.file ?? null, player.attention()?.target.file ?? null]));
+    const sub2 = actors.spawned.on((e) => seen.push(["spawned " + e.file, player.target()?.file ?? null, player.attention()?.target.file ?? null]));
+    game.setActor("kokiri", { file: "Npc_Kokiri_Boy" });
+    game.setTarget("kokiri").setAttention("kokiri");
+    await game.frames(1);
+    sub1.off(); sub2.off();
+    assert.deepEqual(seen, [
+      ["update", null, null],
+      ["spawned Npc_Kokiri_Boy", "Npc_Kokiri_Boy", "Npc_Kokiri_Boy"],
+    ], "read before the list has it, then from its spawned event on, in the same frame");
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "locked on, then not").status, Status::Passed, "{r:#?}");
+    assert_eq!(status_of(&r, "none outside play").status, Status::Passed, "{r:#?}");
+    assert_eq!(
+        status_of(&r, "an actor spawned this frame: null at update, there from its spawned event").status,
+        Status::Passed,
+        "{r:#?}"
+    );
+}
+
+/// `player.attention()` through the script API: the fake game's Navi (`setAttention`) read as the list's snapshot of
+/// that actor with its kind, null when she attends to nothing, outside play and for an actor gone.
+#[test]
+fn navis_attention_is_read_as_the_lists_actor_and_kind() {
+    let s = Scratch::new("navi");
+    s.write(
+        "mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/navi", "name": "N", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "multiplayer": "all", "permissions": ["actors.read"] }"#,
+        ),
+    );
+    s.write("src/main.js", "");
+    s.write(
+        "test/t.test.js",
+        r#"import player from "longshot/player";
+import actors from "longshot/actors";
+export default {
+  "attends, then not": async (game, assert) => {
+    game.enterMap("test-field").setPlayer({ position: { x: 0, y: 0, z: 0 } });
+    game.setActor("kokiri", { type: "NpcCommon", file: "Npc_Kokiri_Boy", position: { x: 2, y: 0, z: 0 } });
+    game.setActor("sign", { file: "Obj_Kokiri_Signboard_A_01" });
+    await game.frames(1);
+    assert.equal(player.attention(), null, "attends to nothing");
+    game.setAttention("kokiri");
+    await game.frames(1);
+    const a = player.attention();
+    assert.equal(a?.target.key, actors.list({ file: "Npc_Kokiri_Boy" })[0].key, "the Kokiri, as the list has it");
+    assert.equal(a?.target.file, "Npc_Kokiri_Boy");
+    assert.equal(a?.kind, 1, "kind 1 unless given");
+    assert.equal(typeof a?.frame, "number");
+    assert.equal(player.target(), null, "attending is not locking on");
+    game.setAttention("sign", 2);
+    await game.frames(1);
+    assert.equal(player.attention()?.target.file, "Obj_Kokiri_Signboard_A_01");
+    assert.equal(player.attention()?.kind, 2);
+    game.setAttention(null);
+    await game.frames(1);
+    assert.equal(player.attention(), null, "walked away");
+    game.setAttention("kokiri");
+    game.removeActor("kokiri");
+    await game.frames(1);
+    assert.equal(player.attention(), null, "an actor the list no longer has");
+  },
+  "none outside play": async (game, assert) => {
+    game.enterMap("test-field").setPlayer({ position: { x: 0, y: 0, z: 0 } });
+    game.setActor("kokiri", { file: "Npc_Kokiri_Boy" });
+    game.setAttention("kokiri");
+    await game.frames(1);
+    assert.equal(player.attention()?.target.file, "Npc_Kokiri_Boy");
+    game.toTitle();
+    await game.frames(1);
+    assert.equal(player.attention(), null, "no Link on the title");
+    game.enterMap("test-field").setPlayer({ position: { x: 0, y: 0, z: 0 } });
+    await game.frames(1);
+    assert.equal(player.attention(), null, "back in play: nothing until Navi attends again");
+    game.setAttention("kokiri", 2);
+    await game.frames(1);
+    assert.equal(player.attention()?.kind, 2);
+    assert.throws(() => game.setAttention("nobody"), /no actor "nobody"/);
+    assert.throws(() => game.setAttention("kokiri", -1), /the kind/);
+    assert.throws(() => game.setAttention("kokiri", Infinity), /finite/);
+    assert.throws(() => game.setAttention("kokiri", NaN), /finite/);
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "attends, then not").status, Status::Passed, "{r:#?}");
+    assert_eq!(status_of(&r, "none outside play").status, Status::Passed, "{r:#?}");
+}
+
 /// `player.setSpeedRate` through the script API: held in play only, 0.25 to 4, one mod's at once (the other's call
 /// is ArgumentError naming the holder), changed by its holder, let go by `clearSpeedRate` and by the holder's stop.
 #[test]

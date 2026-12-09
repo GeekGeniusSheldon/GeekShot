@@ -1046,6 +1046,15 @@
         call("setActor", { key, spec: actor });
         return self();
       },
+      setTarget(key) {
+        call("setTarget", key ?? null);
+        return self();
+      },
+      setAttention(key, kind) {
+        finite(kind, "setAttention: the kind");
+        call("setAttention", { key: key ?? null, kind: kind ?? null });
+        return self();
+      },
       get actorWrites() { return call("actorWrites"); },
       get writes() { return call("writes"); },
       get hostLogs() { return call("hostLogs"); },

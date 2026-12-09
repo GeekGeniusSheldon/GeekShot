@@ -3699,6 +3699,17 @@ builds.e0f3ccfa = { fn = "f_808f8c50" }
 [[location]]
 name = "player.lifeInvincible"    # (adds or takes off a name in a life component's no-reaction invincibility list)
 builds.e0f3ccfa = { fn = "f_808f75e0" }
+# Link's Z-target (game_core::player::target)
+[[location]]
+name = "player.attention"         # (the variable holding the attention system: its +0xb68 the actor link of what Link is locked on to; QueryAttentionSenderGetCheckIsLockedOn's f_80b52560 and QueryAttentionSystemLockOnCursorInfo's f_829d85d0 read it)
+builds.e0f3ccfa = { data = 0x84e44b28 }
+# What Navi attends to (game_core::player::attention)
+[[location]]
+name = "player.naviOwner"         # (the variable whose object's +0x1f0 parts table holds Navi's part at 34: QueryNaviGetAttentionActorLink's f_82a8c810 passes it to f_80ccf800)
+builds.e0f3ccfa = { data = 0x84eb7648 }
+[[location]]
+name = "player.naviClass"         # (slot 0 of Navi's part's vtable, which f_80ccf800 compares before it answers the part)
+builds.e0f3ccfa = { fn = "f_832b0430" }
 [[location]]
 name = "rules.priceRead"          # (a shop entry's price: the function the sites rules.price* follow the calls of)
 builds.e0f3ccfa = { fn = "f_82ed6f90" }
