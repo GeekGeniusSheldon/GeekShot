@@ -72,7 +72,7 @@ shell = "bash -c"
 run = "python3 -I scripts/dev.py tools"
 
 [tasks.rust]
-description = "The Rust workspace's checks (the builder, the game's crates), as CI runs them: rustfmt, clippy with warnings as errors, the generated files compared, cargo test"
+description = "The Rust workspace's checks (the builder, the game's crates), as CI runs them: rustfmt, clippy with warnings as errors, the generated files compared, cargo test (the cloth's kernels at LONGSHOT_CLOTH_CPU's level, x86-64 unset; CI's x86-64-v3)"
 shell = "bash -c"
 depends = ["shaders"]   # (the system mods' trust hash covers their compiled effects, gen/shaders)
 run = """

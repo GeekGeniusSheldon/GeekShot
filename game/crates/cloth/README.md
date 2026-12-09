@@ -9,8 +9,10 @@ lifted code runs whatever a kernel declines. What each piece is, how its kernel 
 
 - `kernels/`: the kernels, C++ written from the specs (`cloth_*.cpp`, each with its C interface `cloth_*.h`; the Arm's
   float rules they share in `cloth_common.hpp` and `cloth_wlane.hpp`). `build.rs` compiles them with `cc` (C++17, no
-  exceptions, no RTTI, no C++ runtime, no contraction, x86-64-v3) into this crate, so they reach the game inside
-  `liblongshot_rs.a`; `kernels/layout.cpp` measures their structs for `src/ffi.rs`'s test.
+  exceptions, no RTTI, no C++ runtime, no contraction, a CPU level never above the game's: the Rust's `-Ctarget-cpu`, a
+  checkout build's; else `LONGSHOT_CLOTH_CPU`'s, x86-64-v3 for a release and this PC's level for a build from source;
+  else the Rust's own features, its x86-64 baseline for a plain `cargo test`: `target_cpu.rs`) into this crate, so they
+  reach the game inside `liblongshot_rs.a`; `kernels/layout.cpp` measures their structs for `src/ffi.rs`'s test.
 - `src/lib.rs`: the switch, the float-mode gate, and `callbacks()`, the engine callbacks `game_core::engine` installs
   at start (none with `HOS_NATIVE_CLOTH=0`; the loops' ways out only in check mode); `end()` at the close.
 - `src/whole.rs` (the three whole functions), `src/links.rs` (the link, bend link and tether loops), `src/loops.rs` (the

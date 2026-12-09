@@ -190,6 +190,10 @@ jobs:
     runs-on: ci
     env:
       LLVM_MC: /usr/bin/llvm-mc   # (named, the a64 decoder's check against it runs rather than skips)
+      # (cargo test's cloth kernels in their SSE4.1, FMA and AVX2 forms, as a release's: named, since a plain cargo
+      # build compiles them at the Rust's own x86-64 baseline (game/crates/cloth/target_cpu.rs). The runners are v3;
+      # the levels a build from source gives older CPUs are tested after cargo test)
+      LONGSHOT_CLOTH_CPU: x86-64-v3
     container:
       image: ${{ needs.changes.outputs.checks }}
     timeout-minutes: 40
@@ -277,6 +281,13 @@ jobs:
         run: |
           cargo test --workspace --exclude modtool --locked
           cargo test -p modtool --locked
+      # (the cloth's kernels at the levels a build from source compiles them for on a CPU without x86-64-v3: their
+      # SSE4.1 forms without FMA and AVX2 (an Ivy Bridge's x86-64-v2), and their SSE2 forms (x86-64), #3439)
+      - name: The cloth kernels at x86-64-v2 and x86-64
+        if: ${{ !cancelled() }}
+        run: |
+          LONGSHOT_CLOTH_CPU=x86-64-v2 cargo test -p cloth --locked
+          LONGSHOT_CLOTH_CPU=x86-64 cargo test -p cloth --locked
       # (cargo test's build again, the workspace's features and all, with its one ignored test asked for: nothing is
       # compiled twice)
       - name: The synthetic game, end to end

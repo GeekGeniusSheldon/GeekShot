@@ -433,7 +433,15 @@ recompiler, sirit, ReShade's FX compiler and zbic's zstd. `cargo run -p build-co
   a build from source: `Build::of_tree`). A build from source builds the third-party code for this CPU too, the CPU's
   name (`LONGSHOT_NATIVE_CPU`) in its flags and so its keys, and takes nothing from the prebuilt set; where clang cannot
   name the CPU, both are built for the level `/proc/cpuinfo` shows (x86-64-v2 or x86-64). The release's set itself
-  (`--third-party-objects`) is always x86-64-v3; `from-source` on a CPU without v3 makes none.
+  (`--third-party-objects`) is always x86-64-v3; `from-source` on a CPU without v3 makes none. The game's Rust the
+  carried tree holds (a release's `game-rust`, `from-source`'s) is compiled at Rust's own baseline, with no
+  `-Ctarget-cpu`, but for the cloth's C++ kernels it holds: they take their level from `LONGSHOT_CLOTH_CPU`
+  (game/crates/cloth/target_cpu.rs), x86-64-v3 for a release, and for a build from source `RX_MARCH`'s level, else this
+  PC's (x86-64-v3, x86-64-v2 or x86-64: `from_source::cloth_cpu`, `toolchain::this_cpu_level`), never `native`. The
+  level is in the version folder's `source.json` (`cloth_cpu`), so a build of the same commit at another level is
+  built again (a commit from before this, whose own builder writes no `cloth_cpu`, is built again each time); the build log says it (`the game's Rust: ... the cloth's kernels at ...`), and the game's log too
+  (`cloth: the native kernels are compiled for ...`). A checkout's build gives the Rust the C's `-Ctarget-cpu`
+  (`rust.rs`'s `cc_env`), which the kernels take first.
 - **An object's key** is exactly what changes it (`key.rs`): the key scheme, the compiler's identity (its version and
   the bytes of its programs, not its path), the flags (folders that differ from PC to PC named by what they are), the
   source's content, and every header the compile read, as its depfile lists them, by content. The headers are known

@@ -570,6 +570,10 @@ def cmd_game_rust(a):
         # (no path of this machine in it: the tree's folder by a name of its own. Encoded, one flag: RUSTFLAGS would
         # split a tree path with a space in it)
         "CARGO_ENCODED_RUSTFLAGS": "--remap-path-prefix=%s=longshot" % ROOT,
+        # (the cloth's kernels at x86-64-v3, the level of a release (a release's build refuses a CPU without it), named
+        # here rather than left to the build script's fallback: game/crates/cloth/target_cpu.rs. The rest of the Rust
+        # stays at Rust's own baseline)
+        "LONGSHOT_CLOTH_CPU": "x86-64-v3",
         "SHADERC_LIB_DIR": shaderc_lib(target, cache),
     })
     for k in ("RUSTUP_TOOLCHAIN", "CARGO_BUILD_TARGET", "RUSTFLAGS"):
