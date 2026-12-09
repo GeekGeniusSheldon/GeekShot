@@ -1577,6 +1577,42 @@ update.on(() => {
     assert_eq!(r.tests.len(), 2, "{r:#?}");
 }
 
+/// A grant a mod's test makes itself is its mod's: given while the mod runs, its Promise settled, and in the mod's
+/// queue. (The tests call as `tests:<id>`: the grant was queued for that id, which never runs, so it waited for ever,
+/// never given, its Promise never settled.)
+#[test]
+fn a_grant_a_test_makes_is_given_as_its_mod_s() {
+    let s = Scratch::new("grant-from-test");
+    s.write(
+        "mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/g", "name": "G", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "permissions": ["items.grant", "items.read"], "multiplayer": "all" }"#,
+        ),
+    );
+    s.write("src/main.js", "export {};");
+    s.write(
+        "test/t.test.js",
+        r#"import items from "longshot/items";
+export default {
+  "the test's grant is given": async (game, assert) => {
+    game.enterMap("test-field");
+    await game.frames(1);
+    let result = null;
+    items.grant("Item_Bomb", { key: "t" }).then((r) => { result = r; });
+    assert.equal(items.pending(), 1, "the mod's pending grant");
+    await game.frames(3);
+    assert.deepEqual(game.grants.map((g) => [g.item, g.key, g.state]), [["Item_Bomb", "t", "given"]]);
+    assert.equal(result, "given");
+    assert.equal(items.pending(), 0);
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    let t = status_of(&r, "the test's grant is given");
+    assert_eq!(t.status, Status::Passed, "{t:?}");
+}
+
 /// The two mods of the lib-and-dependent example (each in a folder of its own, beside the other) pass their tests.
 #[test]
 fn the_library_and_its_dependent_pass_their_tests() {
