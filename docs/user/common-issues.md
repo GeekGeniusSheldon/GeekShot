@@ -233,12 +233,16 @@ the game found. On Linux the game raises the driver's limit itself.
    memory: Minimum (4GB), Low (6GB), Balanced (8GB) and so on. If the log says
    `vk: over the driver's video-memory allowance`, choose a lower one: its smaller render resolution needs less video
    memory.
-2. **Walk through the same spot twice.** Note whether the slowdown clears the second time, or lasts until you restart.
-3. **Compare fairly.** Turn off **Frame generation**, so the FPS counts the game's own frames, and keep the resolution,
+2. **On a PC with a separate graphics card, turn on Resizable BAR** if the log says `resizable BAR 0` (in its
+   `vk: policy: facts` line): without it, the FPS can be much lower. A PC without a separate graphics card always
+   says `0` and doesn't need it. [Resizable BAR](https://longshot.magicbean.dev/help/resizable-bar/) shows how to turn
+   it on in the BIOS.
+3. **Walk through the same spot twice.** Note whether the slowdown clears the second time, or lasts until you restart.
+4. **Compare fairly.** Turn off **Frame generation**, so the FPS counts the game's own frames, and keep the resolution,
    upscaler and frame rate cap the same between runs.
-4. **Keep the log from the slow run** (and from the earlier version, after an update), and say where the FPS dropped.
+5. **Keep the log from the slow run** (and from the earlier version, after an update), and say where the FPS dropped.
    Every 600 frames it writes a `vk: status:` line with the video memory in use against what the driver allows.
-5. **To find out why,** follow [Report slow performance](performance-report.md): the game measures itself while it is
+6. **To find out why,** follow [Report slow performance](performance-report.md): the game measures itself while it is
    slow.
 
 [Search performance reports](https://git.magicbean.dev/MagicBeanDev/Longshot/issues?q=performance)
