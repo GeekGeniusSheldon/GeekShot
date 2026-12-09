@@ -19,13 +19,19 @@
 //!   (f_80435860) calls its modules in two loops (vt+0x28, then vt+0x30), then the sound system's update; an in-game run
 //!   that skipped both loops on held frames still lost the sounds. On a held frame only the one-frame cues' module
 //!   (`EVENT_CUE_VTABLE`, its vt+0x30 f_80ac6780 starts the Lens's cues) is called ([`sound_module_held_rule`], the
-//!   sites sound.moduleUpdate and sound.moduleUpdateLate jumping past the others' calls), and the sound system's update
-//!   and the rest of f_80435860 are skipped ([`sound_system_held_rule`], the site sound.systemUpdate): the cue it starts
-//!   waits in the engine's queue for the next run. Everything else stays at 60 Hz, as with the job held: the music
-//!   manager (below), whose clock and change flags count the job's runs, the song playbacks' note module (f_806aa3b0,
-//!   below), whose note flag the song cue counts by them, and the sound system's update, which counts its own calls and
-//!   hands work to the audio thread. Updated on every frame (about 220 times a second at a cap of 240), its finished
-//!   voices stayed started for good within a minute or two, and no new sound effect or voice played, then no new music.
+//!   sites sound.moduleUpdate and sound.moduleUpdateLate jumping past the others' calls). The sound system's update
+//!   (f_8012f9c0, xlink's) runs its property triggers and takes the commands the game queued for it (f_80130600 with
+//!   0), and skips its flush and the engine's calls ([`on_sound_system_held`], the site sound.systemHeld). The jump
+//!   supplies the epilogue with the count minus one so its add and store keep the count as it was. The rest of
+//!   f_80435860 after the update is skipped ([`sound_system_held_rule`], the site sound.systemUpdate). Skipping the
+//!   whole update left the commands to the next run, up to two frames later at 144 fps: the Goron City idol's drag
+//!   sound played for two or three pulls and never again (the queue, 512 long, held 96 at most; taken on every frame,
+//!   the drag kept its sound).
+//!   Everything else stays at 60 Hz, as with the job held: the music manager (below), whose clock and change flags
+//!   count the job's runs, the song playbacks' note module (f_806aa3b0, below), whose note flag the song cue counts by
+//!   them, and the sound system's update's timed part, which counts its own calls and hands work to the audio thread.
+//!   The whole update on every frame (about 220 times a second at a cap of 240) left its finished voices started for
+//!   good within a minute or two, and no new sound effect or voice played, then no new music.
 //! - **The music manager** (game::Bgm, its update f_83373400) runs inside that job, so at 60 Hz too, but reads the frame
 //!   step and seconds from the game's time object itself (+16 and +24): held to 60 Hz and handed the frame's own time,
 //!   its clock ran at 60 / fps of the real one. Its loads go through [`sound_step`] and [`sound_seconds`]: while the
@@ -344,9 +350,8 @@ pub fn sound_module_held_rule(vtable: u64, held: bool) -> bool {
     held && vtable != layout::EVENT_CUE_VTABLE
 }
 
-/// Whether phase 0 skips the sound system's update (f_8012f9c0) and the rest of f_80435860 after its module loops: on a
-/// frame the gate held. The update counts its own calls and hands work to the audio thread; called on every frame
-/// (about 220 times a second at a cap of 240) its finished voices stayed started for good, and no new sound played.
+/// Whether phase 0 skips the rest of f_80435860 after the sound system's update (the engine's calls, a third module
+/// loop): on a frame the gate held.
 #[must_use]
 pub fn sound_system_held_rule(held: bool) -> bool {
     held
@@ -763,7 +768,7 @@ pub fn sound_module_held(vtable: u64) -> bool {
     sound_module_held_rule(vtable, SOUND_HELD.load(Ordering::Relaxed))
 }
 
-/// Whether phase 0 skips the sound system's update and what follows it (f_80435860 after its module loops).
+/// Whether phase 0 skips what follows the sound system's update (f_80435860 after it).
 #[must_use]
 pub fn sound_system_held() -> bool {
     sound_system_held_rule(SOUND_HELD.load(Ordering::Relaxed))
@@ -1180,10 +1185,27 @@ pub(crate) fn on_sound_module(cx: &mut SiteCx<'_, '_>) -> i32 {
     i32::from(sound_module_held(layout::MODULE_VTABLE.read(module).unwrap_or(0)))
 }
 
-/// sound.systemUpdate (jump, before phase 0's call of the sound system's update): non-zero skips it and the rest of
-/// f_80435860 on a frame the gate held.
+/// sound.systemUpdate (jump, after phase 0's call of the sound system's update): non-zero skips the rest of f_80435860
+/// on a frame the gate held.
 pub(crate) fn on_sound_system(_cx: &mut SiteCx<'_, '_>) -> i32 {
     i32::from(sound_system_held())
+}
+
+/// sound.systemHeld (jump, in the sound system's update after it took the queued commands): non-zero skips its flush,
+/// the engine's calls and preserves its count on a frame the gate held, for the sound system's update alone.
+pub(crate) fn on_sound_system_held(cx: &mut SiteCx<'_, '_>) -> i32 {
+    if !SOUND_HELD.load(Ordering::Relaxed) {
+        return 0;
+    }
+    let g = cx.guest();
+    let engine = g.x(layout::SOUND_ENGINE_REG);
+    if engine == 0 || mem::read::<u64>(layout::SOUND_ENGINE_SLOT, 0) != Some(engine) {
+        return 0;
+    }
+    let Some(count) = layout::SOUND_COUNT.read(g.x(layout::SOUND_SYSTEM_REG)) else { return 0 };
+    // The jump skips the load, so supply the value that the epilogue's add brings back to the original count.
+    g.set_w(layout::SOUND_COUNT_REG, count.wrapping_sub(1));
+    1
 }
 
 /// music.update (entry): the change flags held back since its last run are this run's.
@@ -1334,6 +1356,7 @@ pub(crate) const ENGINE_CALLBACKS: &[(&str, SiteFn)] = &[
     ("sound.moduleUpdate", on_sound_module),
     ("sound.moduleUpdateLate", on_sound_module),
     ("sound.systemUpdate", on_sound_system),
+    ("sound.systemHeld", on_sound_system_held),
     ("music.update", on_music_update),
     ("music.time", on_music_time),
     ("music.changeFlags", on_music_change_flags),
@@ -1435,18 +1458,6 @@ mod tests {
         let mut g = SoundGate::default();
         assert!(!sound_gate_step(&mut g, 0, 0.5, true));
         assert!(sound_gate_step(&mut g, 0, 0.5, false) && g.run, "a cap of 60 holds no frame");
-        // (the gate itself, at its head and at the sites after it: a half step holds the frame, the next one runs.
-        // The modules known by their vtables; no other test runs the gate)
-        assert!(sound_gate_at(0, 0.5, true), "phase 0 on a held frame");
-        assert!(!sound_gate_at(1, 1.0, true) && !sound_gate_at(2, 1.0, true));
-        assert!(sound_module_held(layout::MUSIC_VTABLE) && sound_module_held(layout::SONG_NOTE_VTABLE));
-        assert!(sound_module_held(0x84bf_7000), "another module");
-        assert!(!sound_module_held(layout::EVENT_CUE_VTABLE), "the cues' module");
-        assert!(sound_system_held(), "the sound system's update");
-        assert_eq!(sound_job_step(bits(0.5)), 0);
-        assert!(sound_gate_at(0, 0.5, true) && sound_gate_at(1, 1.0, true));
-        assert!(!sound_module_held(layout::MUSIC_VTABLE), "a frame the job runs");
-        assert!(!sound_module_held(0x84bf_7000) && !sound_system_held());
     }
 
     #[test]
@@ -1458,18 +1469,18 @@ mod tests {
         for fps in [120.0f32, 144.0, 165.0, 200.0, 240.0, 360.0, 480.0] {
             let step = 60.0 / fps;
             let frames = (fps * 10.0) as u32;
-            let (mut g, mut runs, mut updates, mut cues, mut others) = (SoundGate::default(), 0u32, 0u32, 0u32, 0u32);
+            let (mut g, mut runs, mut tails, mut cues, mut others) = (SoundGate::default(), 0u32, 0u32, 0u32, 0u32);
             for _ in 0..frames {
                 let run = sound_gate_step(&mut g, 0, step, true);
                 let held = !g.run;
                 runs += u32::from(run);
                 if sound_phase_runs(run, 0) {
-                    updates += u32::from(!sound_system_held_rule(held));
+                    tails += u32::from(!sound_system_held_rule(held));
                     cues += u32::from(!sound_module_held_rule(layout::EVENT_CUE_VTABLE, held));
                     others += u32::from(!sound_module_held_rule(other, held));
                 }
             }
-            assert_eq!(updates, runs, "{fps} fps: the sound system updated {updates} times for {runs} whole steps");
+            assert_eq!(tails, runs, "{fps} fps: the phase-0 tail ran {tails} times for {runs} whole steps");
             assert_eq!(others, runs, "{fps} fps: another module ran {others} times for {runs} whole steps");
             assert_eq!(cues, frames, "{fps} fps: the cues' module on every frame (a cue queued for one frame)");
         }
@@ -1480,6 +1491,68 @@ mod tests {
             assert!(run && sound_phase_runs(run, 0) && g.run);
             assert!(!sound_system_held_rule(!g.run) && !sound_module_held_rule(other, !g.run));
         }
+    }
+
+    #[test]
+    fn the_sound_sites_hold_only_the_sound_systems_timed_part_and_phase_0_tail() {
+        use crate::engine::run_site;
+        use host_sys::fake;
+
+        let (sound, effects) = (0x8800_0000, 0x8800_1000);
+        let (sound_engine, effects_engine) = (0x8800_2000, 0x8800_3000);
+        let engine_slot = 0x84ea_4120;
+        fake::reset();
+        fake::map(sound, 0x1000);
+        fake::map(effects, 0x1000);
+        fake::map(engine_slot, 8);
+        fake::write_u64(engine_slot, sound_engine);
+
+        let update = |system, engine, count: u32, jump: bool| {
+            fake::write(system + 0x998, &count.to_le_bytes());
+            let mut regs = guest::Ctx::zeroed();
+            regs.x[19] = system;
+            regs.x[21] = engine;
+            regs.x[8] = 0x1234_5678_9abc_def0;
+            let answer = run_site("sound.systemHeld", &mut regs);
+            assert_eq!(answer, i32::from(jump), "system {system:#x}, count {count}");
+            // The full path loads the count into w8. Both paths then add one and store it.
+            let before_add = if answer != 0 {
+                assert_eq!(regs.x[8] >> 32, 0, "the callback writes w8");
+                regs.x[8] as u32
+            } else {
+                assert_eq!(regs.x[8], 0x1234_5678_9abc_def0, "the full path keeps its registers");
+                mem::read::<u32>(system, 0x998).unwrap()
+            };
+            assert_eq!(before_add.wrapping_add(1), count.wrapping_add(u32::from(!jump)));
+        };
+
+        // Only this test drives the live gate. A half step holds the frame, the next one runs.
+        assert!(sound_gate_at(0, 0.5, false), "a cap of 60");
+        update(sound, sound_engine, 41, false);
+        assert!(sound_gate_at(0, 0.5, true), "phase 0 on a held frame");
+        assert!(!sound_gate_at(1, 1.0, true) && !sound_gate_at(2, 1.0, true));
+        assert!(sound_module_held(layout::MUSIC_VTABLE) && sound_module_held(layout::SONG_NOTE_VTABLE));
+        assert!(sound_module_held(0x84bf_7000), "another module");
+        assert!(!sound_module_held(layout::EVENT_CUE_VTABLE), "the cues' module");
+        assert_eq!(sound_job_step(bits(0.5)), 0);
+        let mut regs = guest::Ctx::zeroed();
+        assert_eq!(run_site("sound.systemUpdate", &mut regs), 1, "the phase-0 tail is held");
+        update(sound, sound_engine, 41, true);
+        update(sound, sound_engine, 0, true);
+        update(effects, effects_engine, 7, false);
+        fake::write_u64(engine_slot, 0);
+        update(sound, 0, 41, false);
+        fake::write_u64(engine_slot, sound_engine);
+        regs.x[19] = 0;
+        regs.x[21] = sound_engine;
+        assert_eq!(run_site("sound.systemHeld", &mut regs), 0, "the count could not be read");
+
+        assert!(sound_gate_at(0, 0.5, true) && sound_gate_at(1, 1.0, true));
+        assert!(!sound_module_held(layout::MUSIC_VTABLE), "a frame the job runs");
+        assert!(!sound_module_held(0x84bf_7000));
+        assert_eq!(run_site("sound.systemUpdate", &mut regs), 0, "the phase-0 tail runs");
+        update(sound, sound_engine, u32::MAX, false);
+        update(effects, effects_engine, 7, false);
     }
 
     #[test]

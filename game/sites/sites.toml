@@ -1115,15 +1115,40 @@ builds.e0f3ccfa = { fn = "f_80435860", offset = 0x74, to = 0x78 }   # (blr x8: t
 [[site]]
 name = "sound.systemUpdate"
 engine = "hos_site_sound_system"
-doc = "The sound job's phase 0 is about to call the sound system's update, after its module loops; non-zero skips it and the rest of phase 0"
+doc = "The sound job's phase 0 has called the sound system's update, after its module loops; non-zero skips the rest of phase 0"
 at = "jump"
 shape = "data"
 thread = "worker"
 # e0f3ccfa: f_80435860 after its two module loops: bl f_8012f9c0 (the sound system's update), then the engine's own calls
-# and a third module loop. On a frame the gate held, all of it is skipped to the function's end (ldp x20, x19, [sp, #64]).
+# and a third module loop. On a frame the gate held, the update runs (its own site holds its timed part, below), and what
+# follows it is skipped to the function's end (ldp x20, x19, [sp, #64]).
 signature_offset = 0xb0
-signature = "b9000fea f9400160 f9000be8 b8417288 b80173e8 94000000/fc000000"   # (str w10, [sp, #12]; ldr x0, [x11]; str x8, [sp, #16]; ldur w8, [x20, #23]; stur w8, [sp, #23]; bl *)
-builds.e0f3ccfa = { fn = "f_80435860", offset = 0xc4, to = 0x14c }   # (bl f_8012f9c0) # (ldp x20, x19, [sp, #64]: the function's end)
+signature = "b9000fea f9400160 f9000be8 b8417288 b80173e8 97f3e827 90000008/9f00001f"   # (str w10, [sp, #12]; ldr x0, [x11]; str x8, [sp, #16]; ldur w8, [x20, #23]; stur w8, [sp, #23]; bl f_8012f9c0; adrp x8, *)
+builds.e0f3ccfa = { fn = "f_80435860", offset = 0xc8, to = 0x14c }   # (adrp x8, the engine's slot: after bl f_8012f9c0) # (ldp x20, x19, [sp, #64]: the function's end)
+
+[[site]]
+name = "sound.systemHeld"
+engine = "hos_site_sound_system_held"
+doc = "The sound system's update has taken the commands queued for it; non-zero (a frame the sound gate held, the sound system's own update) skips its flush and the engine's calls, with w8 set to keep its call count"
+at = "jump"
+shape = "data"
+thread = "worker"
+args = ["x19:ptr:system", "x21:ptr:engine"]
+# e0f3ccfa: f_8012f9c0, xlink's system update (the sound system's from f_80435860, the effects' from f_83b525b0): its
+# property triggers, then the commands the game queued (bl f_80130600 with w1 0, at +0x1e0), the lock's release, then
+# here: the flush (f_80130600 with w1 1, when a wait for it is set), the engine's vt+16 and vt+24, the count's load and
+# the clear of +0x50. On a frame the gate held, for the sound system alone, they are skipped to the epilogue's first load
+# (ldp x22, x21, [sp, #96]). The callback supplies the count minus one in w8, so the epilogue's add and store keep it.
+signature_offset = 0x204
+signature = "f9404668 f9404269 6b09011f 1a9f07e8 0a140108 7100051f"   # (ldr x8, [x19, #0x88]; ldr x9, [x19, #0x80]; cmp w8, w9; cset w8, ne; and w8, w8, w20; cmp w8, #1)
+guards = [
+    { offset = 0x34, signature = "aa0003f3" },   # (mov x19, x0: the system)
+    { offset = 0x8c, signature = "f9400115" },   # (ldr x21, [x8]: the engine, from the slot its getter names)
+    { offset = 0x288, signature = "b9499a68" },   # (ldr w8, [x19, #0x998])
+    { offset = 0x294, signature = "11000508" },   # (add w8, w8, #1)
+    { offset = 0x2a4, signature = "b9099a68" },   # (str w8, [x19, #0x998])
+]
+builds.e0f3ccfa = { fn = "f_8012f9c0", offset = 0x204, to = 0x290 }   # (ldr x8, [x19, #0x88]: the queue's end again) # (ldp x22, x21, [sp, #96])
 
 [[site]]
 name = "music.update"
