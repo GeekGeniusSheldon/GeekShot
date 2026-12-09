@@ -5,6 +5,7 @@ import test from "node:test";
 import { assetOf, best, newest, versionKey, launcherVersions, parseDownloadPath, resolve, fetchReleases, fetchVersions, checkedHashes, derToRaw, signedBy, parseSums, RELEASE_KEYS } from "../src/lib/launcher-releases.ts";
 import { answerDownload, answerVersions } from "../src/lib/download-route.ts";
 import { readFileSync } from "node:fs";
+import { validateLauncherVersions } from "../src/lib/launcher-view.ts";
 
 const OLD = ["windows-x64-setup.exe", "windows-x64-portable.zip", "x86_64.AppImage"];
 const V2 = ["windows-x64.exe", "windows-x64.zip", "linux-x64.AppImage", ...OLD];
@@ -127,10 +128,72 @@ test("the launcher's and the game's lists are asked for at once, through the CDN
   const { versions } = await fetchVersions(ctx);
   assert.equal(most, 2);
   assert.equal(versions.channels.stable.game, "v3.2.0");
-  assert(asked.every((url) => url.startsWith("https://git-cdn.magicbean.dev/")));
+  // (the mirror first, which has no list here, then the forge's through the CDN)
+  assert(asked.every((url) => url.startsWith("https://git-cdn.magicbean.dev/") || url.startsWith("https://releases.magicbean.dev/")));
   const failing = withFetch(t, { [LAUNCHER_API]: Response.json([rel("v1.0.0", false, false)]), [GAME_API]: new Response("", { status: 500 }) });
   assert.equal((await fetchVersions(ctx)).versions.channels.stable.game, undefined);
-  assert.equal(failing.length, 2);
+  assert.equal(failing.filter((url) => url.startsWith("https://git-cdn.")).length, 2);
+});
+
+test("the release mirror's list is read first, and the forge is not asked", async (t) => {
+  const mirror = "https://releases.magicbean.dev/MagicBeanDev/LongshotLauncher/releases.json";
+  const base = "https://releases.magicbean.dev/MagicBeanDev/LongshotLauncher/releases/download/v1.0.0/";
+  const listed = rel("v1.0.0", false, false);
+  listed.assets = listed.assets.map((a) => ({ ...a, browser_download_url: base + a.name }));
+  const asked = withFetch(t, { [mirror]: Response.json([listed]) });
+  const releases = await fetchReleases(ctx);
+  assert.deepEqual(asked, [mirror]);
+  assert(releases[0].assets.every((a) => a.browser_download_url.startsWith(base)));
+  assert.equal(launcherVersions(releases).channels.stable.tag, "v1.0.0");
+  // (the install page's channel picker takes the mirror's links)
+  const checked = validateLauncherVersions(structuredClone(launcherVersions(releases)));
+  assert(Object.values(checked.channels.stable.downloads).every((u) => u.startsWith(base)));
+  assert.equal(checked.channels.stable.url, "https://git.magicbean.dev/MagicBeanDev/LongshotLauncher/releases/tag/v1.0.0");
+  const empty = withFetch(t, { [mirror]: Response.json([]), [LAUNCHER_API]: Response.json([rel("v1.0.0", false, false)]) });
+  assert.equal((await fetchReleases(ctx))[0].tag_name, "v1.0.0");
+  assert(empty.some((url) => url.startsWith(LAUNCHER_API)));
+});
+
+test("a mirror list that isn't usable is the forge's: malformed entries, or no answer in time", async (t) => {
+  const mirror = "https://releases.magicbean.dev/MagicBeanDev/LongshotLauncher/releases.json";
+  const asset = (url) => [{ tag_name: "v1.0.0", assets: [{ name: "LongshotLauncher-v1.0.0-x86_64.AppImage", browser_download_url: url }] }];
+  for (const bad of [[null], [{ tag_name: "v1.0.0" }], [{ tag_name: "v1.0.0", assets: [{ name: 1 }] }],
+                     asset("not a url"), asset("http://releases.magicbean.dev/x"), asset("https://evil.example/x"),
+                     asset("https://user@releases.magicbean.dev/x"), asset("https://releases.magicbean.dev:8443/x"),
+                     ...["https://releases.magicbean.dev/MagicBeanDev/LongshotLauncher/releases/tag/v1.0.0",
+                         "https://git.magicbean.dev/MagicBeanDev/Longshot/releases/tag/v1.0.0", "https://git.magicbean.dev/x"]
+                       .map((page) => [{ ...rel("v1.0.0", false, false), html_url: page,
+                                         assets: [] }])]) {
+    const asked = withFetch(t, { [mirror]: Response.json(bad), [LAUNCHER_API]: Response.json([rel("v1.0.0", false, false)]) });
+    assert.equal(launcherVersions(await fetchReleases(ctx)).channels.stable.tag, "v1.0.0", JSON.stringify(bad));
+    assert(asked.some((url) => url.startsWith(LAUNCHER_API)));
+  }
+  // (a mirror that never answers: given up after MIRROR_MS, the forge asked)
+  const previous = globalThis.fetch;
+  const asked = [];
+  // (AbortSignal.timeout's timer doesn't keep Node running: this one does, and fails the test if the abort never comes)
+  const watchdog = setTimeout(() => assert.fail("the mirror's request was never given up"), 10000);
+  globalThis.fetch = (url, init) => {
+    asked.push(String(url));
+    if (String(url) === mirror) return new Promise((_, no) => init.signal.addEventListener("abort", () => no(init.signal.reason)));
+    return Promise.resolve(Response.json([rel("v1.0.0", false, false)]));
+  };
+  t.after(() => { clearTimeout(watchdog); globalThis.fetch = previous; });
+  const started = Date.now();
+  assert.equal((await fetchReleases(ctx))[0].tag_name, "v1.0.0");
+  assert(Date.now() - started < 5000);
+  assert(asked.some((url) => url.startsWith(LAUNCHER_API)));
+});
+
+test("the launcher's and the game's lists both come from the mirror, and git-cdn isn't asked", async (t) => {
+  const at = (repo) => `https://releases.magicbean.dev/MagicBeanDev/${repo}/releases.json`;
+  const onMirror = (r, repo) => ({ ...r, html_url: `https://git.magicbean.dev/MagicBeanDev/${repo}/releases/tag/${r.tag_name}`, assets: r.assets.map((a) => ({ ...a, browser_download_url:
+    `https://releases.magicbean.dev/MagicBeanDev/${repo}/releases/download/${r.tag_name}/${a.name}` })) });
+  const asked = withFetch(t, { [at("LongshotLauncher")]: Response.json([onMirror(rel("v1.0.0", false, false), "LongshotLauncher")]),
+                               [at("Longshot")]: Response.json([onMirror(rel("v3.2.0", false, false, []), "Longshot")]) });
+  const { versions } = await fetchVersions(ctx);
+  assert.equal(versions.channels.stable.game, "v3.2.0");
+  assert.deepEqual([...asked].sort(), [at("Longshot"), at("LongshotLauncher")]);
 });
 
 test("which /download/ paths could be answered, read without the releases", () => {
