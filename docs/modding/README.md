@@ -83,6 +83,9 @@ How to do one thing, each starting with an example:
   tools do not do yet.
 - [Publishing](publishing.md): releasing a mod with `mod publish`, repos and sources, how a player trusts them, and
   [setting up your own repository](publishing.md#set-up-your-own-repository) step by step.
+- [Submitting to the mods index](submitting.md): your mod in the index every player has (new mods reach builders that
+  read it from the release mirror), from your own repository (a tag, a git or package release, the website or a pull
+  request, what a Big Bean approves) and a CI workflow to copy.
 - [The manifest](manifest.md): every field of `mod.toml`, versions, dependencies, and why a mod is off.
 - [Packages](packages.md): `.lsmod` files, and every rule the archive reader checks.
 - [System mods](system-mods.md): the mods that ship with Longshot, the mod inspector (F8), the Discord status (wholly a
@@ -98,8 +101,8 @@ How to do one thing, each starting with an example:
 ## Not built yet
 
 - **The mod portal** (milestone M12 of the [plan](https://git.magicbean.dev/MagicBeanDev/Longshot/wiki/Modding-API-Plan)):
-  not built yet. A mod is published today with `Longshot.exe mod publish` into a repo, and players add repos and mods
-  as sources ([publishing](publishing.md)).
+  not built yet. Mods are submitted to the Longshot mods index, which every player has, through its website or a pull
+  request ([submitting](submitting.md)); anyone can also run a repo of their own ([publishing](publishing.md)).
 - **Published packages**: there are no npm packages. `Longshot.exe mod init` is the project template, and `mod types`
   writes the API's types into the mod.
 - **Co-op** ([#68](https://git.magicbean.dev/MagicBeanDev/Longshot/pulls/68)), and with it the API for game modes in a
