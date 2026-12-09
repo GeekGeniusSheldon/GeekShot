@@ -111,7 +111,10 @@ def check_sources():
     module = (vk / "settings" / "upscaler.cpp").read_text(encoding="utf-8")
     row, model, res = setting("dlss_pre_bloom"), setting("dlss_model"), setting("resolution")
     assert row and row["type"] == "toggle" and row.get("store") == "options" and not row.get("default"), "the row (off by default)"
-    assert row["place"]["after"] == model["place"]["after"] == res["place"]["after"] and \
+    # (the upscaler rows' one place: the Graphics tab's Upscaling section since 2026-12-07, after one anchor before)
+    def where(r):
+        return r["place"].get("tab"), r["place"].get("section"), r["place"].get("after")
+    assert where(row) == where(model) == where(res) and \
         model["place"]["order"] < row["place"]["order"] < res["place"]["order"], "the row under DLSS model, with the upscaler rows"
     assert row.get("shownIf") == "dlss" and row.get("shownIn") == [2] and row.get("needs") == "dlaa", "shown with DLAA alone"
     assert "take_setting(opts.dlss_pre_bloom, now.dlss_pre_bloom, lock_dlss_pre_bloom);" in module and \

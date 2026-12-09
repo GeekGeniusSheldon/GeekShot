@@ -33,11 +33,18 @@ void auto_for_gpu(const VkPhysicalDeviceProperties& props, ::auto_settings::Hard
 std::atomic<uint8_t> auto_load{0};
 std::atomic<uint32_t> auto_load_serial{0};
 void auto_tune_measure(double gpu_ms, double draws, double fps) {
-    static const bool on = env_int("RX_VK_AUTO_TUNE", 1) != 0;
+    static const bool on = env_on_or("RX_VK_AUTO_TUNE", 1);   // (the switch table's bool rule: 0, off, false, no or empty all stop it)
     static int at_resolution = -1, at_upscaler = -1;
     std::lock_guard lk(settings_mu);
     const LsSettings& s = settings_now();
     if (!on || s.quality_preset != kAutoPreset || framegen_running()) return;
+    // (a Steam Deck's Render resolution is never stepped in play: said once, so a bug report says why its ladder is quiet.
+    // What holds is the row Auto wrote (the menu's 100%, which at the Deck's own screen is its panel); the measurement goes
+    // on below, and the effective picture can still follow an upscaler's own stops, as on any PC)
+    if (auto_choice.deck != ::gpu_clock::kNotDeck) {
+        static bool said = false;
+        if (!said) said = true, logf("vk: Auto (this PC): on a Deck the Render resolution is not stepped in play: its row holds where Auto put it");
+    }
     // (the windows gathered at another Render resolution or upscaler measure another picture: gathered again)
     if (s.resolution != at_resolution || upscaler() != at_upscaler) auto_tuning = {}, at_resolution = s.resolution, at_upscaler = upscaler();
     // (the frame time the game runs to: the cap it started with, HOS_FPS_MAX over it, or the display's refresh with V-Sync On;
@@ -47,14 +54,21 @@ void auto_tune_measure(double gpu_ms, double draws, double fps) {
     const float cap = target > 0 ? (float)(1000.0 / target) : refresh > 0 ? (float)refresh : 60.0f;
     const ::auto_settings::Load load = ::auto_settings::measure(auto_tuning, (float)gpu_ms, (float)draws, (float)fps, cap);
     if (load == ::auto_settings::LOAD_NONE) return;
-    // (a fact for the game's tuning, engine_rules auto_tune: it steps the Render resolution, or keeps it)
-    auto_load.store((uint8_t)load, std::memory_order_relaxed);
-    auto_load_serial.fetch_add(1, std::memory_order_release);
     static const char* const said[] = {"", "frames missed, the GPU the cause", "the CPU holds the frame rate", "room to spare",
                                        "held"};
     static int last_said = -1;   // (said once each time it changes: the measuring goes on for the run)
-    if (last_said != (int)load) last_said = (int)load, logf("vk: Auto (this PC), measured in play: %.0f fps of %.0f, the GPU at %.1f ms a frame of %.1f: %s", auto_tuning.fps_mid,
-         cap, auto_tuning.gpu_mid, 1000.0 / cap, said[load]);
+    // (a Deck's verdict is measured and said like anyone else's, since the number is what a Deck bug report needs; the
+    // publish is what a Deck does without, because publishing is what the game's ladder steps on. auto_settings.h
+    // publish_load, and the Deck's frame lever is its clock, which the game already runs adaptive (pull request #3487).
+    // A player who wants the smaller picture for the frames sets the Render resolution row themselves, and this leaves it
+    // where they put it)
+    const bool publish = ::auto_settings::publish_load(auto_choice.deck, load);
+    if (last_said != (int)load) last_said = (int)load, logf("vk: Auto (this PC), measured in play: %.0f fps of %.0f, the GPU at %.1f ms a frame of %.1f: %s%s", auto_tuning.fps_mid,
+         cap, auto_tuning.gpu_mid, 1000.0 / cap, said[load], publish ? "" : "; measured, not published: a Deck's row is not stepped");
+    if (!publish) return;
+    // (a fact for the game's tuning, engine_rules auto_tune: it steps the Render resolution, or keeps it)
+    auto_load.store((uint8_t)load, std::memory_order_relaxed);
+    auto_load_serial.fetch_add(1, std::memory_order_release);
 }
 
 /// (longshot) Continuous framegen-aware host DRS (drs.h) for Render resolution = Auto (opts.resolution == 0).

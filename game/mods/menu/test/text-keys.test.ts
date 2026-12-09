@@ -38,7 +38,6 @@ const UNTRANSLATED: Record<string, string> = {
   "R": "a button",
   "ZL": "a button",
   "ZR": "a button",
-  "HDR": "a name",
   "V-Sync": "a name",
   "NVIDIA Reflex": "a name",
   "AMD Anti-Lag 2": "a name",

@@ -43,36 +43,64 @@ export interface Panel {
 
 /** The tabs, in the strip's order (the Mods tab's body is system/mods-tab's slot). */
 export const TABS: readonly Panel[] = [
+  // (what the screen shows and how: the window and HDR, the output size and the latency, the frames made, the CRT
+  //  filter and colour vision; the menu's first tab)
+  { key: "display", label: "Display", entries: [
+    // (HDR at the Screen section's end; its tuning rows on a page, its link shown while HDR is on)
+    { heading: "screen", label: "Screen" },
+    { link: "hdr_custom", opens: "hdr_custom", label: "Customize HDR", after: "hdr", shownWith: "hdr",
+      help: "HDR's paper white, peak brightness, contrast and tone mapper." },
+    { heading: "output", label: "Output" },
+    { heading: "framegen", label: "Frame generation" },
+    { heading: "crt", label: "CRT filter" },
+    { heading: "accessibility", label: "Accessibility" },
+  ] },
+  // (how the 3D is drawn: Global's rows for the whole game (the preset, the profile, the frame rate cap, the FPS
+  //  counter), then the upscaler, DLSS 5 (shown only where it runs), the detail, the graphics card and the headset;
+  //  post-processing on a page of its own, a section of this tab's rows (PAGES' `from`))
   { key: "graphics", label: "Graphics", entries: [
-    { heading: "resolution", label: "Resolution and upscaling" },
+    { heading: "global", label: "Global" },
+    // (the FPS counter's place and size and its Dev level's lines on a page, its link shown while the counter is on)
+    { link: "fps_details", opens: "fps_details", label: "Customize FPS Counter", after: "fps_counter",
+      shownWith: "fps_counter",
+      help: "The FPS counter's position and size, which lines its Dev level shows, and whether the version and hardware show at every level." },
+    { heading: "resolution", label: "Upscaling" },
+    { heading: "neural", label: "Neural Rendering" },
     { link: "dlss5_settings", opens: "dlss5_settings", label: "DLSS 5 settings", shownWith: "dlss5", after: "dlss5",
       value: "dlss5_preset",
       help: "[EXPERIMENTAL] Opens the DLSS 5 page: the DLSS 5 preset, model resolution, detail and colour strength, style, the model's strengths, the skin mask, the highlight guard and, on an RTX 50 card with both files, the DLSS 5 model." },
-    { heading: "framegen", label: "Frame generation and latency" },
-    { heading: "screen", label: "Screen" },
-    // (the rest on pages of their own, each a section of this tab's rows (PAGES' `from`))
+    // (Ray tracing and its page first, then texture filtering and the shadows, the grass, the turf and fog pages, the
+    //  tree shadows' smoothing last)
+    { heading: "detail", label: "Detail" },
+    { link: "ray_tracing_settings", opens: "ray_tracing_settings", label: "Ray tracing settings", after: "ray_tracing_preset",
+      shownWith: "ray_tracing_preset", whateverValue: true,
+      help: "[EXPERIMENTAL] Opens the Ray tracing settings page: ambient occlusion, sun and lamp shadows, global illumination, lantern lights and reflections, each set on its own." },
+    { link: "sim_turf_settings", opens: "sim_turf_settings", label: "Simulated turf", after: "grass_distance",
+      value: "sim_turf_actor_preset",
+      help: "Opens the Simulated turf page: the grass drawn around Link, its renderer, preset, density, reach and where it fades." },
+    { link: "fog_settings", opens: "fog_settings", label: "Volumetric Fog", after: "sim_turf_settings",
+      help: "Opens the Volumetric Fog settings." },
+    // (the Post-processing page's link first, then the graphics card and the headset)
     { heading: "more", label: "More graphics settings" },
-    { link: "graphics_hdr", opens: "graphics_hdr", label: "HDR", value: "hdr",
-      help: "HDR: on or off, paper white, peak brightness, contrast and the tone mapper." },
     { link: "graphics_post", opens: "graphics_post", label: "Post-processing", value: "reshade_preset",
       help: "Post-processing: the ReShade presets." },
-    { link: "graphics_detail", opens: "graphics_detail", label: "Detail",
-      help: "Detail: texture filtering, grass, shadows and the simulated turf." },
-    { link: "graphics_accessibility", opens: "graphics_accessibility", label: "Accessibility", value: "colour_vision",
-      help: "Accessibility: colour vision correction." },
-    { link: "graphics_gpu", opens: "graphics_gpu", label: "GPU and memory",
-      help: "GPU and memory: the graphics card and the headset." },
+  ] },
+  { key: "gameplay", label: "Gameplay", entries: [
+    // (where the HUD sits; its groups' own places and sizes on a page, its link shown from Middle 16:9 on)
+    { heading: "hud", label: "HUD" },
+    { link: "hud_custom", opens: "hud_custom", label: "Customize HUD Placement", after: "hud_layout", shownWith: "hud_layout",
+      help: "Places and sizes the hearts and magic, the item buttons and the minimap one by one, and puts them back where they were." },
+    // (the menu's own look and the languages)
+    { heading: "interface", label: "Interface" },
+    // (the game's own rows, each placed before or after Bug report)
+    { heading: "general", label: "General" },
+    { link: "discord_settings", opens: "discord_settings", label: "Discord status", before: "bug_report", order: 650,
+      help: "Opens the Discord status page: the status's text, its picture and the picture's text, the Discord application it shows as, and whether other mods may set it. The Discord status mod's switch is its line on the Mods tab." },
   ] },
   { key: "audio", label: "Audio", entries: [
     { link: "controller_speaker", opens: "controller_speaker", label: "Controller speaker", after: "audio_output",
       help: "Plays Navi and other game sounds on a DualSense's own speaker, or on headphones in its jack: which sounds, and how loud. The controller must be on a USB cable, or on Bluetooth with DualSense HD Haptics on. It also works through a Pico 2 W dongle running DS5Dongle (awalol)." },
     { own: "microphone_level", after: "test_microphone" },
-  ] },
-  { key: "gameplay", label: "Gameplay", entries: [
-    { link: "discord_settings", opens: "discord_settings", label: "Discord status", before: "bug_report", order: 650,
-      help: "Opens the Discord status page: the status's text, its picture and the picture's text, the Discord application it shows as, and whether other mods may set it. The Discord status mod's switch is its line on the Mods tab." },
-    // (the menu's own look and the languages)
-    { heading: "interface", label: "Interface" },
   ] },
   // (a section for each input a row changes: General what every way of playing shares, its first line the page of
   //  every binding; the keyboard's and the mouse's rows are one section, the menu's keys with them)
@@ -90,9 +118,6 @@ export const TABS: readonly Panel[] = [
   { key: "debug", label: "Debug", entries: [
     // (the cheats on a page of their own, Debug's first line)
     { link: "cheats", opens: "cheats", label: "Cheats", value: "debug_tools" },
-    // (the FPS counter's rows after it (their mod's place), then its details' page)
-    { link: "fps_details", opens: "fps_details", label: "FPS counter details", after: "fps_counter_size",
-      help: "Which lines the FPS counter's Dev level shows, and whether the version and hardware show at every level." },
     // (the Developer workaround rows on a page of their own)
     { link: "developer", opens: "developer", label: "Developer",
       help: "Workarounds to try when a helper asks you to." },
@@ -105,27 +130,15 @@ export const TABS: readonly Panel[] = [
 export const PAGES: readonly Panel[] = [
   { key: "motion", label: "Motion", entries: [] },
   { key: "controller_speaker", label: "Controller speaker", entries: [] },
-  { key: "fps_details", label: "FPS counter details", entries: [] },
+  { key: "fps_details", label: "Customize FPS Counter", entries: [] },
   { key: "dlss5_settings", label: "DLSS 5 settings", entries: [] },
   { key: "recordings", label: "Play recording", entries: [
     { own: "no_recordings", after: "last_recording" },
   ] },
   { key: "sim_turf_settings", label: "Simulated turf", entries: [] },
-  { key: "graphics_hdr", label: "HDR", from: { tab: "graphics", section: "hdr" }, entries: [] },
+  { key: "hdr_custom", label: "Customize HDR", entries: [] },
+  { key: "hud_custom", label: "Customize HUD Placement", entries: [] },
   { key: "graphics_post", label: "Post-processing", from: { tab: "graphics", section: "post_processing" }, entries: [] },
-  { key: "graphics_detail", label: "Detail", from: { tab: "graphics", section: "detail" }, entries: [
-    { link: "sim_turf_settings", opens: "sim_turf_settings", label: "Simulated turf", order: 1000,
-      value: "sim_turf_actor_preset",
-      help: "Opens the Simulated turf page: the grass drawn around Link, its renderer, preset, density, reach and where it fades." },
-    { link: "fog_settings", opens: "fog_settings", label: "Volumetric Fog", after: "sim_turf_settings",
-      help: "Opens the Volumetric Fog settings." },
-    { link: "ray_tracing_settings", opens: "ray_tracing_settings", label: "Ray tracing settings", after: "ray_tracing_preset", order: 1001,
-      shownWith: "ray_tracing_preset", whateverValue: true,
-      help: "[EXPERIMENTAL] Opens the Ray tracing settings page: ambient occlusion, sun and lamp shadows, global illumination, lantern lights and reflections, each set on its own." },
-  ] },
-  { key: "graphics_accessibility", label: "Accessibility", from: { tab: "graphics", section: "accessibility" },
-    entries: [] },
-  { key: "graphics_gpu", label: "GPU and memory", from: { tab: "graphics", section: "gpu" }, entries: [] },
   { key: "developer", label: "Developer", from: { tab: "debug", section: "developer" }, entries: [] },
   { key: "fog_settings", label: "Volumetric Fog", entries: [
     { heading: "fog_ground", label: "Ground fog" },

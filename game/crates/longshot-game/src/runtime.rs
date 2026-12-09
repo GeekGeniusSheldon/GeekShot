@@ -572,11 +572,14 @@ fn log_files(at: &str) {
     }
 }
 
-/// The game's close: the mods' stores written (any thread; the mods themselves are not told: no main thread here).
+/// The game's close: the mods' stores written, and the trust file's changes still being made finished or said not
+/// kept (any thread; the mods themselves are not told: no main thread here).
 pub fn shutdown() {
     if let Some(f) = FLUSH.get() {
         f.flush(FLUSH_NS, None);
     }
+    // (a change waiting for the profile's edit lock waits no more; one being written is finished, never cut short)
+    api::loader::trust_flush(std::time::Duration::from_secs(3));
 }
 
 /// The test runner's hooks over the travel bridge: teleports and ages for a live run's setup.

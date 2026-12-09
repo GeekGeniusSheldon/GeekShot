@@ -46,7 +46,7 @@ double fps_target_ms() {
 
 /// The processor's name without its marks, clock and core count: "Intel(R) Core(TM) i7-8700K CPU @ 3.70GHz" is "Intel Core
 /// i7-8700K", "AMD Ryzen 5 5600X 6-Core Processor" is "AMD Ryzen 5 5600X"
-static std::string hardware_cpu_name(std::string t) {
+std::string hardware_cpu_name(std::string t) {
     for (const char* mark : {"(R)", "(TM)", "(tm)"})
         for (size_t at; (at = t.find(mark)) != std::string::npos;) t.erase(at, strlen(mark));
     if (const size_t at = t.find(" @ "); at != std::string::npos) t.erase(at);
@@ -67,7 +67,7 @@ static std::string hardware_cpu_name(std::string t) {
 
 /// The GPU's name without its marks and the driver's note in brackets at its end, which the driver line says:
 /// "AMD Radeon RX 6750 XT (RADV NAVI22)" is "AMD Radeon RX 6750 XT", "Intel(R) Arc(tm) A770 Graphics (DG2)" "Intel Arc A770 Graphics"
-static std::string hardware_gpu_name(std::string t) {
+std::string hardware_gpu_name(std::string t) {
     for (const char* mark : {"(R)", "(TM)", "(tm)"})
         for (size_t at; (at = t.find(mark)) != std::string::npos;) t.erase(at, strlen(mark));
     while (!t.empty() && t.back() == ' ') t.pop_back();

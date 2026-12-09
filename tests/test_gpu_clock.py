@@ -129,11 +129,35 @@ def check_source():
     create = body(main, "bool create_device() {")
     in_order("create_device", create, "vkCreateDevice(",
              "gpu_clock_device_created(has_extension(exts, VK_EXT_PHYSICAL_DEVICE_DRM_EXTENSION_NAME));")
-    # (the Deck as auto_profile tells it: the same names, the same flag)
+    # (the Deck as auto_profile tells it: the one name test, gpu_clock.h's deck_variant, given both answers a Deck gives -
+    # the machine's own model name read once, and the name the GPU reports - plus Steam's flag. The names themselves are
+    # checked once, in gpu_clock.h and host/deck_identity.h below, so auto_profile cannot grow a second list that forgets one)
     profile = body(main, "void auto_profile() {")
-    need("auto_profile", profile, ['"Custom GPU 0405"', '"Custom GPU 0932"', 'getenv("SteamDeck")', "hw.integrated"])
+    need("auto_profile", profile, ["gpu_clock::deck_variant(deck_identity(), p.deviceName)", 'getenv("SteamDeck")',
+                                   "hw.integrated"])
+    need("the model name read once, not per card", main, ["static const DeckIdentity id = deck_identity_read();"])
     rules = source("gpu/vk/gpu_clock.h")
-    need("gpu_clock.h", rules, ['"Custom GPU 0405"', '"Custom GPU 0932"'])
+    # (the two names, as the calls that read them: a comment quoting a Deck is not a Deck being detected, so the arm below
+    # and the C++ arms are what prove it)
+    need("gpu_clock.h", rules, ['if (name_says(p, "custom gpu 0405")) return kDeckLcd;', 'if (name_says(p, "custom gpu 0932")) return kDeckOled;',
+                                "return !name_word(*at);",
+                                "if (p != device_name && name_word(p[-1])) continue;",
+                                "inline bool name_word(char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }",
+                                '#include "../../host/deck_identity.h"', "if (identity == DECK_ID_LCD) return kDeckLcd;",
+                                "if (identity == DECK_ID_OLED) return kDeckOled;", "return deck_variant(device_name);"])
+    ident = source("host/deck_identity.h")
+    need("host/deck_identity.h", ident, ['deck_word_is(product, "Jupiter")', 'deck_word_is(product, "Galileo")',
+                                         'deck_word_is(vendor, "Valve")',
+                                         "if (!deck_vendor_is_valve()) return DECK_ID_UNKNOWN;",
+                                         '"/sys/devices/virtual/dmi/id/product_name"',
+                                         '"/sys/devices/virtual/dmi/id/sys_vendor"',
+                                         '"/sys/devices/virtual/dmi/id/board_vendor"'])
+    # (the model name matched whole, not as a substring: a desktop board sold as "Jupiter X300" is not a Deck, and the
+    # maker written on the firmware has to say Valve, which is the pair Valve's own Deck updater asks)
+    for gone in ('strstr(product, "Jupiter")', 'strstr(product, "Galileo")'):
+        if gone in ident:
+            raise SystemExit("host/deck_identity.h: the model name is matched as a substring again (%s), so a board whose "
+                             "name only carries the word is read as a Deck" % gone)
     # (WaitSpan: one swap of the word, then the total written by one atomic add and nothing else, comments aside; a load and
     # a store in its place loses another thread's add, which tests/test_gpu_clock.cpp's threads find only where the
     # scheduler interleaves them)

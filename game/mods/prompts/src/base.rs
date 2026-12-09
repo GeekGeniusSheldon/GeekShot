@@ -117,6 +117,15 @@ impl Base {
         }
         false
     }
+
+    /// Whether these bytes are all in a single retained range of the game's file.
+    #[must_use]
+    pub fn contains(&self, off: u64, size: u64) -> bool {
+        self.runs().take_while(|(at, _)| *at <= off).any(|(at, data)| {
+            let len = data.len() as u64;
+            size <= len && off - at <= len - size
+        })
+    }
 }
 
 /// A run written over the game's file: its offset, its bytes and its place in the list chosen (a later one over an

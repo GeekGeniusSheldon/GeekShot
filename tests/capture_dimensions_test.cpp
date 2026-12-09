@@ -5,6 +5,7 @@
 #include <atomic>
 #include <cerrno>
 #include <exception>
+#include <filesystem>
 #include <string>
 #ifdef _WIN32
 #ifndef NOMINMAX

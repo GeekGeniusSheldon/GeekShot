@@ -3,7 +3,7 @@
 #pragma once
 #include <stdint.h>
 
-#define LS_SETTINGS_LAYOUT 0xaaa89d00d31f3e07ull   /* the fields' hash: a snapshot of another is refused */
+#define LS_SETTINGS_LAYOUT 0x405895071d52c68bull   /* the fields' hash: a snapshot of another is refused */
 #define LS_SETTINGS_ID_BYTES 512
 
 /* The game's settings a native side reads, as the game holds them now: the renderer gets one at its start and at
@@ -151,6 +151,7 @@ typedef struct LsSettings {
     int32_t game_aa;                         /* game_aa (graphics: renderer) */
     int32_t skip_upscaler_wait;              /* skip_upscaler_wait (graphics: renderer) */
     int32_t drs_min_scale;                   /* drs_min_scale (graphics: renderer) */
+    int32_t drs_target;                      /* drs_target (graphics: renderer) */
     int32_t resolution;                      /* resolution (graphics: renderer) */
     int32_t sharpness;                       /* sharpness (graphics: renderer) */
     int32_t dlss5;                           /* dlss5 (graphics: renderer) */
@@ -447,6 +448,7 @@ typedef struct LsSettings {
     X(game_aa, "game_aa") \
     X(skip_upscaler_wait, "skip_upscaler_wait") \
     X(drs_min_scale, "drs_min_scale") \
+    X(drs_target, "drs_target") \
     X(resolution, "resolution") \
     X(sharpness, "sharpness") \
     X(dlss5, "dlss5") \

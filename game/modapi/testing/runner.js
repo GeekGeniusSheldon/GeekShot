@@ -367,7 +367,7 @@
   }
 
   // The FakeGame members the real game refuses (the fake game's, testing_game/fake.js): what only a fake can set up or see
-  const FAKE_ONLY = new Set(["setActor", "removeActor", "damage", "spawnMaxLife", "dropFor", "giftCountFor", "priceFor", "scaleFor", "bottleFor", "allowRay", "contentData",
+  const FAKE_ONLY = new Set(["setActor", "removeActor", "setTarget", "setAttention", "damage", "spawnMaxLife", "dropFor", "giftCountFor", "priceFor", "scaleFor", "bottleFor", "allowRay", "contentData",
     "allowTextShown", "showText", "claimHeldBy", "modStats", "grant", "revoke", "removeFeature", "setState", "enterMap",
     "toTitle", "setSetting", "setting", "answer", "hotReload", "turnOff", "turnOn", "checkPlace", "takeItem", "setHeld",
     "setVersion", "saveGame", "loadSlot", "reload", "copySlot", "deleteSlot", "storedData", "storedFlags", "seedStorage",

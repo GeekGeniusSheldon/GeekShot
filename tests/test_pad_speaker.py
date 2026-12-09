@@ -20,16 +20,19 @@ RUN_ALL_ARGS = []
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, os.path.join(ROOT, "scripts"))   # (devtools.mod_manifest: a mod's mod.toml)
 from devtools import mod_manifest  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))   # (tests/compiler_command.py: python -I leaves this folder off)
+from compiler_command import compiler_command, parse_compiler   # noqa: E402
 SWITCHES = [name for name in os.environ if name.startswith("HOS_PAD_SPEAKER")]
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--cc", default=os.environ.get("CC", "cc"))
+    parser.add_argument("--cc")
     args = parser.parse_args()
+    cc = parse_compiler(args.cc) if args.cc else compiler_command("CC", "cc", "gcc", "clang")   # (Windows has no cc)
     with tempfile.TemporaryDirectory(prefix="pad-speaker-") as tmp:
         exe = Path(tmp) / "fixture.exe"
-        cmd = [args.cc, "-std=gnu11", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function",
+        cmd = [*cc, "-std=gnu11", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function",
                "-I", str(ROOT / "host"), str(ROOT / "tests/pad_speaker_test.c"), "-o", str(exe), "-lm"]
         if os.name != "nt":
             cmd += ["-I", str(ROOT / "host/posix"), "-pthread"]

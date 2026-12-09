@@ -5,7 +5,7 @@
 //! hands to the renderer and the host.
 
 /// The fields' hash (`LS_SETTINGS_LAYOUT`): a snapshot of another layout is refused.
-pub const LAYOUT: u64 = 0xaaa89d00d31f3e07;
+pub const LAYOUT: u64 = 0x405895071d52c68b;
 /// The bytes of a device's id field, its NUL included.
 pub const ID_BYTES: usize = 512;
 
@@ -155,6 +155,7 @@ pub struct LsSettings {
     pub game_aa: i32,
     pub skip_upscaler_wait: i32,
     pub drs_min_scale: i32,
+    pub drs_target: i32,
     pub resolution: i32,
     pub sharpness: i32,
     pub dlss5: i32,
@@ -338,7 +339,7 @@ pub struct LsSettings {
 }
 
 /// Each setting the snapshot holds: (its key, its codec, its readers, restart).
-pub static SETTINGS: [(&str, &str, &[&str], bool); 312] = [
+pub static SETTINGS: [(&str, &str, &[&str], bool); 313] = [
     ("output_device", "device", &["host"], false),
     ("audio_output", "int", &["host"], true),
     ("microphone", "mic", &["host"], false),
@@ -471,6 +472,7 @@ pub static SETTINGS: [(&str, &str, &[&str], bool); 312] = [
     ("game_aa", "int", &["renderer"], false),
     ("skip_upscaler_wait", "int", &["renderer"], false),
     ("drs_min_scale", "int", &["renderer"], false),
+    ("drs_target", "int", &["renderer"], false),
     ("resolution", "int", &["renderer"], false),
     ("sharpness", "int", &["renderer"], false),
     ("dlss5", "int", &["renderer"], false),
@@ -799,6 +801,7 @@ impl LsSettings {
             game_aa: 0,
             skip_upscaler_wait: 0,
             drs_min_scale: 0,
+            drs_target: 0,
             resolution: 0,
             sharpness: 0,
             dlss5: 0,
@@ -1117,6 +1120,7 @@ impl LsSettings {
             "game_aa" => self.game_aa = v,
             "skip_upscaler_wait" => self.skip_upscaler_wait = v,
             "drs_min_scale" => self.drs_min_scale = v,
+            "drs_target" => self.drs_target = v,
             "resolution" => self.resolution = v,
             "sharpness" => self.sharpness = v,
             "dlss5" => self.dlss5 = v,
@@ -1437,6 +1441,7 @@ impl LsSettings {
             "game_aa" => self.game_aa,
             "skip_upscaler_wait" => self.skip_upscaler_wait,
             "drs_min_scale" => self.drs_min_scale,
+            "drs_target" => self.drs_target,
             "resolution" => self.resolution,
             "sharpness" => self.sharpness,
             "dlss5" => self.dlss5,

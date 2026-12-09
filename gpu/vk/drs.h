@@ -6,7 +6,7 @@
 // Render resolution is Auto (including with Frame Generation and Custom presets) without ever mutating the saved
 // opts.resolution == 0 in longshot_options.ini. It measures native game FPS (never FG-multiplied display FPS) and
 // total GPU time (including upscaler + FG) against the native target budget:
-// - Fast step-down: 3 consecutive ~1 s play windows of GPU overload (>92% budget and native FPS <90% target) drop 1
+// - Fast step-down: 3 consecutive ~1 s play windows of GPU overload (>92% budget and native FPS <98.5% target) drop 1
 //   stop. Severe overload (>=125% of budget) is sustained for 2 consecutive windows instead (a single spike still
 //   holds; not with Auto Frame Generation, whose native FPS is noisier) and, judged on the lowest GPU time of its
 //   streak, drops straight to the highest stop whose projected GPU time fits inside the budget, rather than one stop
@@ -32,7 +32,7 @@ constexpr float kCpuBoundGpuShare = 0.75f;
 constexpr float kStepDownGpuShare = 0.92f;
 constexpr float kSevereOverloadGpuShare = 1.25f;
 constexpr float kProjectedFitShare = 0.96f;
-constexpr float kStepDownFpsShare = 0.90f;
+constexpr float kStepDownFpsShare = 0.985f;   // (0.90 left a game at 55-59 fps of 60 where it was; 59 of 60 drops, 59.5 holds)
 constexpr float kStepUpGpuShare = 0.68f;
 constexpr float kProjectedStepUpCap = 0.85f;
 constexpr float kBounceHeadroomStep = 0.06f;
@@ -54,14 +54,24 @@ inline float project_gpu_ms(float gpu_ms, int cur_pct, int next_pct) {
     return gpu_ms * (0.35f + 0.65f * scale * scale);
 }
 
-/// Map the `drs_min_scale` option (0 = 33%, 1 = 42%, 2 = 50% default) to a floor percentage.
+/// Map the `drs_min_scale` option (0 = 33%, 1 = 42%, 2 = 50% default, 3 = 58%, 4 = 67%, 5 = 75%) to a floor percentage.
 inline int min_percent_for_option(int option) {
     switch (option) {
     case 0: return 33;
     case 1: return 42;
     case 2: return 50;
+    case 3: return 58;
+    case 4: return 67;
+    case 5: return 75;
     default: return kMinPercent;
     }
+}
+
+/// Map the `drs_target` option to a native frame rate: 0 = Auto (the FPS cap, no higher than the display's refresh with
+/// V-Sync; the refresh when uncapped), else a fixed rate.
+inline int target_fps_for_option(int option) {
+    static const int rates[] = {0, 30, 40, 45, 48, 50, 60, 72, 80, 90, 100, 120, 144, 165, 180, 240};   // (the Game frame rate cap's rates)
+    return option > 0 && option < (int)(sizeof rates / sizeof rates[0]) ? rates[option] : 0;
 }
 
 enum class Action : int { Inactive = 0, Hold = 1, StepDown = 2, StepUp = 3 };
@@ -77,7 +87,8 @@ struct Sample {
     int fg_fixed_mult = 0;      // 0 for Off/Auto; >=2 for fixed FG multiplier (e.g. 2x..8x)
     int upscaler = upscaler_rows::GAME;
     int saved_resolution = 0;   // opts.resolution (DRS runs ONLY when == 0)
-    int min_percent = kMinPercent;   // floor percentage from opts.drs_min_scale (50, 42, or 33)
+    int min_percent = kMinPercent;   // floor percentage from opts.drs_min_scale (33..75)
+    int target_fps = 0;         // opts.drs_target as a rate: 0 = Auto (the cap / the display's refresh)
     bool integrated_gpu = false;
     bool enabled = true;        // RX_VK_DRS != 0
 };
@@ -130,19 +141,19 @@ struct State {
 /// Returns 0 for full-scale Native AA modes (DLAA, FSR 4 Native AA, XeSS Native AA) where DRS does not apply.
 /// Includes the 42% (5/12, stop ID 7) intermediate stop when `min_percent <= 42` for upscalers that accept arbitrary
 /// render scales (FSR 3.1, FSR 4, XeSS, Off); NVIDIA DLSS skips 42% (no NGX mode accepts 5/12) and Game's own stops
-/// remain 50%..100%.
+/// at 50% or above. Every upscaler takes the slider's stops (92% to 33%), not only its fixed row's steps, so each floor
+/// the minimum row offers (58%, 67%, 75% too) is a stop; 100% for those with no Native AA of their own.
 inline int stops_for(int upscaler, int out[kMaxStops], int min_percent = kMinPercent) {
     namespace ur = upscaler_rows;
     if (ur::full_scale(upscaler)) return 0;
-    const int floor_pct = std::clamp(min_percent, 33, kMaxPercent);
+    // (the game's own size goes no lower than its row's 50%)
+    const int floor_pct = std::clamp(min_percent, upscaler == ur::GAME ? 50 : 33, kMaxPercent);
     const int* raw = nullptr;
     int raw_n = 0;
-    if (ur::native_of(ur::engine(upscaler)) >= 0) {
-        raw = ur::kSlider;
-        raw_n = ur::kSliderN;
-    } else {
-        raw = ur::steps(upscaler, raw_n);
-    }
+    // (Auto takes any share: every slider stop, not only the fixed row's steps, so a floor of 58% is a stop on every
+    // upscaler; the game's own size and Off scale any twelfth the same way)
+    raw = ur::kSlider;
+    raw_n = ur::kSliderN;
     int n = 0;
     const auto push_stop = [&](int id) {
         if (n >= kMaxStops) return;
@@ -153,6 +164,7 @@ inline int stops_for(int upscaler, int out[kMaxStops], int min_percent = kMinPer
         out[n++] = id;
     };
     for (int i = 0; i < raw_n; i++) push_stop(raw[i]);
+    if (ur::native_of(ur::engine(upscaler)) < 0) push_stop(1);   // 100% (DLSS, FSR 4, XeSS: that is their Native AA)
     if (floor_pct <= 42 &&
         (upscaler == ur::FSR3 || upscaler == ur::SGSR2 || upscaler == ur::FSR4 || upscaler == ur::XESS || upscaler == ur::OFF || upscaler == ur::MAKO)) {
         push_stop(7);   // 42% (5/12)
@@ -178,13 +190,14 @@ inline int initial_stop(int upscaler, bool = false) {
     return n > 0 ? stops[n - 1] : 0;
 }
 
-/// Native target frame rate (never FG-multiplied): honors positive caps (including > 60 such as 90, 120, 144);
-/// when uncapped (0), targets 60 native FPS. Under FIFO V-Sync (`fifo_vsync == true`), clamps to `display_hz`
+/// Native target frame rate (never FG-multiplied): a fixed Target (`fixed_fps` > 0), no higher than a positive cap; else Auto: positive caps
+/// (including > 60 such as 90, 120, 144); when uncapped (0), the display's refresh (60 when unknown). Under FIFO V-Sync (`fifo_vsync == true`), clamps to `display_hz`
 /// (or `display_hz / fg_fixed_mult` with a fixed frame-generation multiplier, e.g. 30 FPS on 60 Hz @ 2x)
 /// so the native budget follows the physical FIFO ceiling without clamping V-Sync-off / Mailbox runs.
 inline float target_fps(int cap_fps, int display_hz, bool framegen_active,
-                        bool fifo_vsync = false, int fg_fixed_mult = 0) {
-    float t = cap_fps > 0 ? (float)cap_fps : 60.0f;
+                        bool fifo_vsync = false, int fg_fixed_mult = 0, int fixed_fps = 0) {
+    float t = cap_fps > 0 ? (float)cap_fps : display_hz > 0 ? (float)display_hz : 60.0f;
+    if (fixed_fps > 0) t = cap_fps > 0 ? std::min((float)fixed_fps, (float)cap_fps) : (float)fixed_fps;   // (a cap it can't pass)
     if (fifo_vsync && display_hz > 0) {
         float hz_cap = (float)display_hz;
         if (framegen_active && fg_fixed_mult >= 2)
@@ -251,7 +264,7 @@ inline Result update(State& st, const Sample& s) {
         st.resolution_id = stops[idx];
     }
 
-    const float target = target_fps(s.cap_fps, s.display_hz, s.framegen_active, s.fifo_vsync, s.fg_fixed_mult);
+    const float target = target_fps(s.cap_fps, s.display_hz, s.framegen_active, s.fifo_vsync, s.fg_fixed_mult, s.target_fps);
     const float budget = 1000.0f / target;
     const int cur_id = stops[idx];
     const int cur_pct = ur::percent(cur_id);

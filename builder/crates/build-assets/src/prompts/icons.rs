@@ -75,7 +75,7 @@ impl Icons {
             .map(|pad| {
                 let name = spec.icon(pad)?;
                 let g = f.glyph_index_by_name(&name).filter(|g| mapped.contains(&g.0))?;
-                Some(Outline::of(&f, g))
+                Some(kenney_prompt_outline(&f, g, &name, face == "ps5"))
             })
             .collect();
         Ok(Icons { outlines, upem: f64::from(f.units_per_em()) })
@@ -120,6 +120,42 @@ impl Icons {
     }
 }
 
+/// Enlarge the four DualSense marks inside their existing Kenney button outline. Keep the largest contour, which is
+/// the outside of the button, so the glyph's bounds and advance stay the same in native text and textures.
+pub(super) fn kenney_prompt_outline(
+    font: &ttf_parser::Face<'_>,
+    glyph: ttf_parser::GlyphId,
+    name: &str,
+    dualsense: bool,
+) -> Outline {
+    let mut outline = Outline::of(font, glyph);
+    if !dualsense
+        || !matches!(
+            name,
+            "playstation_button_cross"
+                | "playstation_button_circle"
+                | "playstation_button_square"
+                | "playstation_button_triangle"
+        )
+    {
+        return outline;
+    }
+    let Some((left, bottom, right, top)) = outline.bounds() else { return outline };
+    let Some((rim, _)) = outline
+        .contours
+        .iter()
+        .enumerate()
+        .max_by(|(_, a), (_, b)| Outline::contour_area(a).abs().total_cmp(&Outline::contour_area(b).abs()))
+    else {
+        return outline;
+    };
+    const SCALE: f64 = 1.25;
+    let mut enlarged =
+        outline.transformed(SCALE, (left + right) * (1.0 - SCALE) * 0.5, (bottom + top) * (1.0 - SCALE) * 0.5);
+    std::mem::swap(&mut enlarged.contours[rim], &mut outline.contours[rim]);
+    enlarged
+}
+
 /// How much of `m` is lit, 0 to 1 (the mean of its values over 255).
 pub fn coverage(m: &Image) -> f64 {
     m.data.iter().map(|&v| f64::from(v)).sum::<f64>() / 255.0 / m.data.len().max(1) as f64
@@ -129,6 +165,33 @@ pub fn coverage(m: &Image) -> f64 {
 mod tests {
     use super::*;
     use ttf_parser::OutlineBuilder;
+
+    #[test]
+    fn ps5_marks_grow_inside_the_existing_button_silhouette() {
+        let bytes = include_bytes!("../../../../../third_party/kenney_input/kenney_input_playstation_series.otf");
+        let font = ttf_parser::Face::parse(bytes, 0).unwrap();
+        let baseline = Icons::new("ps4", &[], Some(bytes)).unwrap();
+        let enlarged = Icons::new("ps5", &[], Some(bytes)).unwrap();
+        for pad in ["south", "east", "west", "north"] {
+            let index = PADS.iter().position(|p| *p == pad).unwrap();
+            let name = faces::face("ps5").unwrap().icon(pad).unwrap();
+            let glyph = font.glyph_index_by_name(&name).unwrap();
+            let original = Outline::of(&font, glyph);
+            let actual = enlarged.outlines[index].as_ref().unwrap();
+            assert_eq!(baseline.outlines[index].as_ref(), Some(&original), "PS4 {pad}");
+            assert_eq!(actual.bounds(), original.bounds(), "outer bounds of {pad}");
+
+            let before = baseline.masks(index, 64);
+            let after = enlarged.masks(index, 64);
+            assert_eq!(before.shape.data, after.shape.data, "outer silhouette of {pad}");
+            let (x0, y0, x1, y1) = before.holes.threshold(127).bbox().unwrap();
+            let (a0, b0, a1, b1) = after.holes.threshold(127).bbox().unwrap();
+            assert!(a1 - a0 >= x1 - x0 + 5, "width of {pad}: ({x0},{y0})-({x1},{y1}) to ({a0},{b0})-({a1},{b1})");
+            assert!(b1 - b0 >= y1 - y0 + 5, "height of {pad}");
+        }
+        let shoulder = PADS.iter().position(|p| *p == "lshoulder").unwrap();
+        assert_eq!(enlarged.outlines[shoulder], baseline.outlines[shoulder]);
+    }
 
     #[test]
     fn a_glyph_far_past_its_em_draws_no_picture_of_its_size() {

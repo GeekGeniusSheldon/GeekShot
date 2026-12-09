@@ -800,18 +800,19 @@ COPY_CASES = [
 
 def check_wiring(replay, draw):
     """Where the helpers are called, checked in the source"""
+    loop = block(replay, "void replay(VkCommandBuffer& cmd, NvnState& s, const uint8_t* p")   # (replay()'s cases: plan_run has some of the same)
     # every draw takes its query before it is recorded
     for case in ("case NOP_DRAW: {", "case NOP_DRAW_IDX: {", "case NOP_DRAW_INDIRECT: {", "case NOP_DRAW_MESH: {"):
-        body = block(replay, case)
+        body = block(loop, case)
         take = body.index("occ_take(s, da);")
         assert take < body.index("if (s.render_enabled && !s.raster_discard) {"), case
         assert "DrawArgs da;" not in body[take:], "%s: a second DrawArgs after the query was taken" % case
     # a report closes its run; the reset and report pass the submission
     # being recorded, not the last begin_recording's value
-    report = block(replay, "case NOP_REPORT_COUNTER: {")
+    report = block(loop, "case NOP_REPORT_COUNTER: {")
     assert report.index("occ_close(s, ") < report.index("occ_reported(occ_run, ")
     assert "occ_reported(occ_run, c.addr, rec[1], flag_written, rec_cur_value);" in report
-    reset = block(replay, "case NOP_RESET_COUNTER: {")
+    reset = block(loop, "case NOP_RESET_COUNTER: {")
     assert "occ_counter_reset(s, rec_cur_value);" in reset
     assert "occ_value" not in replay, "a global value every begin_recording overwrites"
     # one numbering: set before the replay, written back however the replay returns

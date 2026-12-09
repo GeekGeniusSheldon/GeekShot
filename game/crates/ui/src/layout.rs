@@ -352,10 +352,14 @@ impl Build<'_, '_, '_, '_> {
                 // (as wide as the cap's text it shows now (the keys' or the pad's glyphs, a key's name), bold at its size
                 //  as a filled cap draws it, and half an em of room; a glyph's cap at least an em, square with the
                 //  style's padding and min size. 1.5 em high)
-                let t = crate::paint::prompt_text(p.action, p.key_name.as_deref(), self.cx.glyphs);
-                let ts = TextStyle { size: mine.font_size, weight: 700.0, wrap: false, ..TextStyle::default() };
-                let tw = text::layout(self.cx.fonts, t, &ts, 1.0).size().0;
-                let w = (tw + 0.5 * mine.font_size).max(mine.font_size);
+                let w = if crate::paint::playstation_button(p.action, self.cx.glyphs).is_some() {
+                    mine.font_size
+                } else {
+                    let t = crate::paint::prompt_text(p.action, p.key_name.as_deref(), self.cx.glyphs);
+                    let ts = TextStyle { size: mine.font_size, weight: 700.0, wrap: false, ..TextStyle::default() };
+                    let tw = text::layout(self.cx.fonts, t, &ts, 1.0).size().0;
+                    (tw + 0.5 * mine.font_size).max(mine.font_size)
+                };
                 measure = Some(Measure::Fixed(w, mine.font_size * 1.5));
             }
             Kind::Canvas => measure = Some(Measure::Fixed(0.0, 0.0)),

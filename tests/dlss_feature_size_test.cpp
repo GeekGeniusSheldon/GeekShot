@@ -1,4 +1,5 @@
 // Real prepare(), fake NGX: observe the creation parameters and returned input range.
+#include <algorithm>
 #include <atomic>
 #include <cassert>
 #include <chrono>
@@ -45,6 +46,9 @@ struct State {
     dlss_checks::PresetSettle settle;
     unsigned feature_wanted = 0;
     dlss_checks::PresetSettle mode_settle;
+    unsigned feature_size = 0;
+    dlss_checks::PresetSettle size_settle;
+    unsigned full_frames_held = 0;
     NVSDK_NGX_Handle* feature = nullptr;
     unsigned feature_ow = 0, feature_oh = 0, feature_rw = 0, feature_rh = 0, min_rw = 0, min_rh = 0;
     unsigned feature_preset = 0;
@@ -78,6 +82,15 @@ const char* dlss_preset_env() {
 }
 int share = 0;   // (resolution_scale(): 0 is Auto)
 int resolution_scale() { return share; }
+// (vk_drs.cpp upscale_input_largest: a fixed step's size; under Auto the host dynamic resolution's top (drs_top, 1/10000),
+// or 0x0 for the game's own dynamic size (drs_top 0); the output's at full scale)
+int drs_top = 0;
+void upscale_input_largest(unsigned ow, unsigned oh, bool full, unsigned& w, unsigned& h) {
+    const int scale = full ? 10000 : share > 0 ? share : drs_top;
+    w = ow, h = oh;
+    if (scale <= 0) w = h = 0;
+    else if (scale < 10000) upscaler_rows::share_size(ow, oh, scale / 10000.0f, w, h);
+}
 void logf(const char*, ...) {}
 void note_other_work() {}   // (vk_work.h: NGX's own commands, counted as other work)
 void temporal_later(std::function<void()> f) { f(); }
@@ -119,7 +132,7 @@ const char* test_getenv(const char* name) {
 /* RETRY */
 
 void reset() {
-    state = {}; frame = 0; queries = creations = recreated = 0; create_result = 0; prewarm = true; share = 0;
+    state = {}; frame = 0; queries = creations = recreated = 0; create_result = 0; prewarm = true; share = 0; drs_top = 0;
     fail_create_env = nullptr;
     feature_quality = false; vram = 0; opts.dlss_model = upscaler_rows::MODEL_K;
     settings[2] = {2293, 960, 1720, 720, 3440, 1440};
@@ -256,13 +269,44 @@ int main() {
     assert(call(1720, 720, iw, ih) == 2 && captured.Feature.InPerfQualityValue == NVSDK_NGX_PerfQuality_Value_MaxPerf);
     frame = 100;
     assert(call(1720, 720, iw, ih) == 1 && creations == 2);
-    // (75 % is Quality's too: no new feature; Auto keeps what there is)
+    // (a fixed step's feature is made at its own size: 67 % at 2294x960, the game's twelfths. 75 % is Quality's too, but its
+    // size is not 67 %'s: made again at 2580x1080 once the row has held it, and back down to 67 % made again too, though the
+    // range holds it: NGX keeps the larger buffers and presets L and M cost what they hold. The game's own dynamic size
+    // (Auto, drs_top 0) names no largest size: NGX's recommended one)
     ranged(); share = 6667; frame = 0;
-    assert(call(2294, 960, iw, ih) == 2);
+    assert(call(2294, 960, iw, ih) == 2 && captured.Feature.InWidth == 2294 && captured.Feature.InHeight == 960);
     share = 7500; frame = 100;
-    assert(call(2580, 1080, iw, ih) == 1);
-    share = 0; frame = 200;
-    assert(call(1720, 720, iw, ih) == 1 && creations == 1);
+    assert(call(2580, 1080, iw, ih) == 1 && creations == 1);
+    frame = 130;
+    assert(call(2580, 1080, iw, ih) == 2 && creations == 2);
+    assert(captured.Feature.InWidth == 2580 && captured.Feature.InHeight == 1080 &&
+           captured.Feature.InPerfQualityValue == NVSDK_NGX_PerfQuality_Value_MaxQuality);
+    share = 6667; frame = 200;
+    assert(call(2294, 960, iw, ih) == 1 && creations == 2);
+    frame = 230;
+    assert(call(2294, 960, iw, ih) == 2 && creations == 3 && captured.Feature.InWidth == 2294);
+    share = 0; frame = 300;
+    assert(call(1720, 720, iw, ih) == 1 && creations == 3);
+    frame = 330;
+    assert(call(1720, 720, iw, ih) == 2 && creations == 4 && captured.Feature.InWidth == 2293);
+    // (Auto with the host's dynamic resolution: made at its top, 11/12 (3154x1320), and kept as it steps down within the
+    // range: no feature for each step, and no growth when it steps back up)
+    ranged(); drs_top = 9167; frame = 0;
+    assert(call(3154, 1320, iw, ih) == 2 && captured.Feature.InWidth == 3154 && captured.Feature.InHeight == 1320);
+    frame = 100;
+    assert(call(2294, 960, iw, ih) == 1 && call(1720, 720, iw, ih) == 1 && call(3154, 1320, iw, ih) == 1 && creations == 1);
+    // (DLAA to 75 %: the first frames still come at full size. They are not given to a feature (the game's own upscale draws
+    // them), at most 30 in a row; the feature is made from the first frame at 75 %, at its size)
+    ranged(); share = 7500; frame = 0;
+    assert(call(3440, 1440, iw, ih) == 0 && call(3440, 1440, iw, ih) == 0 && creations == 0);
+    assert(call(2580, 1080, iw, ih) == 2 && creations == 1 && captured.Feature.InWidth == 2580);
+    assert(call(3440, 1440, iw, ih) == 0 && creations == 1);   // (one again later: not given to the 75 % feature either)
+    for (int i = 0; i < 29; i++) call(3440, 1440, iw, ih);
+    assert(call(3440, 1440, iw, ih) == 1 && creations == 1);   // (the 31st in a row: the game stays at full size, taken)
+    // (a fixed step's first frame at its size before the row has settled (a load right after the change): made at once, as
+    // the first feature always is, at that size)
+    ranged(); share = 9167; frame = 0;
+    assert(call(3154, 1320, iw, ih) == 2 && captured.Feature.InWidth == 3154);
     // The 8 GiB default follows the feature NGX actually made, including through Auto and a settled mode transition.
     ranged(); preset = 0; vram = 8ull << 30;
     assert(call(1720, 720, iw, ih) == 2 && feature_quality && state.feature_preset == 5);

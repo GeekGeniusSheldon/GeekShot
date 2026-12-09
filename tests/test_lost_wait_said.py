@@ -22,7 +22,7 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # (python -I leaves the check's own folder off the path)
-from test_device_lost_exit import LOST_FORM  # noqa: E402
+from test_device_lost_exit import lost_stray  # noqa: E402
 
 RUN_ALL_ARGS = ["--cxx", "{cxx}", "--headers", "{vulkan_headers}"]
 
@@ -134,9 +134,9 @@ def check_source(replay, fails):
                 fails.append(name + " ends the process at a lost wait: this change is the line alone")
         except ValueError:
             fails.append("vk_replay.cpp has no " + marker)
-    # (test_device_lost_exit reads a line with VK_ERROR_DEVICE_LOST and `if (` as a check that must end the process)
-    stray = [line.strip() for line in replay.splitlines() if "VK_ERROR_DEVICE_LOST" in line and "if (" in line and
-             not LOST_FORM.search(line)]
+    # (test_device_lost_exit reads a line with VK_ERROR_DEVICE_LOST and `if (` as a check that must end the process, in
+    # one of its two forms)
+    stray = lost_stray(replay)
     if stray:
         fails.append("vk_replay.cpp: a VK_ERROR_DEVICE_LOST check not in test_device_lost_exit's form: " + "; ".join(stray))
 

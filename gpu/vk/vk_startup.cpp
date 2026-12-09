@@ -52,7 +52,7 @@ int fill_startup_view(LsStartupView* out) {
     *out = LsStartupView{};
     out->size = sizeof(LsStartupView);
     out->layout = LS_CAPS_LAYOUT;
-    static const std::string run_name = getenv("LONGSHOT_BUILD_NAME") ? getenv("LONGSHOT_BUILD_NAME") : "";
+    const std::string& run_name = test_run_name();
     static const std::string version = version_text(LONGSHOT_VERSION);
     const auto put = [](char* to, size_t cap, const std::string& t) {
         // (cut at a character, never inside one: UTF-8)

@@ -354,12 +354,15 @@ fn name_json(name: &str) -> J {
     json!({ "key": "%s", "vars": [name] })
 }
 
-/// An output size's choice as the old row named it: the picture it makes (the Aspect ratio's widening), `(native)` the
-/// monitor's own, `(reduced)` the game's reduced one.
+/// An output size's choice: Custom for the player's own (Custom output size says which), else the picture it makes
+/// (the Aspect ratio's widening), `(Native)` the monitor's own, `(reduced)` the game's reduced one.
 fn size_json(z: &host_sys::settings_link::LsSize) -> J {
+    if z.custom != 0 {
+        return text_json("Custom");
+    }
     let (w, h) = if z.picture_w != 0 { (z.picture_w, z.picture_h) } else { (z.w, z.h) };
     let key = if z.native != 0 {
-        "%ux%u (native)"
+        "%ux%u (Native)"
     } else if z.reduced != 0 {
         "%ux%u (reduced)"
     } else {
@@ -428,7 +431,14 @@ fn list_choices(list: &str, caps: Option<&LsCapabilities>) -> Vec<J> {
 pub fn list_choice_texts(list: &str) -> Vec<String> {
     // (asked live: the bridge makes its lists again by the renderer's own generation, longshot-game's menu.rs
     // caps_generation, so a list a sample had not seen yet would be kept until the next change)
-    list_choices(list, link::capabilities().as_ref()).iter().map(plain_text).collect()
+    let caps = link::capabilities();
+    let mut out: Vec<String> = list_choices(list, caps.as_ref()).iter().map(plain_text).collect();
+    // (the Output resolution's empty Custom, the list's last: no size to set, so past the bridge's range)
+    if list == "outputSizes" && caps.as_ref().and_then(|c| c.sizes().last()).is_some_and(|z| z.custom != 0 && z.w == 0)
+    {
+        out.pop();
+    }
+    out
 }
 
 /// A text value (`{"key", "vars"}`) with its `%s`, `%u` and `%d` filled in from its vars, in order; `%%` a `%`.
@@ -583,7 +593,7 @@ pub fn service_decl_json(r: &MenuRow, caps: Option<&LsCapabilities>) -> J {
         "displayScale": r.format.scale,
         "mod": r.mod_id, "after": r.section.after, "before": r.section.before, "order": r.section.order,
         "notPickable": not_pickable(r, caps),
-        "shownOrder": r.native.shown_order.iter().map(|i| i.saturating_add(r.native.first)).collect::<Vec<_>>(),
+        "shownOrder": shown_order(r, caps),
         "flags": {
             "restart": r.restart, "presetExempt": r.preset_exempt, "stopsAtEnds": r.native.stops_at_ends,
             "wraps": r.native.wraps, "commitOnRelease": r.native.commit_on_release, "hints": hints,
@@ -605,12 +615,81 @@ fn top_in(r: &MenuRow, caps: Option<&LsCapabilities>) -> Option<i64> {
     crate::settings::decl::choice_top(name, most, refresh_mhz)
 }
 
+/// A row's values in the order the menu lists them (`"shownOrder"`): its declaration's, or the Output resolution's
+/// ([`output_sizes_order`]).
+fn shown_order(r: &MenuRow, caps: Option<&LsCapabilities>) -> Vec<i64> {
+    output_sizes_order(r, caps).map_or_else(
+        || r.native.shown_order.iter().map(|i| i.saturating_add(r.native.first)).collect(),
+        |(order, _)| order,
+    )
+}
+
+/// The Output resolution's values (a row whose choices go on with `outputSizes`) in the order its list shows them, and
+/// the one no set takes: Custom first, then the most pixels first (the wider first at as many), the game's own (the
+/// row's own choice, 2048x1152) among them by its size; of the sizes that make one picture, the one whose own size it is
+/// first (else the smallest): the menu lists each picture once by its text, every size still settable. An empty Custom
+/// (no size yet) is no value to set: the menu offers it to type one. `None` for another row or no capabilities.
+fn output_sizes_order(r: &MenuRow, caps: Option<&LsCapabilities>) -> Option<(Vec<i64>, Vec<i64>)> {
+    if r.native.choices_from.as_deref() != Some("outputSizes") {
+        return None;
+    }
+    let c = caps?;
+    let SettingKind::Choice { choices, .. } = &r.kind else { return None };
+    let own = i64::try_from(choices.len()).ok()?;
+    let px = |(w, h): Size| u64::from(w) * u64::from(h);
+    let mut entries: Vec<SizeEntry> = (0..own)
+        .map(|i| SizeEntry {
+            value: r.native.first + i,
+            picture: super::output::GAME,
+            size: super::output::GAME,
+            custom: false,
+        })
+        .collect();
+    for (i, z) in c.sizes().iter().enumerate() {
+        let size = (u32::from(z.w), u32::from(z.h));
+        entries.push(SizeEntry {
+            value: r.native.first + own + i64::try_from(i).ok()?,
+            picture: if z.picture_w != 0 { (u32::from(z.picture_w), u32::from(z.picture_h)) } else { size },
+            size,
+            custom: z.custom != 0,
+        });
+    }
+    entries.sort_by(|a, b| {
+        b.custom
+            .cmp(&a.custom)
+            .then(px(b.picture).cmp(&px(a.picture)))
+            .then(b.picture.0.cmp(&a.picture.0))
+            .then((a.size != a.picture).cmp(&(b.size != b.picture)))
+            .then(px(a.size).cmp(&px(b.size)))
+            .then(a.value.cmp(&b.value))
+    });
+    let empty = entries.iter().filter(|e| e.custom && e.size.0 == 0).map(|e| e.value).collect();
+    Some((entries.iter().map(|e| e.value).collect(), empty))
+}
+
+/// A width and a height, pixels.
+type Size = (u32, u32);
+
+/// An Output resolution entry as [`output_sizes_order`] ranks it: its value, the picture it makes, its own size, and
+/// whether it is Custom.
+struct SizeEntry {
+    value: i64,
+    picture: Size,
+    size: Size,
+    custom: bool,
+}
+
 /// A row's values shown only, never picked: its declaration's (`"notPickable"`), then each choice whose capability
 /// (`"choiceNeeds"`) this PC or build has not (an upscaler the GPU, the driver or the build cannot run), so the menu lists
-/// such a choice only while it is the value (a saved one: shown by its name, its hint saying why it does not run). With
-/// no capabilities yet, every choice is offered. The values and the saved settings keep their numbers.
+/// such a choice only while it is the value (a saved one: shown by its name, its hint saying why it does not run), and
+/// the Output resolution's empty Custom ([`output_sizes_order`]). With no capabilities yet, every choice is offered.
+/// The values and the saved settings keep their numbers.
 fn not_pickable(r: &MenuRow, caps: Option<&LsCapabilities>) -> Vec<i64> {
     let mut out = r.native.not_pickable.clone();
+    if let Some((_, left_out)) = output_sizes_order(r, caps) {
+        let more: Vec<i64> = left_out.into_iter().filter(|v| !out.contains(v)).collect();
+        out.extend(more);
+    }
     if let Some(c) = caps {
         for (i, need) in r.native.choice_needs.iter().enumerate() {
             let v = i64::try_from(i).unwrap_or(i64::MAX).saturating_add(r.native.first);
@@ -671,7 +750,7 @@ fn service_decl_said(
             obj([("label", J::String(say_lit(label))), ("first", J::from(first.saturating_add(r.native.first)))])
         })
         .collect();
-    let shown_order: Vec<J> = r.native.shown_order.iter().map(|i| J::from(i.saturating_add(r.native.first))).collect();
+    let shown_order: Vec<J> = shown_order(r, caps).into_iter().map(J::from).collect();
     let flags = obj([
         ("restart", J::Bool(r.restart)),
         ("presetExempt", J::Bool(r.preset_exempt)),
@@ -1024,7 +1103,8 @@ fn size_of_value(r: &MenuRow, v: i64) -> Option<(u32, u32)> {
     };
     let i = usize::try_from(v.checked_sub(r.native.first)?.checked_sub(own)?).ok()?;
     let caps = caps()?;
-    let z = caps.sizes().get(i)?;
+    // (an empty Custom: no size)
+    let z = caps.sizes().get(i).filter(|z| z.w != 0)?;
     Some((u32::from(z.w), u32::from(z.h)))
 }
 
@@ -2298,11 +2378,13 @@ mod tests {
         caps.sizes[1] = host_sys::settings_link::LsSize { w: 3840, h: 2160, native: 1, ..Default::default() };
         caps.locked[0].key[..10].copy_from_slice(b"output_res");
         caps.locked[0].why[..4].copy_from_slice(b"Busy");
-        let r = choice("output_res", &["Game's (2048x1152)"], Some("outputSizes"), 2);
+        let r = choice("output_res", &["2048x1152 (Original)"], Some("outputSizes"), 2);
         let d = service_decl_json(&r, Some(&caps));
         assert_eq!((d["lo"].clone(), d["hi"].clone()), (json!(0), json!(2)), "its own, then the PC's two");
         assert_eq!(d["choices"][1], json!({ "key": "%ux%u", "vars": [3440, 1440] }), "the picture it makes");
-        assert_eq!(d["choices"][2], json!({ "key": "%ux%u (native)", "vars": [3840, 2160] }));
+        assert_eq!(d["choices"][2], json!({ "key": "%ux%u (Native)", "vars": [3840, 2160] }));
+        assert_eq!(d["shownOrder"], json!([2, 1, 0]), "the most pixels first, the game's own among them");
+        assert_eq!(d["notPickable"], json!([]));
         let st = service_state_json(&r, Some(&caps), true);
         assert_eq!(st["text"], d["choices"][2]);
         assert_eq!(st["locked"], text_json("Busy"), "locked here, as the renderer says why");
@@ -2310,6 +2392,39 @@ mod tests {
         assert_eq!(service_value(&r, 3), None, "past the list");
         let none = service_decl_json(&r, None);
         assert_eq!(none["hi"], 0, "no capabilities yet: its own choice alone");
+    }
+
+    /// The Output resolution's list: Custom first, then the most pixels first, of the sizes that make one picture the
+    /// one whose own size it is first; each size still settable (the menu lists a picture once by its text); an empty
+    /// Custom no value to set (the menu asks for a size), never a size to save.
+    #[test]
+    fn the_output_list_is_custom_then_each_picture_once_largest_first() {
+        use host_sys::settings_link::LsSize;
+        let mut caps = LsCapabilities { n_sizes: 4, ..LsCapabilities::default() };
+        let wide = |w, h| LsSize { w, h, picture_w: 5120, picture_h: 2160, ..Default::default() };
+        caps.sizes[0] = wide(3840, 2160);
+        caps.sizes[1] = wide(5120, 2880);
+        caps.sizes[2] = LsSize { native: 1, ..wide(5120, 2160) };
+        caps.sizes[3] = LsSize { custom: 1, ..Default::default() };
+        let r = choice("output_res", &["2048x1152 (Original)"], Some("outputSizes"), 3);
+        let d = service_decl_json(&r, Some(&caps));
+        assert_eq!(d["shownOrder"], json!([4, 3, 1, 2, 0]), "Custom, 5120x2160's three, the game's own");
+        assert_eq!(d["notPickable"], json!([4]), "the empty Custom alone");
+        assert_eq!(d["choices"][3], json!({ "key": "%ux%u (Native)", "vars": [5120, 2160] }));
+        assert_eq!(d["choices"][4], text_json("Custom"));
+        assert!(pickable_in(&r, &caps, 1) && pickable_in(&r, &caps, 3), "each size settable, 5120x2160's too");
+        assert!(!pickable_in(&r, &caps, 4), "not an empty Custom");
+        // (a Custom of the player's own: listed first, picked)
+        caps.sizes[3] = LsSize { w: 3000, h: 1248, picture_w: 3000, picture_h: 1248, custom: 1, ..Default::default() };
+        let d = service_decl_json(&r, Some(&caps));
+        assert_eq!(d["shownOrder"][0], json!(4));
+        assert_eq!(d["notPickable"], json!([]));
+        assert_eq!(d["choices"][4], text_json("Custom"));
+    }
+
+    /// [`pickable`] with these capabilities.
+    fn pickable_in(r: &MenuRow, caps: &LsCapabilities, v: i64) -> bool {
+        !not_pickable(r, Some(caps)).contains(&v)
     }
 
     #[test]
@@ -2763,7 +2878,7 @@ mod tests {
         let asked_res = link::fake_capabilities_asked();
         let list = out.as_array().expect("array");
         assert_eq!(list[1], "1280x720");
-        assert_eq!(list[2], "1920x1080 (native)");
+        assert_eq!(list[2], "1920x1080 (Native)");
         assert_eq!(list[3], "2560x1440");
         assert!(asked_res <= 1, "expected <= 1 capabilities() call for 4 choicesFrom values, got {asked_res}");
 

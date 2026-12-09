@@ -650,16 +650,22 @@ pub(crate) fn settings(rest: &[OsString], cx: &BuilderCx<'_>, out: &mut Out) -> 
             None => user_dir(|k| std::env::var(k).ok()).unwrap_or_else(|| st.places.game_dir.join("user")),
         },
     };
-    if writes
-        && let Some(p) = &profile
-        && build_core::lock::ProfileLock::held(p)
-    {
-        return Err(OpError::new(
-            "game_running",
-            format!("{id}: the game is running for this profile: change its settings in the game's Mods tab"),
-        )
-        .into());
-    }
+    // (a change holds the profile's play lock until it is written: no game starts for the profile meanwhile, whose own
+    // settings write would race this one. Held already: the game is running, and changes them itself)
+    let _play = match (writes, profile.as_deref()) {
+        (true, Some(p)) => match build_core::lock::ProfileLock::take(p) {
+            Ok(Some(lock)) => Some(lock),
+            Ok(None) => {
+                return Err(OpError::new(
+                    "game_running",
+                    format!("{id}: the game is running for this profile: change its settings in the game's Mods tab"),
+                )
+                .into());
+            }
+            Err(e) => return Err(Error::Failed(format!("{id}: the profile's play lock: {e}"))),
+        },
+        _ => None,
+    };
     let os: Arc<dyn Disk> = Arc::new(OsDisk);
     let disk: Arc<dyn Disk> = if writes { Arc::new(mods_state::FileDisk(os)) } else { Arc::new(ReadOnly(os)) };
     let mut storage = storage(&user, profile.as_deref(), disk);
@@ -667,6 +673,13 @@ pub(crate) fn settings(rest: &[OsString], cx: &BuilderCx<'_>, out: &mut Out) -> 
     if m.settings.iter().any(|s| s.native.codec == api::settings::Codec::Language) {
         api::game_languages::publish(st.loader.game_languages());
     }
+    // (a change made under the edit lock of the profile, or of the settings file's folder without one, from before the
+    // file is read until it is written: two at once would undo each other's, the second's failed first write taking
+    // away the file the first wrote)
+    let _lock = match (writes, profile.as_deref(), st.places.options.parent()) {
+        (true, Some(p), _) | (true, None, Some(p)) => Some(crate::profile::edit_lock(p)?),
+        _ => None,
+    };
     let options = Arc::new(TomlFile::open(&st.places.options, Some(&st.places.options_old)));
     let mut service = Settings::new(Arc::clone(&options) as Arc<dyn OptionsFile>, Box::new(|_, _| None));
     let mut changes: Vec<(String, Option<Value>)> = sets.into_iter().map(|(k, v)| (k, Some(v))).collect();

@@ -73,6 +73,62 @@ down, 5 put down, 8 putting away, 9 put away; any other number is free. A change
 `thrown` and `dropped` events. A bomb put back in the bag is not deleted: the game hides it (`shown` false, put away)
 and keeps it to use again.
 
+### Link's lock-on
+
+`player.target()` is `game_core::player::target`: the attention system, an object the variable at the named location
+`player.attention` holds, keeps what Link is locked on to as an actor link at its +0xb68 (handle +0xb70, id +0xb78,
+the id `u32::MAX` when none). An attention sender is "locked on" for the game when that link names its own actor:
+QueryAttentionSenderGetCheckIsLockedOn (f_80b52560) tests the id, then the link as `link_actor` does, then compares
+ids; QueryAttentionSystemLockOnCursorInfo (f_829d85d0) reads the same object's cursor points. The read is
+`rules::link_state` on that link, in copies that never fault (`Reads::Copied`: the system updates on the job threads
+and may give records back meanwhile, and on Windows a plain read of a decommitted page would commit it): the id, the
+handle, the actor and its serial, then the handle again, so a link caught mid-change, or a handle given to another
+actor between the reads, reads as none rather than as the wrong actor. Link's presence check before it (his last
+updated actor still his: its vtable and its movement pointing back) is read in copies too (`now_actor_copied`), since a
+map change may give his records back within the presence window (the check's other callers, `player.state()`'s
+included, keep its bounded reads). It is read at each call, not cached for the
+frame, and the API names the actor through the list's `by_address` as the list is then (an actor spawned this frame is
+there from its `spawned` event on), so an actor the list does not have reads null. Whether Link locks on to an actor
+(distance, angle, an attention client turned off, a client whose files are wrong) is the game's, and only
+`player.target()` with the target button held shows it.
+
+Runs (2026-12-08, `dev.py game-tests` from `kokiri-start`, Windows, this PC's NVIDIA GPU): with ZL held by hand on
+Saria, `player.target()` named her (`Npc_Kokiri_Saria_Child`) from the frame the game set the link and
+the camera's own lock-on flag (bit 0x1000 of the halfword at +0x250 of the object at 0x84e40c08, what
+QueryGenericIsGameCameraLockOn tests) came on, and null from the frame both went off, twice in a run and again in a
+second run. Not an actor's attention sender's own state: every actor with a prompt has one (hearts and rupees too,
+valid with a client), so it says nothing about Z-targeting alone and is not read.
+
+With ZL held by hand on a Peahat larva in Hyrule Field (from `market-entrance`, on the copied presence check) while
+Link walked away from it, twice: the lock-on held while the distance grew (read every 2 s, last 8.6 m and 11.7 m),
+then the game dropped it, and `player.target()` and `player.attention()` both read null from the same frame.
+Killed with the Kokiri Sword while locked on, twice: in the frame the larva's life read 0, Navi's attention read null
+and `player.target()` still named it (life 0); from the next frame it read null too, and the actor left the list
+about 110 frames later.
+
+### What Navi attends to
+
+`player.attention()` is `game_core::player::attention`, read as the game's QueryNaviGetAttentionActorLink
+(f_82a8c810) and QueryNaviAttentionType (f_82a8b6e0) read it. Both find Navi through f_80ccf800: the object the
+variable at the named location `player.naviOwner` holds, its +0x1f0 a parts table (count +0x50, array +0x58), the part
+at index 34 when the count is above it and the part's vtable's slot 0 is the named function `player.naviClass` (the
+game's own class test). In that part, +0xa68 is an actor link to what she attends to (the next two links, +0xa80 and
++0xa98, are not read: +0xa80 kept the last one after she left it). The kind is the u32 at +0xb48 while her mode (the
+u32 at +0x1084) is 4, the mode otherwise, as QueryNaviAttentionType answers. The walk and the link are read as the
+lock-on's are (copies, `link_state`, at each call); the kind is read after the link, so when she turns to another
+actor between the two reads the kind may be the new one's for a frame. f_80ccf800's first test (the owner's
++0x430 object's +0x18 against a value it asks for, and a flag at the owner's +0x490, answering no part) is not
+repeated, and what it guards is not known yet.
+
+Runs (2026-12-08, the same set-up): Link walked by hand, without the target button, near Kokiri 005 and 012, Saria and
+a sign: the link named each as he came near, and emptied as he went away; the kind read 1 on the Kokiri and Saria, 2
+on the sign, 0 with none; the mode stayed 4. ZL then locked on (the lock-on link above) to the actor the link named.
+Navi's colour did not change with the kind: she turned red only while locked on. In Hyrule Field (from
+`market-entrance`), on the revised reads: the kind read 3 on Peahat larvae; ZL switched the lock-on between two of
+them, and Navi's link with it, in the same frames; letting go ended the lock-on while she still attended to the larva,
+and walking away ended her attention. In a short cutscene just after a lock-on her mode read 0 (so the kind read 0)
+while her link still named the larva; back in play it read 4 and the kind 3 again.
+
 ## Writes
 
 A write is never made from the main thread: the actor's update runs on the game's job threads through the acquire
@@ -503,6 +559,8 @@ also after a map change; turned off in play, the next hit landed.
 
 - Whether the game freezes far actors, and how far: such an actor is removed and spawned again with a new key.
 - The fields marked read from the code (`lifter`, `target`, `action`, velocity, ground) on a few actors.
+- `player.target()` and `player.attention()` on an enemy removed (not killed) while locked on.
+- `player.attention()` with Navi in a mode other than 4 and 0 (0 seen in a cutscene).
 - `sourceKind` and `damageType` on Linux.
 - `actors.guarded` on Linux.
 - Writes: a life, a position and `shown` set on an Octorok hold, and a scripted hit kills it the game's way.

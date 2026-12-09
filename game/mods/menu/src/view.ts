@@ -866,6 +866,21 @@ export function rowState(d: SettingsHostDecl, s: SettingsHostRow | null): Settin
   return null;
 }
 
+/** The Output resolution, and Custom output size: drawn by the Output resolution's row, under it, while that is Custom
+ *  or Custom was just picked (rows.tsx OutputResRow), never as a line of its own; a page's lines (the search's) have
+ *  it while the Output resolution is Custom (`customShown`). */
+export const OUTPUT_RES = "output_res";
+export const CUSTOM_OUTPUT_SIZE = "custom_output_size";
+
+/** Whether the Output resolution is Custom (its order's first, a size of the player's own: not `notPickable`), so
+ *  Custom output size's field shows. */
+function customShown(decls: readonly SettingsHostDecl[], stateOf: (key: string) => SettingsHostRow | null): boolean {
+  const out = decls.find((x) => x.key === OUTPUT_RES);
+  const custom = out?.shownOrder?.[0];
+  return out !== undefined && custom !== undefined && !out.notPickable.includes(custom)
+    && stateOf(OUTPUT_RES)?.value === custom;
+}
+
 /** A page's lines in order: a section (its heading) once it has a row shown, then each row shown. */
 export type Line = { readonly heading: SettingsHostDecl } | { readonly row: SettingsHostDecl; readonly state: SettingsHostRow };
 
@@ -883,6 +898,8 @@ export function pageLines(decls: readonly SettingsHostDecl[], page: string,
       continue;
     }
     if (d.kind === "tab" || d.kind === "page" || picked.has(d.key))
+      continue;
+    if (d.key === CUSTOM_OUTPUT_SIZE && !customShown(decls, stateOf))
       continue;
     const s = rowState(d, stateOf(d.key));
     if (!s || !s.shown)

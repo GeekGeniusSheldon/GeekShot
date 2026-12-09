@@ -1500,7 +1500,7 @@ fn add_file(a: &PathArgs, env: &Env<'_, '_>) -> Result<Value, OpError> {
 fn forget_trust(dir: &Path, id: &str) -> Result<(), OpError> {
     let _lock = profile::edit_lock(dir)?;
     let mut t = profile::Trust::read(dir)?;
-    t.forget(id);
+    t.forget(id)?;
     t.write()?;
     Ok(())
 }
@@ -1508,13 +1508,14 @@ fn forget_trust(dir: &Path, id: &str) -> Result<(), OpError> {
 /// A mod's grants dropped: its entry's `granted`, and its trust file's acceptance and unsafe grants.
 fn forget_grants(dir: &Path, id: &str) -> Result<(), OpError> {
     let _lock = profile::edit_lock(dir)?;
+    // (the trust file's change made first, in memory: its one refusal comes before anything is written)
+    let mut t = profile::Trust::read(dir)?;
+    t.forget(id)?;
     let mut p = Profile::read(dir)?;
     if let Some(e) = p.entry_mut(id) {
         e.set_granted(&[]);
     }
     p.write()?;
-    let mut t = profile::Trust::read(dir)?;
-    t.forget(id);
     t.write()?;
     Ok(())
 }

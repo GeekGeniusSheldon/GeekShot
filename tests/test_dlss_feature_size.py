@@ -1,7 +1,10 @@
 """Compile the real NGX feature preparation with a recording SDK stand-in.
 
-Creation uses each mode's recommended input size, independently of the larger
-dynamic input-resource range and the current render subrect. No GPU/SDK/game.
+Creation uses the largest render size the feature is given (a fixed Render
+resolution step's, the host dynamic resolution's top under Auto), NGX's
+recommended size where none is named (the game's own dynamic size), within the
+mode's range; another largest size makes the feature again once it has held.
+No GPU/SDK/game.
 API sizing reference: NVIDIA-RTX/Streamline source/plugins/sl.dlss/dlssEntry.cpp.
 """
 import argparse

@@ -1145,12 +1145,23 @@ fn net_ask_one(s: &Arc<Shared>, id: &str) -> crate::net_ask::Answer {
     if !(c.confirm)(&ask) {
         return Answer::No;
     }
-    let _lock = launcher_profile::EditGuard::take(&c.profile, EDIT_WAIT);
+    // (written only under the profile's edit lock, held through the write and its putting back: another program's change
+    // of the file in between would be undone. The lock not taken: the yes did not stick, so it is asked again later in
+    // the run. The write failing: said, and not asked again this run, as a failure that lasts would ask each time)
+    let _lock = match launcher_profile::EditGuard::take(&c.profile, EDIT_WAIT) {
+        Ok(lock) => lock,
+        Err(e) => {
+            eprintln!("network: {id}: the yes was not kept ({e}): asked again later");
+            return Answer::Nothing;
+        }
+    };
     let text = std::fs::read(&trust).ok();
-    if let Some(out) = net_confirm_text(text.as_deref(), id, &from, &need)
-        && launcher_profile::write_in_place(&trust, out.as_bytes()).is_ok()
-        && let Some(b) = s.net_bounds.get()
-    {
+    let Some(out) = net_confirm_text(text.as_deref(), id, &from, &need) else { return Answer::Yes };
+    if let Err(e) = launcher_profile::write_in_place(&trust, out.as_bytes()) {
+        eprintln!("network: {id}: the trust file could not be written ({e}): the yes was not kept");
+        return Answer::Yes;
+    }
+    if let Some(b) = s.net_bounds.get() {
         b.stale();
     }
     Answer::Yes

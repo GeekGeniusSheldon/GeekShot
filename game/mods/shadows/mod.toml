@@ -17,7 +17,7 @@ label = "Shadow resolution"
 help = "The size of the sun's shadow maps: higher keeps the shadows of thin things near you, such as chains, fences and leaves, smooth instead of stair-stepped, for more video memory and a little GPU time. Highest also makes them shimmer less while the camera moves. Applies at once."
 options = ["Auto", "Game's", "High", "Highest"]
 default = 0
-place = { tab = "graphics", section = "detail", after = "grass_distance", order = 0 }
+place = { tab = "graphics", section = "detail", after = "anisotropic_filtering", order = 0 }
 store = "options"
 hints = [
   "Chosen from the graphics card's memory: the game's size on 4 and 6 GB, High on 8 GB, Highest on 12 GB or more.",
@@ -54,7 +54,7 @@ label = "Tree shadow smoothing"
 help = "Evens the tree and grass shadows out over frames, so the thin streaks that flicker over sunlit ground near leaves and blades settle: how much of the last frames is kept (85 % smooths them well). Off by default: with it on, the GPU hung near Hyrule Castle (device lost after about 8 minutes, 2026-11-11), not seen with it off. For a run: LONGSHOT_SET=system/shadows:tree_shadow_smoothing=85."
 store = "run"
 presetExempt = true
-place = { tab = "graphics", section = "detail", after = "shadow_steady_fit", order = 20 }
+place = { tab = "graphics", section = "detail", order = 30 }
 
 [[settings]]
 id = "tree_shadow_radius"
@@ -78,7 +78,7 @@ label = "Character shadow bias"
 help = "A depth bias <units>,<slope> added to the characters' own shadow maps (square, 768 texels or less), so Link and the ferns do not shadow themselves black in the shade. Units 0 or less: the game's own bias alone."
 store = "run"
 presetExempt = true
-place = { tab = "graphics", section = "detail", after = "tree_shadow_radius", order = 40 }
+place = { tab = "graphics", section = "detail", after = "shadow_steady_fit", order = 40 }
 
 [[settings]]
 id = "sun_shadow_bias"

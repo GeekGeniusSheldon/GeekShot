@@ -96,6 +96,7 @@ typedef uintptr_t WPARAM;
 typedef intptr_t LPARAM;
 typedef intptr_t LRESULT;
 typedef unsigned UINT;
+typedef void *HBITMAP;   /* (the Pop's painted picture, not read here) */
 enum { WM_KEYDOWN = 0x100, WM_SYSKEYDOWN = 0x104 };
 ''' + HOST + r'''
 static Pop pop;
@@ -133,6 +134,7 @@ static void pop_focus_publish(void) {}
 static void hos_background_focus_changed(void) {}
 static uint32_t sdl_button_bit(int b) { return 1u << (b - 1); }
 static void pop_text_utf8(Pop *p, const char *utf8, int first_line) { (void)p; (void)utf8; (void)first_line; }
+static void pop_expose(Pop *p) { (void)p; }   /* (the picture shown again when uncovered: not keys) */
 /* SCANCODE_VK */
 /* UI_KEY_VK */
 static int version;

@@ -87,6 +87,7 @@ schema: a build dependency of api, the library of schema-gen
 ts-transform  <-  script, and api's build script
 mods-stamp  <-  api, and the builder's game-files
 mods-stamp, launcher-profile  <-  profile-mods  <-  api, longshot-game, and the builder's build-driver
+launcher-profile  <-  api (the profile's edit lock, for the game's changes of its trust file)
 ```
 
 The loader in `api` starts script mods through a trait of its own (`api::script::ScriptHost`), which `script`

@@ -16555,6 +16555,8 @@ bool fallback_batch_able() { return fallback_overlap_able(); }
 /// Whether the batch takes another mesh draw: a direct one while it has a slice left (draw() still draws the batch first if
 /// its records may not fit one); an indirect one never
 bool fallback_batch_room(bool indirect) { return !indirect && fallback_batch().size() < fallback_overlap_draws(); }
+/// The draws a batch takes in this recording, as mesh_conv_begin_recording set them (0: none; the part plan's model of it)
+uint32_t fallback_batch_capacity() { return fallback_overlap_on() ? fallback_overlap_draws() : 0; }
 /// The batch's compute, each kind side by side behind one barrier (its slices' headers, then the task stages, then the mesh
 /// stages), then its draws in order, each drawn by draw() with the state it was given
 void fallback_batch_flush(VkCommandBuffer cmd) {

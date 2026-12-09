@@ -193,7 +193,8 @@ typedef struct LsRendererStatus {
     uint8_t fg_through;       /* what the DLSS FG through row shows: gpu/vk/dlssg_rules.h ThroughRow (0 hidden, 1 RX_VK_DLSSG=0,
                                  2 Frame generation's Auto, 3 an Upscaler Streamline is not started with, 4 the choice) */
     uint16_t render_size[LS_RES_VALUES][2];   /* the 3D's width and height at each Render resolution value under the
-                                 Upscaler now, at the picture shown (gpu/vk/upscaler_rows.h render_size); 0x0 at Auto */
+                                 Upscaler now, at the picture shown (gpu/vk/upscaler_rows.h render_size); at Auto (0), the
+                                 picture's whole size, which Dynamic res. min.'s notes cut their shares from */
 } LsRendererStatus;
 /* (LsRendererStatus.fg_bits) */
 enum {

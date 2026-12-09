@@ -104,6 +104,9 @@ bool part_end_wanted = false;
 bool early_split_pending = false;
 void split_part(VkCommandBuffer& cmd);
 void early_split(VkCommandBuffer& cmd);
+constexpr bool plan_on = false;   // (RX_VK_PART_PLAN's hook in replay()'s loop: off here)
+[[maybe_unused]] static int plan;
+template <class... A> static void plan_at(A&&...) {}
 /* COUNTERS */
 /* BEFORE_DRAW */
 /* MAYBE_SPLIT */
@@ -127,6 +130,7 @@ static int replay_stream(const std::string& stream) {
     for (char c : stream) {
         struct { uint32_t op; } h = {c == 'd' ? (uint32_t)NOP_DRAW : c == 'm' ? (uint32_t)NOP_DRAW_MESH : (uint32_t)NOP_DISPATCH};
         bool split_after = false;
+        [[maybe_unused]] const char *p = nullptr, *end = nullptr;
         /* REPLAY_BEFORE */
         parts[cmd].push_back(h.op);   // (the op, recorded in the part being recorded)
         if (c == 'W') writer_part = cmd, split_asked = true;
@@ -200,11 +204,12 @@ def main():
         raise SystemExit("FAIL: replay() no longer ends a writer's part through early_split")
     src = (FIXTURE.replace("/* COUNTERS */", between(replay, "std::atomic<int64_t> st_early_splits{0};", "/// The recording's part ends here"))
            .replace("/* BEFORE_DRAW */", block(replay, "bool part_ends_before_draw() {"))
-           .replace("/* MAYBE_SPLIT */", block(replay, "void maybe_split(VkCommandBuffer& cmd) {"))
+           .replace("/* MAYBE_SPLIT */", between(replay, "struct PartLimits {", "void maybe_split(VkCommandBuffer& cmd) {") +
+                    block(replay, "void maybe_split(VkCommandBuffer& cmd) {"))
            .replace("/* SPLIT_PART */", block(replay, "void split_part(VkCommandBuffer& cmd) {"))
            .replace("/* EARLY_SPLIT */", block(replay, "void early_split(VkCommandBuffer& cmd) {"))
            .replace("/* REPLAY_BEFORE */", before).replace("/* REPLAY_AFTER */", after))
-    if "settings_start().part_max_draws > 0 ? settings_start().part_max_draws : 512" not in block(replay, "void maybe_split(VkCommandBuffer& cmd) {"):
+    if "settings_start().part_max_draws > 0 ? settings_start().part_max_draws : 512" not in block(replay, "const PartLimits& part_limits() {"):
         raise SystemExit("FAIL: maybe_split's ceiling with part_max_draws Auto (RX_VK_PART_MAX unset) is no longer 512 draws and dispatches (the fixture's kEvery)")
     base = {k: v for k, v in os.environ.items() if not k.startswith("RX_VK_")}
     runs = (("before-draw", dict(base, VENDOR="0x8086")),                               # (Intel: the rule by default)

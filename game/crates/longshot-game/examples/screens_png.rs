@@ -1,7 +1,6 @@
 //! The engine's screens drawn on the CPU (game-ui's reference renderer) into PNGs, to look at without a game:
 //! `cargo run -p longshot-game --example screens_png -- <dir>` writes startup.png, startup_nobar.png, startup_end.png,
-//! menu_frame.png, menu_frame_compact.png, menu_frame_pad.png (the pad's glyphs), menu_frame_pad_de.png,
-//! menu_frame_typing.png and menu_frame_starting.png at 1920x1080.
+//! and menu frame views at 1920x1080, including PlayStation prompts in normal and Compact layouts.
 
 #![allow(clippy::cast_precision_loss, reason = "a window's size")]
 
@@ -69,6 +68,8 @@ fn main() {
         ("menu_frame_compact.png", false, true, true, 0, "en"),
         ("menu_frame_pad.png", false, true, false, 1, "en"),
         ("menu_frame_pad_de.png", false, true, true, 1, "de"),
+        ("menu_frame_playstation.png", false, true, false, 2, "en"),
+        ("menu_frame_playstation_compact.png", false, true, true, 2, "en"),
         ("menu_frame_typing.png", true, true, false, 0, "en"),
         ("menu_frame_starting.png", false, false, false, 0, "en"),
     ] {

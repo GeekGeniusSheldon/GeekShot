@@ -326,10 +326,12 @@ def check_wiring(c):
            run.index("draw(quads, *t, g.first, g.count);") < run.index("draw(label_quads, s.atlas, 0,") <
            run.index("vkCmdEndRendering(cmd);"))
     paint = (vk / "vk_paint.cpp").read_text(encoding="utf-8")
-    rec = block(paint, "void record_to(VkCommandBuffer cmd, VkImage image, VkImageView view, uint32_t w, uint32_t h, int mode) {")
+    rec = block(paint, "static bool record_target(VkCommandBuffer cmd,")
+    window = block(paint, "void record_to(VkCommandBuffer cmd,")
     c.true("overlays: the labels' list is drawn after the frame's textures are up and before the window's pass",
+           "record_target(cmd, image, view, w, h, mode, pipeline_format," in window and
            rec.index("textures_ok &= upload(cmd, *t);") < rec.index("draw_offscreen(cmd, off, plain);") <
-           rec.index("draw(cmd, frame, w, h, pipeline_format, colours);"), rec[-1500:])
+           rec.index("draw(cmd, frame, w, h, format, colours);"), rec[-1500:])
     c.true("overlays: twice the painter's vertex buffers (a frame may draw twice)", "constexpr int kRing = 2 * (kPresentSlotsMax + 1);" in paint)
     frag_ok = "min(s.rgb / s.a, vec3(1.0))" in frag and "(v_flags & 128u) == 0u" in frag
     c.true("shaders: a label's texel unmultiplied, made linear unless the atlas is sRGB (world_layer.h label_texel)", frag_ok)

@@ -13,8 +13,9 @@ use std::collections::BTreeSet;
 use game_sites::MainThread;
 
 use crate::bindings::{
-    Age, EventId, FilterId, FlagChange, GameApi, GameFlagsApi, GameMode, GamePaused, GameState, MapLoaded, MapLoading,
-    PlayerApi, PlayerChanges, PlayerStat, PlayerState, SaveWriting, Song, SongPlayed, SongSource, TextShown, Vec3,
+    ActorInfo, Age, EventId, FilterId, FlagChange, GameApi, GameFlagsApi, GameMode, GamePaused, GameState, MapLoaded,
+    MapLoading, PlayerApi, PlayerAttention, PlayerChanges, PlayerStat, PlayerState, SaveWriting, Song, SongPlayed,
+    SongSource, TextShown, Vec3,
 };
 use crate::call::{CallCx, ModId, Promise};
 use crate::error::{ApiError, ApiResult, ErrorClass};
@@ -567,6 +568,14 @@ impl PlayerApi for Services {
             heart_pieces: p.pieces,
             air_peak_y: p.air_peak.map(f64::from),
         }))
+    }
+
+    fn target(&self, cx: &mut CallCx<'_>) -> ApiResult<Option<ActorInfo>> {
+        self.player_target(cx)
+    }
+
+    fn attention(&self, cx: &mut CallCx<'_>) -> ApiResult<Option<PlayerAttention>> {
+        self.player_attention(cx)
     }
 
     fn set(&self, cx: &mut CallCx<'_>, changes: &PlayerChanges) -> ApiResult<bool> {

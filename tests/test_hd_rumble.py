@@ -12,8 +12,12 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))   # (tests/compiler_command.py: python -I leaves this folder off)
+from compiler_command import compiler_command   # noqa: E402
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -403,8 +407,8 @@ def build_and_run(test, source, extra=()):
         with open(path, "w", encoding="utf-8") as f:
             f.write(source)
         exe = os.path.join(d, "hd")
-        cc = os.environ.get("CC", "cc")
-        made = subprocess.run([cc, "-std=c11", "-Wall", "-Wextra", "-Werror", *extra, "-I", str(ROOT / "host"), path,
+        cc = compiler_command("CC", "cc", "gcc", "clang")   # (Windows has no cc)
+        made = subprocess.run([*cc, "-std=c11", "-Wall", "-Wextra", "-Werror", *extra, "-I", str(ROOT / "host"), path,
                                "-o", exe, "-lm"], capture_output=True, text=True)
         test.assertEqual(made.returncode, 0, made.stderr)
         ran = subprocess.run([exe], capture_output=True, text=True)

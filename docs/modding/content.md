@@ -134,6 +134,23 @@ change is its parameters, its table rows and its model:
 It behaves as what it copies, unless you give it a behaviour of your own: a [scripted component](behaviour.md) (`scripts`)
 or a changed copy of its [behaviour tree](behaviour.md#trees), [new nodes](behaviour.md#new-nodes) and all.
 
+**A copy of a character that passes through the ground falls through it.** Some of the game's characters have a
+physics that does not stand on the ground: its character controller's `DefaultMoveState` is `"Free"` (a Kokiri's
+physics file is then named `..._ThroughGround`). Several of the Kokiri children are, and a few dozen Hylian, Goron and
+Zora characters, shopkeepers among them; so are the flying ones (fairies, Poes), whose copies were not tried. To tell
+one, read its physics from your mod's entry script (with `content.read`, [below](#reading-the-games-data)):
+`(await read.component("Npc_Kokiri_009_Child", "Physics"))?.ControllerSetPath?.PathCharacterController?.DefaultMoveState`,
+the actor by its game name or your actor's id (`":Id"`). The game holds its own one where it is; a copy, under its new name, is
+not held. It falls from its first frames and the game takes it away about two seconds later, far below the floor:
+after [`actors.spawn`](actors.md#spawning) settles with its key, `actors.list({ key })` comes back empty. A game run
+has shown it for copies of `Npc_Kokiri_009_Child`, `Npc_Kokiri_002_Child`, `Npc_Kokiri_011_Child` and
+`Npc_Hylia_050_Child`, each beside the game's own, which stood. Give such a copy a physics that stands: the same file
+without `_ThroughGround`, when the pack has it (`add: [{ ref: "PhysicsRef", file:
+"Component/Physics/Npc_Kokiri_WC_001.engine__component__PhysicsParam.bgyml" }]` for `Npc_Kokiri_009_Child`), or
+another actor's (`add: [{ ref: "PhysicsRef", from: "Npc_Kokiri_011_Child_NoThroughGround" }]`). Both copies of
+`Npc_Kokiri_009_Child` stood in the run. Changing only `DefaultMoveState` to `"OnGround"` does not help (tried on
+`Npc_Kokiri_009_Child`'s copy).
+
 ### Changing the game's actors
 
 A copy is a new actor, placed where you place it. To change **the game's own** actor, every one the game places, give

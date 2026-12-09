@@ -6,12 +6,15 @@
 # his own thread by the site actors.write as longshot/actors' setPosition is (game_core::actors; docs/dev/reference/actors.md).
 # His speed rate (setSpeedRate) is game_core::debug's mod speed rate, multiplied into the Cheats mod's Movement speed at
 # his update and applied where the game sets his controller's speed (the sites player.speedMove and player.speedSet,
-# game_core::debug::cct_speed).
+# game_core::debug::cct_speed). What he is locked on to (target) is the attention system's lock-on link
+# (game_core::player::target, the named location player.attention), mapped to the actors list's handle; what Navi
+# attends to (attention) is her part's attention link and kind (game_core::player::attention, the named locations
+# player.naviOwner and player.naviClass).
 
 [namespace]
 name = "player"
 since = "0.1"
-doc = "Link: position, velocity, health, rupees, the highest point of his jump and his movement speed."
+doc = "Link: position, velocity, health, rupees, the highest point of his jump, his movement speed, what he is Z-targeting and what Navi points out."
 
 [[function]]
 name = "state"
@@ -23,6 +26,35 @@ doc = """Link as he is now, or null when there is no Link in play: on the title 
 loads, and while the game is paused (its pause screen, or a menu that stops Link's update): the game updates Link no \
 more than a quarter of a second ago, or he is not there. The record is frozen, and the same object for every call within one game frame (its `frame` says which)."""
 returns = { type = "PlayerState?", doc = "Link in this frame, or null." }
+
+[[function]]
+name = "target"
+since = "0.1"
+permission = "actors.read"
+contexts = ["mod"]
+doc = """What Link is locked on to with Z-targeting (the target button held on something he can target): that actor's \
+snapshot, as `actors.info()` gives it (its `actor` to ask again later), or null: locked on to nothing (the button not \
+held, or held with nothing to lock on to), no Link in play, or an actor `actors.list()` does not have. The game's own \
+lock-on, read from its attention system at each call and named through the actor list as it is then, as \
+`actors.info()` is (an actor spawned this frame is there from its `spawned` event on); the system updates on the \
+game's own threads, so a change may show a frame late. Preview: the lock-on and its end seen in runs on Kokiri, Saria, a sign and Peahat \
+larvae (switching between two; lost out of range with the button held; killed while locked on, null from the frame \
+after its life read 0); an enemy removed (not killed) while locked on not yet."""
+returns = { type = "ActorInfo?", doc = "The actor he is locked on to now, or null." }
+
+[[function]]
+name = "attention"
+since = "0.1"
+permission = "actors.read"
+contexts = ["mod"]
+doc = """What Navi attends to: the actor she flies to when Link comes near something he can Z-target, before the \
+target button is held (what it would lock on to), and what he is locked on to while it is; with the game's kind for \
+it. Null: she attends to nothing, no Link in play, or an actor `actors.list()` does not have. Read from her own state \
+at each call, as the game's QueryNaviGetAttentionActorLink and QueryNaviAttentionType read it, and named through the \
+actor list as it is then, as `actors.info()` is (a change may show a frame late). Preview: seen in runs on Kokiri, Saria, a sign and Peahat larvae as Link came near and \
+went away; with the button held, null in the same frame as `target()` when the game dropped an out-of-range \
+lock-on; a larva killed while locked on read null from the frame its life read 0."""
+returns = { type = "PlayerAttention?", doc = "What she attends to now, or null." }
 
 [[function]]
 name = "set"

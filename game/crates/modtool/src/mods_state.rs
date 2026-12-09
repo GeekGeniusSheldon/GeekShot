@@ -21,7 +21,7 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use api::disk::{Disk, DiskError, Entry, EntryKind, OsDisk};
+use api::disk::{Disk, DiskError, EditLock, Entry, EntryKind, OsDisk};
 use api::loader::{Loader, LoaderConfig};
 use api::manifest::Version;
 use api::settings::OptionsFile;
@@ -323,6 +323,12 @@ impl Disk for Overlay {
     fn make_dirs(&self, _path: &Path) -> bool {
         false
     }
+    fn edit_lock(&self, _profile: &Path) -> Option<EditLock> {
+        Some(EditLock::none())
+    }
+    fn writes(&self) -> bool {
+        false
+    }
 }
 
 /// The system's files, a whole-file write made on the disk itself (`build_core::fsx::write_atomic`): the tools run on
@@ -369,6 +375,12 @@ impl Disk for FileDisk {
     fn make_dirs(&self, path: &Path) -> bool {
         self.0.make_dirs(path)
     }
+    fn edit_lock(&self, profile: &Path) -> Option<EditLock> {
+        self.0.edit_lock(profile)
+    }
+    fn writes(&self) -> bool {
+        self.0.writes()
+    }
 }
 
 /// A disk that reads and never writes: every write answers that it was not made.
@@ -412,6 +424,12 @@ impl Disk for ReadOnly {
         false
     }
     fn make_dirs(&self, _path: &Path) -> bool {
+        false
+    }
+    fn edit_lock(&self, _profile: &Path) -> Option<EditLock> {
+        Some(EditLock::none())
+    }
+    fn writes(&self) -> bool {
         false
     }
 }

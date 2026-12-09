@@ -1,0 +1,42 @@
+---
+title: What is a recomp?
+description: What a recomp (static recompilation) is, how it differs from an emulator, and why Longshot needs your own copy of the game.
+---
+
+A **recomp**, short for **static recompilation**, turns a console game into a native PC program. Longshot is a recomp:
+it builds a Windows or Linux version of the game on your PC, from your own copy.
+
+## How is a recomp different from an emulator?
+
+An emulator runs the game's code while you play: it interprets it, or translates it to PC code as it goes and reuses
+what it has already translated. A recomp translates and compiles the game's code **ahead of time, before you play**,
+so the game's own logic runs as a PC program from its first frame.
+
+The rest of the console is replaced too. Longshot's host, a native part of the program, supplies what the console's
+system did (threads, memory, files, input, audio), and its renderer replays the game's graphics work on Vulkan, translating its
+shaders as it goes.
+
+That is what lets Longshot go further than the original: high frame rates, upscaling, ultrawide, ray tracing and mods.
+[How it works](/about/#how-it-works) has the three steps.
+
+## Why do I need my own copy of the game?
+
+A recomp is built from the game's own code, and that code isn't ours to give away. Longshot contains no game files: the
+[Longshot Launcher](/install/) builds the game on your PC from a copy you own. Your game files never leave your
+computer, and we never host or send any of them, nor ROMs or keys.
+
+## Is Longshot the same as Hookshot?
+
+Longshot was started by the active developers of Hookshot, the recompilation NotRexed made, to speed up its
+development. It continues that work with its own development, fixes and community. You can
+[bring a Hookshot save across](/saves/).
+
+## Does a recomp run on my PC?
+
+Longshot runs on Windows and Linux, including the [Steam Deck](/install/steam-deck/). Check the
+[system requirements](/requirements/) for the graphics and memory it needs.
+
+## Is it free?
+
+Yes. Longshot is free software under the GNU GPL, made by volunteers in [Team MagicBean](/about/team/). Its
+[source code](https://git.magicbean.dev/MagicBeanDev/Longshot) is open, and [anyone can help](/contributing/).

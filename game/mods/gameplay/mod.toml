@@ -15,7 +15,7 @@ type = "button"
 label = "Bug report"
 help = "Saves what an issue needs in a new folder, bug-reports in the game folder: report.txt with the issue form's answers (this version, where you are, your graphics card and driver, CPU, RAM and system, the options and switches you changed), the logs of this run and the last one, and a picture of the game. Your user name and home folder are taken out of them. No saves or game files go in, and nothing is sent."
 verb = "Save"
-place = { tab = "gameplay" }
+place = { tab = "gameplay", section = "general" }
 
 [[settings]]
 id = "game_speed"

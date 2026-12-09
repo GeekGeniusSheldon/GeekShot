@@ -1,6 +1,6 @@
 # Headset
 
-The **Headset** row shows the game in an OpenXR headset: on a screen set in the room, at the headset's own rate, whatever
+The **VR Headset** row (key `headset`) shows the game in an OpenXR headset: on a screen set in the room, at the headset's own rate, whatever
 the game's. The code is `gpu/vk/vk_headset.cpp` (the runtime, the session and its thread), `gpu/vk/vk_headset_picture.cpp`
 (the game's picture, copied on the thread that presents) and `gpu/vk/headset_rules.h` (the decisions, checked without a
 game by `tests/test_headset_rules.py`). `gpu/vk/vk_headset.h` is all the rest of the renderer calls.

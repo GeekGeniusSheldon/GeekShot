@@ -10,6 +10,9 @@ import subprocess
 import sys
 import tempfile
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))   # (tests/compiler_command.py: python -I leaves this folder off)
+from compiler_command import compiler_command, parse_compiler   # noqa: E402
+
 # (env_on, the switches' rule, before the code cut out of the sources: gpu/vk/compat/longshot_env.h)
 ENV_ON_H = str(Path(__file__).resolve().parents[1] / "gpu" / "vk" / "compat" / "longshot_env.h")
 
@@ -23,10 +26,11 @@ CASES = ("normal", "busy", "prepare", "write", "unprepare", "open", "bounded", "
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--cc", default="cc")
+    parser.add_argument("--cc")
     parser.add_argument("--source", type=Path, default=ROOT / "host/nn_audio.c")
     parser.add_argument("--case", choices=CASES)
     args = parser.parse_args()
+    cc = parse_compiler(args.cc) if args.cc else compiler_command("CC", "cc", "gcc", "clang")   # (Windows has no cc)
     process_flags = (subprocess.CREATE_NO_WINDOW | subprocess.BELOW_NORMAL_PRIORITY_CLASS) if os.name == "nt" else 0
 
     def run(command):
@@ -49,7 +53,7 @@ def main():
         assert folder.parent == Path(tempfile.gettempdir()).resolve() and folder.name.startswith("audio-output-")
         (folder / "audio_output.inc").write_text(actual, encoding="utf-8")
         executable = folder / "fixture.exe"
-        run([args.cc, "-std=c11", "-include", ENV_ON_H, "-Wall", "-Wextra", "-Werror", "-I" + str(folder),
+        run([*cc, "-std=c11", "-include", ENV_ON_H, "-Wall", "-Wextra", "-Werror", "-I" + str(folder),
              str(ROOT / "tests/audio_output_errors_test.c"), "-o", str(executable)])
         for case in ((args.case,) if args.case else CASES):
             run([str(executable), case])

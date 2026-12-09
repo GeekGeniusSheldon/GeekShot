@@ -121,6 +121,7 @@ uint64_t ub_generation();
 bool fallback_batch_pending();
 bool fallback_batch_able();
 bool fallback_batch_room(bool indirect);
+uint32_t fallback_batch_capacity();
 void fallback_batch_flush(VkCommandBuffer cmd);
 /// A background thread (shader translation, pipeline builds) reads guest memory from the captures only, never the stream's
 /// uniform updates: that list is the replay's, which grows and is pruned while such a thread runs

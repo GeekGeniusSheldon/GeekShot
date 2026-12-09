@@ -246,6 +246,10 @@ void List::reset(float w, float h) {
     texs_.assign(1, nullptr);
     CmdBuffer.push_back(Cmd{full_, nullptr, 0, 0});
 }
+void List::set_full_clip(float w, float h) {
+    full_ = Vec4{0, 0, w, h};
+    clips_.front() = full_;
+}
 void List::header() {
     Cmd& last = CmdBuffer.v.back();
     const Vec4& clip = clips_.back();
@@ -1072,10 +1076,10 @@ int ring_next = 0;
 
 /// list drawn on cmd inside a w x h render pass of format: its vertices and indices into the next buffer of the ring, their
 /// colours made the target's
-void draw(VkCommandBuffer cmd, const List& list, uint32_t w, uint32_t h, VkFormat format, Colours& colours) {
-    if (!list.IdxBuffer.Size || !list.VtxBuffer.Size) return;
+bool draw(VkCommandBuffer cmd, const List& list, uint32_t w, uint32_t h, VkFormat format, Colours& colours) {
+    if (!list.IdxBuffer.Size || !list.VtxBuffer.Size) return false;
     VkPipeline pipe = pipeline_for(format, false);
-    if (!pipe) return;
+    if (!pipe) return false;
     Ring& r = ring[ring_next];
     ring_next = (ring_next + 1) % kRing;
     const uint64_t vbytes = (uint64_t)list.VtxBuffer.Size * sizeof(Vertex), ibytes = (uint64_t)list.IdxBuffer.Size * 4;
@@ -1091,8 +1095,10 @@ void draw(VkCommandBuffer cmd, const List& list, uint32_t w, uint32_t h, VkForma
         }
         r = Ring{};
         const uint64_t want = std::max<uint64_t>((vbytes + ibytes) * 3 / 2, 256u << 10);
-        if (!create_buffer(want, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT, true, r.buf, r.alloc, &r.map))
-            return void(r = Ring{});
+        if (!create_buffer(want, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT, true, r.buf, r.alloc, &r.map)) {
+            r = Ring{};
+            return false;
+        }
         r.size = want;
     }
     Vertex* vout = (Vertex*)r.map;
@@ -1120,6 +1126,7 @@ void draw(VkCommandBuffer cmd, const List& list, uint32_t w, uint32_t h, VkForma
     vkCmdPushConstants(cmd, pipe_layout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof pc, pc);
     VkDescriptorSet bound = VK_NULL_HANDLE;
     VkPipeline bound_pipe = pipe;
+    bool drew = false;
     for (int i = 0; i < list.CmdBuffer.Size; i++) {
         const Cmd& c = list.CmdBuffer[i];
         if (!c.ElemCount) continue;
@@ -1140,7 +1147,9 @@ void draw(VkCommandBuffer cmd, const List& list, uint32_t w, uint32_t h, VkForma
         if (tex->set != bound)
             bound = tex->set, vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe_layout, 0, 1, &bound, 0, nullptr);
         vkCmdDrawIndexed(cmd, c.ElemCount, 1, c.IdxOffset, 0, 0);
+        drew = true;
     }
+    return drew;
 }
 
 bool init() {
@@ -1459,33 +1468,36 @@ void idle() {
     reap(false);   // (staging buffers and old textures let go while nothing shows too)
 }
 
-void record_to(VkCommandBuffer cmd, VkImage image, VkImageView view, uint32_t w, uint32_t h, int mode) {
+static bool record_target(VkCommandBuffer cmd, VkImage image, VkImageView view, uint32_t w, uint32_t h,
+                          int mode, VkFormat format, bool hdr, bool draw_popouts) {
     const Offscreen off = offscreen_next;   // (asked for in this frame: drawn below, or not at all)
     offscreen_next = Offscreen{};
     offscreen_was_drawn = false;
     presents++;
     reap(false);
-    if (!ready || !image || !view) return;
+    if (!ready || !image || !view) return false;
     bool textures_ok = true;   // (a texture that could not be made has no descriptor: draws that sample it must not be recorded)
     for (Texture* t : live) textures_ok &= upload(cmd, *t);
     if (!textures_ok) {   // (this frame's overlays left out; the texture is tried again next frame)
         static bool told = false;
         if (!told) told = true, logf("vk: paint: a texture could not be made (out of memory?): the overlays wait for it");
-        return;
+        return false;
     }
     Colours colours;
-    colours.mode = mode, colours.hdr = dev.hdr && !srgb_target, colours.white = (float)std::clamp(settings_now().hdr_paper_white, 80, 400);
+    colours.mode = mode, colours.hdr = hdr, colours.white = (float)std::clamp(settings_now().hdr_paper_white, 80, 400);
     if (off.list && off.image && off.view && off.w && off.h && off.list->IdxBuffer.Size) {   // (its glyphs and images are up)
         Colours plain;   // (the labels: linear for an sRGB target alone; the scene's own passes after the world layer
                          // apply the Colour vision mode and HDR10 to them)
         draw_offscreen(cmd, off, plain);
         offscreen_was_drawn = true;
     }
-    for (auto& [key, p] : popouts_) {   // (the pop-out windows' pictures asked: their Colour vision mode as the overlays')
-        if (!p.list) continue;
-        Colours pc;
-        pc.mode = mode;
-        if (!p.list->IdxBuffer.Size || draw_popout(cmd, p, pc)) p.list = nullptr;   // (else asked again next frame)
+    if (draw_popouts) {   // (the pop-out windows' pictures: their Colour vision mode as the window's overlays)
+        for (auto& [key, p] : popouts_) {
+            if (!p.list) continue;
+            Colours pc;
+            pc.mode = mode;
+            if (!p.list->IdxBuffer.Size || draw_popout(cmd, p, pc)) p.list = nullptr;   // (else asked again next frame)
+        }
     }
     layout(cmd, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
            VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
@@ -1501,11 +1513,20 @@ void record_to(VkCommandBuffer cmd, VkImage image, VkImageView view, uint32_t w,
     ri.colorAttachmentCount = 1;
     ri.pColorAttachments = &ca;
     vkCmdBeginRendering(cmd, &ri);
-    draw(cmd, frame, w, h, pipeline_format, colours);
+    const bool drew = draw(cmd, frame, w, h, format, colours);
     vkCmdEndRendering(cmd);
     layout(cmd, image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
            VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
            VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT);
+    return drew;
+}
+
+void record_to(VkCommandBuffer cmd, VkImage image, VkImageView view, uint32_t w, uint32_t h, int mode) {
+    (void)record_target(cmd, image, view, w, h, mode, pipeline_format, dev.hdr && !srgb_target, true);
+}
+
+bool record_capture(VkCommandBuffer cmd, VkImage image, VkImageView view, uint32_t w, uint32_t h, int mode) {
+    return record_target(cmd, image, view, w, h, mode, VK_FORMAT_R8G8B8A8_UNORM, false, false);
 }
 
 void record(VkCommandBuffer cmd, uint32_t index, uint32_t w, uint32_t h, int mode) {

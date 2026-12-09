@@ -8,15 +8,16 @@ title card reaching the picture's sides. While it is off, the game is drawn as i
 
 ## Settings and keys
 
-Graphics tab:
+Gameplay tab, HUD (`hud_layout` first, then `ultrawide_menus` and `fill_title_screen`):
 - `ultrawide_menus` (choice: Full width, Centred with blurred sides, Centred with black bars, Extended; Centred, blurred
   sides).
 - `fill_title_screen` (toggle, on): the title screen's movies (`Event/Movie/Dm_Title_*.webm`) zoomed to a wider
   picture's width, their top and bottom cut off; off, in the middle 16:9 as the story movies. Which movie plays is told
   by the host's OpenFile once a movie file is open (`game.h`'s `hos_movie_opened`).
 - `hud_layout` (choice: Screen's edges, Middle 16:9, Custom; Screen's edges).
-- Custom placement: `hud_health_x`/`_y`/`_scale`, `hud_buttons_x`/`_y`/`_scale`, `hud_minimap_x`/`_y`/`_scale`
-  (offsets 0, scales 100), and `reset_hud_placement`.
+- Custom placement, on the Customize HUD Placement page (its link shown from Middle 16:9 on): `hud_health_x`/`_y`/
+  `_scale`, `hud_buttons_x`/`_y`/`_scale`, `hud_minimap_x`/`_y`/`_scale` (offsets 0, scales 100), and
+  `reset_hud_placement`.
 
 The HUD toggle's key reaches it through the host.
 

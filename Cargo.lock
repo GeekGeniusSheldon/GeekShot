@@ -123,6 +123,7 @@ dependencies = [
  "host-sys",
  "jsonschema",
  "key-names",
+ "launcher-profile",
  "lewton",
  "mod-manifest",
  "mod-store",

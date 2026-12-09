@@ -20,6 +20,7 @@
 // libnvidia-ngx.so). It is never put beside the game: a copy there would be loaded in place of the driver's.
 #include "vk_dlss.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -226,6 +227,11 @@ struct State {
     dlss_checks::PresetSettle settle;   // (... once the row has held it a moment: not one for each preset stepped past)
     unsigned feature_wanted = 0;        // (the quality mode the Render resolution row asked for when it was made: ModeWanted)
     dlss_checks::PresetSettle mode_settle;   // (... held a moment too)
+    // (the largest render size it was made for, width << 16 | height (upscale_input_largest; 0: the game's own dynamic size),
+    // and that size held a moment too: a new feature for another, not one for each Render resolution step passed)
+    unsigned feature_size = 0;
+    dlss_checks::PresetSettle size_settle;
+    unsigned full_frames_held = 0;   // (full-size frames in a row not given to a feature made for a smaller size: below)
     // (made for the game's native HDR (the game presenting its own HDR10 picture: present_native_pq): its scene colour goes
     // past 1 there, and an LDR feature fed the colour clamped to 1 cut every highlight at the paper white, a flat, SDR-looking
     // picture. Then the feature takes HDR colour, linear, with its own exposure, and the chain does not clamp it: hdr())
@@ -1362,10 +1368,29 @@ int prepare(VkCommandBuffer cmd, uint32_t rw, uint32_t rh, uint32_t ow, uint32_t
     const unsigned settled = s.mode_settle.pick(wanted, s.feature_wanted, s.feature != nullptr, texture_frame_no(),
                                                 kPresetSettle);
     const bool other_mode = wanted != dlss_checks::ModeAny && settled != s.feature_wanted;
+    // (the largest render size it is given now: a fixed Render resolution step's, the host's dynamic resolution's top under
+    // Auto, the output's for DLAA. NGX keeps the internal buffers of a feature's largest evaluation and never shrinks them, and
+    // presets L and M cost what those buffers hold, not the frame's size (NVIDIA's DLSS programming guide 310.6.0, 3.2.2.1:
+    // "initialize the DLSS feature using the maximum target resolution"): the feature is made for this size, and made again
+    // once another one has held a moment, the step down from 92 % to 67 % included, which its range would hold)
+    uint32_t largest_w = 0, largest_h = 0;
+    upscale_input_largest(ow, oh, native_aa, largest_w, largest_h);
+    const unsigned largest = largest_w << 16 | largest_h;
+    const bool other_size =
+        s.size_settle.pick(largest, s.feature_size, s.feature != nullptr, texture_frame_no(), kPresetSettle) != s.feature_size;
+    // (a full-size frame while the largest size is smaller: the frame after DLAA, or the game's first ones before its size
+    // follows the row. A feature evaluated there takes full-size buffers and keeps them: the game's own upscale draws it, a
+    // feature only sees the frames at its size. At most kFullFramesHeld in a row, should the game stay at full size)
+    static constexpr unsigned kFullFramesHeld = 30;
+    if (!native_aa && largest_w && largest_w < ow && rw == ow && rh == oh && s.full_frames_held < kFullFramesHeld) {
+        s.full_frames_held++;
+        return *fail = "a full-size frame before the Render resolution's size", 0;
+    }
+    s.full_frames_held = 0;
     const unsigned retained_preset = preset_for_mode(feature_quality.load(std::memory_order_relaxed));
     if (s.feature && s.feature_ow == ow && s.feature_oh == oh && rw <= s.feature_rw && rh <= s.feature_rh &&
         rw >= s.min_rw && rh >= s.min_rh && s.feature_preset == retained_preset &&
-        s.feature_hdr == hdr && (!native_aa || s.feature_aa) && !other_mode) {
+        s.feature_hdr == hdr && (!native_aa || s.feature_aa) && !other_mode && !other_size) {
         s.feature_model = model;
         return *in_w = s.feature_rw, *in_h = s.feature_rh, 1;
     }
@@ -1383,6 +1408,9 @@ int prepare(VkCommandBuffer cmd, uint32_t rw, uint32_t rh, uint32_t ow, uint32_t
                  upscaler_rows::preset_letter(s.feature_preset));
     else if (native_aa && !s.feature_aa) snprintf(why, sizeof why, "the native anti-aliasing mode was selected");
     else if (other_mode) snprintf(why, sizeof why, "the Render resolution row asks for another quality mode");
+    else if (other_size)
+        snprintf(why, sizeof why, "the largest render size is %ux%u now, was %ux%u (the Render resolution row)", largest_w,
+                 largest_h, s.feature_size >> 16, s.feature_size & 0xffffu);
     else
         snprintf(why, sizeof why, "the render size %ux%u left its range, %ux%u to %ux%u", rw, rh, s.min_rw, s.min_rh,
                  s.feature_rw, s.feature_rh);
@@ -1441,7 +1469,13 @@ int prepare(VkCommandBuffer cmd, uint32_t rw, uint32_t rh, uint32_t ow, uint32_t
             return *fail = refused[at], 0;
         }
         if (k >= 0) mode = which[k], max_w = took.max_w, max_h = took.max_h, min_w = took.min_w, min_h = took.min_h;
+        // (made at the largest size it is given (above), within the mode's range: NGX's recommended size is that size at
+        // DLSS's own shares, and where it is smaller (the slider's 75 to 92 %, Auto's top) the first evaluation would grow
+        // the buffers anyway. Without a largest size (the game's own dynamic size): the recommended one)
         if (k >= 0) create_w = optimal[k][0], create_h = optimal[k][1];
+        if (k >= 0 && largest_w)
+            create_w = std::clamp(std::max<unsigned>(largest_w, rw), took.min_w, took.max_w),
+            create_h = std::clamp(std::max<unsigned>(largest_h, rh), took.min_h, took.max_h);
         if (k >= 0 && (took.max_w != ranges[k].max_w || took.max_h != ranges[k].max_h || took.min_w != ranges[k].min_w ||
                        took.min_h != ranges[k].min_h))
             logf("vk: NVIDIA DLSS: the render size %ux%u is a little outside quality mode %d's range (%ux%u to %ux%u): taken by "
@@ -1518,12 +1552,14 @@ int prepare(VkCommandBuffer cmd, uint32_t rw, uint32_t rh, uint32_t ow, uint32_t
     s.feature_preset = preset;
     s.feature_model = model;
     s.feature_wanted = wanted;
+    s.feature_size = largest;
     s.feature_hdr = hdr;
     dlss_checks::retry::made(s.refusal);
     s.feature_aa = mode == NVSDK_NGX_PerfQuality_Value_DLAA;
     feature_quality.store(quality, std::memory_order_relaxed);
     s.features_made++;
-    logf("vk: NVIDIA DLSS: feature create size %ux%u (recommended), input resources %ux%u", create_w, create_h, max_w, max_h);
+    logf("vk: NVIDIA DLSS: feature create size %ux%u (%s), input resources %ux%u", create_w, create_h,
+         largest_w ? "the largest render size it is given" : "recommended", max_w, max_h);
     if (s.features_made > 1) perf_event(perf_report::kDlssRecreated);   // (made again in play: a stall)
     logf("vk: NVIDIA DLSS: feature %llu made (%s; frame %llu, %.1f ms of CPU): %ux%u (%ux%u to %ux%u) -> %ux%u, mode %d, "
          "preset %c%s%s%s%s", (unsigned long long)s.features_made, why, (unsigned long long)texture_frame_no(), made_ms, rw, rh,

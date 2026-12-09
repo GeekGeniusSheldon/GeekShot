@@ -833,6 +833,8 @@ declare module "longshot/testing" {
     giftCountFor(item: string, where?: { map?: string | null; giver?: string | null }, count?: number): number;
     /** The mod's grants (items.grant) as the game's queue keeps them. */
     readonly grants: readonly GrantRecord[];
+    /** The game's pickup windows shown (a grant's `show`), oldest first; `frame` is the fake game's frame. */
+    readonly pickUpWindows: readonly { item: string; frame: number }[];
     /** Confirm a Quick Select Items choice. Null selects native equipment. */
     selectUsable(item: string | null, options?: { cancel?: boolean }): this;
     /** Count and selection supplied by the item, or null if it is unregistered. */
@@ -841,6 +843,12 @@ declare module "longshot/testing" {
     setActor(key: string, actor?: FakeActorSpec): this;
     /** The actor is gone from the game: the next frame's poll reports it removed. */
     removeActor(key: string): this;
+    /** What Link is locked on to with Z-targeting (`player.target()`): an actor's key, or null for nothing. In the real
+     *  game, hold the target button on it instead (`game.hold("zl", frames)`). */
+    setTarget(key: string | null): this;
+    /** What Navi attends to (`player.attention()`): an actor's key and the game's kind for it (1 unless given: 1 a
+     *  Kokiri, 2 a sign, 3 an enemy in the real game), or null for nothing. In the real game, walk Link near it instead. */
+    setAttention(key: string | null, kind?: number): this;
     /** A hit, as the game deals it where it writes a life, with the rules it was last given: "Player" (Link, the default)
      *  or an actor's key; `source` the actor's key that hit and `owner` the one that threw it (the life's attacker, as
      *  the game records it), `damageType` what it was dealt with (a DamageType: "smallWeapon", "slingshotBullet").

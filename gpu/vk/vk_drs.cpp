@@ -1,6 +1,7 @@
 // Dynamic resolution as the renderer runs it (drs.h): the host controller fed by the replay's windows, and the scale in
 // effect, read from any thread.
 #include "settings/internal.h"
+#include <cstring>
 
 namespace mkwvk {
 
@@ -57,6 +58,23 @@ bool render_resolution_auto() {
     return opts.resolution == 0;
 }
 bool effective_resolution_auto() { return (int)(drs_load_snapshot() & 0xffu) == 0; }
+void upscale_input_largest(uint32_t ow, uint32_t oh, bool full, uint32_t& w, uint32_t& h) {
+    w = ow, h = oh;
+    if (full) return;
+    const uint32_t snap = drs_load_snapshot();
+    int scale = 0;
+    if (snap & kDrsSnapActive) {
+        scale = upscaler_rows::percent(drs::initial_stop((int)((snap >> 8) & 0xffu))) * 100;   // (its first stop is its top)
+    } else if ((scale = effective_resolution_scale()) > 0) {
+        // (host/nn_vi.c: HOS_RES_SCALE is the fixed path's scale over the row's)
+        if (const char* e = getenv("HOS_RES_SCALE"); e && *e) {
+            const float v = (float)atof(e);
+            if (v > 0.0f && v <= 1.0f) scale = (int)(v * 10000.0f + 0.5f);
+        }
+    }
+    if (scale <= 0) return void(w = h = 0);   // (the game's own dynamic size)
+    if (scale < 10000) upscaler_rows::share_size(ow, oh, scale / 10000.0f, w, h);
+}
 int effective_resolution_scale() {
     const uint32_t snap = drs_load_snapshot();
     const int u = (int)((snap >> 8) & 0xffu);
@@ -90,10 +108,34 @@ void drs_tick(double gpu_ms, double draws, double native_fps) {
     s.upscaler = u;
     s.saved_resolution = opts.resolution;
     s.min_percent = drs::min_percent_for_option(opts.drs_min_scale);
+    s.target_fps = drs::target_fps_for_option(opts.drs_target);
     s.integrated_gpu = drs_integrated_gpu();
     s.enabled = true;
     const drs::Result r = drs::update(drs_state, s);
     drs_publish_snapshot();
+    // (once each time what it says changes: whether Dynamic resolution runs, its range and what it holds to; then
+    // every 30 windows a line of what it measured, so a log says why it held)
+    static char said[192];
+    static int windows = 0;
+    char line[192];
+    if (r.action == drs::Action::Inactive) {
+        std::snprintf(line, sizeof line, "off (Render resolution %d, upscaler %d%s)", opts.resolution, u,
+                      ur::full_scale(u) ? ": it draws at full size" : opts.resolution != 0 ? ": a fixed size" : "");
+    } else {
+        int stops[drs::kMaxStops];
+        const int n = drs::stops_for(u, stops, s.min_percent);
+        std::snprintf(line, sizeof line, "on, %d%% to %d%% for %.1f fps (%s; cap %d, display %d Hz, V-Sync %s)",
+                      n > 0 ? ur::percent(stops[0]) : 0, n > 0 ? ur::percent(stops[n - 1]) : 0, 1000.0f / r.budget_ms,
+                      s.target_fps > 0 ? "its own target" : "Auto", s.cap_fps, s.display_hz, s.fifo_vsync ? "on" : "off");
+    }
+    if (std::strcmp(line, said) != 0) {
+        std::memcpy(said, line, sizeof said);
+        if (r.action == drs::Action::Inactive) logf("vk: drs: %s", line);
+        else logf("vk: drs: %s, now %d%%", line, r.new_percent);
+    }
+    if (r.action != drs::Action::Inactive && ++windows % 30 == 0)
+        logf("vk: drs: %d%%, gpu %.1f ms of %.1f, native %.1f fps, %.0f draws a frame", r.new_percent, gpu_ms, r.budget_ms,
+             native_fps, draws);
     if (r.action == drs::Action::StepDown || r.action == drs::Action::StepUp) {
         samplers_changed();   // (keep upscaler texture LOD bias matched to the active DRS stop)
         logf("vk: drs: %d%% -> %d%% (gpu %.1f ms / budget %.1f ms, native %.1f fps)",
