@@ -35,12 +35,12 @@ Your choices are saved with your profile ([where the files go](updates-and-saves
 ## Good starting points
 
 On a first start the **Quality preset** is **Auto (this PC)**: it picks settings for your graphics card and its video
-memory, then fine-tunes the render resolution during the first minute of play. If you change nothing, that is what you
-get. The **Output resolution** starts at 2560x1440, or at your screen's size where that is smaller, in your screen's shape.
+memory, then fine-tunes the render resolution while play runs. On a Steam Deck it does not fine-tune it: its row holds
+where Auto put it, for the reason under **Auto (this PC)** below. If you change nothing, that is what you get. The **Output resolution** starts at 2560x1440, or at your screen's size where that is smaller, in your screen's shape.
 
 | Your PC | Quality preset | Upscaler | Frame generation |
 |---|---|---|---|
-| **Steam Deck, handheld, integrated graphics, or a 4 to 6 GB card** | Auto (this PC): it picks Minimum (4GB), or Low (6GB) on a 6 GB card | Game's own, or AMD FSR 3.1 at Performance | Off |
+| **Steam Deck, handheld, integrated graphics, or a 4 to 6 GB card** | Auto (this PC): it picks Minimum (4GB), or Low (6GB) on a 6 GB card; on a Steam Deck it also sets Render resolution to 100%, which at the Deck's own screen is the panel's 1280x800 | Game's own, or AMD FSR 3.1 at Performance | Off |
 | **Most PCs (8 GB card)** | Auto (this PC) | What Auto picks: NVIDIA DLSS on an RTX card, AMD FSR 4 on an RX 9000 card where your build has it, otherwise Game's own | Off |
 | **A fast PC with a high-refresh monitor** | High (12GB) or Ultra (16GB+) | DLSS or FSR 4 at Quality; at 100% (DLAA, FSR 4 Native AA) for the sharpest picture | Auto, up to your monitor's refresh rate |
 
@@ -279,9 +279,28 @@ holds workarounds to try when a helper asks you to. The **FPS counter** is on th
   decorative blades separately.
 - **Auto (this PC)** chooses for the PC it runs on: the memory tier from the card's video memory (Minimum on an
   integrated GPU, a Steam Deck or a card without mesh shaders), DLSS on an NVIDIA RTX card or FSR 4 on an AMD RDNA 4 card (RX 9000)
-  where the build has them. In the first minute of play it lowers the Render resolution a step while frames are missed
-  with the GPU busy, or raises it while the cap holds with the GPU under half busy: at most two steps. It chooses again
-  when the card or the screen changes; `longshot_log.txt`'s `Auto (this PC)` lines say what it chose and why.
+  where the build has them. Each tier carries its own **Render resolution** with it, on the game's own upscaler: Minimum
+  50%, Low 75%, and Balanced, High and Ultra 100%. An RTX or RDNA 4 card that gets its hardware upscaler gets that
+  upscaler's own share instead (Low: Performance at 50%, Balanced: 58%, High and up: 67%). Half is the floor, and the
+  reason is the cost of pixels: on an integrated GPU or a card without mesh shaders, what a frame pays for is usually the
+  pixels it has to fill, and half of each side is a quarter of them. The floor is deliberately low because Auto has to be
+  safe on a PC it has never seen: on an Intel i3-1115G4's integrated graphics, even Minimum's 50% measured 60 to 220 ms of
+  GPU time a frame in Kokiri Forest, 3 to 5 fps, which is why a machine with four threads or fewer starts a third lower
+  again at 33%. The measuring described below is what lifts a row once Auto knows the machine, so a floor that looks
+  conservative is not a ceiling. On a Steam Deck, known by the model the machine reports for itself (`Jupiter` the LCD,
+  `Galileo` the OLED) or, where it does not say, by the name its graphics chip reports (LCD `Custom GPU 0405`, OLED
+  `Custom GPU 0932`), it sets the Render resolution to 100% instead of Minimum's 50%. At the Deck's own screen the Output
+  resolution is the panel, 1280x800 on either variant, so 100% is 1280x800 and Minimum's half of it is 640x400. Started
+  docked, the Output resolution starts at the smaller of the display's size and the game's docked start size of 2560x1440:
+  on a 1080p TV that is 1920x1080, and an Output resolution you saved there stays, including back at the Deck's own
+  screen. 100% is a share of whatever that size turns out to be: this row is never a cap on the display you chose. The stepping described below does not run on a Deck, so the row Auto wrote holds through the game; what is
+  drawn can still follow the Upscaler row's own stops, as it does on any PC. A Deck player who wants the frames more than
+  the sharpness sets the row by hand and the game leaves it there. A Deck that was already on Auto when this changed keeps
+  the row it was given until Auto chooses again: it does that by itself when the card it reports or the screen it starts on
+  changes, and you can make it choose by setting another preset and back to **Auto (this PC)**. Elsewhere, once enough windows of play have been measured, Auto
+  lowers the Render resolution a step while frames are missed with the GPU busy, or raises it while the cap holds with the
+  GPU under half busy: at most two steps. It chooses again when the card or the screen changes; `longshot_log.txt`'s
+  `Auto (this PC)` lines say what it chose and why.
 - **The scaling rows**, in the picture's order: **Output resolution** is the size of the whole frame, HUD included. The
   **Upscaler** fills it from the 3D, whose share is the **Render resolution**. **Off** is no upscaler at all, not even
   the game's own: the fastest choice and the roughest edges (only what **Anti-aliasing** gives them). For DLAA

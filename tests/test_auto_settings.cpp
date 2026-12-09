@@ -1,6 +1,7 @@
 // auto_settings (gpu/vk/auto_settings.h): the Quality preset "Auto (this PC)"'s rules. tests/test_auto_settings.py
 #include "../gpu/vk/auto_settings.h"
 #include "../gpu/vk/upscaler_rows.h"
+#include "../gpu/vk/compat/longshot_env.h"   // (the switches' one rule, for the kill switch's read below)
 namespace ur = mkwvk::upscaler_rows;
 
 #include <cstdio>
@@ -19,9 +20,11 @@ int main() {
     using namespace auto_settings;
     // (the copies of the menu's indices agree with upscaler_rows.h)
     expect((int)GAME == (int)ur::GAME && (int)DLSS == (int)ur::DLSS && (int)FSR4 == (int)ur::FSR4, "upscaler indices as upscaler_rows.h's");
-    expect(ur::percent(RES_QUALITY) == 67 && ur::percent(RES_BALANCED) == 58 && ur::percent(RES_PERFORMANCE) == 50 &&
-               ur::percent(RES_ULTRA_PERFORMANCE) == 33,
-           "render resolution indices: Quality 67, Balanced 58, Performance 50, Ultra Performance 33");
+    // (RES_FULL, the row a Deck is given, is the menu's 100%: pinned through the same table the Insert menu's row shows, so
+    // the Deck arms' "1" cannot drift into meaning something else if the table is ever re-ordered)
+    expect(ur::percent(RES_FULL) == 100 && ur::percent(RES_QUALITY) == 67 && ur::percent(RES_BALANCED) == 58 &&
+               ur::percent(RES_PERFORMANCE) == 50 && ur::percent(RES_ULTRA_PERFORMANCE) == 33,
+           "render resolution indices: 100, Quality 67, Balanced 58, Performance 50, Ultra Performance 33");
 
     Hardware h;
     h.vendor = NVIDIA, h.rtx = true, h.dlss_built = true, h.vram_mb = 12282, h.ram_mb = 32000, h.screen_w = 2560, h.screen_h = 1440;
@@ -67,7 +70,80 @@ int main() {
     Hardware deck;
     deck.vendor = AMD, deck.handheld = true, deck.vram_mb = 1024, deck.screen_w = 1280, deck.screen_h = 800;
     c = choose(deck);
-    expect(c.tier == 1 && std::strstr(c.why, "handheld"), "a Steam Deck: Minimum");
+    expect(c.tier == 1 && c.deck == gpu_clock::kNotDeck && std::strstr(c.why, "handheld"),
+           "a handheld PC, Steam's flag and no Deck answer: Minimum");
+
+    // (the Steam Deck by the name it reports, as a Deck's own APU and not merely Steam's flag: the picture at the panel's
+    // own size, with the game's own network. A Deck's facts as its log gives them: 6144 MB, 14798 MB of RAM, 8 threads, mesh
+    // shaders the card has but RADV runs as compute, screen 1280x800 at 60 Hz). The rows are pinned as numbers, not as the
+    // constants choose() assigns: 1 is the menu's 100%, 4 its 50%, 3 its 67%, 6 its 33%
+    Hardware lcd;
+    lcd.vendor = AMD, lcd.integrated = true, lcd.handheld = true, lcd.deck = gpu_clock::kDeckLcd, lcd.vram_mb = 6144, lcd.ram_mb = 14798,
+    lcd.threads = 8, lcd.mesh_as_compute = true, lcd.screen_w = 1280, lcd.screen_h = 800, lcd.refresh_hz = 60;
+    c = choose(lcd);
+    expect(c.tier == 1 && c.upscaler == GAME && c.resolution == 1 && c.deck == gpu_clock::kDeckLcd && std::strstr(c.why, "Steam Deck LCD"),
+           "Steam Deck LCD (Custom GPU 0405) at its panel: the game's own at 100%, not Minimum's 50%, and held there");
+    Hardware oled = lcd;
+    oled.deck = gpu_clock::kDeckOled;
+    c = choose(oled);
+    expect(c.resolution == 1 && c.deck == gpu_clock::kDeckOled && std::strstr(c.why, "Steam Deck OLED"), "Steam Deck OLED (Custom GPU 0932): the same picture");
+    // (a handheld that is not a Deck keeps Minimum's own: the rule was measured on the Deck, not on every handheld PC)
+    Hardware claw = lcd;
+    claw.deck = gpu_clock::kNotDeck;
+    c = choose(claw);
+    expect(c.resolution == 0 && c.deck == gpu_clock::kNotDeck && !std::strstr(c.why, "Steam Deck"), "another handheld, no Deck name: Minimum's own Render resolution");
+    // (which Deck the reported name is stays out of the fingerprint, and so does being a Deck at all: a Deck that already has
+    // settings for its hardware is not made to choose again by this change. Checked against the same reported ids, so the
+    // arms say what the hash does not hold rather than what real drivers happen to report)
+    expect(fingerprint(lcd, 0x1002, 0x163f) == fingerprint(oled, 0x1002, 0x163f), "the same reported ids, LCD or OLED: the same fingerprint");
+    expect(fingerprint(lcd, 0x1002, 0x163f) == fingerprint(claw, 0x1002, 0x163f), "a Deck or the same ids under another name: the same fingerprint");
+    // (what the hash does hold: the reported ids, so a driver that names the same APU by other ids - an OLED reported as
+    // 1002:1435 rather than 1002:163f, for one - moves it, and the game chooses again once for that player. Pinned so the
+    // arms above are read as what the hash leaves out, not as a claim that every Deck hashes alike)
+    expect(fingerprint(lcd, 0x1002, 0x163f) != fingerprint(lcd, 0x1002, 0x1435), "another reported device id: another fingerprint, and Auto chooses again");
+    // (and the hash's own value, pinned: seed, parts and order exactly as main has them. This is the number a real LCD
+    // Deck's saved settings carry - its settings.toml's auto_for=318ca2c8f040736f, read on the Deck on 2026-12-08, and the
+    // facts above are that Deck's own: 1002:163f, 6144 MB, 1280x800. So a changed seed, a part added to the hash, or the
+    // parts in another order fails here instead of quietly making every Deck already on Auto choose again on its next
+    // start, clearing its tuning history with it)
+    expect(fingerprint(lcd, 0x1002, 0x163f) == 0x318ca2c8f040736full,
+           "the fingerprint a Deck's saved auto_for carries: main's hash over these facts, so an upgrade does not make it choose again");
+    // (and the screen's size, which is main's rule, unchanged: a Deck docked before it launches chooses again for that
+    // display. Harmless here because the row is 100% whatever the screen is, which the docked arms below hold)
+    Hardware docked = lcd;
+    docked.screen_w = 2560, docked.screen_h = 1440;
+    expect(fingerprint(lcd, 0x1002, 0x163f) != fingerprint(docked, 0x1002, 0x163f), "a Deck docked to another display: another fingerprint, as on any PC");
+    // (docked: the row is still the menu's 100% of the Output resolution that display gets, as on any other PC. The Deck's
+    // own picture is the panel because its Output resolution is its screen (output.rs default_size), not because this row
+    // shrinks with a monitor; these arms keep that honest if anyone tries to size the row to the display)
+    c = choose(docked);
+    expect(c.resolution == 1 && std::strstr(c.why, "Steam Deck LCD"), "a Deck docked at 1440p: still the menu's 100%");
+    docked.screen_w = 1920, docked.screen_h = 1080;
+    expect(choose(docked).resolution == 1, "a Deck on a 1080p monitor: still the menu's 100%");
+    docked.screen_w = 3840, docked.screen_h = 2160;
+    // (the longest why of any arm: the Deck's rule is the last one added, so its words still being there says the buffer
+    // was not cut - a strlen test cannot tell a cut string from a short one)
+    c = choose(docked);
+    expect(c.resolution == 1 && std::strstr(c.why, "Steam Deck LCD: 100% of its Output resolution"),
+           "a Deck on a 4K TV: still the menu's 100%, and its why is whole");
+    docked.screen_w = 1280, docked.screen_h = 800;
+    expect(choose(docked).resolution == 1, "a Deck at its own panel: 100%, which there is 1280x800");
+    docked.screen_w = 0, docked.screen_h = 0;
+    expect(choose(docked).resolution == 1, "a Deck whose screen was not read: its own panel's 100%");
+
+    // (what a measured verdict is allowed to do: every PC's verdict that finished gathering is a fact the game's ladder can
+    // step on, and a Deck's is not - its picture is the panel's own, and the ladder's only way from there is back to the
+    // blur (auto_settings.h publish_load, vk_auto.cpp auto_tune_measure). The Deck still gets its measurement and its log
+    // line; only the publish is withheld)
+    expect(publish_load(gpu_clock::kNotDeck, LOAD_OVER) && publish_load(gpu_clock::kNotDeck, LOAD_CPU) &&
+           publish_load(gpu_clock::kNotDeck, LOAD_ROOM) && publish_load(gpu_clock::kNotDeck, LOAD_HELD),
+           "another PC's finished verdict: a fact for the game's tuning");
+    expect(!publish_load(gpu_clock::kNotDeck, LOAD_NONE), "windows still gathering: no verdict anywhere");
+    expect(!publish_load(gpu_clock::kDeckLcd, LOAD_OVER) && !publish_load(gpu_clock::kDeckLcd, LOAD_CPU) &&
+           !publish_load(gpu_clock::kDeckLcd, LOAD_ROOM) && !publish_load(gpu_clock::kDeckLcd, LOAD_HELD) &&
+           !publish_load(gpu_clock::kDeckOled, LOAD_OVER) && !publish_load(gpu_clock::kDeckOled, LOAD_CPU) &&
+           !publish_load(gpu_clock::kDeckOled, LOAD_ROOM) && !publish_load(gpu_clock::kDeckOled, LOAD_HELD),
+           "a Deck's verdict, every one of them, LCD or OLED: measured and logged, never stepped on");
 
     Hardware gtx;
     gtx.vendor = NVIDIA, gtx.mesh_native = false, gtx.vram_mb = 8192;
@@ -152,6 +228,28 @@ int main() {
         Tuning t;
         for (int i = 0; i < kWindows; i++) expect(measure(t, 20, 100, 30, 60) == LOAD_NONE, "a menu: under 150 draws");
         expect(t.n == 0, "menus and loading screens do not count");
+    }
+
+    {
+        // (RX_VK_AUTO_TUNE is a bool in gpu/vk/switches.def, so it is read through the switch rule in
+        // gpu/vk/compat/longshot_env.h: unset takes the default, and "", "0", "false", "off" and "no", in any case and
+        // with spaces around them, all say off. Read here under another name, so the values can be set freely: on a Deck
+        // this value is what keeps the Render resolution where Auto put it, and on any other PC it is what lets the
+        // ladder step at all. A number-only read takes "0" and ignores the words, which is the difference between the
+        // switch doing what its own table says and not doing it)
+        const struct { const char* value; bool on; } reads[] = {
+            { nullptr, true }, { "1", true }, { "on", true }, { "true", true }, { " YES ", true },
+            { "0", false }, { "off", false }, { "OFF", false }, { "false", false }, { "no", false }, { "", false },
+        };
+        for (const auto& r : reads) {
+            if (r.value) setenv("RX_AUTO_TUNE_READ_TEST", r.value, 1); else unsetenv("RX_AUTO_TUNE_READ_TEST");
+            const bool got = env_on_or("RX_AUTO_TUNE_READ_TEST", 1);
+            char what[120];
+            std::snprintf(what, sizeof what, "a bool switch set to %s: expected %s, read %s",
+                          r.value ? r.value : "(unset)", r.on ? "on" : "off", got ? "on" : "off");
+            expect(got == r.on, what);
+        }
+        unsetenv("RX_AUTO_TUNE_READ_TEST");
     }
 
     if (failures) return EXIT_FAILURE;

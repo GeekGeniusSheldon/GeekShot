@@ -12,23 +12,20 @@
    move V-Sync Auto off mailbox onto a surface without one, and that cost has not been measured elsewhere. Under
    gamescope (Game Mode) SDL keeps its own order.
 
-   Pure apart from hos_sdl_is_deck's one file read: tests/test_video_order.py compiles them. */
+   Pure apart from hos_sdl_is_deck's one file read (host/deck_identity.h): tests/test_video_order.py compiles them. */
 #pragma once
 #include <stdio.h>
 #include <string.h>
 
-/* The Deck's two models as /sys/devices/virtual/dmi/id/product_name gives them: the LCD's Jupiter, the OLED's Galileo. */
+#include "deck_identity.h"   /* (the Deck's own model name: the LCD's Jupiter, the OLED's Galileo - one place, shared with
+                                the renderer's Deck rule in gpu/vk/gpu_clock.h, so no second list of the two names) */
+
 static inline int hos_sdl_deck_name(const char *product) {
-    return product && (strstr(product, "Jupiter") || strstr(product, "Galileo"));
+    return deck_identity_name(product) != DECK_ID_UNKNOWN;
 }
 
 static inline int hos_sdl_is_deck(void) {
-    FILE *f = fopen("/sys/devices/virtual/dmi/id/product_name", "r");
-    if (!f) return 0;
-    char name[64] = {0};
-    const size_t n = fread(name, 1, sizeof name - 1, f);
-    fclose(f);
-    return n ? hos_sdl_deck_name(name) : 0;
+    return deck_identity_read() != DECK_ID_UNKNOWN;
 }
 
 /* NULL when SDL keeps its own order, else the order to hint. steam_launch: the process was started by Steam.

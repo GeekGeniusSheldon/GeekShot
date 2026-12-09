@@ -176,6 +176,35 @@ int main() {
 
     expect(deck_apu("AMD Custom GPU 0932 (RADV VANGOGH)") && !deck_apu("AMD Radeon 780M (RADV PHOENIX)") && !deck_apu(nullptr),
            "the Deck's own APU by its name only");
+    // (the name is read over any case, because Mesa's has changed between versions, and the model's four digits have to end
+    // there, so a card that only begins with them is not read as a Deck and given a Deck's picture)
+    expect(deck_variant("amd custom gpu 0405 (radv vangogh)") == kDeckLcd && deck_variant("AMD Custom GPU 0932") == kDeckOled,
+           "a Deck's name in any case: still that Deck");
+    expect(deck_variant("AMD Custom GPU 04050 (RADV VANGOGH)") == kNotDeck && deck_variant("AMD Custom GPU 093") == kNotDeck &&
+           deck_variant("") == kNotDeck, "a model that only begins with a Deck's digits: not a Deck");
+    // (the token may sit anywhere in the reported name, because that is how drivers have written it; where two are present,
+    // the first one whose four digits end there decides)
+    expect(deck_variant(DECK_ID_UNKNOWN, "Mesa preview AMD Custom GPU 0932 (RADV VANGOGH)") == kDeckOled &&
+           deck_variant(DECK_ID_UNKNOWN, "custom gpu 0932 custom gpu 0405") == kDeckOled &&
+           deck_variant(DECK_ID_UNKNOWN, "AMD Custom GPU 040") == kNotDeck,
+           "where the model's name sits in the reported name: inside it, twice, or one digit short");
+    // (both answers a Deck gives, weighed together: its own model name says which Deck it is whatever its driver answers
+    // by, and the reported name still says a Deck where that folder cannot be read - Windows, a container, a VM)
+    expect(deck_variant(DECK_ID_LCD, "AMD Radeon RX 6600 (RADV NAVI23)") == kDeckLcd &&
+           deck_variant(DECK_ID_OLED, "") == kDeckOled, "the machine's own model name, with nothing to fall back on");
+    expect(deck_variant(DECK_ID_UNKNOWN, "AMD Custom GPU 0932 (RADV VANGOGH)") == kDeckOled &&
+           deck_variant(DECK_ID_UNKNOWN, "Intel Arc A750") == kNotDeck,
+           "no model name read: the reported name decides, and a normal card is still not a Deck");
+    // (the model has to be its own word inside the driver's name, at both ends: a card named with the digits inside another
+    // word, or with one glued after them, is not this machine and must not be given a Deck's picture)
+    expect(deck_variant("NotCustom GPU 0405") == kNotDeck && deck_variant("AMD Custom GPU 0405M") == kNotDeck &&
+           deck_variant("Mesa preview AMD Custom GPU 0932X (RADV VANGOGH OLED)") == kNotDeck,
+           "the model's digits inside another word, or run on past them: not a Deck");
+    // (where the two answers disagree, the machine's own model name decides: a Deck whose driver answers with the other
+    // variant's APU is still the Deck its firmware says, and one Mesa version has already reported an OLED elsewhere)
+    expect(deck_variant(DECK_ID_LCD, "AMD Custom GPU 0932 (RADV VANGOGH)") == kDeckLcd &&
+           deck_variant(DECK_ID_OLED, "AMD Custom GPU 0405 (RADV VANGOGH)") == kDeckOled,
+           "the two answers disagree: the machine's own model name wins over the driver's");
     Facts unset;
     unset.amd = true, unset.deck = true, unset.auto_adapt = true, unset.level = "auto";
     expect(choose(unset).pstate == STANDARD && choose(unset).adapt && looked_at(unset),
