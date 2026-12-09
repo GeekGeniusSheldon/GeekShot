@@ -253,6 +253,7 @@ impl Session {
             storage_root: TestDisk::user().join("modstore"),
             save_storage_root: None,
             save_profile: None,
+            launcher_profile: false,
             mods_list: None,
             save_user: Box::new(|| None),
             options,

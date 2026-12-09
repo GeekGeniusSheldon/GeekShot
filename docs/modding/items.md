@@ -5,8 +5,9 @@ mod give him items. It is what a tracker, a randomizer's client or a multiworld 
 reference is [longshot/items](reference.md#longshotitems); how the game does it underneath is
 [docs/dev/reference/items.md](../dev/reference/items.md).
 
-> **Preview.** Built from reading the game's code; the feature tests ([a mod's own tests in the game](../dev/developing.md#run-the-game-for-a-test)) are its only runs in the game, and the list below says what they have not yet confirmed. [docs/dev/reference/items.md](../dev/reference/items.md#what-a-game-run-has-to-confirm)
-> lists what a first run will confirm.
+> **Preview.** Windows game runs confirmed that a mod can give an item in play, that its grant stays within its
+> profile, and that an unsaved grant is given again after restarting in the same save profile.
+> The developer reference lists [what a game run still has to confirm](../dev/reference/items.md#what-a-game-run-has-to-confirm).
 
 ## Two events: a check, and an item
 
@@ -77,10 +78,19 @@ is not an item's name is `UnknownNameError`; a count or key out of range `Argume
 
 - The grant **waits in the mod's queue** and is given at the next frame where the game can take an item: in play, not
   in a cutscene, not loading. One is given a frame.
-- The queue is **kept on the PC** (`longshot_mod_items.txt` in the user folder), so a crash or a quit does not lose a
-  grant: the next session gives it.
-- **A key makes a grant once only.** With a key, a second `grant` with the same key does nothing and settles `known`,
-  in this session and later ones. A multiworld client uses the server's item index (or the sender and the location) as
+- The queue is **kept on the PC**, beside the saves it is for, so a crash or a quit does not lose a grant: the next
+  session gives it. Its file, `longshot_mod_items.txt`, is in one of three places:
+  - a launcher profile's run: the profile's `saves/modstore/`;
+  - a mod's own save profile (`"saves": "separate"`): `.profiles/<its folder>/` of that run's `modstore/` (the launcher
+    profile's `saves/modstore/`, or the user folder's `modstore/` without one);
+  - a run with neither: the user folder.
+
+  Each launcher profile, and each save profile of a mod's own, has a queue of its own: a grant made in one is never
+  given in another's saves.
+- **A key makes a grant once only**, within the queue it is in (one launcher profile's, one save profile's). With a
+  key, a second `grant` with the same key does nothing and settles `known`, in this session and later ones. Keys from
+  before Longshot kept a queue per profile are in the user folder's file, which a profile's run no longer reads: such a
+  key is not known there, and a grant with it is given once more. A multiworld client uses the server's item index (or the sender and the location) as
   the key, and can then grant everything the server sends after a reconnect without counting.
 - **Saves and loads.** A grant given since the game last saved is not in the save. When a save is loaded, such grants
   wait in the queue again and are given again; once the game has saved after a grant, a load does not give it again.

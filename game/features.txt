@@ -27,3 +27,9 @@ settings_folder
 
 # xess_cache_sidecar_v1: the Windows renderer holds the XeSS cache's sidecar lock from load through save (gpu/vk/vk_xess.cpp).
 xess_cache_sidecar_v1
+
+# items_per_save_tree: the mods' grant queue, longshot_mod_items.txt, is kept with each tree of saves: a launcher profile's
+# in its saves/modstore/, a mod's own save profile's under its .profiles/ (game/crates/api/src/services/items.rs,
+# journal_path). The builder's sandboxes give a profile's start of such a game no grant on the user folder's file
+# (build_core::game_layout::ITEMS_PER_SAVE_TREE), and an older game's the grant it reads that file by.
+items_per_save_tree

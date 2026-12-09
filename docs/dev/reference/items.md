@@ -50,9 +50,21 @@ loaded, Link in play, no event, nothing loading) and its mod runs. A pouch conte
 
 A grant is queued, then given (the game took it since its last save: a save loaded or the game's next start puts it
 back to queued), then saved (the game saved after it: one with a key is kept so for ever, so the key stays known; one
-without is dropped). The queue is one file in the player's user folder, `longshot_mod_items.txt`, written whole at a
-frame's end when it changed, one line a grant: `<q|g|s> <count> <mod id> <item> <key>`. It is per mod, not per save
-slot.
+without is dropped). Each grant belongs to the save slot whose playthrough was loaded when it was made. The queue is one
+file per save tree, `longshot_mod_items.txt`, as each tree has slots of its own: a launcher profile's run
+(`LONGSHOT_PROFILE`, the services' `launcher_profile`) keeps it in the profile's `saves/modstore/` (so when `--user` is
+that saves folder too), a mod's own save profile (`"saves": "separate"`, `save.flags`) in `.profiles/<profile>/` of the
+run's per-save store (that `modstore/`, or the user folder's), and a run with neither in the player's user folder, as
+before. No other run reads that one: an older Longshot kept every profile's grants there, and its grants of no slot
+would be given in whatever is played. The game's build record says so (`items_per_save_tree`, `game/features.txt`), and
+the builder's sandboxes give a profile's start the user folder's file only for a game without it. It is written whole at a frame's end when it changed, one line a grant:
+`<q|g|s> <slot> <count> <mod id> <item> <key>` (the module doc of `game/crates/api/src/services/items.rs` has the rest).
+
+Windows 11 game runs confirmed that a mod's Boomerang grant arrived in play and stayed out of the same slot in
+another launcher profile using the same user folder, both with and without AppContainer confinement. In a confined
+portable-profile run set up by hand, a mod's separate save profile gave its unsaved grant again after restarting,
+and a repeat request with the same key settled `known`. A second mod save profile received neither that grant nor
+any old grants from the shared user folder's queue.
 
 ## Showing a grant
 
@@ -157,11 +169,14 @@ nearest whole one (halves up), at least 0. An amount of 0 or less (spending) is 
 
 ## What a game run has to confirm
 
-All of this was read from the game's code; the feature tests are its only runs. A first run should confirm:
+These cases still need in-game verification:
 
 - A chest opened fires one check with its map and id, and its item one `granted` with the right reason; a pot fires a
   check with `resets: true`; a save loaded reports no old checks.
-- A grant arrives in play, is given back after a load of a save made before it, and is kept as saved after a save.
+- Loading a pre-grant save within the same session gives the grant again, and loading a save made after the grant
+  leaves it saved. Slot deletion, starting a new game in a used slot, and copying a save also need a game run.
+- Grant queues stay separate on Linux and Steam Deck, with and without confinement, and when the Longshot Launcher
+  starts a portable profile. A confined profile start of an older game still writes the user folder's queue.
 - A reward changes a chest's item, its model and what reaches the pouch; an event's gift and its count change.
 - A shop's price set is the one shown and the one paid.
 - A cow's milk is replaced by a bottle rule's content.
