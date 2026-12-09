@@ -175,8 +175,9 @@ def find_tools():
         "spirv_headers": header_dir("LONGSHOT_SPIRV_HEADERS", "spirv-headers", os.path.join("spirv", "unified1", "spirv.h"), "spirv-headers"),
         "vulkan_headers": header_dir("LONGSHOT_VULKAN_HEADERS", "vulkanheaders", os.path.join("vulkan", "vulkan.h"), "vulkan-headers"),
         "spirv_val": which("spirv-val"),
-        # (tools.lock's, mise run tools, else the PATH's)
-        "glslang": which(os.path.join(ROOT, "toolchain", "glslang", "bin", "glslangValidator"), "glslangValidator", "glslang"),
+        # (tools.lock's, mise run tools: glslangValidator in Linux's release, glslang alone in Windows'; else the PATH's)
+        "glslang": which(*(os.path.join(ROOT, "toolchain", "glslang", "bin", n) for n in ("glslangValidator", "glslang")),
+                         "glslangValidator", "glslang"),
         "cc": os.environ.get("CC") or which("gcc", "clang"),
         "cxx": cxx,
         # (the checks that parse a command can take its arguments; the others take an executable path)

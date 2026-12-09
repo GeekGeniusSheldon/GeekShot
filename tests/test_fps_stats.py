@@ -52,15 +52,17 @@ def main():
     # (#2434: the counter is the system mod fps-counter's, on longshot/stats: the rows its declarations, the renderer's
     # part the measuring a mod's read asks for)
     row = setting("fps_counter")
-    need(row and row.get("type") == "choice" and row.get("place", {}).get("tab") == "debug",
-         "the Debug tab has no FPS counter row")
+    # (the Graphics tab's Global section since 2026-12-07; its position and size on the Customize FPS Counter page)
+    need(row and row.get("type") == "choice" and row.get("place", {}).get("tab") == "graphics",
+         "the Graphics tab has no FPS counter row")
     stats = (vk / "fps_stats.h").read_text(encoding="utf-8")
     levels = re.search(r"enum Level \{([^}]*)\}", stats).group(1).split(",")
     names = re.findall(r'"([^"]+)"', body(stats, "inline const char* level_name("))
     need(len(levels) - 1 == len(row["options"]) and row["options"] == names[:len(row["options"])],
          "the FPS counter row's choices are not fps_stats.h's levels, Off first (an options file's old 1, On, reads as FPS)")
     corner = setting("fps_counter_position")
-    need(corner and len(corner.get("options", [])) == 4, "the Debug tab has no FPS counter position row (four corners)")
+    need(corner and len(corner.get("options", [])) == 4 and corner.get("place", {}).get("tab") == "fps_details",
+         "the Customize FPS Counter page has no FPS counter position row (four corners)")
     counter = (ROOT / "game" / "mods" / "fps-counter" / "src" / "counter.ts").read_text(encoding="utf-8")
     need('DETAIL = [null, "fps", "frameTime", "graph", "breakdown", "dev"]' in counter,
          "the mod does not ask stats.frame for each level's detail, in fps_stats.h's order")

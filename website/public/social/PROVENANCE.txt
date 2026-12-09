@@ -1,0 +1,1 @@
+social/longshot.png added December 8, 2026: the picture shared links show (1200x630), made from assets/branding/longshot-hero.png on the site's own colours, with its title in the site's fonts (Longshot Display, Atkinson Hyperlegible Next), rendered with headless Chromium. No game files used.

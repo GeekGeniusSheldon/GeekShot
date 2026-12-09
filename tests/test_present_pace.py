@@ -7,7 +7,8 @@
  - the wiring, read from the source: the presenter thread waits for the slot after the copy's fence and before its present,
    with Frame pacing on and RX_VK_PRESENT_PACE (HOS_AB may flip it), not with frame generation or under FIFO at a cap
    the refresh holds; the host steps the game by the frame's place in its display queue (HOS_STEP_SHOWN), not with
-   HOS_NO_PACING.
+   HOS_NO_PACING. Which wait the pacer is handed as the game's (game_wait), with Threaded rendering and without, is
+   checked on present_image's real drain-to-hand-over route by tests/test_present_acquire_ahead.py.
 
 python -I -B tests/test_present_pace.py [--cxx g++]
 """
@@ -40,7 +41,7 @@ def wiring():
     check(loop.index("presenter_wait_copy(done)") < loop.index("pace_present(game_at, game_wait, pace_period);") < loop.index("vkQueuePresentKHR("),
           "the presenter waits for the slot after the copy's fence, before its present")
     pace = between(replay, "void pace_present(int64_t game_at, int64_t game_wait, int64_t period) {", "\nvoid presenter_loop() {")
-    check("presenter.game_at = present_shown_at;" in replay and "presenter.game_wait = present_shown_wait;" in replay and
+    check("presenter.game_at = present_shown_at;" in replay and "presenter.game_wait = " in replay and
           "present_pace::due(pace.line, now, game_at, game_wait," in pace,
           "the line is the game's clock: each frame's game present, handed over with it")
     check("settings_now().frame_pacing" in pace and 'host->ab_value("RX_VK_PRESENT_PACE", env)' in pace,
@@ -64,7 +65,7 @@ def wiring():
 
 def unit(cxx, tmp):
     exe = Path(tmp, "present_pace_test")
-    subprocess.run([cxx, "-std=c++20", "-O2", "-Wall", "-Wextra", "-I", str(ROOT / "gpu" / "vk"),
+    subprocess.run([cxx, "-std=c++20", "-O2", "-Wall", "-Wextra", "-Werror", "-I", str(ROOT / "gpu" / "vk"),
                     str(ROOT / "tests" / "present_pace_test.cpp"), "-o", str(exe)], check=True)
     out = subprocess.run([str(exe)], capture_output=True, text=True)
     print(out.stdout.strip())

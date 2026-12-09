@@ -1,7 +1,7 @@
 """The Insert menu's scaling rows: the Upscaler (opts.dlss: the game's own, NVIDIA DLSS and DLAA, AMD FSR 3.1, AMD FSR 4 and
 its native AA) and the Render resolution's steps for it (gpu/vk/upscaler_rows.h), their order on the Graphics tab, options
-files from before still loading, and their help (why DLSS or FSR 4 is not offered, the Sharpness DLSS wants). No game or GPU
-required.
+files from before still loading, and their help (why DLSS or FSR 4 is not offered, the Sharpness DLSS wants), and the
+other rows of the picture's way on the Display tab. No game or GPU required.
 
 python -I -B tests/test_upscaler_rows.py [--cxx g++]
 """
@@ -39,24 +39,27 @@ def main():
     parser.add_argument("--cxx", default="g++")
     args = parser.parse_args()
     menu = menu_sources(ROOT)
-    # the picture's way, top to bottom: the output, what fills it, the 3D's size and its sharpening (Resolution and
-    # upscaling); then the frame rows, Reflex with them (Frame generation and latency); then the window (Screen). (#2434 f:
-    # the rows are system/graphics' declarations, each placed on the Graphics tab by its place; the order they lay out
-    # in is the menu mod's test's PLACED, game/mods/menu/test/menu.test.ts, which laidOut is held to)
-    order = ["output_res", "dlss", "dlss_model", "resolution", "sharpness", "frame_generation", "frame_generation_by",
-             "nvidia_reflex", "upscaling"]
-    off = [k for k in order if (setting(k) or {}).get("place", {}).get("tab") != "graphics"]
-    if off:
-        raise SystemExit("a scaling row is not placed on the Graphics tab: " + off[0])
+    # the picture's way, top to bottom: on the Display tab (2026-12-07) the output and the window's scaling filter,
+    # Reflex with them (Output), then the frame rows (Frame generation); on the Graphics tab what fills the output, the
+    # 3D's size and its sharpening (Upscaling). (#2434 f: the rows are system/graphics' declarations, each placed on its
+    # tab by its place; the order they lay out in is the menu mod's test's PLACED, game/mods/menu/test/menu.test.ts,
+    # which laidOut is held to)
+    tabs = {"display": ["output_res", "upscaling", "nvidia_reflex", "frame_generation", "frame_generation_by"],
+            "graphics": ["dlss", "dlss_model", "resolution", "sharpness"]}
     test = (ROOT / "game" / "mods" / "menu" / "test" / "menu.test.ts").read_text(encoding="utf-8")
-    graphics = test[test.index("const PLACED"):]
-    graphics = graphics[graphics.index("  graphics: ["):graphics.index("],")]
-    keys = re.findall(r'"([\w:-]+)"', graphics)
-    if any(k not in keys for k in order):
-        raise SystemExit("menu.test.ts PLACED: a scaling row is not on the Graphics tab: "
-                         + next(k for k in order if k not in keys))
-    if [keys.index(k) for k in order] != sorted(keys.index(k) for k in order):
-        raise SystemExit("menu.test.ts PLACED: the scaling rows are not in the picture's order")
+    placed = test[test.index("const PLACED"):]
+    for tab, rows in tabs.items():
+        off = [k for k in rows if (setting(k) or {}).get("place", {}).get("tab") != tab]
+        if off:
+            raise SystemExit("a scaling row is not placed on the %s tab: %s" % (tab.title(), off[0]))
+        lines = placed[placed.index("  %s: [" % tab):]
+        keys = re.findall(r'"([\w:-]+)"', lines[:lines.index("],")])
+        if any(k not in keys for k in rows):
+            raise SystemExit("menu.test.ts PLACED: a scaling row is not on the %s tab: %s"
+                             % (tab.title(), next(k for k in rows if k not in keys)))
+        if [keys.index(k) for k in rows] != sorted(keys.index(k) for k in rows):
+            raise SystemExit("menu.test.ts PLACED: the %s tab's scaling rows are not in the picture's order" % tab.title())
+    order = [k for rows in tabs.values() for k in rows]
     labels = {k: setting(k) for k in order}
     if any(v is None for v in labels.values()):
         raise SystemExit("a scaling row has no declaration: " + next(k for k, v in labels.items() if v is None))

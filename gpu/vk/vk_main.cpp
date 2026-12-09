@@ -2236,6 +2236,14 @@ bool open_window_surface(bool log_failure) {
     return true;
 }
 
+/// (the machine's own model name, read once: the Steam Deck LCD's Jupiter or the OLED's Galileo, host/deck_identity.h. Read
+/// once because it cannot change during a run; DECK_ID_UNKNOWN where the folder is not there or cannot be read, which is
+/// where gpu_clock.h falls back to the name the graphics chip reports)
+static DeckIdentity deck_identity() {
+    static const DeckIdentity id = deck_identity_read();
+    return id;
+}
+
 /// (longshot) What this PC reports about itself, for the Quality preset Auto (this PC) (auto_settings.h, vk_auto.cpp
 /// auto_for_gpu): once, when the window is known (its screen's size and refresh), the card already chosen
 void auto_profile() {
@@ -2255,10 +2263,13 @@ void auto_profile() {
     hw.rtx = hw.vendor == ::auto_settings::NVIDIA && strstr(p.deviceName, "RTX");
     hw.rdna4 = is_rdna4(p.vendorID, p.deviceID, p.deviceName);
     // (the Steam Deck's APU, LCD and OLED, or Steam's flag on an integrated GPU: Steam sets SteamDeck=1 wherever it runs as on a
-    // Deck, Gaming Mode sessions on desktops with a discrete card too, which are no handheld)
+    // Deck, Gaming Mode sessions on desktops with a discrete card too, which are no handheld). Which Deck it is comes from
+    // what the machine names itself (the LCD's Jupiter, the OLED's Galileo, host/deck_identity.h) and, where that is not to be
+    // read, from the name its graphics chip reports: gpu_clock.h deck_variant, the one place both are weighed. The picture
+    // rule (auto_settings.h choose) is keyed on the answer
     const char* deck = getenv("SteamDeck");
-    hw.handheld = (deck && atoi(deck) == 1 && hw.integrated) || strstr(p.deviceName, "Custom GPU 0405") ||
-                  strstr(p.deviceName, "Custom GPU 0932");
+    hw.deck = gpu_clock::deck_variant(deck_identity(), p.deviceName);
+    hw.handheld = (deck && atoi(deck) == 1 && hw.integrated) || hw.deck != gpu_clock::kNotDeck;
     hw.dlss_built = dlss_built();
     hw.fsr4_built = fsr4_built();
     hw.xess_ready = xess_library_loaded();

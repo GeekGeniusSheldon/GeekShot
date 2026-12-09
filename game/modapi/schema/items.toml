@@ -23,7 +23,7 @@ again when a save is loaded; its Promise has settled already. A grant waiting fr
 and a mod that stops leaves its Promises pending (the grants still wait in the queue)."""
 params = [
   { name = "item", type = "string", doc = "The item by the game's own actor name, such as `Item_Bomb` or `Item_Melody_SariaSong`; a dungeon's item as `Item_Dungeon_<Map|Compass|BossKey|SmallKey>_<dungeon>` (`Item_Dungeon_SmallKey_ForestTemple`: the game's DungeonInfo flags)." },
-  { name = "options", type = "GrantOptions", optional = true, doc = "How many, and the grant's key; left out, one with no key." },
+  { name = "options", type = "GrantOptions", optional = true, doc = "How many, the grant's key, and whether to ask for the game's pickup window (best effort); left out, one with no key and no window." },
 ]
 returns = { type = "GrantResult", async = true, doc = "Settles `given` once the item reached Link, `known` for a key granted before, `dropped` for an item the game would not take." }
 throws = ["UnknownNameError", "LimitError"]

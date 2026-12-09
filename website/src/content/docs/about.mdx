@@ -19,8 +19,8 @@ its contributors made this possible; their history and acknowledgements remain p
 Longshot is a **static recompilation**: rather than imitating the console while you play, it translates the game into
 a PC program once, before you play.
 
-1. **Lift.** The game's ARM64 code is translated to C.
-2. **Build.** That C is compiled with Longshot's host, which plays the part of the console's system.
+1. **Lift.** The game's ARM64 code is translated to LLVM IR, a compiler's own language.
+2. **Build.** That IR is compiled with Clang, together with Longshot's host, which plays the part of the console's system.
 3. **Replay.** The game's graphics calls are recorded and replayed on Vulkan, its shaders translated to SPIR-V.
 
 The [Longshot Launcher](/install/) does all of this for you, on your PC, from your copy. Your game files never leave

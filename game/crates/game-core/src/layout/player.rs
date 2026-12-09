@@ -50,6 +50,37 @@ pub const AIR_PEAK_ACTOR: Field<u64> = Field::new(0x1340);
 pub const AIR_PEAK_Y: Field<f32> = Field::new(0x1898);
 /// Link's position in his actor: three floats, metres, the game's axes (hos_main.c's actor + 796).
 pub const POS_AT: u64 = 0x31c;
+/// In the attention system (the object `Location::player_attention` holds): the actor link (`layout::actors`'
+/// `LINK_*`) of the actor Link is locked on to, its id `u32::MAX` while he is locked on to none. An attention sender is
+/// locked on when this link names its actor: QueryAttentionSenderGetCheckIsLockedOn (f_80b52560) tests the id for
+/// `u32::MAX`, then the link as `crate::actors::link_actor` does, then compares the id with its own actor's. Build
+/// e0f3ccfa.
+pub const ATTENTION_LOCK_ON: u64 = 0xb68;
+
+/// Navi, as QueryNaviGetAttentionActorLink (f_82a8c810) and QueryNaviAttentionType (f_82a8b6e0) find her through
+/// f_80ccf800: the object `Location::player_naviOwner` holds, its +0x1f0 a parts table whose count (`NAVI_PARTS_COUNT`)
+/// is above `NAVI_PART` and whose array (`NAVI_PARTS`) holds her part at `NAVI_PART`, of the class whose vtable's slot
+/// 0 is `Location::player_naviClass`. Build e0f3ccfa.
+pub const NAVI_OWNER_PARTS: Field<u64> = Field::new(0x1f0);
+/// The parts table's count.
+pub const NAVI_PARTS_COUNT: Field<u32> = Field::new(0x50);
+/// The parts table's array of part pointers.
+pub const NAVI_PARTS: Field<u64> = Field::new(0x58);
+/// Navi's index in it.
+pub const NAVI_PART: u64 = 34;
+/// In Navi's part: the actor link (`layout::actors`' `LINK_*`) of the actor she attends to now (flies to, and the
+/// target button would lock on to), its id `u32::MAX` while none. Seen in a run (2026-12-08): set on Kokiri, Saria
+/// and a sign as Link came near, without the button, and emptied as he went away; the lock-on took the same actor.
+pub const NAVI_ATTENTION: u64 = 0xa68;
+/// In Navi's part: her mode; while it is `NAVI_MODE_ATTEND`, QueryNaviAttentionType answers `NAVI_KIND`, otherwise
+/// the mode itself.
+pub const NAVI_MODE: Field<u32> = Field::new(0x1084);
+/// The mode in which the kind is `NAVI_KIND`: the one seen in play. A run also saw 0 in a short cutscene, with her
+/// link still naming the actor, so the kind read 0 then.
+pub const NAVI_MODE_ATTEND: u32 = 4;
+/// In Navi's part: the kind of what she attends to (seen: 0 none, 1 a Kokiri or Saria, 2 a sign, 3 an enemy: Peahat
+/// larvae).
+pub const NAVI_KIND: Field<u32> = Field::new(0xb48);
 
 /// From his components to his character controller: the pointers followed in turn (+0x50, +0x20, +0x10, +0x08), as
 /// `game_actor_controller` finds it.

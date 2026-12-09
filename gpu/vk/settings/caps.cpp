@@ -151,7 +151,8 @@ int fill_renderer_status(LsRendererStatus* out) {
     static_assert(LS_RES_VALUES == upscaler_rows::kValues, "LsRendererStatus.render_size: one per Render resolution value");
     for (int v = 0; v < LS_RES_VALUES; v++) {   // (the Render resolution row's sizes, as the renderer draws them)
         uint32_t w = 0, h = 0;
-        render_size_of(v, w, h);
+        if (v == 0) game_size(1.0f, w, h);   // (Auto has no size of its own: the picture's whole size, Dynamic res. min.'s notes' base)
+        else render_size_of(v, w, h);
         out->render_size[v][0] = (uint16_t)std::min(w, 65535u), out->render_size[v][1] = (uint16_t)std::min(h, 65535u);
     }
     return 1;

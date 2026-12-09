@@ -1160,6 +1160,10 @@ int rx_control_frame_info(int64_t *presents, int64_t *draws, int *width, int *he
 int rx_control_shot(const char *path, int64_t after, void (*done)(void *ctx, int64_t present, int ok), void *ctx) {
     return vk && vk->shot ? vk->shot(path, after, done, ctx) : 0;
 }
+int rx_control_shot_pair(const char *path, int64_t after,
+                         int (*done)(void*, int64_t, int, const char*), void *ctx) {
+    return vk && vk->version >= 102 && vk->shot_pair ? vk->shot_pair(path, after, done, ctx) : 0;
+}
 /* The mods' screenshots (gfx.screenshot): each asked for is a ticket, its state in a ring of MOD_SHOTS words, the ticket
    times 4 plus its state (0 waiting, 1 written, 2 not written), which the renderer's writing thread sets when it is done.
    A ticket whose word holds another ticket is a lost one: more than MOD_SHOTS asked for since. */

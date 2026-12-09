@@ -28,7 +28,8 @@
 //    is smoothed over 16 frames: over 1 ms the frames go out as they come, until it is under 0.5 ms (vk_framegen.cpp
 //    fixed_clock's rule for frame generation's timeline). So do they while the game's presents come under 0.9 period
 //    apart (smoothed over 8): a movie's 60 a second under a lower cap, which the line would hold (host/nn_vi.c
-//    present_period);
+//    present_period). Without Threaded rendering the game's own thread makes the present and waits at its drain of the
+//    presenter for the present before (its pacing, under FIFO its showing, included): own_thread_wait below;
 //  - where the frames' work after the game's present grows past the period the line costs frames (a frame faster than
 //    the period waits, a slower one moves the line): once kLateMost of the last 32 frames came late it stops, the frames
 //    going out as they come, and it paces again once kCalm frames in a row came at the cap's rate on average.
@@ -66,6 +67,17 @@ struct Line {
     int let_go = 0;           // (frames out as they came: the game's thread held in its present)
     int64_t wait_ns = 0;
 };
+
+/// Without Threaded rendering, the game's wait in its present as `due` takes it: its own thread's `wait` at the drain of
+/// the presenter, only when its present at `game_at` came over 5 % later than the period after the one before at
+/// `game_last` (the game missed its cap. The wait is made after that present, in its present_image, and holds the next one:
+/// the interval before it stands for the one it lengthens, the same while the game stays below its cap; `due`'s smoothing
+/// over 16 frames takes a change). A game that holds its cap had that time to spare, and would
+/// have waited it at its window acquire all the same: the line keeps pacing it (counted, the line's own wait, and FIFO's
+/// wait for the showing above the cap's refresh, could let go a game that holds its cap)
+inline int64_t own_thread_wait(int64_t wait, int64_t game_at, int64_t game_last, int64_t period) {
+    return period > 0 && game_last && game_at - game_last > period + period / 20 ? wait : 0;
+}
 
 /// When the frame ready at `now` goes out (now or later), at a cap of `period` ns (0: uncapped or not paced, at once).
 /// `game_at`: when the game's thread presented it, on the same clock (0 not known: `now`); `game_wait`: how long that

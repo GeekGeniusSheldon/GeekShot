@@ -532,6 +532,7 @@ not have is an ArgumentError."""
 fields = [
   { name = "count", type = "int", doc = "How many, 1 to 999; 1 when left out." },
   { name = "key", type = "string", doc = "A key that makes the grant once only (such as a multiworld item's index), 1 to 200 bytes; left out, the grant has none." },
+  { name = "show", type = "bool", doc = "`true`: also ask the game's own pickup window to show the item over Link once it is given (its picture and how many he has), as when he picks one up. Best effort: the item is given either way. The windows show one at a time, each when the window is free, after 60 frames of play, out of a load and an event, counted from the first window waiting, and the game's own short wait; at most 16 wait, each let go after 1,800 frames, at a map's load, or when its mod stops. None for a song or a dungeon item (flags, which the window has no picture for), an item that waited for room, a grant given again (a save loaded, a restart), or on a build without the window (`items.grant`'s window locations absent). Left out or `false`: none, as before." },
 ]
 
 [[record]]
@@ -1006,6 +1007,19 @@ fields = [
   { name = "target", type = "Actor?", feature = "actors.info.target", doc = "Who it has in its sights (an enemy's battle target, likely Link once he is near): its target component's first slot, while the game marks that slot as holding one; null for an actor without one, with an empty slot, or whose target the list does not have. Preview: read from the game's code, not confirmed by a run yet (whether the first slot is the battle target is a run's)." },
   { name = "behaviour", type = "string?", feature = "actors.info.behaviour", doc = "What its behaviour is doing now: the action its behaviour state machine runs, by the game's own name for it (asked of the game while it runs, never a list of Longshot's); null for an actor without one. Names are the game's and may differ between game builds: compare them with what a run shows, not with a list. Preview: read from the game's code, not confirmed by a run yet." },
   { name = "frame", type = "int", doc = "The game frame this snapshot is of." },
+]
+
+[[record]]
+name = "PlayerAttention"
+since = "0.1"
+doc = "What Navi attends to (`player.attention()`): the actor Link can Z-target now, and its kind."
+fields = [
+  { name = "frame", type = "int", doc = "The game frame it was read in (`Frame.frame`)." },
+  { name = "target", type = "ActorInfo", doc = """The actor she flies to: what the target button would lock on to now, \
+or what Link is locked on to while it is held. Its snapshot, as `actors.info()` gives it.""" },
+  { name = "kind", type = "int", doc = """The game's kind of attention for it (its QueryNaviAttentionType): seen 1 on \
+Kokiri and Saria, 2 on a sign, 3 on an enemy (Peahat larvae); 0 in a short cutscene while she still named the actor \
+(her mode then, not a kind). The game names no kinds.""" },
 ]
 
 [[record]]

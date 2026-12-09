@@ -179,8 +179,12 @@ named `mods`.
 
 A page of `layout.ts` may hold a section of a tab (`from`): the rows whose place names that tab and section are laid out
 on it, with the rows placed after or before one of them, and the tab's link to it shows while it has a row to show.
-Graphics' HDR, Post-processing, Detail, Accessibility and GPU and memory pages and Debug's Developer page are such: the
-mods' `place`s name the tab and section as before, a player's mod's too.
+Graphics' Post-processing page and Debug's Developer page are such: the mods' `place`s name the tab and section, a
+player's mod's too. Other pages take the rows placed on them by the page's key: Customize HDR (`hdr_custom`), Customize
+HUD Placement (`hud_custom`) and Customize FPS Counter (`fps_details`), each linked while its rows can show (the link's
+`shownWith`), so a mod's row there is `place = { tab = "hdr_custom" }`. Detail, Accessibility and the GPU device are
+sections of the tabs now (Graphics' `detail` and `more`, Display's `accessibility`); a row placed in a section a tab
+has not (Graphics' old `hdr`, `screen`, `framegen`, `accessibility` or `gpu`) goes to that tab's end.
 
 A link or a button's row may show what its page holds: the value of a row (`value` in `layout.ts`; `PICK_VALUES` for a
 picking button, whose page then has that value checked: Time of day shows the hour), or how many of a page's rows are on

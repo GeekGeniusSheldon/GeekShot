@@ -66,7 +66,7 @@ def check_header_compiles(cxx, tmp, c):
 
 def check_wiring(c):
     ui = (VK / "vk_ui.cpp").read_text(encoding="utf-8")
-    for fn in ("void ui_tick() {", "void ui_draw(paint::List* dl) {"):
+    for fn in ("void ui_tick() {", "static void draw_ui(paint::List* dl, bool draw_popouts) {"):
         body = block(ui, fn)
         c.true("vk_ui.cpp: %s does nothing with a host that has no UI (its first line)" % fn.split("(")[0],
                body.split("\n")[1].strip().startswith("if (!usable()"), body[:300])
@@ -74,7 +74,7 @@ def check_wiring(c):
     c.true("vk_ui.cpp: a page uploads its dirty rect alone, an image only when fresh",
            "(int)p.dirty[0], (int)p.dirty[1], (int)p.dirty[2], (int)p.dirty[3], p.pixels" in tex
            and "if (!im.fresh || !im.rgba) continue;" in tex)
-    draw = block(ui, "void ui_draw(paint::List* dl) {")
+    draw = block(ui, "static void draw_ui(paint::List* dl, bool draw_popouts) {")
     c.true("vk_ui.cpp: a frame with the same lists takes no texture change again",
            "if (!f->same || f->serial != serial_taken)" in draw)
     c.true("vk_ui.cpp: with the menu closed, ui_draw draws a hosted root (and what goes over it) only for the debug page "
@@ -94,7 +94,9 @@ def check_wiring(c):
     menu = renderer_text()
     record = block(menu, "void record_overlays(")
     c.true("tick.cpp: a frame of UI's begins a painter's frame (its textures are taken each present)",
-           "!start && !ui_has) {" in record and "ui_draw(ui::frame_list());" in record, record[:400])
+           "!start && !ui_has && !test) {" in record
+           and record.index("ui::idle();") < record.index("if (!ui::begin(w, h)) return;")
+           < record.index("ui_draw(ui::frame_list());") < record.index("draw_test_context(w, h);"), record[:400])
     tick = block(menu, "void renderer_tick() {")
     c.true("tick.cpp: UI's tick first", tick[tick.index("{") + 1:].lstrip().startswith("ui_tick();"), tick[:300])
     api = (VK / "vk_api.h").read_text(encoding="utf-8")
@@ -194,10 +196,12 @@ def check_popouts(c, cxx, tmp):
            and "if (pop_host && host->popouts_able()) in.flags |= MKW_UI_IN_POPOUTS;" in tick)
     c.true("vk_ui.cpp: a popped-out window's pointer and keys are its own (pointer_in, focus_in)",
            "in.pointer_in = pop_ptr->key;" in tick and "in.focus_in = pop_focus ? pop_focus->key : 0;" in tick)
-    draw = block(ui, "void ui_draw(paint::List* dl) {")
+    draw = block(ui, "static void draw_ui(paint::List* dl, bool draw_popouts) {")
     pop = draw.find("if (g.kind == MKW_UI_ROOT_POPOUT) {")
     c.true("vk_ui.cpp: a popped-out root drawn into its own picture, before anything draws it over the game's",
-           0 <= pop < draw.find("draw_batches(dl, f, g.first, g.count);") and "draw_popout(f, g);" in draw[pop:pop + 120])
+           0 <= pop < draw.find("draw_batches(dl, f, g.first, g.count);") and "if (draw_popouts) draw_popout(f, g);" in draw[pop:pop + 120])
+    c.true("vk_ui.cpp: only the live draw may publish popouts",
+           "draw_ui(dl, true);" in ui and "draw_ui(dl, false);" in block(ui, "void ui_draw_capture("))
     paint = (VK / "vk_paint.cpp").read_text(encoding="utf-8")
     collect = block(paint, "void popouts_collect(void (*show)(uint64_t, const void*, uint32_t, uint32_t, uint32_t)) {")
     c.true("vk_paint.cpp: a pop-out's picture read once its present's fence has signaled, the newest done one alone, with "
@@ -206,6 +210,7 @@ def check_popouts(c, cxx, tmp):
            and "r->at = presents, r->w = p.w, r->h = p.h, r->fence = pop_fence;" in paint
            and "if (r.fence && vkWaitForFences(dev.device, 1, &r.fence, VK_TRUE, 0) == VK_SUCCESS) r.fence = VK_NULL_HANDLE;"
            in collect and "if (!r.fence && (!newest || r.at > newest->at)) newest = &r;" in collect
+           and "if (newest->at > p.shown_at) {" in collect
            and "if (r.at >= 0 && r.fence == fence) r.fence = VK_NULL_HANDLE;" in block(paint, "void popouts_fence_done(VkFence fence) {"))
     present = (VK / "vk_replay.cpp").read_text(encoding="utf-8")
     done, reset = present.find("    ui::popouts_fence_done(f.done);"), present.find("vkResetFences(dev.device, 1, &f.done)")
@@ -226,11 +231,30 @@ def check_popouts(c, cxx, tmp):
            and "hos_posix_window[4]" in block(sdl, "static void pop_focus_publish(void) {")
            and "window_state()[0]" in w32 and "window_state()[4]" in w32)
     turn = block(sdl, "static void popouts_turn(void) {")
-    shown = turn[turn.find("if (p->fresh && p->pix) {"):turn.find("ReleaseSRWLockExclusive(&pop_lock);", turn.find("if (p->fresh && p->pix) {"))]
-    c.true("host/posix/display_sdl.c: a picture is marked shown only once its copy was made (no copy: still fresh)",
-           0 <= shown.find("if (pix) {") < shown.find("p->fresh = 0;") and shown.find("if (pix) {") < shown.find("p->shown = 1;"))
+    # (what the swaps do is tests/test_popout_handoff.py's; here, that the turn uses them)
+    taken = turn[turn.find("pop_take(p, &pw, &ph)"):turn.find("ReleaseSRWLockExclusive(&pop_lock);", turn.find("pop_take(p, &pw, &ph)"))]
+    c.true("host/posix/display_sdl.c: a picture is taken by swapping buffers, no allocation or copy per picture",
+           "pop_take(p, &pw, &ph)" in turn and "p->shown = 1;" in taken
+           and "malloc" not in taken and "memcpy" not in taken)
+    c.true("host/posix/display_sdl.c: a closed pop-out frees both its buffers", "free(p->pix), free(p->spare);" in turn)
+    exposed = ev[ev.find("case HOS_SDL_EV_EXPOSED:"):ev.find("break;", ev.find("case HOS_SDL_EV_EXPOSED:"))]
+    c.true("host/posix/display_sdl.c: an uncovered or restored pop-out shows its newest picture again (pop_expose)",
+           "pop_expose(p);" in exposed and "if (p->pix) p->fresh = 1;" not in exposed)
     win =(ROOT / "host/display.c").read_text(encoding="utf-8")
     proc = block(win, "static LRESULT CALLBACK pop_wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {")
+    show = block(win, "void hos_display_popout_show(uint64_t key, const void *bgra, uint32_t w, uint32_t h, uint32_t stride) {")
+    c.true("host/display.c: a paint message that could not be posted clears fresh, so the next picture posts again",
+           "if (to && !PostMessageW(to, WM_APP + 18, 0, 0)) {" in show
+           and 0 <= show.find("if (to && !PostMessageW(") < show.find("if (p) p->fresh = 0;"))
+    paint = block(win, "static void pop_paint(HWND w) {")
+    held = paint[paint.find("AcquireSRWLockExclusive(&pop_lock);"):paint.find("ReleaseSRWLockExclusive(&pop_lock);")]
+    c.true("host/display.c: a pop-out's picture is swapped out under the lock and premultiplied after it is let go "
+           "(a present handing the next picture never waits for the per-pixel loop)",
+           "pic = pop_take(p, &pw, &ph);" in held and "for (size_t i = 0" not in held
+           and "const uint8_t *s = pic;" in paint and "pop_dib(p, mem, pw, ph)" in paint)
+    sync = block(win, "static void popouts_sync(void) {")
+    c.true("host/display.c: a closed pop-out frees both its buffers and deletes its DIB",
+           "free(p->pix), free(p->spare);" in sync and "if (p->dib) DeleteObject(p->dib);" in sync)
     c.true("host/display.c: a pop-out window's close hides it and tells UI, never ends the game",
            "p->close = 1" in proc and "hos_window_closed_exit" not in proc)
     # (a text field in a pop-out takes Ctrl+V and Shift+Insert as the game window's does: the clipboard's first line)

@@ -18,16 +18,58 @@
 #include <cstdint>
 #include <cstring>
 
+#include "../../host/deck_identity.h"   // (the Deck's own model name, Jupiter and Galileo: the same read host/hos_video_order.h makes)
+
 namespace gpu_clock {
 
 /// amdgpu's stable power states (include/uapi/drm/amdgpu_drm.h, AMDGPU_CTX_STABLE_PSTATE_*): NONE the driver's own clocks,
 /// STANDARD a fixed middle clock (1100 MHz on the Deck), PEAK the profile's peak (1300 MHz on the Deck)
 enum Pstate : unsigned { NONE = 0, STANDARD = 1, PEAK = 4 };
 
-/// The Steam Deck's own APU by its name: LCD (Custom GPU 0405) or OLED (Custom GPU 0932)
-inline bool deck_apu(const char* device_name) {
-    return device_name && (strstr(device_name, "Custom GPU 0405") || strstr(device_name, "Custom GPU 0932"));
+/// Which Steam Deck this PC is, from the two answers a Deck gives. Its own firmware names the model: the LCD's "Jupiter",
+/// the OLED's "Galileo" (host/deck_identity.h, world-readable, and what Valve's Deck updater and Steam's own content system
+/// read). Its graphics chip names itself too: the LCD "Custom GPU 0405 (RADV VANGOGH)", the OLED
+/// "Custom GPU 0932 (RADV VANGOGH)". The model name wins where both are known, because it is the device rather than a
+/// driver's string; the reported name is what works where the model folder is not readable, and it is also what the GPU's
+/// own policies use, because those ask the render node (deck_apu, vk_gpu_clock.cpp). Nothing keys on the PCI id: one Mesa
+/// build has been seen to report an OLED under another one. The name is matched over any case, because that has changed
+/// between Mesa versions, and as a whole word at both ends, so a card whose name only begins with the model's four digits,
+/// or has them inside another word, is not read as a Deck
+enum DeckVariant { kNotDeck = 0, kDeckLcd = 1, kDeckOled = 2 };
+// (does the text at hand say this model? Folded over ASCII case by hand, so no locale and no signed-char trap, and
+// compared from `at`, which walks the reported name: the model may sit anywhere inside it, as "AMD Custom GPU 0405
+// (RADV VANGOGH)", "custom gpu 0405" and a name with another word in front all do, which is how drivers have written
+// it. Both ends of it have to be words: the model's four digits have to end there, so "Custom GPU 04050" is another card,
+// and it has to start as its own word, so "NotCustom GPU 0405" says nothing about this one)
+inline char fold_ascii(char c) { return c >= 'A' && c <= 'Z' ? (char)(c - 'A' + 'a') : c; }
+inline bool name_word(char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }
+inline bool name_says(const char* at, const char* model) {
+    for (const char* m = model; *m; ++m, ++at)
+        if (fold_ascii(*at) != fold_ascii(*m)) return false;   // (a shorter name, or none, falls out here: 0 folds to 0)
+    return !name_word(*at);
 }
+inline DeckVariant deck_variant(const char* device_name) {
+    if (!device_name) return kNotDeck;
+    for (const char* p = device_name; *p; ++p) {
+        if (p != device_name && name_word(p[-1])) continue;   // (mid-word: not where a model name starts)
+        if (name_says(p, "custom gpu 0405")) return kDeckLcd;
+        if (name_says(p, "custom gpu 0932")) return kDeckOled;
+    }
+    return kNotDeck;
+}
+/// Which Deck this PC is, from both answers it gives: the model its own firmware carries (the LCD's Jupiter, the OLED's
+/// Galileo) and the name its graphics chip reports. The machine's own identity comes first, because it is the device
+/// rather than a driver's string - it survives a Mesa version that renames the GPU, and it is what Valve's own Deck
+/// updater keys on - and the reported name is the fallback for where that folder is not readable (Windows, a container) or
+/// for a Deck's APU passed through to something that is not a Deck's firmware. Either one alone is enough to say
+/// "Steam Deck"; the GPU's own facts stay the GPU's (deck_apu below, vk_gpu_clock.cpp), which is what the clock rules ask
+inline DeckVariant deck_variant(DeckIdentity identity, const char* device_name) {
+    if (identity == DECK_ID_LCD) return kDeckLcd;
+    if (identity == DECK_ID_OLED) return kDeckOled;
+    return deck_variant(device_name);
+}
+/// The Steam Deck's own APU by its name: LCD (Custom GPU 0405) or OLED (Custom GPU 0932)
+inline bool deck_apu(const char* device_name) { return deck_variant(device_name) != kNotDeck; }
 /// The Steam Deck's APU, or Steam's flag (SteamDeck=1) on an integrated GPU: as vk_main.cpp auto_profile's hw.handheld (Steam
 /// sets the flag in Gaming Mode on desktops with a discrete card too)
 inline bool steam_deck(const char* device_name, const char* steamdeck_env, bool integrated) {

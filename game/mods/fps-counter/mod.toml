@@ -33,7 +33,7 @@ label = "FPS counter"
 help = "Frames per second in a corner of the screen, and as much more as you choose."
 store = "options"
 presetExempt = true
-place = { tab = "debug", after = "cheats", order = 10 }
+place = { tab = "graphics", section = "global", order = 100 }
 
 [[settings]]
 id = "fps_counter_position"
@@ -43,7 +43,7 @@ label = "FPS counter position"
 help = "The corner the FPS counter shows in."
 store = "options"
 presetExempt = true
-place = { tab = "debug", after = "cheats", order = 11 }
+place = { tab = "fps_details" }
 
 [[settings]]
 id = "fps_counter_size"
@@ -53,7 +53,7 @@ label = "FPS counter size"
 help = "How large the FPS counter is drawn. Auto grows with the window, as the menu does, and follows the Menu size; Small, Medium and Large keep one size whatever the window."
 store = "options"
 presetExempt = true
-place = { tab = "debug", after = "cheats", order = 12 }
+place = { tab = "fps_details" }
 
 [[settings]]
 id = "version_and_hardware_at_every_level"

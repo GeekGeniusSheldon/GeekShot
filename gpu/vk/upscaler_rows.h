@@ -180,10 +180,11 @@ inline bool render_fixed(int upscaler) { return full_scale(upscaler) && native_o
 /// The twelfth of the output a share is given to the game as (every twelfth asked came out exact at the three outputs:
 /// 2048x1152 at 0.58 drew 1195x672, so 0.67 draws 8/12, 2560x1440 at 3840x2160), 1 to 12
 inline int twelfths(float scale) { return std::min(std::max((int)(scale * 12.0f + 0.5f), 1), 12); }
-/// The size the game draws the 3D at for a share of an output of ow x oh: its twelfth, the width rounded up
+/// The size the game draws the 3D at for a share of an output of ow x oh: its twelfth, both sides rounded up (a third of
+/// 4416x1864 drew 1472x622, tests/test_dlss_checks.cpp)
 inline void share_size(uint32_t ow, uint32_t oh, float scale, uint32_t& w, uint32_t& h) {
     const uint32_t k = (uint32_t)twelfths(scale);
-    w = (ow * k + 11) / 12, h = oh * k / 12;
+    w = (ow * k + 11) / 12, h = (oh * k + 11) / 12;
 }
 /// The size the 3D is drawn at for Render resolution value v under upscaler, at an output of ow x oh: the value snapped to
 /// the upscaler's steps (snap_render), the full size under a full-scale one (DLAA, FSR 4's and XeSS's native AA). False and

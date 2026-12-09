@@ -167,6 +167,22 @@ fn fade(c: [f32; 4], a: f32) -> [f32; 4] {
     [c[0] * a, c[1] * a, c[2] * a, c[3] * a]
 }
 
+/// The Insert menu's power button's red, sRGB: the same in every theme, so that the button stands out in each.
+const POWER_RED: [u8; 3] = [0xe0, 0x40, 0x3a];
+
+/// [`POWER_RED`] as the draw list takes it (linear, premultiplied, opaque).
+fn power_red() -> [f32; 4] {
+    crate::style::rgba8(POWER_RED[0], POWER_RED[1], POWER_RED[2], 255)
+}
+
+/// A `banner` Choice's word (its label: the power menu's "Exit"), virtual px, bold, before its icon.
+const BANNER_WORD: f32 = 20.0;
+
+/// An opaque colour `t` of the way to white (0: itself, 1: white).
+fn mix_white(c: [f32; 4], t: f32) -> [f32; 4] {
+    [c[0] + (1.0 - c[0]) * t, c[1] + (1.0 - c[1]) * t, c[2] + (1.0 - c[2]) * t, c[3]]
+}
+
 struct P<'a, 'b> {
     cx: &'b mut PaintCx<'a>,
     doc: &'b ModDoc,
@@ -240,8 +256,11 @@ impl P<'_, '_> {
         }
     }
 
-    /// A `banner` Choice: its icon in the host's banner at `a`, lit as a tab's title is (the focus's ring with the keys
-    /// and the pad, a faint fill under the pointer or while its menu is open), its hit there; its menu hangs under it.
+    /// A `banner` Choice: its icon in the host's banner at `a`'s right end, its label as a word before it (the
+    /// place's room for it, `menu_layout::Screen::action`), lit as a tab's title is (the focus's ring with the keys and
+    /// the pad, a faint fill under the pointer or while its menu is open), its hit the word and the icon; its menu
+    /// hangs under it. The power button stands out: red ([`POWER_RED`]) in every theme, on a faint red fill with a red
+    /// edge round its word and icon, a soft red glow around them, each stronger while it is lit.
     fn banner_menu(&mut self, id: u32, a: [f32; 4], props: &Arc<NodeProps>) {
         let s = self.cx.scale;
         let theme = self.cx.theme;
@@ -250,24 +269,60 @@ impl P<'_, '_> {
         let open = self.cx.popup.is_some_and(|pp| pp.id == id);
         let focused = self.cx.focus.is_some_and(|(f, ring)| f == id && ring);
         let hovered = self.cx.pointer && self.cx.hover.is_some_and(|(h, _)| h == id);
+        let lit = focused || hovered || open;
         let g = 2.0 * s;
-        let cell = rect(a[0] + g, a[1] + g, a[2] - g, a[3] - g);
+        // (the icon's square at the place's right end; the word before it, as wide as it is, within the place)
+        let side = a[3] - a[1];
+        let icon_left = a[2] - side;
+        let word = props.label.as_deref().filter(|w| !w.is_empty() && icon_left - a[0] > 1.0);
+        let word_size = BANNER_WORD * theme.text_scale();
+        let pad = 14.0 * s;
+        let word_w = word.map_or(0.0, |w| {
+            let st =
+                TextStyle { size: word_size, weight: 700.0, wrap: false, max_lines: Some(1), ..TextStyle::default() };
+            let mut l = text::layout(self.cx.fonts, w, &st, s);
+            l.break_lines(None);
+            l.size().0 * s
+        });
+        let left = if word.is_some() { (icon_left + 4.0 * s - word_w - pad).max(a[0]) } else { icon_left };
+        let cell = rect(left + g, a[1] + g, a[2] - g, a[3] - g);
         let rr = [theme.size(crate::style::SizeToken::Radius) * s; 4];
-        if open || hovered {
+        let power = props.icon.is_some() && props.icon.map(usize::from) == crate::icons::icon("power");
+        let red = power_red();
+        if power {
+            // (its glow: the dropdown's analytic shadow, red, round the button with no offset; `blur` is its sigma, the
+            //  glow reaching 3 sigma past the button)
+            let (glow, blur, spread) = if lit { (0.42, 6.5, 1.0) } else { (0.26, 5.0, 0.5) };
+            let r = rect(cell[0] - spread * s, cell[1] - spread * s, cell[2] + spread * s, cell[3] + spread * s);
+            self.out.list.quad(
+                Quad {
+                    rect: r,
+                    color: fade(red, glow),
+                    radii: rr,
+                    blur: blur * s,
+                    kind: quad::SHADOW,
+                    clip: 0,
+                    ..Quad::default()
+                },
+                Texture::None,
+            );
+            let (fill, edge) = if lit { (0.3, 0.8) } else { (0.21, 0.55) };
+            self.shape(cell, fade(red, fill), rr, ([1.5f32.max(s); 4], fade(red, edge)), 0);
+        } else if open || hovered {
             self.shape(cell, col(ColorToken::Hover), rr, ([0.0; 4], [0.0; 4]), 0);
         }
         if focused {
             self.shape(cell, [0.0; 4], rr, ([2.0 * s; 4], col(ColorToken::Focus)), 0);
         }
         let k = 22.0 * s;
-        let (cx, cy) = ((a[0] + a[2]) * 0.5, (a[1] + a[3]) * 0.5);
-        // (the power button is the theme's danger colour, lit or not)
-        let power = props.icon.is_some() && props.icon.map(usize::from) == crate::icons::icon("power");
-        let ink = col(match (power, focused || hovered || open) {
-            (true, _) => ColorToken::Danger,
-            (false, true) => ColorToken::InkBright,
-            (false, false) => ColorToken::Muted,
-        });
+        let (cx, cy) = ((icon_left + a[2]) * 0.5, (a[1] + a[3]) * 0.5);
+        // (the power icon: the red, lifted toward white while lit; another banner icon the theme's muted ink, bright lit)
+        let ink = match (power, lit) {
+            (true, false) => mix_white(red, 0.12),
+            (true, true) => mix_white(red, 0.35),
+            (false, true) => col(ColorToken::InkBright),
+            (false, false) => col(ColorToken::Muted),
+        };
         if let Some(i) = props.icon {
             crate::icons::paint(
                 usize::from(i),
@@ -277,13 +332,31 @@ impl P<'_, '_> {
                 &mut self.out.list,
             );
         }
+        // (the word: the power button's lighter than its icon, to read on the red; another banner word the icon's ink)
+        if let Some(w) = word {
+            let word_ink = match (power, lit) {
+                (true, false) => mix_white(red, 0.5),
+                (true, true) => mix_white(red, 0.75),
+                _ => ink,
+            };
+            self.label(
+                w,
+                rect(left + pad, a[1], icon_left + 4.0 * s, a[3]),
+                word_size,
+                700.0,
+                word_ink,
+                TextAlign::Start,
+                0,
+            );
+        }
         std::mem::swap(&mut self.out.list, &mut self.out.bar);
+        let hit = rect(left, a[1], a[2], a[3]);
         self.out.hits.push(Hit {
             serial: self.doc.serial,
             id,
             kind: Kind::Choice,
-            rect: a,
-            visible: a,
+            rect: hit,
+            visible: hit,
             props: Arc::clone(props),
             scrollers: Vec::new(),
             track: None,
@@ -711,16 +784,30 @@ impl P<'_, '_> {
                 }
             }
             Kind::ButtonPrompt => {
-                let t = prompt_text(props.action, props.key_name.as_deref(), self.cx.glyphs);
                 // (its style's cap when it gives a fill (drawn above with its box), its text in its ink at its size; else a
                 //  light cap of its own: a sunken fill and a fine edge)
-                if fill[3] > 0.0 {
-                    self.label(t, r, inh.font_size, 700.0, ink, TextAlign::Center, clip);
+                let size = if fill[3] > 0.0 {
+                    inh.font_size
                 } else {
                     let cap = col(ColorToken::SurfaceSunken);
                     let edge = col(ColorToken::Border);
                     self.shape(r, cap, [(r[3] - r[1]) * 0.25; 4], ([1.0f32.max(s); 4], edge), clip);
-                    self.label(t, r, inh.font_size * 0.8, 700.0, ink, TextAlign::Center, clip);
+                    inh.font_size * 0.8
+                };
+                if let Some(button) = playstation_button(props.action, self.cx.glyphs) {
+                    let side = (size * 1.3 * s).min(r[2] - r[0]).min(r[3] - r[1]);
+                    let x = (r[0] + r[2] - side) * 0.5;
+                    let y = (r[1] + r[3] - side) * 0.5;
+                    crate::icons::paint_playstation(
+                        button,
+                        rect(x, y, x + side, y + side),
+                        ink,
+                        clip,
+                        &mut self.out.list,
+                    );
+                } else {
+                    let text = prompt_text(props.action, props.key_name.as_deref(), self.cx.glyphs);
+                    self.label(text, r, size, 700.0, ink, TextAlign::Center, clip);
                 }
             }
             Kind::Canvas => {
@@ -786,7 +873,7 @@ impl P<'_, '_> {
                 if let Some(b) = bar {
                     std::mem::swap(&mut self.out.list, &mut self.out.bar);
                     // (the tab keys' caps either side, as the menu's own banner shows them)
-                    let caps = if self.cx.glyphs == 0 { ["Q", "E"] } else { ["LB", "RB"] };
+                    let (caps, _) = tab_keys(self.cx.glyphs);
                     // (a one-letter cap square, a longer one wider)
                     let ch = 32.0 * s;
                     let (cw, room) = (if caps[0].chars().count() == 1 { ch } else { 44.0 * s }, 16.0 * s);
@@ -1012,48 +1099,59 @@ pub fn slider_text(p: &NodeProps, value: f64) -> Option<String> {
     Some(if unit.is_empty() { n } else { format!("{n} {unit}") })
 }
 
-/// What a ButtonPrompt shows for its action and the controller's glyphs (0 keyboard, 1 Xbox, 2 PlayStation, 3
-/// Switch, 4 Steam Deck): a key cap's text until the glyph fonts are wired (game/DESIGN.md, open questions).
+/// A face symbol uses the same selected position as the displayed prompt. Its shape comes from the built-in icons.
+pub(crate) fn playstation_button(a: Action, glyphs: u32) -> Option<crate::icons::PlayStationButton> {
+    use crate::icons::PlayStationButton::{Circle, Cross, Square, Triangle};
+    if glyphs & 0xff != 2 {
+        return None;
+    }
+    let (shift, default) = match a {
+        Action::Confirm => (8, Cross),
+        Action::Back => (12, Circle),
+        Action::Compact => (16, Triangle),
+        _ => return None,
+    };
+    Some(match (glyphs >> shift) & 0xf {
+        1 => Cross,
+        2 => Circle,
+        3 => Square,
+        4 => Triangle,
+        _ => default,
+    })
+}
+
+/// Both the tab header's pair of caps and the combined Tabs hint.
+fn tab_keys(glyphs: u32) -> ([&'static str; 2], &'static str) {
+    match glyphs & 0xff {
+        0 => (["Q", "E"], "Q E"),
+        2 => (["L1", "R1"], "L1 R1"),
+        _ => (["LB", "RB"], "LB RB"),
+    }
+}
+
+/// The label for a ButtonPrompt's action and controller family. PlayStation face symbols are painted as icons.
 #[must_use]
 pub fn prompt_text(a: Action, key: Option<&str>, glyphs: u32) -> &str {
-    let pad = glyphs != 0;
+    use crate::icons::PlayStationButton::{Circle, Cross, Square, Triangle};
+    if let Some(button) = playstation_button(a, glyphs) {
+        return match button {
+            Cross => "\u{2715}",
+            Circle => "\u{25CB}",
+            Square => "\u{25A1}",
+            Triangle => "\u{25B3}",
+        };
+    }
+    let pad = glyphs & 0xff != 0;
     match a {
-        Action::Confirm => {
-            if !pad {
-                "Enter"
-            } else if glyphs == 2 {
-                "\u{2715}"
-            } else {
-                "A"
-            }
-        }
-        Action::Back => {
-            if !pad {
-                "Esc"
-            } else if glyphs == 2 {
-                "\u{25CB}"
-            } else {
-                "B"
-            }
-        }
+        Action::Confirm if pad => "A",
+        Action::Back if pad => "B",
+        Action::Compact if pad => "Y",
+        Action::Confirm => "Enter",
+        Action::Back => "Esc",
         Action::UpDown => "\u{2195}",
         Action::LeftRight => "\u{2194}",
-        Action::Tabs => {
-            if pad {
-                "LB RB"
-            } else {
-                "Q E"
-            }
-        }
-        Action::Compact => {
-            if !pad {
-                key.unwrap_or("Right Shift")
-            } else if glyphs == 2 {
-                "\u{25B3}"
-            } else {
-                "Y"
-            }
-        }
+        Action::Tabs => tab_keys(glyphs).1,
+        Action::Compact => key.unwrap_or("Right Shift"),
         Action::Key => key.unwrap_or("?"),
     }
 }

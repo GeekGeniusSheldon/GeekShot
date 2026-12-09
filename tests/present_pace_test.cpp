@@ -150,6 +150,28 @@ int main() {
         const int64_t b = due(l, game_at + 2 * kP60 + 2 * kMs, game_at + 2 * kP60, 0, kP60);
         CHECK(b - a == kP60 && l.let_go > 16);
     }
+    {   // (without Threaded rendering, own_thread_wait: the game's own thread waits 2 ms at its drain of the presenter. Its
+        // presents a period apart (it holds its cap: the wait was spare time): paced on. 18.7 ms apart (it missed its cap):
+        // let go within 16 frames. The 2 ms is fixed: the line's own wait does not come back into the game's intervals here)
+        CHECK(own_thread_wait(2 * kMs, kP60, 0, kP60) == 0 && own_thread_wait(2 * kMs, 2 * kP60, kP60, 0) == 0);
+        Line l;
+        int64_t t0 = 0;
+        steady(l, kP60, 2 * kMs, 100, t0);
+        int64_t game_at = t0, last = t0;
+        for (int i = 0; i < 200; i++) {
+            game_at += kP60 + (i & 1) * 1000 * kUs - 500 * kUs;   // (a period apart, give or take 0.5 ms)
+            due(l, game_at + 3 * kMs, game_at, own_thread_wait(2 * kMs, game_at, last, kP60), kP60);
+            last = game_at;
+        }
+        CHECK(!l.held && l.let_go == 0);
+        int i = 0;
+        for (; i < 16 && !l.held; i++) {
+            game_at += 18700 * kUs;
+            due(l, game_at + 3 * kMs, game_at, own_thread_wait(2 * kMs, game_at, last, kP60), kP60);
+            last = game_at;
+        }
+        CHECK(l.held);
+    }
     {   // (a new cap starts the line again; uncapped forgets it; no game time known: the ready time stands for it)
         Line l;
         int64_t t0 = 0;

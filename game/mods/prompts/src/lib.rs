@@ -7,6 +7,7 @@
 //! file: a finalize waits for a change being written, as the game frees the memory once it returns.
 
 pub mod base;
+pub mod guide;
 pub mod live;
 
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};

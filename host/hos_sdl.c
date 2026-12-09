@@ -382,13 +382,17 @@ int hos_sdl_window_blit(void *window, const uint8_t *bgra, int w, int h, int str
         return 0;
     }
     const uint32_t br = background >> 16 & 255, bgg = background >> 8 & 255, bb = background & 255;
+    uint8_t lb[256], lg[256], lr[256];   /* (the background's share by 255 - alpha, worked out once: no division per pixel) */
+    for (uint32_t k = 0; k < 256; k++)
+        lb[k] = (uint8_t)((bb * k + 127) / 255), lg[k] = (uint8_t)((bgg * k + 127) / 255), lr[k] = (uint8_t)((br * k + 127) / 255);
+    const int same = sw == w && sh == h;   /* (the usual case: no scaling) */
     for (int y = 0; y < sh; y++) {
-        const uint8_t *row = bgra + (size_t)(y * h / sh) * stride;
+        const uint8_t *row = bgra + (size_t)(same ? y : y * h / sh) * stride;
         uint8_t *d = px + (size_t)y * pitch;
         for (int x = 0; x < sw; x++, d += 4) {
-            const uint8_t *p = row + (size_t)(x * w / sw) * 4;
-            const uint32_t k = 255u - p[3];   /* (premultiplied over the background) */
-            const uint32_t b0 = p[0] + (bb * k + 127) / 255, g0 = p[1] + (bgg * k + 127) / 255, r0 = p[2] + (br * k + 127) / 255;
+            const uint8_t *p = row + (size_t)(same ? x : x * w / sw) * 4;
+            const uint8_t k = (uint8_t)(255u - p[3]);   /* (premultiplied over the background) */
+            const uint32_t b0 = p[0] + lb[k], g0 = p[1] + lg[k], r0 = p[2] + lr[k];
             const uint8_t b = (uint8_t)(b0 > 255 ? 255 : b0), g = (uint8_t)(g0 > 255 ? 255 : g0), r = (uint8_t)(r0 > 255 ? 255 : r0);
             if (bgr) d[0] = b, d[1] = g, d[2] = r, d[3] = 255;
             else d[0] = r, d[1] = g, d[2] = b, d[3] = 255;

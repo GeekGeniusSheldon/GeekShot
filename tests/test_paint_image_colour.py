@@ -96,7 +96,7 @@ def main():
         "reset", "header", "PushTexture", "PopTexture", "PrimReserve",
     ))
     list_head = between(h, "class List {", "\n    // ---- shapes:")
-    draw = block(src, "void draw(VkCommandBuffer cmd, const List& list")
+    draw = block(src, "bool draw(VkCommandBuffer cmd, const List& list")
     stage = between(draw, "    Vertex* vout = ", "    memcpy(").replace("r.map", "mapped")
     colours = between(src, "Col linear_of(", "\n    /// paint_gradient.frag") + "\n};"
     srgb = block(src, "float srgb_to_linear(")

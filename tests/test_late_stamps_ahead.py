@@ -8,7 +8,9 @@ stamp_block_make (which makes one block, keyed by guest >> 16, when the pool has
   - a bigger pool: the whole blocks of the 2 MB around the page, within the pool;
   - a pool whose ends are not on a block: only the blocks wholly inside it (a block across two pools stays the late page's
     own way, made when a late page is found in it);
-  - the switch: on unless RX_VK_LATE_STAMPS_AHEAD=0.
+  - the switch: on unless RX_VK_LATE_STAMPS_AHEAD=0;
+  - each made as ahead (stamp_block_make's ahead: at the budget it lets no block go, RX_VK_LATE_STAMPS_RECLAIM,
+    tests/test_late_stamps_reclaim.py).
 late_fix_build is read as text: the blocks around are made where a late page's missing block is made (and that capture still
 falls back, fail(3)), unless the switch is 0.
 
@@ -41,7 +43,9 @@ constexpr unsigned kStampShift = 16;
 constexpr uint64_t kStampBlock = 1ull << kStampShift, kStampMask = kStampBlock - 1;
 struct Pool { uint64_t lo = 0, hi = 0; };
 std::set<uint64_t> made;   // (block keys)
-void stamp_block_make(Pool& p, uint64_t guest) {
+enum class StampMake { own, ahead, back };   // (vk_memory.cpp's)
+void stamp_block_make(Pool& p, uint64_t guest, StampMake kind) {
+    CHECK(kind == StampMake::ahead);   // (made ahead: it lets no block go at the budget)
     CHECK(guest >= p.lo && guest + kStampBlock <= p.hi);   // (never a block reaching outside the pool)
     CHECK((guest & kStampMask) == 0);
     made.insert(guest >> kStampShift);

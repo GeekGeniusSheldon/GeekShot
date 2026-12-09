@@ -56,10 +56,17 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--cxx", default="g++")
     a = p.parse_args()
-    # (the C compiler beside the C++ one: g++ -> gcc, clang++ -> clang, x86_64-...-g++ -> x86_64-...-gcc)
-    cc = a.cxx[:-2] if a.cxx.endswith("++") else "cc"
-    if Path(cc).name == "g" or cc.endswith("-g"):
-        cc += "cc"
+    # (the C compiler beside the C++ one: g++ -> gcc, clang++ -> clang, x86_64-...-g++ -> x86_64-...-gcc; on Windows
+    # run_all gives a path with .exe, C:\...\clang++.exe -> C:\...\clang.exe)
+    cxx = Path(a.cxx)
+    exe = cxx.suffix if cxx.suffix.lower() == ".exe" else ""
+    name = cxx.name[:len(cxx.name) - len(exe)]
+    cc = "cc"
+    if name.endswith("++"):
+        name = name[:-2]
+        if name == "g" or name.endswith("-g"):
+            name += "cc"
+        cc = str(cxx.with_name(name + exe))
     flags = ["-O1", "-DZSTD_DISABLE_ASM", "-DZSTD_LEGACY_SUPPORT=0", "-DZSTD_MULTITHREAD=0", "-I" + str(ZSTD)]
     with tempfile.TemporaryDirectory(prefix="game-font-") as tmp:
         objs = []

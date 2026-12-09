@@ -23,7 +23,7 @@ use crate::bindings::{
     ActorDamage, ActorEvent, ActorGuard, ActorInfo, ActorLiftEvent, ActorQuery, ActorSpawn, ActorsApi, AnimPlayOptions,
     AnimRateOptions, AnimSlots, AnimationRule, AnimationSlot, AnswerFilter, AttachMode, AttachOptions, BehaviourQuery,
     BonePose, BoneState, DamageSourceKind, DamageType, DespawnOptions, DropKind, EventId, GameMode, GuardReaction,
-    HandleType, LiftState, Permission, Rotation, Vec3,
+    HandleType, LiftState, Permission, PlayerAttention, Rotation, Vec3,
 };
 use crate::call::{CallCx, ModId, Promise};
 use crate::error::{ApiError, ApiResult, ErrorClass};
@@ -309,6 +309,29 @@ impl Services {
             behaviour: a.behaviour.map(|b| b.name.to_owned()),
             frame: self.frame_no(),
         }
+    }
+
+    /// What Link is locked on to (`player.target`): the attention system's lock-on, the list's snapshot of it (null
+    /// for an actor the list does not have).
+    pub(crate) fn player_target(&self, cx: &mut CallCx<'_>) -> ApiResult<Option<ActorInfo>> {
+        let main = cx.main()?;
+        Ok(game_core::player::target()
+            .and_then(|r| game_core::actors::by_address(main, r.address, r.serial))
+            .map(|a| self.actor_info(main, &a)))
+    }
+
+    /// What Navi attends to (`player.attention`): her attention link's actor, the list's snapshot of it (null for an
+    /// actor the list does not have), and the game's kind for it.
+    pub(crate) fn player_attention(&self, cx: &mut CallCx<'_>) -> ApiResult<Option<PlayerAttention>> {
+        let main = cx.main()?;
+        Ok(game_core::player::attention().and_then(|at| {
+            let a = game_core::actors::by_address(main, at.target.address, at.target.serial)?;
+            Some(PlayerAttention {
+                frame: self.frame_no(),
+                target: self.actor_info(main, &a),
+                kind: i64::from(at.kind),
+            })
+        }))
     }
 
     fn lift_event(&self, main: &MainThread, a: &Actor) -> ActorLiftEvent {

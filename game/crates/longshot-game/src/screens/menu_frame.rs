@@ -131,6 +131,15 @@ impl Tree {
         id
     }
 
+    /// A text of at most `lines` lines, the last ellipsised when it is longer.
+    fn text_lines(&mut self, parent: u32, def: &str, t: &str, lines: u32) -> u32 {
+        let id = self.text(parent, def, t);
+        if let Some(n) = self.nodes.last_mut() {
+            n.extra = format!(",\"maxLines\":{lines}");
+        }
+        id
+    }
+
     /// The whole batch: every node made, its style its id.
     fn ops(&self) -> String {
         let mut ops = vec!["[\"reset\"]".to_owned()];
@@ -349,27 +358,30 @@ fn build(f: &FrameIn) -> Built {
         format!(r#""fontSize":{word_size:.1},"fontWeight":"bold","color":"$ink""#)
     };
     t.text(left, &word_style, "Longshot");
+    // (left of the banner's action, the page's power menu, and right of the tabs' room while a page is hosted: the
+    //  action's word makes it wider than its icon alone)
+    let (name_w, name_margin) = if f.hosted {
+        let a = m.action();
+        (side.min(v(m.name_room())), v(a[2] - a[0] + m.action_gap()))
+    } else {
+        (side, 0.0)
+    };
     let right = t.node(
         banner,
         "Box",
-        // (left of the banner's action, the page's power menu, while a page is hosted)
         &format!(
-            "\"flexDirection\":\"column\",\"alignItems\":\"end\",\"maxSize\":{{\"width\":{side:.1}}},\"margin\":{{\"right\":{:.1}}}",
-            if f.hosted {
-                let a = m.action();
-                v(a[2] - a[0] + m.action_gap())
-            } else {
-                0.0
-            }
+            "\"flexDirection\":\"column\",\"alignItems\":\"end\",\"maxSize\":{{\"width\":{name_w:.1}}},\"margin\":{{\"right\":{name_margin:.1}}}"
         ),
         "",
     );
-    t.text(right, &format!("\"fontSize\":{:.1},\"color\":\"$muted\"", size(15.0 * m.unit)), &f.version);
+    // (one line of the version and two of the run's name at most, ellipsised: the banner's height holds them)
+    t.text_lines(right, &format!("\"fontSize\":{:.1},\"color\":\"$muted\"", size(15.0 * m.unit)), &f.version, 1);
     if !f.run_name.is_empty() {
-        t.text(
+        t.text_lines(
             right,
             &format!("\"fontSize\":{:.1},\"color\":\"$muted\",\"opacity\":0.8", size(13.0 * m.unit)),
             &f.run_name,
+            2,
         );
     }
     // (the help card: the focused control's name and help, and how a text field is typed into)
@@ -802,6 +814,37 @@ mod tests {
             let other = other.tree.ops();
             assert!(!other.contains(r#""font":"display""#));
             assert!(other.contains(LOGOS[0].1));
+        }
+    }
+
+    #[test]
+    fn the_builds_name_stays_right_of_the_tabs_and_in_the_banner() {
+        // (the banner's right box, the build's name: at its right end, as wide as it may be, left of its margin)
+        for w in [900.0, 1251.0, 1442.0, 1920.0, 2560.0, 3440.0, 5120.0] {
+            for compact in [false, true] {
+                let f = FrameIn {
+                    compact,
+                    run_name: "#3552 0e57297a2: Dynamic res. target in Upscaling".into(),
+                    ..input(true, false, w)
+                };
+                let (v, m) = (virtual_px(&f), f.screen());
+                let built = build(&f);
+                let def = |n: &str| -> serde_json::Value { serde_json::from_str(&format!("{{{n}}}")).unwrap() };
+                let right = built
+                    .tree
+                    .nodes
+                    .iter()
+                    .map(|n| def(&n.def))
+                    .find(|d| d["alignItems"] == "end" && d["flexDirection"] == "column")
+                    .expect("the build's name's box");
+                let (most, margin) =
+                    (right["maxSize"]["width"].as_f64().unwrap(), right["margin"]["right"].as_f64().unwrap());
+                #[allow(clippy::cast_possible_truncation, reason = "virtual px")]
+                let left = v(m.w) - v(m.safe) - margin as f32 - most as f32;
+                assert!(left >= v(m.tabs()[2]) - 0.5, "{w} wide, compact {compact}: its left {left} in the tabs' room");
+                let at = built.tree.ops();
+                assert!(at.contains("\"maxLines\":2"), "the run's name in two lines at most: {at}");
+            }
         }
     }
 

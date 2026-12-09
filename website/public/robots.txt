@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://longshot.magicbean.dev/sitemap-index.xml

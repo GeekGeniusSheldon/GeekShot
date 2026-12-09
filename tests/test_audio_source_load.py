@@ -12,8 +12,12 @@ import os
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))   # (tests/compiler_command.py: python -I leaves this folder off)
+from compiler_command import compiler_command, parse_compiler   # noqa: E402
 
 RUN_ALL_ARGS = []
 ROOT = Path(__file__).resolve().parents[1]
@@ -232,8 +236,9 @@ def zstd_frame(content):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--cc", default=os.environ.get("CC", "cc"))
+    parser.add_argument("--cc")
     args = parser.parse_args()
+    cc = parse_compiler(args.cc) if args.cc else compiler_command("CC", "cc", "gcc", "clang")   # (Windows has no cc)
     # (made-up archives and names: the routes are the test's own)
     navi = bars([("SE_Fox_Call", 0xb2db631e, 1), ("SE_Fox_Run", 0x7da57872, 2), ("SE_Dm_Fox_Bed_02", 0xa4a6a6ef, 1),
                  ("SE_Fox_Emote00", 0x62e5b743, 0), ("SE_Fox_Emote01", 0x5eed2725, 2, True)],
@@ -272,7 +277,7 @@ def main():
         shutil.copy(ROOT / "gpu/vk/compat/longshot_env.h", tmp / "gpu/vk/compat/longshot_env.h")
         (tmp / "main.c").write_text(MAIN, encoding="utf-8")
         exe = tmp / ("audio_source_load.exe" if os.name == "nt" else "audio_source_load")
-        command = [args.cc, "-std=gnu11", "-O1", "-w", "-I", str(inc), "-I", str(ZSTD), "-DZSTD_DISABLE_ASM"]
+        command = [*cc, "-std=gnu11", "-O1", "-w", "-I", str(inc), "-I", str(ZSTD), "-DZSTD_DISABLE_ASM"]
         sources = ([str(tmp / "main.c")] + [str(inc / n) for n in ("audio_source.c", "romfs.c", "romfs_index.c", "zs.c")]
                    + [str(ZSTD / s) for s in ZSTD_SOURCES])
         if os.name != "nt":

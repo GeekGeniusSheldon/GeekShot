@@ -21,7 +21,7 @@ help = "Keeps textures sharp on surfaces seen at a slant, such as the ground ahe
 store = "options"
 presetExempt = true
 abi = ["renderer"]
-place = { tab = "graphics", section = "detail" }
+place = { tab = "graphics", section = "detail", order = 20 }
 
 [[settings]]
 id = "fullscreen"
@@ -32,7 +32,7 @@ help = "Fills the whole screen with the game, without the window's border. The s
 store = "options"
 presetExempt = true
 abi = ["renderer", "host"]
-place = { tab = "graphics", before = "fullscreen_monitor" }
+place = { tab = "display", before = "fullscreen_monitor" }
 
 [[settings]]
 id = "fullscreen_monitor"
@@ -45,7 +45,7 @@ help = "Choose the screen used by Fullscreen, F11 and Alt+Enter. Auto uses the w
 store = "options"
 presetExempt = true
 abi = ["renderer", "host"]
-place = { tab = "graphics", section = "screen" }
+place = { tab = "display", section = "screen" }
 
 [[settings]]
 id = "fullscreen_mode"
@@ -61,7 +61,7 @@ help = "How Fullscreen takes the screen on Windows. Borderless keeps the desktop
 store = "options"
 presetExempt = true
 abi = ["renderer"]
-place = { tab = "graphics", after = "fullscreen_monitor", order = 20 }
+place = { tab = "display", after = "fullscreen_monitor", order = 20 }
 
 [[settings]]
 id = "vsync"
@@ -77,7 +77,7 @@ help = "Whether a frame waits for the display's refresh before it is shown. Chan
 store = "options"
 presetExempt = true
 abi = ["renderer"]
-place = { tab = "graphics", after = "fullscreen_monitor", order = 80 }
+place = { tab = "display", after = "fullscreen_monitor", order = 80 }
 
 [[settings]]
 id = "upscaling"
@@ -91,7 +91,7 @@ label = "Window scaling filter"
 help = "How the finished picture is scaled to the window, when its size differs from the Output resolution."
 store = "options"
 abi = ["renderer"]
-place = { tab = "graphics", after = "fullscreen_monitor", order = 90 }
+place = { tab = "display", section = "output", order = 30 }
 
 [[settings]]
 id = "frame_generation"
@@ -117,7 +117,7 @@ help = "Makes frames between the game's own, for smoother motion, at a little in
 store = "options"
 presetExempt = true
 abi = ["renderer"]
-place = { tab = "graphics", section = "framegen" }
+place = { tab = "display", section = "framegen" }
 
 [[settings]]
 id = "frame_generation_multiplier"
@@ -139,7 +139,7 @@ shownIf = "frame_generation"
 shownIn = [2]
 commitOnRelease = true
 abi = ["renderer"]
-place = { tab = "graphics", section = "framegen" }
+place = { tab = "display", section = "framegen" }
 
 [[settings]]
 id = "frame_generation_target"
@@ -167,7 +167,7 @@ choiceTop = "displayHzTarget"
 shownIf = "frame_generation"
 shownIn = [1]
 abi = ["renderer"]
-place = { tab = "graphics", section = "framegen" }
+place = { tab = "display", section = "framegen" }
 
 [[settings]]
 id = "frame_generation_by"
@@ -225,7 +225,7 @@ help = "Who makes the frames at 2x and up. NVIDIA DLSS Frame Generation needs a 
 store = "options"
 presetExempt = true
 abi = ["renderer"]
-place = { tab = "graphics", section = "framegen" }
+place = { tab = "display", section = "framegen" }
 
 # (who runs DLSS FG's frames where both can: NVIDIA Streamline starts before Vulkan from this setting as the run started
 # (vk_dlssg.cpp saved_rows), so a change takes a restart, said by this row alone (LS_FG_THROUGH_RESTART, which the Frame
@@ -265,7 +265,7 @@ help = "Who runs NVIDIA DLSS Frame Generation: NVIDIA Streamline, which shows it
 store = "options"
 presetExempt = true
 abi = ["renderer"]
-place = { tab = "graphics", section = "framegen" }
+place = { tab = "display", section = "framegen" }
 
 [[settings]]
 id = "frame_rate_cap"
@@ -283,7 +283,7 @@ help = "Limits frames rendered by the game. Generated frames are additional. Cha
 store = "options"
 presetExempt = true
 abi = ["renderer", "host"]
-place = { tab = "graphics", section = "framegen" }
+place = { tab = "graphics", after = "handheld_profile", order = 10 }
 
 [[settings]]
 id = "frame_rate_cap_custom"
@@ -304,7 +304,7 @@ shownIf = "frame_rate_cap"
 shownIn = [9]
 commitOnRelease = true
 abi = ["renderer", "host"]
-place = { tab = "graphics", section = "framegen" }
+place = { tab = "graphics", after = "frame_rate_cap" }
 
 [[settings]]
 id = "nvidia_reflex"
@@ -330,7 +330,7 @@ help = "NVIDIA GPUs: each frame starts as late as it can, for less input delay. 
 store = "options"
 presetExempt = true
 abi = ["renderer"]
-place = { tab = "graphics", section = "framegen" }
+place = { tab = "display", section = "output", order = 40 }
 
 [[settings]]
 id = "amd_anti-lag_2"
@@ -343,7 +343,7 @@ help = "AMD GPUs: each frame starts as late as it can, for less input delay. Wit
 store = "options"
 presetExempt = true
 abi = ["renderer"]
-place = { tab = "graphics", section = "framegen" }
+place = { tab = "display", section = "output", order = 50 }
 
 [[settings]]
 id = "gpu_device"
@@ -358,18 +358,18 @@ store = "options"
 restart = true
 presetExempt = true
 abi = ["renderer"]
-place = { tab = "graphics", section = "gpu" }
+place = { tab = "graphics", section = "more" }
 
 [[settings]]
 id = "headset"
 type = "toggle"
-label = "Headset"
+label = "VR Headset"
 help = "The game in an OpenXR headset. Applies after a restart."
 store = "options"
 restart = true
 presetExempt = true
 abi = ["renderer"]
-place = { tab = "graphics", section = "gpu", after = "gpu_device" }
+place = { tab = "graphics", section = "more", after = "gpu_device" }
 
 [[settings]]
 id = "ultrawide"
@@ -395,7 +395,7 @@ restart = true
 presetExempt = true
 stopsAtEnds = true
 abi = ["renderer", "host"]
-place = { tab = "graphics", section = "resolution", order = 10 }
+place = { tab = "display", section = "output", order = 10 }
 
 [[settings]]
 id = "output_res"
@@ -407,7 +407,7 @@ hintWhen = [
   { when = "value >= 1 && output.compare == 5", text = "Smaller than your screen: faster, and scaled up to the window." },
 ]
 type = "choice"
-options = ["Game's (2048x1152)"]
+options = ["2048x1152 (Original)"]
 hints = ["The game's own reduced size, 80% of its 2560x1440: lighter on the GPU."]
 choicesFrom = "outputSizes"
 codec = "size"
@@ -417,7 +417,7 @@ store = "options"
 restart = true
 presetExempt = true
 abi = ["renderer", "host"]
-place = { tab = "graphics", section = "resolution", order = 20 }
+place = { tab = "display", section = "output", order = 20 }
 
 [[settings]]
 id = "handheld_profile"
@@ -433,7 +433,7 @@ help = "Runs the game as the console docked or handheld. Applies after a restart
 store = "options"
 restart = true
 abi = ["renderer", "host"]
-place = { tab = "graphics", after = "custom_output_size" }
+place = { tab = "graphics", after = "quality_preset" }
 
 [[settings]]
 id = "quality_preset"
@@ -452,7 +452,7 @@ label = "Quality preset"
 help = "Sets the scaling rows and Shadow resolution for a GPU with that much memory. Frame generation stays yours, and so does the Upscaler, except that Auto (this PC) picks one. The other presets keep a chosen DLAA or native AA, at full size."
 store = "options"
 abi = ["renderer"]
-place = { tab = "graphics" }
+place = { tab = "graphics", section = "global" }
 
 [[settings]]
 id = "memory_budget"
@@ -570,7 +570,7 @@ label = "Upscaler"
 help = "What scales the 3D up to the Output resolution. DLSS, FSR, XeSS and GSR 2 also do anti-aliasing: for it at full size (DLAA, native AA), turn Dynamic resolution off and set Render resolution to 100%."
 store = "options"
 abi = ["renderer"]
-place = { tab = "graphics", after = "handheld_profile", order = 10 }
+place = { tab = "graphics", section = "resolution", order = 10 }
 
 [[settings]]
 id = "dlss_model"
@@ -600,7 +600,7 @@ help = "Which of NVIDIA's DLSS networks draws the picture."
 store = "options"
 presetExempt = true
 abi = ["renderer"]
-place = { tab = "graphics", after = "handheld_profile", order = 20 }
+place = { tab = "graphics", section = "resolution", order = 20 }
 
 [[settings]]
 id = "fsr4_model"
@@ -633,7 +633,7 @@ store = "options"
 presetExempt = true
 needs = "dlaa"
 abi = ["renderer"]
-place = { tab = "graphics", after = "handheld_profile", order = 30 }
+place = { tab = "graphics", section = "resolution", order = 30 }
 
 [[settings]]
 id = "game_aa"
@@ -651,7 +651,7 @@ help = "The game's own smoothing of jagged edges. For stronger anti-aliasing, pi
 store = "options"
 presetExempt = true
 abi = ["renderer"]
-place = { tab = "graphics", after = "handheld_profile", order = 32 }
+place = { tab = "graphics", section = "resolution", order = 32 }
 
 [[settings]]
 id = "skip_upscaler_wait"
@@ -685,23 +685,30 @@ textWhen = [
 type = "toggle"
 default = true
 label = "Dynamic resolution"
-help = "Lets the renderer adjust the 3D resolution automatically between the configured minimum (50% by default) and 100% when the GPU is busy, including with frame generation."
+help = "Lets the renderer adjust the 3D resolution automatically between the configured minimum (50% by default) and 100% (92% with DLSS, FSR 4 and XeSS, whose 100% is their Native AA) when the GPU is busy, including with frame generation."
 store = "run"
 codec = "view"
-place = { tab = "graphics", after = "handheld_profile", order = 35 }
+place = { tab = "graphics", section = "resolution", order = 35 }
 
 [[settings]]
 id = "drs_min_scale"
-hideWhen = "dlss == 0"
 hintWhen = [
   { when = "dlss == 1 && value == 1", text = "NVIDIA DLSS does not support 42%, so Dynamic resolution stops at 50% here. Choose 33% for a lower floor on DLSS." },
+  { when = "dlss == 0 && value <= 1", text = "Game's own goes no lower than 50%, so Dynamic resolution stops at 50% here. 33% works with the other upscalers, 42% with all but NVIDIA DLSS." },
 ]
 type = "choice"
-options = ["33%", "42%", "50% (default)"]
+options = ["33%", "42%", "50% (default)", "58%", "67%", "75%"]
+# (each share's 3D size at the Output resolution now, as Render resolution shows it)
+noteWhen = [
+  { when = "drsMin.w > 0", text = "%dx%d", vars = ["drsMin.w", "drsMin.h"] },
+]
 hints = [
   "Looks blurry in heavy scenes. Use only when 42% still cannot hold your target FPS.",
   "Can look noticeably softer in heavy scenes. Best for low-power GPUs when 50% drops below your target FPS.",
   "Recommended floor: keeps the picture sharp while giving the GPU room in heavy scenes.",
+  "Sharper: a good floor at 1440p and above.",
+  "Sharper: a good floor at 1440p and above.",
+  "Sharper: a good floor at 1440p and above.",
 ]
 default = 2
 label = "Dynamic res. min."
@@ -711,7 +718,21 @@ presetExempt = true
 shownIf = "dynamic_resolution"
 shownIn = [1]
 abi = ["renderer"]
-place = { tab = "graphics", after = "handheld_profile", order = 37 }
+place = { tab = "graphics", section = "resolution", order = 37 }
+
+[[settings]]
+id = "drs_target"
+type = "choice"
+options = ["Auto", "30", "40", "45", "48", "50", "60", "72", "80", "90", "100", "120", "144", "165", "180", "240"]
+default = 0
+label = "Dynamic res. target"
+help = "The frame rate Dynamic resolution holds, frame generation's frames not counted, never above the Game frame rate cap. Auto: the cap (with V-Sync, no higher than the display's refresh), or the display's refresh when Uncapped."
+store = "options"
+presetExempt = true
+shownIf = "dynamic_resolution"
+shownIn = [1]
+abi = ["renderer"]
+place = { tab = "graphics", section = "resolution", order = 36 }
 
 [[settings]]
 id = "resolution"
@@ -778,7 +799,7 @@ help = "The share of the output the 3D is drawn at; the Upscaler fills in the re
 store = "options"
 commitOnRelease = true
 abi = ["renderer"]
-place = { tab = "graphics", after = "handheld_profile", order = 40 }
+place = { tab = "graphics", section = "resolution", order = 40 }
 
 [[settings]]
 id = "sharpness"
@@ -796,10 +817,12 @@ help = "Sharpens the 3D scene, with any upscaler and in HDR too: not the HUD, me
 store = "options"
 wraps = true
 abi = ["renderer"]
-place = { tab = "graphics", after = "handheld_profile", order = 50 }
+place = { tab = "graphics", section = "resolution", order = 50 }
 
 [[settings]]
 id = "custom_output_size"
+# (drawn by the menu under the Output resolution, only while that is Custom or Custom was just picked to type a size:
+# game/mods/menu/src/rows.tsx OutputResRow)
 type = "text"
 maxLength = 16
 label = "Custom output size"
@@ -808,14 +831,15 @@ store = "options"
 codec = "outputText"
 restart = true
 presetExempt = true
-place = { tab = "graphics", section = "resolution", after = "output_res", order = 25 }
+place = { tab = "display", section = "output", after = "output_res", order = 25 }
 
 # ---- DLSS 5 (#2503, #2513, #2582): NVIDIA's neural rendering model over the upscaler's picture, before the HUD
 # (gpu/vk/vk_dlss.cpp dlss_nr_chain, gpu/vk/settings/dlss5.cpp). Offered only where it can run ("dlss5": NVIDIA's
 # nvngx_dlssnr.dll in a folder NGX searches, or on Windows its community FP16 conversion, an NVIDIA GPU, a build with
-# DLSS) behind a temporal Upscaler (DLSS, DLAA or FSR: settings_host hides the rows with another). DLSS 5 is on the
-# Graphics tab after Sharpness; the menu's DLSS 5 settings link (game/mods/menu/src/layout.ts, shown while DLSS 5 is On)
-# opens the page of the rest: the DLSS 5 preset, the Bloodborne PC port's tuning rows, the DLSS 5 model. The defaults
+# DLSS) behind a temporal Upscaler (DLSS, DLAA or FSR: settings_host hides the rows with another). DLSS 5 is the
+# Graphics tab's Neural Rendering section (gone with the row where it cannot run); the menu's DLSS 5 settings link
+# (game/mods/menu/src/layout.ts, shown while DLSS 5 is On) opens the page of the rest: the DLSS 5 preset, the
+# Bloodborne PC port's tuning rows, the DLSS 5 model. The defaults
 # are the Default preset's (game/crates/api/src/settings/dlss5.rs, which keeps the preset's rules and the Custom set).
 
 [[settings]]
@@ -828,7 +852,7 @@ store = "options"
 presetExempt = true
 needs = "dlss5"
 abi = ["renderer"]
-place = { tab = "graphics", after = "sharpness", order = 55 }
+place = { tab = "graphics", section = "neural" }
 
 [[settings]]
 id = "dlss5_preset"
@@ -1294,7 +1318,7 @@ help = "[EXPERIMENTAL] Sets the rows of the Ray tracing settings page: Low trace
 store = "options"
 presetExempt = true
 needs = "rayTracing"
-place = { tab = "graphics", section = "detail", order = 1001 }
+place = { tab = "graphics", section = "detail", order = 10 }
 
 [[settings]]
 id = "rt_ambient_occlusion"

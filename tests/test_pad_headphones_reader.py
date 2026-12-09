@@ -9,10 +9,13 @@ device of its own. The real functions are compiled from the source around a made
     python -I -B tests/test_pad_headphones_reader.py [--cc gcc]
 """
 import argparse
-import os
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))   # (tests/compiler_command.py: python -I leaves this folder off)
+from compiler_command import compiler_command, parse_compiler   # noqa: E402
 
 RUN_ALL_ARGS = []
 ROOT = Path(__file__).resolve().parents[1]
@@ -96,8 +99,9 @@ def block(source, marker):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--cc", default=os.environ.get("CC", "cc"))
+    parser.add_argument("--cc")
     args = parser.parse_args()
+    cc = parse_compiler(args.cc) if args.cc else compiler_command("CC", "cc", "gcc", "clang")   # (Windows has no cc)
     sdl = (ROOT / "host" / "hos_sdl.c").read_text(encoding="utf-8")
     reader = sdl[sdl.index("static void *hp_dev, *hp_pad;"):sdl.index("#undef CALL", sdl.index("static void *hp_dev"))]
     close = block(sdl, "void hos_sdl_pad_close(void *pad) {")
@@ -108,7 +112,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="pad-headphones-") as tmp:
         src, exe = Path(tmp) / "reader.c", Path(tmp) / "reader.exe"
         src.write_text(code, encoding="utf-8")
-        subprocess.run([args.cc, "-std=c11", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function", str(src), "-o", str(exe)],
+        subprocess.run([*cc, "-std=c11", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function", str(src), "-o", str(exe)],
                        check=True, timeout=120)
         subprocess.run([str(exe)], check=True, timeout=60)
     print("PASS: the jack reader lives for its pad's open life, a reused SDL pointer inherits nothing")

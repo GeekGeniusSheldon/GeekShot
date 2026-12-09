@@ -725,7 +725,8 @@ impl Layers {
     /// The host file for a RomFS path ("UI/x.zs", no mount, no leading slash), `None` for the game's own: what the
     /// game's opens ask. While rebuilds are on, the open is noted for the restart note.
     ///
-    /// In order: a path served whatever the layers have (as it is, or with the button prompts' entries merged in);
+    /// In order: a resource held by the startup Guide; a path served whatever the layers have (as it is, or with the
+    /// button prompts' entries merged in);
     /// else a mod's file of the path (made of the copies, or the last layer's), the button prompts' entries merged
     /// into it when it is the size table; else, for a path no mod has, the button prompts' own files and the texts
     /// reworded for the PC. Each mod file's first open is logged, [`OPEN_LINES`] at most in all.
@@ -739,6 +740,9 @@ impl Layers {
         let key = key(rel);
         if note {
             self.opens.note(&key);
+        }
+        if let Some(startup) = host_sys::prompts::startup_file(&key) {
+            return Some(startup);
         }
         if let Some(s) = t.served_at(&key) {
             if s.whole {
@@ -785,6 +789,15 @@ impl Layers {
             return (!s.whole).then(|| s.host.clone());
         }
         t.find(&key).and_then(Entry::served).map(Path::to_owned)
+    }
+
+    /// Whether any of these files is replaced, as seen in one published layer table.
+    pub fn replaces_any<'a>(&self, paths: impl IntoIterator<Item = &'a str>) -> bool {
+        let layers = self.live();
+        paths.into_iter().any(|rel| {
+            let key = key(rel);
+            layers.served_at(&key).is_some() || layers.find(&key).and_then(Entry::served).is_some()
+        })
     }
 
     /// Listing a RomFS folder: each entry directly in it that the layers have and the game's own folder (`base_dir`, a
@@ -1013,6 +1026,17 @@ mod tests {
         let t = layers.live();
         assert_eq!(t.find("a").unwrap().top().unwrap().layer, 1);
         assert_eq!(t.find("b").unwrap().top().unwrap().layer, 0);
+    }
+
+    #[test]
+    fn finds_replaced_resources_without_copying_the_host_path() {
+        let layers = Box::new(Layers::new());
+        let mut b = layers.builder();
+        let deep = format!("/mods/{}/révision/UI/layout.blarc", "part/".repeat(70));
+        add(&mut b, "ui/layout.blarc", &deep, 0);
+        b.publish();
+        assert!(layers.replaces_any(["Mals/USen.sarc.zs", "UI/Layout.blarc"]));
+        assert!(!layers.replaces_any(["Mals/USen.sarc.zs", "UI/Another.blarc"]));
     }
 
     #[test]

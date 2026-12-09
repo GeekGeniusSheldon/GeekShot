@@ -61,7 +61,7 @@ Iris Xe GPUs, and on other GPUs whose Vulkan driver supports what it needs. Ther
 
 ## Headset
 
-The **Headset** row needs two things Longshot doesn't include:
+The **VR Headset** row (Graphics, More graphics settings) needs two things Longshot doesn't include:
 
 1. **Your headset's OpenXR runtime** (SteamVR, Meta Quest Link, Monado, WiVRn), set as the active one.
 2. **Khronos' OpenXR loader:**

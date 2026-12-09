@@ -46,7 +46,7 @@
  "Longshot's menu stopped": "El menú de Longshot se detuvo",
  "The menu's system mod (%s) stopped after %s faults, so this is the fallback. The last: %s": "El mod de sistema del menú (%s) se detuvo tras %s fallas, así que este es el menú de reserva. La última: %s",
  "Restart the menu": "Reiniciar el menú",
- "%ux%u (native)": "%ux%u (nativa)",
+ "%ux%u (Native)": "%ux%u (Nativa)",
  "Compact": "Compacto",
  "Full size": "Tamaño completo",
  "Type it: Enter sets it, Esc puts it back.": "Escríbelo: Enter lo fija, Esc lo deja como estaba.",

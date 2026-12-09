@@ -27,10 +27,10 @@ export default {
     const filter = game.menuRow("crt_filter");
     const lines = game.menuRow("crt_lines");
     assert.ok(filter && lines, "both rows in the Insert menu");
-    assert.deepEqual([filter!.tab, filter!.section, filter!.after, filter!.order], ["graphics", "screen",
-      "fullscreen_monitor", 30]);
-    assert.deepEqual([lines!.tab, lines!.section, lines!.after, lines!.order], ["graphics", "screen",
-      "fullscreen_monitor", 40]);
+    // (the Display tab's CRT filter section, 2026-12-07; before it, Graphics' Screen after the Fullscreen monitor)
+    assert.deepEqual([filter!.tab, filter!.section, filter!.order], ["display", "crt", 10]);
+    assert.deepEqual([lines!.tab, lines!.section, lines!.order], ["display", "crt", 20]);
+    assert.ok(!filter!.after && !lines!.after, "each at its section's place, after no row");
     assert.ok(filter!.presetExempt && lines!.presetExempt, "the quality presets leave them alone");
     assert.equal(lines!.shown, false, "CRT lines only with a filter on");
     assert.equal(filter!.hints.length, FILTERS.length);

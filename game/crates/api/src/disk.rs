@@ -6,7 +6,7 @@
 //! ([`Disk::read_inside`]): a mod cannot reach a file of the player's by a link it ships.
 
 use std::collections::BTreeMap;
-use std::io::{Read as _, Write as _};
+use std::io::Read as _;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 
@@ -99,7 +99,8 @@ pub trait Disk: Send + Sync {
     /// The file written whole and moved over the old one, so a crash never leaves half of it: `true` written.
     fn write_atomic(&self, path: &Path, data: &[u8]) -> bool;
     /// The file written in place (an existing one overwritten and cut to the new length, else made): for a file the
-    /// sandbox's rule names, which a move over it would lose. `true` written whole.
+    /// sandbox's rule names, which a move over it would lose. `true` written whole; `false` leaves it as it was, as far
+    /// as the disk lets that be put back (`launcher_profile::replace_in_place`).
     fn write_in_place(&self, path: &Path, data: &[u8]) -> bool;
     /// A file moved over another: `true` moved.
     fn rename(&self, from: &Path, to: &Path) -> bool;
@@ -109,7 +110,34 @@ pub trait Disk: Send + Sync {
     fn remove_dir(&self, path: &Path) -> bool;
     /// The folder and every one above it made.
     fn make_dirs(&self, path: &Path) -> bool;
+    /// The profile folder `profile`'s edit lock (`launcher_profile::edit_lock`, the launcher's and the builder's), held
+    /// while the returned value lives: `None` when another edit held it for the whole wait, or it can't be made. A disk
+    /// over another passes it on; one no other program edits (the tests') needs none ([`EditLock::none`]). No default,
+    /// so no disk over the system's leaves it out unseen.
+    fn edit_lock(&self, profile: &Path) -> Option<EditLock>;
+    /// Whether it writes at all (`false`: a reading of the profile that never changes it, as the mod tools' `installed`
+    /// is): what would only be tried and fail is not.
+    fn writes(&self) -> bool {
+        true
+    }
 }
+
+/// A profile's edit lock while it lives ([`Disk::edit_lock`]).
+pub struct EditLock {
+    _guard: Option<launcher_profile::EditGuard>,
+}
+
+impl EditLock {
+    /// None to hold: a disk no other program edits.
+    #[must_use]
+    pub fn none() -> EditLock {
+        EditLock { _guard: None }
+    }
+}
+
+/// How long the game waits for another program's edit of the profile: less than theirs, so a frame's edit gives up
+/// sooner (it is kept for the run and asked again at the next start).
+pub const EDIT_WAIT: std::time::Duration = std::time::Duration::from_millis(500);
 
 /// A part of a path inside a mod: what every system can hold as a name, and nothing that leaves the folder or names a
 /// device (`CON`, `NUL`, `COM1`, ..., with any extension, and with a superscript digit).
@@ -246,11 +274,13 @@ impl Disk for OsDisk {
     }
 
     fn write_in_place(&self, path: &Path, data: &[u8]) -> bool {
-        let Ok(mut f) = std::fs::OpenOptions::new().write(true).create(true).truncate(false).open(path) else {
-            return false;
-        };
-        // (on the disk before it says written: the trust file holds the player's answers)
-        f.write_all(data).is_ok() && f.flush().is_ok() && f.set_len(data.len() as u64).is_ok() && f.sync_all().is_ok()
+        // (the file there opened first, never asked to be made: a sandbox may let the game write a file it names and make
+        // none; one this write made taken away again when it fails)
+        launcher_profile::write_file_in_place(path, data).is_ok()
+    }
+
+    fn edit_lock(&self, profile: &Path) -> Option<EditLock> {
+        launcher_profile::EditGuard::take(profile, EDIT_WAIT).ok().map(|g| EditLock { _guard: Some(g) })
     }
 
     fn rename(&self, from: &Path, to: &Path) -> bool {
@@ -483,11 +513,33 @@ impl Disk for MemDisk {
             true
         })
     }
+
+    fn edit_lock(&self, _profile: &Path) -> Option<EditLock> {
+        Some(EditLock::none())
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The operating system's disk's edit lock is the profile's, the launcher's and the builder's: not taken while one
+    /// of theirs holds it, and theirs waits while the game's is held.
+    #[test]
+    fn the_os_disks_edit_lock_is_the_launchers() {
+        let dir = std::env::temp_dir().join(format!("longshot-edit-lock-{}", std::process::id()));
+        let theirs = launcher_profile::edit_lock(&dir).expect("the launcher's lock");
+        assert!(OsDisk.edit_lock(&dir).is_none(), "held by another program's edit: not taken");
+        drop(theirs);
+        let ours = OsDisk.edit_lock(&dir);
+        assert!(ours.is_some(), "free: taken");
+        assert!(
+            launcher_profile::EditGuard::take(&dir, std::time::Duration::from_millis(50)).is_err(),
+            "the launcher waits while it is held"
+        );
+        drop(ours);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn names_a_mod_file_may_have() {

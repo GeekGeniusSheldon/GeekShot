@@ -351,7 +351,7 @@ static struct {
     char path[1024], base_dir[1040], shots_dir[1060];   /* base_dir: relative shot paths and shots/ (with its separator) */
     ctl_mutex mu;     /* inputs, memory requests, shot results: the controller's read and the shot writer take it */
     Input inputs[CTL_INPUTS];
-    struct { int token, done, ok; int64_t present; } shots[CTL_PENDING];   /* (by the shot's pending slot; G.mu) */
+    struct { int token, done, ok; int64_t present; char scene[1100]; } shots[CTL_PENDING];   /* (by the shot's pending slot; G.mu) */
     int next_group, next_token, shot_count;
     Conn conns[CTL_CONNS];
     int conn_gen;
@@ -1063,14 +1063,26 @@ static int wait_done(Pending *p, Conn *c, int64_t now) {
 }
 
 /* ---- shot ---- */
-/* (the renderer's writer thread) a shot written or not: kept by its token in G.shots, which only G.mu guards (the pending
-   requests are the bridge thread's own). A shot whose request timed out finds no token and is dropped */
-static void shot_done(void *ctx, int64_t present, int ok) {
+/* The writer offers the pair to its token. After a timeout the token is gone, and the writer still owns both files.
+   The pending requests belong to the bridge thread; only G.mu guards this completion table. */
+static int shot_pair_done(void *ctx, int64_t present, int ok, const char *scene) {
     const int token = (int)(intptr_t)ctx;
+    int accepted = 0;
     ctl_lock(&G.mu);
-    for (int i = 0; i < CTL_PENDING; i++)
-        if (G.shots[i].token == token) G.shots[i].done = 1, G.shots[i].ok = ok, G.shots[i].present = present;
+    for (int i = 0; i < CTL_PENDING; i++) {
+        if (G.shots[i].token != token) continue;
+        accepted = !scene || strlen(scene) < sizeof G.shots[i].scene;
+        G.shots[i].done = 1;
+        G.shots[i].present = present;
+        G.shots[i].ok = accepted ? ok : 0;
+        snprintf(G.shots[i].scene, sizeof G.shots[i].scene, "%s", accepted && scene ? scene : "");
+        break;
+    }
     ctl_unlock(&G.mu);
+    return accepted;
+}
+static void shot_done(void *ctx, int64_t present, int ok) {
+    (void)shot_pair_done(ctx, present, ok, NULL);
 }
 #ifdef _WIN32
 static int path_absolute(const char *p) { return (p[0] && p[1] == ':') || p[0] == '\\' || p[0] == '/'; }
@@ -1127,7 +1139,10 @@ static void cmd_shot(int ci, const JDoc *d, int req, const char *id) {
     const int64_t after = after_n && after_n->type == J_NUM ? whole(after_n->num) : G.frame;
     const int64_t deadline = deadline_arg(d, req, 30, &bad);
     if (bad) return reply_error(c, id, "bad_request", "timeout: seconds");
-    if (!G.game->shot) return reply_error(c, id, "unavailable", "no renderer that takes shots");
+    const char *agent = getenv("RX_VK_TEST_AGENT");
+    const int paired = agent && agent[strspn(agent, " \t\r\n")];
+    if (paired ? !G.game->shot_pair : !G.game->shot)
+        return reply_error(c, id, "unavailable", "no renderer that takes these shots");
     Pending *p = pending_new(ci, id, P_SHOT);
     if (!p) return reply_error(c, id, "busy", "too many requests waiting");
     const int slot = (int)(p - G.pending);
@@ -1137,12 +1152,15 @@ static void cmd_shot(int ci, const JDoc *d, int req, const char *id) {
     ctl_unlock(&G.mu);
     p->deadline = deadline;
     snprintf(p->path, sizeof p->path, "%s", full);
-    if (!G.game->shot(full, after, shot_done, (void *)(intptr_t)p->token)) {
+    void *token = (void *)(intptr_t)p->token;
+    const int taken = paired ? G.game->shot_pair(full, after, shot_pair_done, token)
+                             : G.game->shot(full, after, shot_done, token);
+    if (!taken) {
         ctl_lock(&G.mu);
         G.shots[slot].token = 0;
         ctl_unlock(&G.mu);
         p->used = 0;
-        return reply_error(c, id, "unavailable", "the renderer takes no shot now (not started, no Vulkan, or too many waiting)");
+        return reply_error(c, id, "busy", "the renderer cannot admit this shot");
     }
 }
 static int shot_finished(Pending *p, Conn *c, int64_t now) {
@@ -1150,16 +1168,23 @@ static int shot_finished(Pending *p, Conn *c, int64_t now) {
     ctl_lock(&G.mu);
     const int done = G.shots[slot].token == p->token && G.shots[slot].done, ok = G.shots[slot].ok;
     const int64_t present = G.shots[slot].present;
+    char scene[sizeof G.shots[slot].scene] = "";
+    if (done && ok == 1) memcpy(scene, G.shots[slot].scene, sizeof scene);
     if (done || now >= p->deadline) G.shots[slot].token = 0;   /* (answered: a late writer finds nothing) */
     ctl_unlock(&G.mu);
     if (!done && now < p->deadline) return 0;
     if (!done) reply_error(c, p->id, "timeout", "no present came in time");
-    else if (!ok) reply_error(c, p->id, "failed", "the PNG could not be written to %s", p->path);
+    else if (ok < 0) reply_error(c, p->id, "unsupported", "this filesystem cannot publish a complete companion without replacing a file");
+    else if (!ok) reply_error(c, p->id, "failed", "the screenshot could not be completed at %s", p->path);
     else {
         Buf b = {0};
         reply_start(&b, p->id, 1);
         buf_printf(&b, ",\"present\":%lld,\"path\":", (long long)present);
         buf_str(&b, p->path);
+        if (scene[0]) {
+            buf_puts(&b, ",\"scene_path\":");
+            buf_str(&b, scene);
+        }
         unsigned char h[24];   /* (its size from the PNG's header: 1280x720 unless RX_VK_SHOT_W / RX_VK_SHOT_H) */
         FILE *f = fopen(p->path, "rb");
         if (f && fread(h, 1, sizeof h, f) == sizeof h && !memcmp(h, "\x89PNG\r\n\x1a\n", 8) && !memcmp(h + 12, "IHDR", 4))
@@ -2608,6 +2633,8 @@ int rx_control_frame_info(int64_t *presents, int64_t *draws, int *width, int *he
 int rx_control_picture(HosControlPicture *out);
 int rx_control_state(char *out, size_t cap);   /* (rx_backend.c: MkwVkRenderer.control_state) */
 int rx_control_shot(const char *path, int64_t after, void (*done)(void *ctx, int64_t present, int ok), void *ctx);
+int rx_control_shot_pair(const char *path, int64_t after,
+                         int (*done)(void*, int64_t, int, const char*), void *ctx);
 int rx_control_game_setting(int index, HosControlSetting *out);   /* (rx_backend.c: game.h's game_setting_*) */
 int rx_control_game_setting_set(const char *key, int value, HosControlSetting *out);
 int rx_control_setting(int index, HosControlSetting *out);   /* (rx_backend.c: MkwVkSetting's fields) */
@@ -2680,7 +2707,7 @@ static const char *game_stage_dir(void) {
 int hos_re_trace(const char *stop_path, char *out, size_t cap);   /* (guest_profile.c) */
 int hos_re_watch(uint64_t addr, uint64_t size, const char *stop_path, char *out, size_t cap);   /* (re_watch.c) */
 static HosControlGame game = {
-    .frame = game_frame, .frame_info = rx_control_frame_info, .shot = rx_control_shot,
+    .frame = game_frame, .frame_info = rx_control_frame_info, .shot = rx_control_shot, .shot_pair = rx_control_shot_pair,
     .game_setting = rx_control_game_setting,
     .game_setting_set = rx_control_game_setting_set, .mem_region = game_mem_region, .mem_read = game_mem_read,
     .mem_write = game_mem_write, .save_root = game_save_root, .save_end = hos_fs_save_end, .log = game_log, .quit = game_quit,

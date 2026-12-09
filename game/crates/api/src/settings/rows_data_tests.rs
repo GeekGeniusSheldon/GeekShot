@@ -543,8 +543,48 @@ fn render_resolution_says_each_shares_size() {
     }
     assert_eq!(a.note(&d, "resolution", 4), Some(with("%dx%d", vec![json!(1920), json!(1080)])), "4K 16:9 at 50%");
     assert_eq!(a.note(&d, "resolution", 1), Some(with("%dx%d", vec![json!(3840), json!(2160)])), "100%");
+    a.s.render_size[0] = [3840, 2160]; // (the picture's whole size: not Auto's)
     assert_eq!(a.note(&d, "resolution", 0), None, "Auto: its size moves as it runs");
     assert_eq!(a.note(&d, "resolution", 10), None, "past the row");
+}
+
+/// Dynamic res. min.'s notes: each floor's 3D size, the Render resolution value of its share (33% to 75%).
+#[test]
+fn drs_min_says_each_floors_size() {
+    let d = declared();
+    let mut a = At::new();
+    for (v, p) in [(1, 12), (2, 9), (3, 8), (4, 6), (5, 7), (6, 4), (7, 5), (8, 10), (9, 11)] {
+        a.s.render_size[v] = [u16::try_from((3840 * p + 11) / 12).unwrap(), u16::try_from(2160 * p / 12).unwrap()];
+    }
+    a.s.render_size[0] = [3840, 2160]; // (the picture's whole size, as the renderer gives it at Auto)
+    a.settings.insert("dlss", 3); // (AMD FSR 3.1: every floor)
+    for (choice, w, h) in
+        [(0, 1280, 720), (1, 1600, 900), (2, 1920, 1080), (3, 2240, 1260), (4, 2560, 1440), (5, 2880, 1620)]
+    {
+        assert_eq!(
+            a.note(&d, "drs_min_scale", choice),
+            Some(with("%dx%d", vec![json!(w), json!(h)])),
+            "choice {choice}"
+        );
+    }
+    assert_eq!(a.note(&d, "drs_min_scale", 6), None, "past the row");
+    // (Game's own: the fixed ladder has no 58%, Dynamic resolution has; its floor is 50%)
+    a.settings.insert("dlss", 0);
+    for v in [5, 7, 8, 9] {
+        a.s.render_size[v] = a.s.render_size[if v == 5 { 4 } else { 1 }]; // (snapped as the fixed ladder snaps them)
+    }
+    for (choice, w, h) in [(0, 1920, 1080), (1, 1920, 1080), (3, 2240, 1260), (4, 2560, 1440)] {
+        assert_eq!(
+            a.note(&d, "drs_min_scale", choice),
+            Some(with("%dx%d", vec![json!(w), json!(h)])),
+            "Game's own {choice}"
+        );
+    }
+    // (DLSS skips 42%: 50%; its fixed 100% is 92% (3520x1980), and the floors are cut from the whole picture all the same)
+    a.settings.insert("dlss", 1);
+    a.s.render_size[1] = [3520, 1980];
+    assert_eq!(a.note(&d, "drs_min_scale", 3), Some(with("%dx%d", vec![json!(2240), json!(1260)])), "DLSS 58%");
+    assert_eq!(a.note(&d, "drs_min_scale", 1), Some(with("%dx%d", vec![json!(1920), json!(1080)])), "DLSS 42%");
 }
 
 /// Frame generation by shows only while Frame generation makes frames (its `shownIf`).

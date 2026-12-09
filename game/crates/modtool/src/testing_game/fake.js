@@ -1046,6 +1046,15 @@
         call("setActor", { key, spec: actor });
         return self();
       },
+      setTarget(key) {
+        call("setTarget", key ?? null);
+        return self();
+      },
+      setAttention(key, kind) {
+        finite(kind, "setAttention: the kind");
+        call("setAttention", { key: key ?? null, kind: kind ?? null });
+        return self();
+      },
       get actorWrites() { return call("actorWrites"); },
       get writes() { return call("writes"); },
       get hostLogs() { return call("hostLogs"); },
@@ -1109,6 +1118,8 @@
       },
       usableDisplay(item) { return call("usableDisplay", item); },
       get grants() { return call("grants"); },
+      /** The game's pickup windows shown (a grant's `show`), oldest first: `{ item, frame }`, frame the fake game's */
+      get pickUpWindows() { return call("pickUpWindows"); },
       get content() { return call("content"); },
       /** The game's data content.read answers from (tables, texts by archive code, components, maps, language) */
       contentData(data) {

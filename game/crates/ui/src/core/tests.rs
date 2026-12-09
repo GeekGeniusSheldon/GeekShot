@@ -2879,6 +2879,68 @@ fn a_listening_keybind_takes_the_mouse_side_buttons() {
 }
 
 #[test]
+fn playstation_face_caps_render_the_bound_buttons_at_both_screen_scales() {
+    use crate::icons::PlayStationButton::{Circle, Cross, Square, Triangle};
+    for (width, height) in [(1920, 1080), (3840, 2160)] {
+        let (scale, _) = screen_for(width, height);
+        for ((confirm, back, compact), buttons) in [
+            ((0, 1, 3), [Cross, Circle, Triangle]),
+            ((1, 0, 3), [Circle, Cross, Triangle]), // Nintendo's A east and B south.
+            ((3, 1, 2), [Triangle, Circle, Square]), // Triangle confirms, leaving Square for Compact.
+        ] {
+            let mut u = Ui::new();
+            u.commit(json!([["style", 1, {"flexDirection": "row", "gap": 8}],
+                ["style", 2, {"fontSize": 16, "color": "#ffffff", "background": "#000000", "size": {"width": 30, "height": 30}}],
+                ["create", 1, "Box", {"style": 1}],
+                ["create", 2, "ButtonPrompt", {"style": 2, "action": "confirm"}],
+                ["create", 3, "ButtonPrompt", {"style": 2, "action": "back"}],
+                ["create", 4, "ButtonPrompt", {"style": 2, "action": "compact"}],
+                ["insert", 1, 2, 0], ["insert", 1, 3, 0], ["insert", 1, 4, 0],
+                ["mount", 1, "hud", null]]));
+            let mut input = Input { glyphs: 2, ..Input::default() };
+            input.set_playstation_action_buttons(confirm, back, compact);
+            let f = u.core.tick(&input, width, height).expect("three face caps");
+            assert!(!f.list.quads.iter().any(|q| q.kind == crate::draw::quad::MASK), "face icons use no glyph font");
+            for (id, button) in (2..=4).zip(buttons) {
+                let [x, y, w, h] = u.core.layout_of(1, id).unwrap().map(|v| v * scale);
+                let ink: Vec<_> = f
+                    .list
+                    .vertices
+                    .iter()
+                    .map(|v| v.pos)
+                    .filter(|&[vx, vy]| vx >= x && vx <= x + w && vy >= y && vy <= y + h)
+                    .collect();
+                let side = 16.0 * 1.3 * scale;
+                let (left, top) = (x + (w - side) * 0.5, y + (h - side) * 0.5);
+                let mut expected = DrawList::new();
+                crate::icons::paint_playstation(
+                    button,
+                    [left, top, left + side, top + side],
+                    [1.0; 4],
+                    0,
+                    &mut expected,
+                );
+                assert!(!ink.is_empty());
+                assert_eq!(ink.len(), expected.vertices.len(), "the bound shape in cap {id} at {height}p");
+                for ([x, y], v) in ink.into_iter().zip(expected.vertices) {
+                    assert!(
+                        (x - v.pos[0]).abs() < 0.01 && (y - v.pos[1]).abs() < 0.01,
+                        "the bound shape scales with cap {id} at {height}p"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn playstation_tabs_name_the_shoulders() {
+    assert_eq!(paint::prompt_text(crate::ops::Action::Tabs, None, 2), "L1 R1");
+    assert_eq!(paint::prompt_text(crate::ops::Action::Tabs, None, 1), "LB RB");
+    assert_eq!(paint::prompt_text(crate::ops::Action::Tabs, None, 0), "Q E");
+}
+
+#[test]
 fn each_button_prompt_is_as_wide_as_the_cap_it_shows_for_the_keys_and_the_pads_glyphs() {
     // (the menu's hint bar's caps: 16 px bold, 30 px high, at least square, 6 px either side)
     let mut u = Ui::new();
@@ -4299,4 +4361,42 @@ fn a_hold_ends_when_the_list_changes_and_a_list_without_on_reorder_has_none() {
     let p = u.core.middle_of((1, 31)).unwrap();
     u.tick(&Input { flags: flag::POINTER_IN, pointer: [p[0] - 200.0, p[1]], ..Input::default() });
     assert!(u.core.widgets.reorder.is_none());
+}
+
+/// The Insert menu's power button (its hosted page's `banner` Choice named "power"), drawn in the host's banner: its
+/// word ("Exit", its label) before its icon, red in every theme (POWER_RED, sRGB #e0403a; the themes' danger is a coral,
+/// its green over a quarter of its red), on a red fill with a red edge round both, a red glow round it.
+#[test]
+fn the_power_button_is_red_on_a_red_fill_with_a_red_glow_and_says_exit() {
+    let mut u = Ui::new();
+    u.commit(json!([["create", 1, "Box", null],
+        ["create", 2, "Choice", {"options": ["Save", "Restart", "Quit"], "value": -1, "banner": true, "name": "power",
+            "label": "Exit", "onChange": true}],
+        ["insert", 1, 2, 0], ["mount", 1, "settings", null]]));
+    let mut frame = None;
+    for _ in 0..3 {
+        frame = u.tick(&menu_input(false, 0)).or(frame);
+    }
+    let f = frame.expect("a frame");
+    // (linear and premultiplied: red when its green and blue are each under a quarter of its red)
+    let red = |c: [f32; 4]| c[0] > 0.0 && c[1] * 4.0 < c[0] && c[2] * 4.0 < c[0];
+    let action = menu_of(false).action.expect("the banner's action place");
+    let near = |r: [f32; 4]| r[0] < action[2] && r[2] > action[0] && r[1] < action[3] && r[3] > action[1];
+    let glow = f.list.quads.iter().find(|q| q.kind == crate::draw::quad::SHADOW && near(q.rect) && red(q.color));
+    // (its box the button's grown a little; the renderer draws it 3 sigma past that)
+    assert!(glow.is_some_and(|q| q.blur >= 4.0), "a red glow round it: {glow:?}");
+    let fill = f.list.quads.iter().find(|q| q.kind == crate::draw::quad::SHAPE && near(q.rect) && red(q.color));
+    assert!(
+        fill.is_some_and(|q| q.color[3] < 0.5 && red(q.border_color) && q.border[0] > 0.0),
+        "a faint red fill, a red edge: {fill:?}"
+    );
+    // (the word's glyphs before the icon's square, in the place; the fill round them too)
+    let icon_left = action[2] - (action[3] - action[1]);
+    let glyphs: Vec<_> = f.list.quads.iter().filter(|q| q.kind == crate::draw::quad::MASK && near(q.rect)).collect();
+    assert!(
+        glyphs.len() >= 4 && glyphs.iter().all(|q| q.rect[0] >= action[0] && q.rect[2] <= icon_left + 4.0),
+        "Exit, before the icon: {glyphs:?}"
+    );
+    let left = glyphs.iter().map(|q| q.rect[0]).fold(f32::INFINITY, f32::min);
+    assert!(fill.is_some_and(|q| q.rect[0] < left), "the fill round the word too");
 }

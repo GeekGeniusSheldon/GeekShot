@@ -405,8 +405,45 @@ static int game_base(const char *dir, const char *name, const char *rel, const v
 }
 
 static const void *tex_base, *lay_base;   /* (read once; the live part reads them while the game runs) */
+static const void *startup_guide;        /* published after both Guide files were prepared, owned for the process */
+static int startup_guide_face;
 
-static int build_textures(char *out, size_t cap) {
+typedef struct {
+    const void *page;
+    int face;
+    int bindings[BINDS];
+    Run *texture_runs;
+    size_t texture_count;
+    uint8_t *texture_data;
+    int n64;
+} GuideStart;
+
+static void exclude_guide(const void *guide, int layout, Run *runs, size_t *n) {
+    if (!guide) return;
+    size_t kept = 0;
+    for (size_t i = 0; i < *n; ++i)
+        if (!game_prompts_guide_intersects(guide, layout, runs[i].off, runs[i].len)) runs[kept++] = runs[i];
+    *n = kept;
+}
+
+static int append_guide(const void *guide, int layout, Run **runs, size_t *n, uint64_t *hash) {
+    if (!guide) return 1;
+    const size_t more = game_prompts_guide_runs(guide, layout, NULL, 0, 0);
+    if (!more || more > UINT32_MAX || *n > UINT32_MAX - more ||
+        more > SIZE_MAX / sizeof(Run) || *n > SIZE_MAX / sizeof(Run) - more) return 0;
+    Run *all = realloc(*runs, (*n + more) * sizeof *all);
+    if (!all) return 0;
+    *runs = all;
+    if (game_prompts_guide_runs(guide, layout, all + *n, more, (uint32_t)*n) != more) return 0;
+    for (size_t i = *n; i < *n + more; ++i) {
+        *hash = fnv(*hash, &all[i].off, sizeof all[i].off);
+        *hash = fnv(*hash, all[i].data, all[i].len);
+    }
+    *n += more;
+    return 1;
+}
+
+static int build_textures_for(char *out, size_t cap, GuideStart *guide) {
     char dir[MAX_PATH], path[MAX_PATH];
     int face;
     if (!setup(dir, sizeof dir, &face)) return 0;
@@ -419,25 +456,47 @@ static int build_textures(char *out, size_t cap) {
         return 0;
     }
     int bind[BINDS], own[HOS_SW_N];
-    hos_prompts_current_binds(bind);
+    if (guide) face = guide->face, memcpy(bind, guide->bindings, sizeof bind);
+    else hos_prompts_current_binds(bind);
     const int n64 = ocarina_n64();
     uint64_t h = fnv(fnv(fnv(fnv(0xcbf29ce484222325ull, &face, sizeof face), bind, BUTTON_BINDS * sizeof *bind), &n64, sizeof n64),
                      t, (size_t)tn);
     size_t nruns;
     Run *runs = texture_runs(t, tn, texture_bind(face, bind, own), n64, &nruns);
-    live_textures_start(tex_base, runs, nruns);   /* (before write_patched sorts them: the ranges only) */
-    char keypath[MAX_PATH], made[MAX_PATH];
+    const void *page = guide ? guide->page : NULL;
+    exclude_guide(page, 0, runs, &nruns);
+    if (guide) {
+        guide->texture_runs = nruns ? malloc(nruns * sizeof *runs) : NULL;
+        if (nruns && !guide->texture_runs) {
+            free(runs);
+            free(t);
+            return 0;
+        }
+        if (nruns) memcpy(guide->texture_runs, runs, nruns * sizeof *runs);
+        guide->texture_count = nruns;
+        guide->texture_data = t;
+        guide->n64 = n64;
+    }
+    if (!append_guide(page, 0, &runs, &nruns, &h)) {
+        free(runs);
+        return 0;
+    }
+    if (!guide) live_textures_start(tex_base, runs, nruns);
+    char keypath[MAX_PATH], made[MAX_PATH] = "";
     const int have = made_dir(made, sizeof made);
-    snprintf(out, cap, "%sCommon.bntx.zs", made);
-    snprintf(keypath, sizeof keypath, "%sCommon.key", made);
+    const char *suffix = guide ? ".guide" : "";
+    snprintf(out, cap, "%sCommon%s.bntx.zs", made, suffix);
+    snprintf(keypath, sizeof keypath, "%sCommon%s.key", made, suffix);
     const int ok = have && hos_prompts_write_patched(TEXTURES_ROMFS, tex_base, out, keypath, h, runs, nruns);
     hos_log("prompts: %s textures, %zu runs for this pad's controls%s", faces[face], nruns,
             ok ? "" : ": could not be written");
-    if (ok) part_served(PART_TEXTURES, face, bind), tex_n64_served = tex_n64_part = n64;
+    if (!guide && ok) part_served(PART_TEXTURES, face, bind), tex_n64_served = tex_n64_part = n64;
     free(runs);
-    free(t);
+    if (!guide) free(t);
     return ok;
 }
+
+static int build_textures(char *out, size_t cap) { return build_textures_for(out, cap, NULL); }
 
 /* ---- (longshot) the prompts changed while the game runs: a new face (the Button prompts row, or Auto's controller) or new
    controls (the Controls page, a layout preset) reach what the game has loaded, at once, by the rules the start follows
@@ -485,7 +544,8 @@ static void part_served(int p, int face, const int *bind) {   /* (its file writt
 
 /* (build_textures) the file's texture data and the start's runs, to the mod: it looks for their pool from now on */
 static void live_textures_start(const void *base, const Run *runs, size_t nruns) {
-    tex.known = game_prompts_textures_served(base, runs, nruns);
+    const int known = game_prompts_textures_served(base, runs, nruns);
+    __atomic_store_n(&tex.known, known, __ATOMIC_RELEASE);
 }
 
 /* the face's textures.bin, read once (before the writes: a finalize waits for the writes alone); 0 none */
@@ -506,6 +566,7 @@ static int live_textures(const char *dir, int face, const int *bind, int n64) {
     int own[HOS_SW_N];
     Run *runs = texture_runs(tex.bins[texture_face(face)], tex.nbins[texture_face(face)], texture_bind(face, bind, own), n64,
                              &nruns);
+    exclude_guide(__atomic_load_n(&startup_guide, __ATOMIC_ACQUIRE), 0, runs, &nruns);
     const int here = game_prompts_textures_write(runs, nruns, &written, &put_back, &outside);   /* (0: finalized since) */
     free(runs);
     if (here)
@@ -587,7 +648,8 @@ static void find_layouts(void) {
     const uint64_t nbytes = __atomic_load_n(&lay_n, __ATOMIC_ACQUIRE);
     uint32_t pool_found = 0;
     game_prompts_textures_found(&pool_found);
-    if (tries >= 30 || !nbytes || (tex.known && !pool_found) || now - last < 2000000000) return;
+    if (tries >= 30 || !nbytes || (__atomic_load_n(&tex.known, __ATOMIC_ACQUIRE) && !pool_found) ||
+        now - last < 2000000000) return;
     last = now, tries++;
     int n = hos_regions(regions, 4096);
     if (n > 4096) n = 4096;
@@ -653,6 +715,7 @@ static int live_layouts(const char *dir, int face, const int *bind) {
     }
     Layout o;
     if (!layout_runs(dir, face, bind, &o)) return 0;
+    exclude_guide(__atomic_load_n(&startup_guide, __ATOMIC_ACQUIRE), 1, o.runs, &o.n);
     size_t written = 0, put_back = 0, outside = 0;
     game_prompts_layouts_write(o.runs, o.n, &written, &put_back, &outside);
     hos_log("prompts: now the Talk ring's A B X Y at places %d %d %d %d, the ocarina hint %s: %zu runs written, %zu put back%s",
@@ -699,6 +762,7 @@ volatile int hos_prompts_row = -1;   /* nn_hid.c's live input ("!prompts <row>")
 
 /* the face the Button prompts row chooses now: Auto, the first controller's (none: the Switch's, as at the start) */
 static int live_face(void) {
+    if (__atomic_load_n(&startup_guide, __ATOMIC_ACQUIRE)) return startup_guide_face;
     const int choice = hos_prompts_row >= 0 ? hos_prompts_row : HOS_SETTING(button_prompts, -1);
     if (choice >= 1 && choice <= HOS_PROMPT_N) return choice - 1;
     if (choice < 0) return live_face_now;   /* (no menu: the start's) */
@@ -710,7 +774,7 @@ static int live_face(void) {
 
 /* nn_hid.c, as the game reads its controller (every frame; looked at every 100 ms): the face or the controls changed, or a
    part found since that still shows what was before? */
-int hos_prompts_live_parts(void);
+static int live_parts(void);
 void hos_prompts_live(void) {
     static volatile LONG busy;
     static int64_t last;
@@ -728,7 +792,7 @@ void hos_prompts_live(void) {
         int bind[BINDS];
         hos_prompts_current_binds(bind);
         const int face = live_face();
-        if ((hos_prompts_live_parts() & HOS_PROMPTS_LIVE_ALL) != HOS_PROMPTS_LIVE_ALL) {   /* (the menu asks for a restart then:
+        if ((live_parts() & HOS_PROMPTS_LIVE_ALL) != HOS_PROMPTS_LIVE_ALL) {   /* (the menu asks for a restart then:
             nothing changes before, no part on another face than the rest) */
             InterlockedExchange(&busy, 0);
             return;
@@ -773,12 +837,17 @@ static volatile LONG romfs_state[3];
 
 /* what the Insert menu's Button prompts row can change at once (vk_api.h HOS_PROMPTS_LIVE_*): the parts the game has loaded
    from files served here, found, and the ones none was served for (a restart changes them no more); 0 with none found */
-int hos_prompts_live_parts(void) {
+static int live_parts(void) {
     const int found = (game_prompts_textures_found(NULL) ? HOS_PROMPTS_LIVE_TEXTURES : 0) |
                       (game_prompts_layouts_at() ? HOS_PROMPTS_LIVE_LAYOUTS : 0) | (game_prompts_font_at() ? HOS_PROMPTS_LIVE_TEXTS : 0);
     if (!found) return 0;
     return found | (romfs_state[1] == 3 ? HOS_PROMPTS_LIVE_TEXTURES : 0) | (romfs_state[2] == 3 ? HOS_PROMPTS_LIVE_LAYOUTS : 0) |
            (romfs_state[0] == 3 ? HOS_PROMPTS_LIVE_TEXTS : 0);
+}
+
+int hos_prompts_live_parts(void) {
+    /* Changing the face also changes the startup Guide's picture and line anchors. */
+    return __atomic_load_n(&startup_guide, __ATOMIC_ACQUIRE) ? 0 : live_parts();
 }
 
 /* the face the game shows (faces[]), -1 none: the Insert menu names the pad inputs as that controller does. -1 too
@@ -829,25 +898,46 @@ static size_t read_layout_tail(const void *base, const Run *runs, size_t n, uint
      icon the one before's extra further on, the last one where it is;
    the game's own bytes when both are as the game has them (served all the same: a change while it runs is written where
    the game keeps it, find_layouts) */
-static int build_layouts(char *out, size_t cap) {
+static int build_layouts_for(char *out, size_t cap, const GuideStart *guide) {
     char dir[MAX_PATH];
     int face;
     if (!setup(dir, sizeof dir, &face)) return 0;
     int bind[BINDS];
-    hos_prompts_current_binds(bind);
+    if (guide) face = guide->face, memcpy(bind, guide->bindings, sizeof bind);
+    else hos_prompts_current_binds(bind);
     Layout o;
     if (!layout_runs(dir, face, bind, &o)) return 0;
     if (!game_base(dir, "Common.blarc", LAYOUTS_ROMFS, &lay_base)) {
         layout_free(&o);
         return 0;
     }
-    char keypath[MAX_PATH], made[MAX_PATH];
+    char keypath[MAX_PATH], made[MAX_PATH] = "";
     const int have = made_dir(made, sizeof made);
-    snprintf(out, cap, "%sCommon.blarc.zs", made);
-    snprintf(keypath, sizeof keypath, "%sCommon.blarc.key", made);
-    const int headed = game_prompts_base_at(lay_base, 0, lay_head, sizeof lay_head) && !in_runs(0, sizeof lay_head, o.runs, o.n);
-    lay_tail_n = headed ? read_layout_tail(lay_base, o.runs, o.n, lay_tail) : 0;
-    const int ok = have && hos_prompts_write_patched(LAYOUTS_ROMFS, lay_base, out, keypath, o.h, o.runs, o.n);
+    const char *suffix = guide ? ".guide" : "";
+    snprintf(out, cap, "%sCommon%s.blarc.zs", made, suffix);
+    snprintf(keypath, sizeof keypath, "%sCommon%s.blarc.key", made, suffix);
+    const void *page = guide ? guide->page : NULL;
+    exclude_guide(page, 1, o.runs, &o.n);
+    size_t write_n = o.n;
+    Run *write_runs = o.runs;
+    if (guide) {
+        write_runs = o.n ? malloc(o.n * sizeof *write_runs) : NULL;
+        if (o.n && !write_runs) {
+            layout_free(&o);
+            return 0;
+        }
+        if (o.n) memcpy(write_runs, o.runs, o.n * sizeof *write_runs);
+        if (!append_guide(page, 1, &write_runs, &write_n, &o.h)) {
+            free(write_runs);
+            layout_free(&o);
+            return 0;
+        }
+    }
+    const int headed = game_prompts_base_at(lay_base, 0, lay_head, sizeof lay_head) &&
+                       !in_runs(0, sizeof lay_head, write_runs, write_n);
+    lay_tail_n = headed ? read_layout_tail(lay_base, write_runs, write_n, lay_tail) : 0;
+    const int ok = have && hos_prompts_write_patched(LAYOUTS_ROMFS, lay_base, out, keypath, o.h, write_runs, write_n);
+    if (guide) free(write_runs);
     hos_log("prompts: the Talk ring's A B X Y at places %d %d %d %d, the ocarina hint %s%s", o.place[0], o.place[1],
             o.place[2], o.place[3], o.spread ? "spread" : "as is", ok ? "" : ": could not be written");
     if (ok) part_served(PART_LAYOUTS, face, bind);
@@ -859,6 +949,48 @@ static int build_layouts(char *out, size_t cap) {
         layout_free(&o);
     }
     return ok;
+}
+
+static int build_layouts(char *out, size_t cap) { return build_layouts_for(out, cap, NULL); }
+
+/* The locale loads before the layouts and textures. Stage all three before exposing any one of them. */
+static int startup_guide_files(const char *locale, char paths[3][MAX_PATH]) {
+    char dir[MAX_PATH], path[MAX_PATH], made[MAX_PATH], lock[MAX_PATH];
+    GuideStart guide = {0};
+    if (!setup(dir, sizeof dir, &guide.face) || guide.face == HOS_PROMPT_KEYBOARD) return 0;
+    if (!made_dir(made, sizeof made) || snprintf(lock, sizeof lock, "%sSystemGuide.lock", made) >= (int)sizeof lock) return 0;
+    snprintf(path, sizeof path, "%sprompts/%s/guide.bin", dir, faces[guide.face]);
+    long geom_size, meta_size;
+    uint8_t *geom = read_all(path, "HPGF", &geom_size);
+    if (!geom) return 0;
+    snprintf(path, sizeof path, "%sprompts/guides.bin", dir);
+    uint8_t *meta = read_all(path, "HPGD", &meta_size);
+    int guide_pads[HOS_SW_N];
+    if (meta && game_base(dir, "Common.blarc", LAYOUTS_ROMFS, &lay_base) &&
+        game_base(dir, "Common.bntx", TEXTURES_ROMFS, &tex_base)) {
+        hos_prompts_guide_binds(guide.bindings, guide_pads);
+        guide.page = game_prompts_guide_prepare(lay_base, tex_base, meta, (size_t)meta_size,
+            geom, (size_t)geom_size, guide_pads, lock);
+    }
+    free(meta);
+    free(geom);
+    if (!guide.page) return 0;
+    const int room = snprintf(paths[0], MAX_PATH, "%sSystemGuide.sarc.zs", made) < MAX_PATH;
+    const int ready = room && game_prompts_guide_texts(locale, paths[0], guide.face, guide_pads) &&
+                      build_textures_for(paths[1], MAX_PATH, &guide) && build_layouts_for(paths[2], MAX_PATH, &guide);
+    if (ready) {
+        startup_guide_face = guide.face;
+        __atomic_store_n(&startup_guide, guide.page, __ATOMIC_RELEASE);
+        live_textures_start(tex_base, guide.texture_runs, guide.texture_count);
+        tex_n64_served = tex_n64_part = guide.n64;
+        part_served(PART_TEXTURES, guide.face, guide.bindings);
+        hos_log("prompts: System Guide prepared for %s at startup", faces[guide.face]);
+    } else {
+        game_prompts_guide_free(guide.page);
+    }
+    free(guide.texture_runs);
+    free(guide.texture_data);
+    return ready;
 }
 
 /* the runs over the game's Common.blarc for this face and these controls (o: freed with layout_free); 0 without the file */
@@ -975,11 +1107,51 @@ static int build(char *out, size_t cap) {
     return ok;
 }
 
+static int prepare_prompt(int which, char path[MAX_PATH]) {
+    static int (*const builders[3])(char *, size_t) = {build, build_textures, build_layouts};
+    volatile LONG *const state = &romfs_state[which];
+    if (InterlockedCompareExchange(state, 1, 0) == 0)
+        InterlockedExchange(state, builders[which](path, MAX_PATH) ? 2 : 3);
+    while (*state == 1) Sleep(1);
+    return *state == 2;
+}
+
+static char prompt_paths[3][MAX_PATH];
+static char guide_locale[MAX_PATH], guide_paths[3][MAX_PATH];
+static volatile LONG guide_state;   /* 0 unchecked, 1 preparing, 2 ready, 3 use the standard files */
+
+static int prompt_archive(const char *key) {
+    if (!strcmp(key, FONT_PATH)) return 0;
+    if (!strcmp(key, TEXTURES_PATH)) return 1;
+    if (!strcmp(key, LAYOUTS_PATH)) return 2;
+    return -1;
+}
+
+static int guide_locale_key(const char *key, size_t n) {
+    return n > 13 && !strncmp(key, "mals/", 5) && !strchr(key + 5, '/') && !strcmp(key + n - 8, ".sarc.zs");
+}
+
+/* Accepted Guide resources stay paired until restart, even if a mod adds a replacement while it runs. */
+int hos_prompts_startup_file(const char *key, char *out, size_t cap) {
+    const int which = prompt_archive(key);
+    if (which < 0 && !guide_locale_key(key, strlen(key))) return 0;
+    LONG state = InterlockedCompareExchange(&guide_state, 0, 0);
+    while (state == 1) {
+        Sleep(1);
+        state = InterlockedCompareExchange(&guide_state, 0, 0);
+    }
+    if (state != 2 || (which < 0 && strcmp(key, guide_locale))) return 0;
+    const char *path = which == 0 ? prompt_paths[0] : guide_paths[which < 0 ? 0 : which];
+    const size_t size = strlen(path) + 1;
+    if (size > cap) return 0;
+    memcpy(out, path, size);
+    return 1;
+}
+
 /* mods.c: the file for a RomFS path the prompts replace (key: lower case, '/'), 1 with one. mod: a mod's file for it, or NULL.
    A mod's own wins, but for the size table: that gets our entries merged in (sizes) */
 int hos_prompts_romfs(const char *key, const char *mod, char *out, size_t cap) {
     volatile LONG *const state = romfs_state;
-    static char path[3][MAX_PATH];
     const size_t kn = strlen(key);
     if (!strncmp(key, SIZES_PATH, sizeof SIZES_PATH - 1) && kn > 14 && !strcmp(key + kn - 14, ".rsizetable.zs")) {
         char dir[MAX_PATH];   /* (the game's own size table with room for the font, larger than its: own_sizes) */
@@ -989,17 +1161,33 @@ int hos_prompts_romfs(const char *key, const char *mod, char *out, size_t cap) {
         if (mod) return sizes(key, mod, out, cap) > 0;
         return own_sizes(key, out, cap) > 0;
     }
-    const int which = !strcmp(key, FONT_PATH) ? 0 : !strcmp(key, TEXTURES_PATH) ? 1 : !strcmp(key, LAYOUTS_PATH) ? 2 : -1;
+    const int which = prompt_archive(key);
+    if (which == 0 && hos_prompts_startup_file(key, out, cap)) return 1;
+    const int locale = guide_locale_key(key, kn);
+    // An early font override also rules out the later Guide: the font might already be in the game.
+    if (locale || which > 0 || (which == 0 && mod)) {
+        if (InterlockedCompareExchange(&guide_state, 1, 0) == 0) {
+            const char *overlay = getenv("HOS_FS_OVERLAY");
+            const char *const files[] = {key, FONT_PATH, TEXTURES_PATH, LAYOUTS_PATH};
+            int ready = 0;
+            if (locale && !mod && kn < sizeof guide_locale && (!overlay || !*overlay) &&
+                !hos_mods_replaces_any(files, sizeof files / sizeof files[0]) &&
+                prepare_prompt(0, prompt_paths[0]) && startup_guide_files(key, guide_paths)) {
+                memcpy(guide_locale, key, kn + 1);
+                InterlockedExchange(&state[1], 2);
+                InterlockedExchange(&state[2], 2);
+                ready = 1;
+            }
+            InterlockedExchange(&guide_state, ready ? 2 : 3);
+        }
+        if (hos_prompts_startup_file(key, out, cap)) return 1;
+    }
     if (which < 0) return 0;
     if (mod) {   /* (the mod's file: the same whatever the face, as one none was served for) */
         InterlockedCompareExchange(&state[which], 3, 0);
         return 0;
     }
-    static int (*const builders[3])(char *, size_t) = {build, build_textures, build_layouts};
-    if (InterlockedCompareExchange(&state[which], 1, 0) == 0)
-        InterlockedExchange(&state[which], builders[which](path[which], MAX_PATH) ? 2 : 3);
-    while (state[which] == 1) Sleep(1);
-    if (state[which] != 2) return 0;
-    snprintf(out, cap, "%s", path[which]);
+    if (!prepare_prompt(which, prompt_paths[which])) return 0;
+    snprintf(out, cap, "%s", prompt_paths[which]);
     return 1;
 }

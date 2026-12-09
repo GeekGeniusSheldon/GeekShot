@@ -275,6 +275,17 @@ written under another name and renamed, so the reply's path is complete.
   does it write a path the client names), refuse an answer that is not that name in a `temp/` folder, and move the
   file to the path asked, or `shots/` beside the socket.
 
+In an agent test the primary PNG shows the test context and Dev metrics. The reply's `scene_path` names the clean
+companion from the same renderer `present`. The capture can defer while the presenter owns the UI lock. A filesystem
+that offers neither atomic no-replace rename nor hard links returns `unsupported` for the pair. Only complete PNGs
+reach their final names. Saturating the renderer's 16 outstanding requests returns `busy`. At most two PNG writers
+hold copied pixels at once.
+
+A staged pair carries the originating request's nonce in its companion name. The Python client and the builder's
+mod command check both files and place the companion in its own directory beside the requested destination. A paired
+shot requires a new destination. A collision leaves the existing capture intact. The builder's mod command and the
+Python client on Linux require hard links at the requested destination for this staging step.
+
 ### option_get and option_set
 
 A `name` is the row's key in `settings.toml` (`text_speed`) or its displayed name (`"Text speed"`), any case,
@@ -581,6 +592,7 @@ above it (`longshot-builder`, `Longshot`, an older `Longshot.x86_64`), else `lon
 | `--ready bridge\|present\|play` | Wait for a `status` reply (default), a first present, or `play` with `stalled`, `game.event` and `game.loading` false. `play` does not press through the title for you |
 | `--timeout SECS` | Readiness timeout (default 600). On failure the game is stopped and the run marked failed |
 | `--run DIR`, `--root DIR` | A new or empty run folder, or the parent for a unique one (default `runs/control` in the [development folder](build.md#where-dev-data-lives)) |
+| `--agent NAME --test-label TEXT` | Start a copied checkpoint in a disposable test profile, continue into play and show the test HUD. Use `--repo-save` or `--save` with one `--slot`. The label is the existing F1 build description. By default this opens a window. `--headless` selects offscreen play. |
 | `--wrapper JSON` | An argv prefix around the lifetime supervisor (for admission, such as a job queue). It must run the rest of the argv unchanged and wait for it |
 
 Every run plays a [profile](profiles.md), the one place the game takes its settings, saves and start slot from: the

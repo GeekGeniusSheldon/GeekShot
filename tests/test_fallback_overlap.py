@@ -38,7 +38,9 @@ def check_source():
             "fallback_records_address = f->records_address + c.offset;",
             "const uint64_t records_alloc = records + 4096;"],
         "gpu/vk/vk_replay.cpp": ["static const bool batches = fallback_batch_able();",
-                                 "if (batches && fallback_batch_pending() && !fallback_batch_goes_on(h.op, p + 8, h.size - 8)) fallback_batch_flush(cmd);",
+                                 "if (batches && fallback_batch_pending() &&\n"
+                                 "            !fallback_batch_goes_on(h.op, p + 8, h.size - 8, [] { return fallback_batch_room(false); }))\n"
+                                 "            fallback_batch_flush(cmd);",
                                  "if (batches && fallback_batch_pending()) fallback_batch_flush(cmd);   // (never past the stream's end)",
                                  "if (fallback_batch_pending()) fallback_batch_flush(cmd);   // (RX_VK_FALLBACK_OVERLAP: its draws go out in this part)"],
     }

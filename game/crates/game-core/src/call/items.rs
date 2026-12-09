@@ -1,5 +1,5 @@
-//! Calls into the game for the items: the event action that adds or removes a pouch content, and the pouch
-//! manager's count.
+//! Calls into the game for the items: the event action that adds or removes a pouch content, the pouch manager's
+//! count, and the pickup window (its screen and the event action that asks it to show an item).
 
 use super::{Caller, GameCallError, func};
 use crate::locations::Location;
@@ -18,6 +18,20 @@ pub fn pouch_count(caller: &mut impl Caller, frame: u64, manager: u64) -> Result
     let f = func(Location::items_pouchCount)?;
     // (the count is the function's int)
     Ok(caller.call_at(f, frame, &[manager, frame, 0, 0])? as i32)
+}
+
+/// Runs the event action OneShotRequestOpenPickUpWindow over the event built at `event` (as [`add_or_remove`]'s: the
+/// action reads the item's name through the same pointers).
+pub fn pick_up_window(caller: &mut impl Caller, event: u64) -> Result<(), GameCallError> {
+    let f = func(Location::items_pickUpWindow)?;
+    caller.call_at(f, event, &[event])?;
+    Ok(())
+}
+
+/// The screen the UI's manager keeps under `key` (the manager, the key), run on the stack at `frame`: 0 for none.
+pub fn ui_screen(caller: &mut impl Caller, frame: u64, manager: u64, key: u64) -> Result<u64, GameCallError> {
+    let f = func(Location::items_uiScreen)?;
+    Ok(caller.call_at(f, frame, &[manager, key])?)
 }
 
 #[cfg(test)]

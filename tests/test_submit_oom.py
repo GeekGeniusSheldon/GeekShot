@@ -200,6 +200,8 @@ typedef void* VkQueue;
 // (the present gate, #3298, cut out: never armed here, so submit_or_retry adds no wait)
 static VkSemaphore present_gate = nullptr;
 static std::atomic<uint64_t> present_gate_pending{0};
+// (#1539's count of refused submits, which a screenshot's annotation reads: counted here, read by no case)
+static std::atomic<uint64_t> failed_submit_epoch{0};
 static struct { VkQueue queue = nullptr; } dev;
 static std::string log_text;
 #define logf fixture_logf   // (not <cmath>'s logf)

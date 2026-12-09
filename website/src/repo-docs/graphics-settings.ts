@@ -12,9 +12,18 @@ const TABLE = /^\| Tab \| Option \| Choices \| Default \|\r?\n\|[-| :]+\|\r?\n((
 // The tabs a player sees, by the menu's keys (game/mods/menu/src/layout.ts), as the table names them; the Controls page's
 // rows (controls_page) are listed with the Controls tab's, and another page's (Motion, DLSS 5 settings) on its link's
 // line. The Debug tab is for testing, not here.
-const TAB_NAMES = { graphics: 'Graphics', audio: 'Audio', gameplay: 'Gameplay', controls: 'Controls', controls_page: 'Controls', nfc: 'NFC' };
-const OTHER_TABS = ['Audio', 'Gameplay', 'Controls', 'NFC'];
-const ACTIONS = new Set(['Save', 'Restart', 'Quit']);   // (rows that do a thing, with no choice to list)
+const TAB_NAMES = { display: 'Display', graphics: 'Graphics', gameplay: 'Gameplay', audio: 'Audio', controls: 'Controls',
+  controls_page: 'Controls', nfc: 'NFC' };
+// (the tabs whose cards are grouped under the menu's section titles; the others' are one group a tab)
+const SECTIONED = ['Display', 'Graphics', 'Gameplay'];
+const OTHER_TABS = ['Audio', 'Controls', 'NFC'];
+// (a sectioned tab's lines need a default too, but Gameplay's, whose buttons have none)
+const STRICT = ['Display', 'Graphics'];
+// (a sectioned tab's cards' anchors: the rows Display took from Graphics keep theirs, `setting-<name>`; Gameplay's keep
+// theirs, `setting-gameplay-<name>`)
+const CARD_PREFIX = { Display: 'setting-', Graphics: 'setting-', Gameplay: 'setting-gameplay-' };
+// (rows that do a thing, with no choice to list: the banner's power menu's, as game/mods/menu/test/menu.test.ts's ACTIONS)
+const ACTIONS = new Set(['Save', 'Restart', 'Quit']);
 export const RESTART_BADGE = 'After a restart';
 
 // What a row's cells say about when it shows or what sets it, as small badges on its card. A row the menu hides on some
@@ -44,6 +53,8 @@ export const BADGES = [
   { test: /\bshown while DualSense HD Haptics is On\b/i, label: 'While DualSense HD Haptics is On', shown: true },
   { test: /\bshown while Xbox direct rumble is On\b/i, label: 'While Xbox direct rumble is On', shown: true },
   { test: /\bused with HUD layout set to Custom\b/i, label: 'With HUD layout set to Custom', shown: true },
+  { test: /\bshown while HUD layout is Middle 16:9 or Custom\b/i, label: 'While HUD layout is Middle 16:9 or Custom', shown: true },
+  { test: /\bshown while the FPS counter is on\b/i, label: 'While the FPS counter is on', shown: true },
   { test: /while HDR is on/i, label: 'While HDR is on', shown: true },
   { test: /\bwith HDR set to Native\b/i, label: 'With HDR on Native', shown: true },
   { test: /\bwith User selected\b/i, label: 'With User selected', shown: true },
@@ -57,10 +68,15 @@ export function readManifests(texts) {
   return texts.map(text => parseToml(text));
 }
 
-// (the pages that hold a section of the Graphics tab, layout.ts `from`: the table lists their rows with the tab's, each
-// page a section of its own)
-const GRAPHICS_PAGES = PAGES.filter(panel => panel.from?.tab === 'graphics');
-const GRAPHICS_PAGE_KEYS = new Set(GRAPHICS_PAGES.map(panel => panel.key));
+// (the pages the table lists with a tab's rows, each page a section of its own: those that hold a section of a tab
+// (layout.ts `from`: Post-processing), and the Customize pages of HDR and the HUD, which a link of their tab opens
+// (game/mods/menu/test/menu.test.ts TABLE_PAGES); the FPS counter's and DLSS 5's pages ride on their links' lines)
+const CUSTOMIZE_PAGES = ['hdr_custom', 'hud_custom'];
+const linkTab = key => TABS.find(tab => tab.entries.some(entry => typeof entry === 'object' && 'link' in entry && entry.link === key));
+const TABLE_PAGES = PAGES.flatMap(panel => {
+  const tab = TAB_NAMES[panel.from?.tab ?? (CUSTOMIZE_PAGES.includes(panel.key) ? linkTab(panel.key)?.key : '')];
+  return tab ? [{ panel, tab }] : [];
+});
 
 // (the menu's tabs and pages, and the links that show only while a row is on: layout.ts `shownWith`)
 const PANELS = new Set([...TABS, ...PAGES].map(panel => panel.key));
@@ -102,11 +118,11 @@ export function readMenuRows(manifests) {
     restart: line.restart === true, link: line.kind === 'link', heading: line.kind === 'heading', section,
     shown: line.shown !== false && !SHOWN_WITH.has(line.key) });
   const rows = lines.filter(line => TAB_NAMES[line.page]).map(line => rowOf(line, TAB_NAMES[line.page], line.section));
-  // (each Graphics page's rows under a heading of the page's title)
-  for (const page of GRAPHICS_PAGES) {
-    rows.push(rowOf({ kind: 'heading', key: page.key, label: page.label, help: '' }, 'Graphics', page.key));
-    rows.push(...lines.filter(line => line.page === page.key && line.kind !== 'tab' && line.kind !== 'page')
-      .map(line => rowOf(line, 'Graphics', page.key)));
+  // (each such page's rows under a heading of the page's title, with its tab's)
+  for (const { panel, tab } of TABLE_PAGES) {
+    rows.push(rowOf({ kind: 'heading', key: panel.key, label: panel.label, help: '' }, tab, panel.key));
+    rows.push(...lines.filter(line => line.page === panel.key && line.kind !== 'tab' && line.kind !== 'page')
+      .map(line => rowOf(line, tab, panel.key)));
   }
   return rows;
 }
@@ -121,29 +137,32 @@ export function readGraphicsSettings(page, manifests) {
   const table = page.match(TABLE);
   if (!table) throw new Error('Missing the settings table');
   let tab = '';
-  const settings = [];
+  const tabs = [];   // (the tabs in the table's order: the menu's)
+  const sectioned = new Map();
   const otherTabs = new Map();
   for (const line of table[1].trim().split('\n')) {
     const cells = line.trim().slice(1, -1).split(/(?<!\\)\|/).map(cell => cell.trim().replaceAll('\\|', '|'));
     if (cells.length !== 4) throw new Error('Changed settings table structure');
     tab = cells[0] || tab;
     const [, name, choices, defaultValue] = cells;
-    if (tab !== 'Graphics') {
-      if (tab === 'Debug' || !name) continue;
-      if (!otherTabs.has(tab)) otherTabs.set(tab, []);
-      // (a page's link and a row may share a name (the Controls tab's Keyboard): the link's card its own id)
-      otherTabs.get(tab).push({ name, choices, defaultValue: defaultValue || '—', opens: /^Opens /.test(choices),
-        id: `setting-${slug(tab)}-${slug(name)}` });
+    if (tab === 'Debug' || (!name && !SECTIONED.includes(tab))) continue;
+    if (!tabs.includes(tab)) tabs.push(tab);
+    if (SECTIONED.includes(tab)) {
+      if (!name || !choices || (!defaultValue && STRICT.includes(tab))) throw new Error(`Incomplete ${tab.toLowerCase()} setting`);
+      if (!sectioned.has(tab)) sectioned.set(tab, []);
+      sectioned.get(tab).push({ name, choices, defaultValue: defaultValue || '—' });
       continue;
     }
-    if (!name || !choices || !defaultValue) throw new Error('Incomplete graphics setting');
-    settings.push({ name, choices, defaultValue });
+    if (!otherTabs.has(tab)) otherTabs.set(tab, []);
+    // (a page's link and a row may share a name (the Controls tab's Keyboard): the link's card its own id)
+    otherTabs.get(tab).push({ name, choices, defaultValue: defaultValue || '—', opens: /^Opens /.test(choices),
+      id: `setting-${slug(tab)}-${slug(name)}` });
   }
   for (const tabSettings of otherTabs.values())
     for (const setting of tabSettings)
       if (setting.opens && tabSettings.some(other => other !== setting && other.name === setting.name)) setting.id += '-page';
-  if (!settings.length) throw new Error('No Graphics settings in the table');
-  if ([...otherTabs.keys()].some(name => !Object.values(TAB_NAMES).includes(name))) throw new Error('The settings table has an unknown tab');
+  if (!sectioned.get('Graphics')?.length) throw new Error('No Graphics settings in the table');
+  if (tabs.some(name => !Object.values(TAB_NAMES).includes(name))) throw new Error('The settings table has an unknown tab');
 
   const rows = readMenuRows(manifests);
   const withSource = (setting, tabName) => {
@@ -159,28 +178,36 @@ export function readGraphicsSettings(page, manifests) {
     return { ...setting, summary: summaryOf(row.help), restart: row.restart, badges: badges.map(badge => badge.label) };
   };
 
-  // The Graphics tab: the table's lines, in the menu's order (game/mods/menu/test/menu.test.ts holds the table to the menu's
-  // layout), under the menu's section titles. The rows before the first section are the Quality preset's group.
-  const graphics = rows.filter(row => row.tab === 'Graphics');
-  const titles = new Map(graphics.filter(row => row.heading).map(row => [row.section, row.name]));
-  const groups = [{ name: 'Quality preset', section: '', settings: [] }];
-  for (const setting of settings) {
-    const opens = /^Opens /.test(setting.choices);
-    const named = graphics.filter(row => !row.heading && row.name === setting.name);
-    const row = lineOf(named, opens);
-    if (!row) throw new Error(`table/menu graphics coverage mismatch at ${setting.name}`);
-    if (row.section !== groups.at(-1).section) {
-      if (!titles.has(row.section) || groups.some(group => group.section === row.section)) throw new Error(`table/menu graphics order mismatch at ${row.name}`);
-      groups.push({ name: titles.get(row.section), section: row.section, settings: [] });
+  // A sectioned tab (Display, Graphics, Gameplay): the table's lines, in the menu's order (game/mods/menu/test/menu.test.ts
+  // holds the table to the menu's layout), under the menu's section titles; rows before its first section (a mod's placed
+  // on the tab with none) are a group of the tab's name.
+  const groupsOf = tabName => {
+    const tabRows = rows.filter(row => row.tab === tabName);
+    const titles = new Map(tabRows.filter(row => row.heading).map(row => [row.section, row.name]));
+    const settings = sectioned.get(tabName) || [];
+    const groups = [];
+    for (const setting of settings) {
+      const opens = /^Opens /.test(setting.choices);
+      const named = tabRows.filter(row => !row.heading && row.name === setting.name);
+      const row = lineOf(named, opens);
+      if (!row) throw new Error(`table/menu ${tabName} coverage mismatch at ${setting.name}`);
+      if (!groups.length || row.section !== groups.at(-1).section) {
+        if ((row.section && !titles.has(row.section)) || groups.some(group => group.section === row.section))
+          throw new Error(`table/menu ${tabName} order mismatch at ${row.name}`);
+        groups.push({ name: row.section ? titles.get(row.section) : tabName, section: row.section, settings: [] });
+      }
+      const { opens: _opens, ...card } = withSource({ ...setting, opens }, tabName);
+      // (a page's link and a row may share a name: the link's card its own id)
+      groups.at(-1).settings.push({ ...card, id: `${CARD_PREFIX[tabName]}${slug(row.name)}${row.link && named.length > 1 ? '-page' : ''}` });
     }
-    const { opens: _opens, ...card } = withSource({ ...setting, opens }, 'Graphics');
-    // (a page's link and a row may share a name (HDR): the link's card its own id)
-    groups.at(-1).settings.push({ ...card, id: `setting-${slug(row.name)}${row.link && named.length > 1 ? '-page' : ''}` });
-  }
-  const listed = new Set(settings.map(setting => setting.name));
-  const unlisted = graphics.find(row => !row.heading && !listed.has(row.name));
-  if (unlisted) throw new Error(`table/menu graphics coverage mismatch at ${unlisted.name}`);
-  if (groups.some(group => !group.settings.length) || groups.length - 1 !== titles.size) throw new Error('table/menu graphics coverage mismatch');
+    const listed = new Set(settings.map(setting => setting.name));
+    const unlisted = tabRows.find(row => !row.heading && !listed.has(row.name) && !ACTIONS.has(row.name));
+    if (unlisted) throw new Error(`table/menu ${tabName} coverage mismatch at ${unlisted.name}`);
+    const sections = new Set(tabRows.filter(row => !row.heading && row.section).map(row => row.section));
+    if ([...sections].some(section => !groups.some(group => group.section === section)))
+      throw new Error(`table/menu ${tabName} coverage mismatch`);
+    return groups.map(({ section: _section, ...group }) => ({ ...group, tab: tabName, id: `settings-${slug(group.name)}` }));
+  };
 
   // The other tabs: every row the menu has there, and nothing it has not
   for (const tabName of OTHER_TABS) {
@@ -191,14 +218,12 @@ export function readGraphicsSettings(page, manifests) {
       throw new Error(`table/menu ${tabName} coverage mismatch: the table alone has ${only(listed, source)}; the menu alone has ${only(source, listed)}`);
     }
   }
-  return [
-    ...groups.map(({ section: _section, ...group }) => ({ ...group, tab: 'Graphics', id: `settings-${slug(group.name)}` })),
-    ...[...otherTabs].map(([name, tabSettings]) => ({ name, tab: name, id: `settings-${slug(name)}`,
-      settings: tabSettings.map(setting => {
-        const { opens: _opens, ...card } = withSource(setting, name);
-        return card;
-      }) })),
-  ];
+  // (the tabs in the table's order, the menu's: a sectioned tab's groups, one group for each other tab)
+  return tabs.flatMap(name => (SECTIONED.includes(name) ? groupsOf(name) : [{ name, tab: name, id: `settings-${slug(name)}`,
+    settings: otherTabs.get(name).map(setting => {
+      const { opens: _opens, ...card } = withSource(setting, name);
+      return card;
+    }) }]));
 }
 
 // (choices this short show on their row; longer ones fold away)
@@ -212,13 +237,13 @@ export async function formatGraphicsSettings(text, manifests, processor) {
   const groups = readGraphicsSettings(text, manifests);
   const count = groups.reduce((sum, group) => sum + group.settings.length, 0);
   const inline = async value => (await processor.render(publicGameText(value))).code.trim().replace(/^<p>([\s\S]*)<\/p>$/, '$1');
-  // (the tabs in the menu's order, each with its groups: the Graphics tab's sections, one group for each other tab)
+  // (the tabs in the menu's order, each with its groups: a sectioned tab's sections, one group for each other tab)
   const tabs = [];
   for (const group of groups) {
     if (tabs.at(-1)?.name !== group.tab) tabs.push({ name: group.tab, groups: [] });
     tabs.at(-1).groups.push(group);
   }
-  // (a tab of one group takes that group's id, so links to it keep working; the Graphics tab has its own)
+  // (a tab of one group takes that group's id, so links to it keep working; a sectioned tab has its own)
   const tabId = tab => tab.groups.length === 1 && tab.groups[0].name === tab.name ? tab.groups[0].id : `settings-${slug(tab.name)}`;
   const rendered = [];
   for (const tab of tabs) {

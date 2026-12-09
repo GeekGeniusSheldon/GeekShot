@@ -469,6 +469,65 @@ class ShotStaging(unittest.TestCase):
             self.assertFalse(os.path.lexists(stage))
             self.assertFalse(m.take_shot(os.path.join(control, "none.png"), other), "nothing written: nothing taken")
 
+    def test_a_staged_companion_stays_bound_to_the_same_shot(self):
+        m = client_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = root / "temp"
+            folder.mkdir()
+            name = "shot-" + "c" * 32 + ".png"
+            staged = folder / name
+            scene = folder / ("ls-scene-" + "c" * 32 + "-" + "a" * 32 + ".png")
+            staged.write_bytes(b"annotated")
+            scene.write_bytes(b"clean")
+            self.assertTrue(m.staged_scene_at(str(scene), str(staged), name))
+            self.assertFalse(m.staged_scene_at(str(scene), str(staged), "shot-" + "d" * 32 + ".png"))
+            self.assertFalse(m.staged_scene_at(str(root / scene.name), str(staged), name))
+            want = root / "requested.png"
+            clean = m.take_pair(str(staged), str(scene), str(want))
+            self.assertEqual(want.read_bytes(), b"annotated")
+            self.assertEqual(Path(clean).read_bytes(), b"clean")
+            self.assertFalse(staged.exists())
+            self.assertFalse(scene.exists())
+
+    def test_a_second_pair_cannot_replace_the_first_primary(self):
+        m = client_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            want = root / "requested.png"
+            want.write_bytes(b"first annotated")
+            staged = root / "staged.png"
+            staged.write_bytes(b"second annotated")
+            scene = root / "scene.png"
+            scene.write_bytes(b"second clean")
+            self.assertIsNone(m.take_pair(str(staged), str(scene), str(want)))
+            self.assertEqual(want.read_bytes(), b"first annotated")
+            self.assertEqual(list(root.iterdir()), [want])
+
+    def test_an_incomplete_pair_keeps_the_previous_primary(self):
+        m = client_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            staged = root / "annotated.png"
+            staged.write_bytes(b"candidate")
+            want = root / "requested.png"
+            want.write_bytes(b"previous")
+            self.assertIsNone(m.take_pair(str(staged), str(root / "missing.png"), str(want)))
+            self.assertEqual(want.read_bytes(), b"previous")
+            self.assertEqual(list(root.iterdir()), [want])
+
+    def test_a_pair_cleans_staging_when_its_destination_folder_is_unavailable(self):
+        m = client_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            staged = root / "annotated.png"
+            scene = root / "scene.png"
+            blocker = root / "file"
+            for path in (staged, scene, blocker):
+                path.write_bytes(b"existing")
+            self.assertIsNone(m.take_pair(str(staged), str(scene), str(blocker / "requested.png")))
+            self.assertEqual(list(root.iterdir()), [blocker])
+
     def test_a_confined_game_writes_the_shot_a_session_asks_for(self):
         # (the fake game writes a shot only in its user folder's temp/, as the sandbox lets it: without the staging the
         # session's run/shots/ shot fails, as it would in a confined run)

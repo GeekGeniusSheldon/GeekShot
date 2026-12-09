@@ -13,12 +13,13 @@ test('custom HUD sliders and reset are published with their visibility condition
   const names = ['Hearts and magic X', 'Hearts and magic Y', 'Hearts and magic size',
     'Item buttons X', 'Item buttons Y', 'Item buttons size',
     'Minimap horizontal', 'Minimap vertical', 'Minimap size', 'Reset HUD placement'];
-  const settings = readGraphicsSettings(page, menu).filter(group => group.tab === 'Graphics').flatMap(group => group.settings);
+  // (the Gameplay tab's Customize HUD Placement group since 2026-12-07)
+  const settings = readGraphicsSettings(page, menu).filter(group => group.tab === 'Gameplay').flatMap(group => group.settings);
   assert.deepEqual(settings.filter(setting => setting.badges.includes('With HUD layout set to Custom'))
     .map(setting => setting.name), names);
   const reset = settings.find(setting => setting.name === 'Reset HUD placement');
   assert.equal(reset?.defaultValue, '—');
-  assert.equal(reset?.id, 'setting-reset-hud-placement');
+  assert.equal(reset?.id, 'setting-gameplay-reset-hud-placement');
 
   const undocumented = page.replace(/(\| \| Reset HUD placement \|[^\n]*?) \(used with HUD layout set to Custom; listed from Middle 16:9 on\)/, '$1');
   assert.notEqual(undocumented, page);

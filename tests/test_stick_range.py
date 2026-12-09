@@ -51,13 +51,13 @@ def main():
     check(decl is not None and decl.get("type") == "slider" and decl.get("store") == "options",
           "system/controls (game/mods/controls/mod.toml) declares no stick_range slider kept in the options file")
     check((decl.get("min"), decl.get("max"), decl.get("step"), decl.get("default"), decl.get("unit")) ==
-          (70, 100, 5, 100, "%"), "the Stick range row is not 70% to 100% in steps of 5, 100% by default")
+          (70, 100, 5, 95, "%"), "the Stick range row is not 70% to 100% in steps of 5, 95% by default (#3604)")
     check(decl.get("presetExempt") is True,
           "the row is not presetExempt: changing the range would set the quality preset to Custom")
     check("host" in decl.get("abi", []) and abi_field("stick_range"),
           "the host cannot read stick_range from the game's snapshot (abi host, game/settings_abi.h)")
-    check("| | Stick range | 70% to 100%, in steps of 5 | 100% |" in settings and "**Stick range:**" in settings,
-          "docs/user/graphics-and-controls.md has no Stick range row and note")
+    check("| | Stick range | 70% to 100%, in steps of 5 | 95% |" in settings and "**Stick range:**" in settings,
+          "docs/user/graphics-and-controls.md has no Stick range row (95% by default) and note")
 
     c = r'''#include <stdint.h>
 #include <stdio.h>

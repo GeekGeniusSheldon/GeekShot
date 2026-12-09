@@ -1,8 +1,9 @@
 //! The Output resolution's sizes and the Aspect ratio's shapes on this PC, put into the renderer link's capabilities
 //! for the settings service and the menu mod: the game's own size (2048x1152), then the sizes the screen offers (its
 //! display modes and its own size, each side rounded down to 8, those the game takes, with the common sizes of their
-//! shapes), then the player's own when it is none of them. Each with the picture it makes (a size of a shape of its own
-//! takes that shape, a 16:9 one the screen's where the Aspect ratio follows it) and whether that is the screen's own
+//! shapes), then the Custom entry: the player's own size when it is none of them (the one the run started with, or one
+//! typed since), else empty (no size: the menu asks for one). Each with the picture it makes (a size of a shape of its
+//! own takes that shape, a 16:9 one the screen's where the Aspect ratio follows it) and whether that is the screen's own
 //! size. The shapes are those of the sizes, and of the sizes met while running (another monitor's, a size previewed).
 //!
 //! `HOS_DISPLAY_MODES=<w>x<h>,...` stands for the screen's modes for a run; `HOS_WIDE_MAX_PX` bounds a widened picture.
@@ -10,13 +11,16 @@
 
 use std::hash::{Hash as _, Hasher as _};
 
-use host_sys::settings_link::LsCapabilities;
+use host_sys::settings_link::{CAPS_SIZES, LsCapabilities};
 
 /// A size in pixels, `(width, height)`.
 pub type Size = (u32, u32);
 
 /// The game's own reduced size: the Output resolution's choice 0.
-const GAME: Size = (2048, 1152);
+pub const GAME: Size = (2048, 1152);
+/// The most sizes listed after the game's own: with it and Custom, the menu's 64 choices (`CAPS_SIZES` holds them and
+/// Custom). A size past them is the player's own (Custom) when it is the one chosen.
+const LISTED: usize = CAPS_SIZES - 2;
 /// The most pixels an output takes: 7680 x 2160's.
 const MOST_PIXELS: u64 = 7680 * 2160;
 /// The sizes offered where the screen's modes are not known.
@@ -289,6 +293,21 @@ impl Output {
             o.sizes.extend(BEFORE);
             o.sizes[1..].sort_unstable();
         }
+        // (past LISTED: the largest kept, in their order)
+        if o.sizes.len() > 1 + LISTED {
+            let mut by_size: Vec<Size> = o.sizes[1..].to_vec();
+            by_size.sort_unstable_by_key(|&s| std::cmp::Reverse(pixels(s)));
+            let cut = pixels(by_size[LISTED - 1]);
+            let mut ties = LISTED - o.sizes[1..].iter().filter(|&&s| pixels(s) > cut).count();
+            let mut kept = vec![GAME];
+            for &s in &o.sizes[1..] {
+                if pixels(s) > cut || (pixels(s) == cut && ties > 0) {
+                    ties -= usize::from(pixels(s) == cut);
+                    kept.push(s);
+                }
+            }
+            o.sizes = kept;
+        }
         let started = rounded(o.start.size);
         if valid(started) && !o.sizes.contains(&started) {
             o.custom = Some(started);
@@ -320,9 +339,23 @@ impl Output {
         self.sizes.iter().copied().chain(self.custom).chain(self.extras.iter().copied()).collect()
     }
 
-    /// A size chosen while running (previewed, or typed): its shape is offered from now on.
+    /// A size chosen while running (previewed, or typed): one the list has not is the player's own from now on (the
+    /// Custom entry), the one before kept for its shape. Its shape is offered from now on.
     pub fn chose(&mut self, size: Size) {
         let size = rounded(size);
+        if !valid(size) || self.sizes.contains(&size) {
+            return;
+        }
+        if let Some(before) = self.custom.replace(size)
+            && before != size
+        {
+            self.keep(before);
+        }
+        self.extras.retain(|&s| s != size);
+    }
+
+    /// A size whose shape is offered from now on.
+    fn keep(&mut self, size: Size) {
         if valid(size) && !self.all().contains(&size) {
             self.extras.push(size);
         }
@@ -343,7 +376,10 @@ impl Output {
     /// The window is there: the sizes read again, from its monitor. The sizes chosen since stay offered.
     pub fn relist(&mut self, screens: Screens) {
         let mut next = Output::new(std::mem::take(&mut self.start), screens);
-        for &size in self.custom.iter().chain(&self.extras) {
+        for &size in &self.extras {
+            next.keep(size);
+        }
+        if let Some(size) = self.custom {
             next.chose(size);
         }
         next.windowed = true;
@@ -363,8 +399,9 @@ impl Output {
         let Some(window) = self.screens.window else { return };
         let mut modes = self.screens.modes.clone();
         add_screen(&mut modes, window, self.max_pixels());
+        // (its shapes offered; Custom stays the player's own)
         for s in with_common(&offered(&modes)) {
-            self.chose(s);
+            self.keep(s);
         }
     }
 
@@ -436,8 +473,10 @@ impl Output {
         let follows = self.follows_main(&shapes);
         let side = |v: u32| u16::try_from(v).unwrap_or(u16::MAX);
         let mut n = 0;
+        // (the last place the Custom entry's)
+        let room = c.sizes.len().saturating_sub(1);
         for &size in self.sizes.iter().skip(1) {
-            let Some(z) = c.sizes.get_mut(n) else { break };
+            let Some(z) = c.sizes.get_mut(n).filter(|_| n < room) else { break };
             let (picture, native) = self.picture(size, follows);
             *z = Default::default();
             (z.w, z.h) = (side(size.0), side(size.1));
@@ -445,10 +484,13 @@ impl Output {
             z.native = u8::from(native);
             n += 1;
         }
-        if let (Some(custom), Some(z)) = (self.custom.filter(|s| !self.sizes.contains(s)), c.sizes.get_mut(n)) {
+        // (Custom: the player's own size, or none yet)
+        if let Some(z) = c.sizes.get_mut(n) {
             *z = Default::default();
-            (z.w, z.h) = (side(custom.0), side(custom.1));
-            (z.picture_w, z.picture_h) = (z.w, z.h);
+            if let Some(custom) = self.custom.filter(|s| !self.sizes.contains(s)) {
+                (z.w, z.h) = (side(custom.0), side(custom.1));
+                (z.picture_w, z.picture_h) = (z.w, z.h);
+            }
             z.custom = 1;
             n += 1;
         }

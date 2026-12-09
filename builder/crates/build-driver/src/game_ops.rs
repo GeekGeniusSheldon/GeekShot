@@ -299,7 +299,9 @@ impl GameOps {
                 *kept += 1;
                 Ok(json!({}))
             }
-            Err(e @ trust::RecordError::NotAList(_)) => Err(OpError::new("failed", e.to_string())),
+            Err(e @ (trust::RecordError::NotAList(_) | trust::RecordError::TooLarge(_))) => {
+                Err(OpError::new("failed", e.to_string()))
+            }
             Err(e) => Err(OpError::new("refused", e.to_string())),
         }
     }

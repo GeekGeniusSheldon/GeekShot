@@ -9,7 +9,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::disk::{Disk, DiskError, Entry, EntryKind, rel_ok};
+use crate::disk::{Disk, DiskError, EditLock, Entry, EntryKind, rel_ok};
 
 /// One embedded mod: its folder's name and its files, `(path in the folder, bytes)`.
 pub type Embedded = (&'static str, &'static [(&'static str, &'static [u8])]);
@@ -194,6 +194,14 @@ impl Disk for SystemDisk {
 
     fn make_dirs(&self, path: &Path) -> bool {
         self.at(path).is_none() && self.inner.make_dirs(path)
+    }
+
+    fn edit_lock(&self, profile: &Path) -> Option<EditLock> {
+        self.inner.edit_lock(profile)
+    }
+
+    fn writes(&self) -> bool {
+        self.inner.writes()
     }
 }
 

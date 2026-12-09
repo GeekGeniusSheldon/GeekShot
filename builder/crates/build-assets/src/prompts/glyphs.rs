@@ -10,6 +10,7 @@
 //! As built, the font's code points are the game's.
 
 use super::faces::{self, PADS, STATIC, SWITCH, SWITCH_ICON};
+use super::icons::kenney_prompt_outline;
 use super::keys::{self, Stick};
 use crate::font::FontEdit;
 use crate::font::outline::{Contour, Outline, Seg};
@@ -62,11 +63,12 @@ fn bounds_of(o: &Outline) -> (f64, f64, f64, f64) {
 /// A Kenney font, with what is drawn from it.
 struct Kenney<'a> {
     face: ttf_parser::Face<'a>,
+    dualsense: bool,
 }
 
 impl Kenney<'_> {
     fn glyph(&self, name: &str) -> Option<Outline> {
-        self.face.glyph_index_by_name(name).map(|g| Outline::of(&self.face, g))
+        self.face.glyph_index_by_name(name).map(|g| kenney_prompt_outline(&self.face, g, name, self.dualsense))
     }
 }
 
@@ -213,7 +215,12 @@ pub fn faces_font(fonts: &Fonts<'_>, names: &[&str]) -> Result<Made> {
     };
     assert!(BIND_BASE + (names.len() * SWITCH.len() * PADS.len()) as u32 <= PAD_BASE);
     assert!(PAD_BASE + FACE_CODES * names.len() as u32 <= keys::KEY_BASE);
-    let mut placed: BTreeMap<u32, u16> = BTreeMap::new();
+    // The Guide uses the stock stick artwork even in a pack built without the keyboard face.
+    let mut placed: BTreeMap<u32, u16> = keys::STICKS
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &(code, _, _))| cmap.get(&code).map(|&glyph| (keys::STICK_GAME + i as u32, glyph)))
+        .collect();
     let mut widths = Vec::new();
     for (n, &name) in names.iter().enumerate() {
         let base = PAD_BASE + FACE_CODES * n as u32;
@@ -228,7 +235,7 @@ pub fn faces_font(fonts: &Fonts<'_>, names: &[&str]) -> Result<Made> {
             }
         } else {
             let f = faces::face(name).ok_or_else(|| Error::format("prompts", format!("no face {name}")))?;
-            let k = Kenney { face: parse(f.font)? };
+            let k = Kenney { face: parse(f.font)?, dualsense: name == "ps5" };
             for (i, pad) in PADS.iter().enumerate() {
                 let target = at(SWITCH_ICON[i])?;
                 let g = match f.icon(pad).and_then(|kn| draw(&game, target, &k, &kn, 1.0)) {
@@ -248,7 +255,7 @@ pub fn faces_font(fonts: &Fonts<'_>, names: &[&str]) -> Result<Made> {
         }
         let mut face_widths: Vec<u16> = (0..PADS.len()).map(|i| game.advance(placed[&(base + i as u32)])).collect();
         if name == "keyboard" {
-            let k = Kenney { face: parse(keys::FONT)? };
+            let k = Kenney { face: parse(keys::FONT)?, dualsense: false };
             let label = fonts.label.and_then(|b| ttf_parser::Face::parse(b, 0).ok()).map(|face| Label { face });
             let (keys_placed, key_widths) = keyboard_glyphs(&mut game, &cmap, label.as_ref(), &k)?;
             face_widths = key_widths;
@@ -307,7 +314,6 @@ fn keyboard_glyphs(
     let mut made: BTreeMap<String, u16> = BTreeMap::new();
     for (i, &(code, stick, ways)) in keys::STICKS.iter().enumerate() {
         let own = *cmap.get(&code).ok_or_else(|| Error::format("the game's icon font", format!("no U+{code:04X}")))?;
-        placed.insert(keys::STICK_GAME + i as u32, own);
         let g = if stick == Stick::Cam {
             // (the mouse moving, those ways; the arrows round it take room: a little larger than a key)
             let kn = if ways.len() == 4 {

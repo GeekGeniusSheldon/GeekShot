@@ -35,7 +35,7 @@ def main():
 #include <unordered_map>
 #include <vector>
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "FAIL:%d %s\n", __LINE__, #x); std::exit(1); } } while (0)
-bool can_make = true;
+bool can_make = true, can_draw = true;
 void logf(const char*, ...) {}
 std::string calls;
 struct Texture { int id; };
@@ -52,9 +52,12 @@ VkFormat pipeline_format = VK_FORMAT_B8G8R8A8_UNORM;
 struct Colours { int mode = 0; bool hdr = false; float white = 200; };
 void reap(bool) { calls += "r"; }
 // (the colours as the target wants them: L linear for an sRGB image, H HDR10's; then the list drawn)
-void draw(VkCommandBuffer, const List&, uint32_t, uint32_t, VkFormat, Colours& c) {
+bool draw(VkCommandBuffer, const List&, uint32_t, uint32_t, VkFormat format, Colours& c) {
+    if (format == VK_FORMAT_R8G8B8A8_UNORM) calls += "S";
     calls += srgb_target ? "L" : c.hdr ? "H" : "";
+    if (!can_draw) return false;
     calls += "D";
+    return true;
 }
 std::vector<VkImageMemoryBarrier2> barriers;
 void vkCmdPipelineBarrier2(VkCommandBuffer, const VkDependencyInfo* d) {
@@ -80,7 +83,7 @@ std::unordered_map<uint64_t, Popout> popouts_;
 bool popout_done = true;
 int popout_mode = -1;
 bool draw_popout(VkCommandBuffer, Popout&, Colours& c) { calls += "P"; popout_mode = c.mode; return popout_done; }
-""" + block(src, "void layout(VkCommandBuffer cmd,") + "\n" + block(src, "void record_to(VkCommandBuffer cmd,") + "\n" + block(src, "void record(VkCommandBuffer cmd,") + r"""
+""" + block(src, "void layout(VkCommandBuffer cmd,") + "\n" + block(src, "static bool record_target(VkCommandBuffer cmd,") + "\n" + block(src, "void record_to(VkCommandBuffer cmd,") + "\n" + block(src, "bool record_capture(VkCommandBuffer cmd,") + "\n" + block(src, "void record(VkCommandBuffer cmd,") + r"""
 int main() {
     VkCommandBuffer cmd = (VkCommandBuffer)0x10;
     dev.swap_images = {(VkImage)0x100, (VkImage)0x101, (VkImage)0x102};
@@ -115,6 +118,13 @@ int main() {
     calls.clear(), barriers.clear(), srgb_target = false, dev.hdr = true;
     record(cmd, 0, 640, 360, 0);
     CHECK(calls == "rUUB[HD]B");
+    calls.clear(), barriers.clear();
+    CHECK(record_capture(cmd, (VkImage)0x100, (VkImageView)0x200, 640, 360, 0));
+    CHECK(calls == "rUUB[SD]B");
+    calls.clear(), barriers.clear(), can_draw = false;
+    CHECK(!record_capture(cmd, (VkImage)0x100, (VkImageView)0x200, 640, 360, 0));
+    CHECK(calls == "rUUB[S]B");
+    can_draw = true;
     dev.hdr = false;
     // (an image with no view, or past the views: nothing recorded on it)
     calls.clear(), barriers.clear();
@@ -131,6 +141,9 @@ int main() {
     // (a popped-out window's picture asked: drawn before the overlays' pass, in their Colour vision mode, once)
     List pop;
     calls.clear(), popouts_[7].list = &pop;
+    CHECK(record_capture(cmd, (VkImage)0x100, (VkImageView)0x200, 640, 360, 1));
+    CHECK(calls == "rUUB[SD]B" && popout_mode == -1 && popouts_[7].list == &pop);
+    calls.clear();
     record(cmd, 0, 640, 360, 2);
     CHECK(calls == "rUUPB[D]B" && popout_mode == 2 && !popouts_[7].list);
     calls.clear();
@@ -153,6 +166,94 @@ int main() {
         if a.headers:
             cmd.append("-I" + str(a.headers))
         subprocess.run(cmd + [str(cpp), "-o", str(exe)], check=True)
+        subprocess.run([str(exe)], check=True)
+    check_capture_viewport(a.cxx)
+
+
+def check_capture_viewport(cxx):
+    ui = (ROOT / "gpu/vk/vk_ui.cpp").read_text(encoding="utf-8")
+    paint = (ROOT / "gpu/vk/vk_paint.cpp").read_text(encoding="utf-8")
+    code = r"""#include <algorithm>
+#include <cassert>
+#include <cstdint>
+#include <vector>
+namespace paint {
+using Col = uint32_t;
+constexpr Col kAlphaShift = 24, kAlphaMask = 0xff000000;
+struct Vec2 { float x, y; };
+struct Vec4 { float x, y, z, w; };
+struct Vertex { Vec2 pos, uv; Col col; };
+struct Texture {};
+struct Cmd { Vec4 ClipRect; Texture* tex; uint32_t IdxOffset, ElemCount; int gradient = -1; int VtxOffset = 0; };
+template <class T> struct Buf {
+    std::vector<T> v;
+    int Size = 0;
+    void clear() { v.clear(); Size = 0; }
+    void push_back(const T& t) { v.push_back(t); ++Size; }
+    T& operator[](int n) { return v[n]; }
+};
+class List {
+    std::vector<Vec4> clips_;
+    std::vector<Texture*> texs_;
+    Vec4 full_{};
+    int gradient_ = -1;
+    uint32_t _VtxCurrentIdx = 0;
+    void header();
+public:
+    Buf<Vertex> VtxBuffer;
+    Buf<Cmd> CmdBuffer;
+    Buf<uint32_t> IdxBuffer, Gradients;
+    void reset(float w, float h);
+    void set_full_clip(float w, float h);
+    void PushClipRect(Vec2 a, Vec2 b, bool intersect);
+    void PushClipRectFullScreen();
+    void PopClipRect();
+    void draw(float y) {
+        header();
+        VtxBuffer.push_back({{20, y}, {0, 0}, 0xffffffff});
+        IdxBuffer.push_back(VtxBuffer.Size - 1);
+        ++CmdBuffer.v.back().ElemCount;
+    }
+};
+""" + "\n".join(block(paint, marker) for marker in (
+        "bool same(const Vec4&", "void List::reset(", "void List::set_full_clip(",
+        "void List::header(", "void List::PushClipRect(", "void List::PushClipRectFullScreen(",
+        "void List::PopClipRect(",
+    )) + r"""
+}
+using namespace paint;
+struct MkwUiFrame { unsigned width, height; } live{2560, 1440};
+const MkwUiFrame* frame = &live;
+bool usable() { return true; }
+void draw_ui(List* list, bool popouts) {
+    assert(!popouts);
+    list->PushClipRect({10, 1300}, {100, 1400}, true);
+    list->draw(1370);
+    list->PopClipRect();
+    list->PushClipRectFullScreen();
+    list->draw(1380);
+    list->PopClipRect();
+}
+""" + block(ui, "void transform_since(") + "\n" + block(ui, "void ui_draw_capture(") + r"""
+int main() {
+    List list;
+    list.reset(1280, 720);
+    ui_draw_capture(&list, 1280, 720);
+    assert(list.CmdBuffer.Size == 2 && list.VtxBuffer.Size == 2);
+    const auto first = list.CmdBuffer[0].ClipRect;
+    const auto full = list.CmdBuffer[1].ClipRect;
+    assert(first.y == 650 && first.w == 700);
+    assert(full.z == 1280 && full.w == 720);
+    assert(list.VtxBuffer[0].pos.y == 685 && list.VtxBuffer[1].pos.y == 690);
+    list.PushClipRectFullScreen();
+    list.draw(710);
+    assert(list.CmdBuffer.v.back().ClipRect.w == 720);
+}
+"""
+    with tempfile.TemporaryDirectory(prefix="capture-viewport-") as tmp:
+        src, exe = Path(tmp) / "viewport.cpp", Path(tmp) / "viewport.exe"
+        src.write_text(code, encoding="utf-8")
+        subprocess.run([cxx, "-std=c++20", "-Wall", "-Wextra", "-Werror", str(src), "-o", str(exe)], check=True)
         subprocess.run([str(exe)], check=True)
 
 

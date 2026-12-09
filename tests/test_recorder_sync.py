@@ -101,7 +101,7 @@ B_DIRECT_STMT = "::mkwvk::rec::boundary(::mkwvk::rec::B_DIRECT);"
 
 
 C_COMMENT_OR_STRING = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'', re.S)
-UI_RECORD_CALL = re.compile(r"\bui\s*::\s*record(?:_to)?\s*\(")
+UI_RECORD_CALL = re.compile(r"\bui\s*::\s*record(?:_to|_capture)?\s*\(")   # (record_capture: #1539's test capture)
 # (and DLSS 5's direct path, vk_dlss.cpp NrDirect: the FP16 model's own create and evaluate, d.create and d.evaluate through
 # the forwarder, record into cmd as NGX's do)
 NGX_RECORD_CALL = re.compile(r"\b(?:NGX_(?:VULKAN_\w+_EXT|VK_\w+_DLSSG)|NVSDK_NGX_VULKAN_(?:CreateFeature|EvaluateFeature))\s*\("
@@ -238,11 +238,12 @@ def check_sources():
     # removal with the call spaced `ui::record_to (`, removal with the call split over lines)
     last = menu.rindex(B_DIRECT_STMT)
     gone = menu[:last] + menu[last + len(B_DIRECT_STMT):]
-    call = gone.index("ui::record_to(", last)
+    found = UI_RECORD_CALL.search(gone, last)   # (the recording after the last boundary, whichever of the painter's)
+    call, after, name = found.start(), found.end(), found.group(0)[:-1]
     for what, broken in (("in a line comment", menu[:last] + "// " + menu[last:]),
                          ("in a block comment over lines", menu[:last] + "/*\n" + B_DIRECT_STMT + "\n*/" + gone[last:]),
-                         ("removed, call spaced", gone[:call] + "ui::record_to (" + gone[call + 14:]),
-                         ("removed, call split over lines", gone[:call] + "ui::record_to\n    (" + gone[call + 14:])):
+                         ("removed, call spaced", gone[:call] + name + " (" + gone[after:]),
+                         ("removed, call split over lines", gone[:call] + name + "\n    (" + gone[after:])):
         if not direct_unbounded(broken):
             problems.append("the B_DIRECT check missed a boundary " + what)
     # (NVIDIA NGX records into cmd itself as well: each create/evaluate after a B_DIRECT boundary; control: one removed)

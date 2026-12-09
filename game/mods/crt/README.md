@@ -9,7 +9,7 @@ filter Off it holds no effect, so the renderer makes no pass and no image.
 
 ## Settings and keys
 
-- `crt_filter` (choice, Off; Graphics tab, Screen): the filter.
+- `crt_filter` (choice, Off; Display tab, CRT filter): the filter.
 - `crt_lines` (choice: 240, 480, 720; 240; shown while the filter is on): the virtual raster.
 
 Both are kept in `longshot_options.ini`. No keys.

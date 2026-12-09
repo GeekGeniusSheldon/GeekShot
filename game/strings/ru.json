@@ -46,7 +46,7 @@
  "Longshot's menu stopped": "Меню Longshot остановлено",
  "The menu's system mod (%s) stopped after %s faults, so this is the fallback. The last: %s": "Системный мод меню (%s) остановлен после %s сбоев, поэтому показано запасное меню. Последний: %s",
  "Restart the menu": "Перезапустить меню",
- "%ux%u (native)": "%ux%u (нативное)",
+ "%ux%u (Native)": "%ux%u (Нативное)",
  "Compact": "Компактно",
  "Full size": "Полный размер",
  "Type it: Enter sets it, Esc puts it back.": "Введите: Enter задаёт, Esc возвращает как было.",

@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use api::disk::{Disk, DiskError, Entry, EntryKind, MemDisk, OsDisk};
+use api::disk::{Disk, DiskError, EditLock, Entry, EntryKind, MemDisk, OsDisk};
 
 /// The fake game's user folder: its stores live here, in memory.
 pub const USER: &str = "/longshot-fake-game/user";
@@ -64,5 +64,8 @@ impl Disk for TestDisk {
     }
     fn make_dirs(&self, path: &Path) -> bool {
         Self::ours(path) && self.mem.make_dirs(path)
+    }
+    fn edit_lock(&self, _profile: &Path) -> Option<EditLock> {
+        Some(EditLock::none())
     }
 }

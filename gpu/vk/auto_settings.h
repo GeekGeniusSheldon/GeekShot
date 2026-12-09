@@ -9,6 +9,8 @@
 #include <cstdio>
 #include <cstring>
 
+#include "gpu_clock.h"   // (DeckVariant: which Deck the reported name is, the one place those names live)
+
 namespace auto_settings {
 
 enum Vendor : int { OTHER = 0, NVIDIA = 1, AMD = 2, INTEL = 3 };
@@ -17,6 +19,13 @@ struct Hardware {
     int vendor = OTHER;
     bool integrated = false;
     bool handheld = false;      // (a Steam Deck or another handheld PC: its own small screen and a shared memory budget)
+    gpu_clock::DeckVariant deck = gpu_clock::kNotDeck;
+                                // (which Steam Deck the PC is, as gpu_clock.h deck_variant weighed it: from the model the
+                                // machine names for itself (the LCD's Jupiter, the OLED's Galileo, host/deck_identity.h)
+                                // or, where that is not to be read, from the name its graphics chip reports (the LCD's
+                                // Custom GPU 0405, the OLED's 0932). kNotDeck for any other PC, handheld or not, and
+                                // compared against kNotDeck, never as a bool. The two Decks report the same memory and
+                                // the same screen, so only this answer tells them apart)
     bool mesh_native = true;    // (the card has mesh shaders, by its feature query; false: the fallback, the mesh programs as compute)
     bool mesh_as_compute = false;   // (this run runs them as compute all the same: RX_VK_MESH_SHADERS=compute, or Linux AMD's
                                     // Automatic. The card's tier is its own: not for the choice nor the fingerprint)
@@ -41,12 +50,17 @@ struct Choice {
     int tier = 0;               // (the preset whose scaling holds: 1 Minimum ... 5 Ultra; VRAM budgets: texture_budget.h)
     int upscaler = 0;
     int resolution = 0;         // (0: the tier's own, as the preset sets it)
+    gpu_clock::DeckVariant deck = gpu_clock::kNotDeck;
+                                // (gpu_clock.h's DeckVariant: kDeckLcd / kDeckOled, kNotDeck for any other PC. Its picture
+                                // holds at the panel's own size: its measured verdict is never made into a step in play
+                                // (publish_load below, vk_auto.cpp auto_tune_measure))
     char why[480] = {};
 };
 
 // (upscaler_rows.h's, kept here so the rules compile on their own; the test checks they agree)
 enum { GAME = 0, DLSS = 1, FSR4 = 4 };
-enum { RES_QUALITY = 3, RES_PERFORMANCE = 4, RES_BALANCED = 5, RES_ULTRA_PERFORMANCE = 6 };
+// (RES_FULL is the Render resolution's 100%: the picture at the Output resolution's own size)
+enum { RES_FULL = 1, RES_QUALITY = 3, RES_PERFORMANCE = 4, RES_BALANCED = 5, RES_ULTRA_PERFORMANCE = 6 };
 
 // The Render resolution each preset sets (longshot-game engine_rules PRESETS; tests/test_auto_settings.py checks they agree):
 // the tier's own, with the game's own upscaler
@@ -111,10 +125,44 @@ inline Choice choose(const Hardware& h) {
         c.resolution = RES_ULTRA_PERFORMANCE;
         add(c, "4 threads or fewer: the game's own at 33%");
     }
+    // (the Steam Deck, LCD and OLED alike: the row at 100% of its Output resolution, which is what Deck players pick by
+    // hand. Minimum's 50% is 640x400 on the Deck's 1280x800 screen, which Deck players read as a blurry game and work
+    // around by picking 100% themselves, and asking which settings to use (issue #1377). What 100% lands on is the Output
+    // resolution's business, not this row's: output.rs default_size gives a Deck its screen's own size whenever that has
+    // fewer pixels than the game's 2560x1440, and settings_now.rs output_fact leaves a handheld start's Output resolution
+    // the host's, so at its own screen 100% is the panel's 1280x800 - both panels are 1280x800 (Valve's spec for the LCD
+    // and the OLED), so the one row covers both variants. Started docked to a bigger display, hos_output_default gives the
+    // game's own docked start size instead (2560x1440, or a saved output_res), and 100% is that size: the row is a share of
+    // the Output resolution, never a cap on a monitor the player chose.
+    // Measured on both rows on an LCD Deck at nightly-1354 in the scene that runs worst on it here (Kokiri Forest's turn
+    // and move cell): 44 fps at 50% against 35 at 100%, about 18% of the frame, no frame over 60 ms in either arm, and the
+    // sharper picture is what the Deck's players ask for (pull request #3502; the OLED is asked for). Only the Deck, by
+    // its model or its reported name: another handheld keeps Minimum's own, which has not been measured here)
+    if (h.deck != gpu_clock::kNotDeck) {
+        c.deck = h.deck;
+        c.resolution = RES_FULL;   // (the menu's 100%: upscaler_rows.h percent(1), which its own arm below pins)
+        add(c, h.deck == gpu_clock::kDeckOled
+                   ? "Steam Deck OLED: 100% of its Output resolution, its panel's 1280x800 at its own screen"
+                   : "Steam Deck LCD: 100% of its Output resolution, its panel's 1280x800 at its own screen");
+    }
     return c;
 }
 
 // The hardware's fingerprint (LsCapabilities.auto_fingerprint): the game chooses again when its auto_for setting is another
+// (longshot-game settings_now start_facts). What is in it, and what that costs a Deck:
+// - the card's reported ids and its bucketed video memory, the screen's size, and whether the build has DLSS or FSR 4 and the
+//   card has mesh shaders. A driver update that reports different ids, or a Deck docked to another display before it
+//   launches, changes it, and the game runs Auto's choice again for that screen. That is main's rule, unchanged here. The
+//   re-choice is not free on any PC: it re-applies the preset's rows and clears the tuning's history (settings_now.rs
+//   start_facts and its auto_steps/auto_tuned clearing), so a Deck that had stepped its row by the old rule gets the row
+//   this rule picks. What this change makes harmless is the outcome, not the cost: the row is the menu's 100% whatever the
+//   screen is (choose below, and the docked arms in tests/test_auto_settings.cpp).
+// - not which Deck it is, not even being a Deck: a Deck that already has settings for its hardware is not made to choose
+//   again by this change. So a Deck that picked Auto before it existed keeps the row it was given until its hardware
+//   changes or its player sets the Quality preset row to another preset and back to Auto, which chooses again. A player who
+//   changed the Render resolution by hand is on Custom by then and keeps their own (settings_now.rs), which is the group
+//   that already fixed this for themselves (pull request #3502, and the owner's call of 2026-12-08 that the re-pick is the
+//   way to reach the rest)
 inline uint64_t fingerprint(const Hardware& h, uint32_t vendor_id, uint32_t device_id) {
     uint64_t f = 1469598103934665603ull;
     const uint64_t parts[] = {vendor_id, device_id, h.vram_mb >> 8, (uint64_t)h.screen_w, (uint64_t)h.screen_h,
@@ -157,6 +205,16 @@ inline Load measure(Tuning& t, float gpu_ms, float draws, float fps, float cap_f
     if (missed && g < 0.9f * budget && g < 0.75f * (1000.0f / f)) return LOAD_CPU;
     if (!missed && g < 0.5f * budget) return LOAD_ROOM;
     return LOAD_HELD;
+}
+
+// Whether this run's measured verdict becomes a fact the game can step on (LsRendererStatus.auto_load, which
+// longshot-game settings_now takes as engine_rules auto_tune: a step lighter or heavier). LOAD_NONE never does anywhere:
+// it means the windows are still gathering. A Steam Deck's picture is its own panel's, and from there the ladder has one
+// way to go, back to Minimum's blur (auto_settings.h choose's Deck rule, pull request #1377), so on a Deck the verdict is
+// measured and logged for the bug report and never published. A player who wants the smaller picture sets the row
+// themselves, which leaves Auto for Custom, and the step is theirs (tests/test_auto_settings.cpp runs these arms)
+inline bool publish_load(gpu_clock::DeckVariant deck, Load load) {
+    return load != LOAD_NONE && deck == gpu_clock::kNotDeck;
 }
 
 } // namespace auto_settings

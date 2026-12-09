@@ -28,6 +28,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 from area_settings import setting  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from menu_model_fixture import renderer_text   # noqa: E402
+from srccut import block  # noqa: E402
 
 DRIVER = r'''#include "vk_bug_report.h"
 #include <atomic>
@@ -150,10 +151,19 @@ def wiring():
     replay = (ROOT / "gpu" / "vk" / "vk_replay.cpp").read_text(encoding="utf-8")
     nxt = replay[replay.index("int shot_ask_next("):]
     check("return shot_ask(path, -1, done, ctx);" in nxt[:nxt.index("\n")], "shot_ask_next does not ask for the next present")
-    record = replay[replay.index("void shot_ask_record("):]
-    record = record[:record.index("\n}\n")]
-    check("blit_crop(cmd, src, sw, sh, crop, ask_image," in record and "menu" not in record and "ReportShot" not in replay,
-          "the picture is not copied from the game's frame into shot_ask's own image, or the menu is drawn into it")
+    request = block(replay, "int shot_ask(const char* path,")
+    enqueue = block(replay, "int shot_ask_of(const char* path,")
+    check("return shot_ask_of(path, after, done, ctx, false);" in request
+          and "ShotPairDone pair_done = nullptr" in enqueue
+          and "shot_asks.push_back({path, after, done, ctx, full, pair_done});" in enqueue,
+          "the bug report must continue to request an ordinary clean shot")
+    record = block(replay, "void shot_ask_record(")
+    pair = block(record, "if (a.pair_done) {")
+    draw_hud = "record_test_capture(cmd, ask_image, ask_view, w, h)"
+    check("blit_crop(cmd, src, sw, sh, crop, ask_image," in record and "ReportShot" not in replay
+          and record.index("vkCmdCopyImageToBuffer(cmd, ask_image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, ask_buf,")
+          < record.index(pair) and draw_hud in pair and "record_test_capture" not in record.replace(pair, ""),
+          "the clean image must be copied before any HUD, and only a paired request may draw the HUD")
     travel = (ROOT / "game" / "crates" / "game-core" / "src" / "travel.rs").read_text(encoding="utf-8")
     check('log::info(&format!("map: {line}"));' in travel and "m.text(layout::SEQ_CURRENT_BANC)" in travel,
           "the host does not log the map (Sequence_CurrentBanc) the report's place comes from")

@@ -53,7 +53,8 @@ export default {
     await game.frames(1);
     const row = game.menuRow("colour_vision");
     assert.ok(row);
-    assert.deepEqual([row!.tab, row!.section, row!.order], ["graphics", "accessibility", 0]);
+    // (the Display tab's Accessibility section, 2026-12-07; before it, Graphics' Accessibility page)
+    assert.deepEqual([row!.tab, row!.section, row!.order], ["display", "accessibility", 0]);
     assert.ok(row!.presetExempt);
     game.setSetting("colour_vision", 2);
     await game.frames(1);

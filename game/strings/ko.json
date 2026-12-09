@@ -46,7 +46,7 @@
  "Longshot's menu stopped": "Longshot 메뉴가 중지되었습니다",
  "The menu's system mod (%s) stopped after %s faults, so this is the fallback. The last: %s": "메뉴의 시스템 모드(%s)가 오류 %s회 후 중지되어 대체 메뉴를 표시합니다. 마지막 오류: %s",
  "Restart the menu": "메뉴 다시 시작",
- "%ux%u (native)": "%ux%u (네이티브)",
+ "%ux%u (Native)": "%ux%u (네이티브)",
  "Compact": "컴팩트",
  "Full size": "전체 크기",
  "Type it: Enter sets it, Esc puts it back.": "입력하세요: Enter로 정하고, Esc로 되돌립니다.",

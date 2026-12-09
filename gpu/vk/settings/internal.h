@@ -95,6 +95,9 @@ const char* framegen_maker_name();   // (vk_stats.cpp)
 int fps_cap_now();                   // (vk_stats.cpp: the frame rate cap in effect)
 double fps_target_ms();              // (vk_stats.cpp: the frame time the game runs to, 0 none)
 void stats_tick();                   // (vk_stats.cpp: settings/tick.cpp's, each present)
+std::string hardware_cpu_name(std::string name);
+std::string hardware_gpu_name(std::string name);
+const std::string& test_run_name();
 extern std::atomic<bool> startup_on; // (vk_startup.cpp: the start-up screen is up)
 bool filter_needed();                // (settings/caps.cpp: the window is not the picture's size)
 void probe_upscalers_first();        // (settings/caps.cpp: the upscalers asked before an answer that says what runs)
