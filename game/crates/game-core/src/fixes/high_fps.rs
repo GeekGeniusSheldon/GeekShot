@@ -78,6 +78,11 @@
 //!   plane of her up vector, banked while she turns, which swings it a fixed angle a frame. At 144 fps (not yet at 120) the swing
 //!   outweighs the turn: she never comes within the 5 degrees that end it, and events that wait for her (a small chest's
 //!   award) run to their 6-second limit. The swing is scaled by the step.
+//! - **The follow camera's centering** (f_80644c80, its state 3; camera.followSpeed): the camera turns behind a running
+//!   Link at a speed whose target is made from how far Link moved since the camera's last update, not divided by the
+//!   step, while the eases of that speed and of the yaw are scaled by it: at 120 fps the move and the target are half a
+//!   60 fps frame's, and the camera turned behind Link at half the speed (24 degrees a second against 49, measured).
+//!   While the step is under 1 the distance is divided by it; under 60 fps (a step over 1) the game's is kept.
 //! - **The saved steering rate** (steer.rate*): the game's multiply, or a divide while the step is under 1.
 //!
 //! `HOS_FPS_LOG` (off unless set on, the switches' rule): what they do, every 600 calls.
@@ -463,6 +468,20 @@ pub fn navi_heading_rule(heading: [f32; 3], up: [f32; 3], step: f32, timed: bool
     let rise = -(up[0] * sin + up[2] * cos) / up[1];
     let level = 1.0 / rise.hypot(1.0);
     Some([sin * level, rise * level, cos * level])
+}
+
+/// The distance the follow camera's target speed is made from (f_80644c80, its state 3), as a float's bits: `dist_bits`
+/// the game's, how far Link moved since the camera's last update (its horizontal distance from the last update's
+/// position), `step` the frame's. The game makes that speed from the distance over a parameter, capped at 1, but does
+/// not divide it by the step, so a short frame's move halves the speed the camera turns behind Link by at 120 fps. On a
+/// frame under a 60 fps one the distance returned is a 60 fps frame's move; the game's own otherwise.
+#[must_use]
+pub fn follow_distance_rule(dist_bits: u32, step: f32, timed: bool) -> u32 {
+    let dist = float(dist_bits);
+    if !timed || !(step > 0.0 && step < 1.0) || !dist.is_finite() {
+        return dist_bits;
+    }
+    bits(dist / step)
 }
 
 /// A driven body's last target given, the game's then, its body and Link's update count then.
@@ -1345,6 +1364,26 @@ pub(crate) fn on_navi_turn_heading(cx: &mut SiteCx<'_, '_>) -> i32 {
     0
 }
 
+/// camera.followSpeed (after `fsqrt s0, s0`): the distance Link moved since the camera's last update, before it is
+/// divided by the camera's parameter, a 60 fps frame's move. The frame's step, as Navi's turn takes it; the camera's own
+/// (s10, its update's [x1+8]) was the same value at every update read in the game, at 60 and at 120 fps.
+fn camera_follow_speed_site(g: &mut GuestCtx<'_>) {
+    if !timed() {
+        return;
+    }
+    let step = frame_step_bits().map_or(0.0, float);
+    let dist = low32(g, layout::FOLLOW_DIST_VREG);
+    let v = follow_distance_rule(dist, step, true);
+    if v != dist {
+        set_low32(g, layout::FOLLOW_DIST_VREG, v);
+    }
+}
+
+pub(crate) fn on_camera_follow_speed(cx: &mut SiteCx<'_, '_>) -> i32 {
+    camera_follow_speed_site(cx.guest());
+    0
+}
+
 /// This module's engine callbacks, by site (for `engine::install`).
 pub(crate) const ENGINE_CALLBACKS: &[(&str, SiteFn)] = &[
     ("cloth.solve", on_cloth_solve),
@@ -1376,6 +1415,7 @@ pub(crate) const ENGINE_CALLBACKS: &[(&str, SiteFn)] = &[
     ("jump.takeoffSpeed", on_jump_takeoff_speed),
     ("jump.takeoffVelocity", on_jump_takeoff_velocity),
     ("navi.turnHeading", on_navi_turn_heading),
+    ("camera.followSpeed", on_camera_follow_speed),
 ];
 
 #[cfg(test)]
@@ -1758,6 +1798,126 @@ mod tests {
         assert!(dot.abs() < 1e-5, "in up's plane: {got:?}");
         let same = navi_heading_rule(h, [0.0, 1.0, 0.0], 0.5, true).expect("a short frame's");
         assert!(same.iter().zip(&h).all(|(a, b)| (a - b).abs() < 1e-5), "no bank: {same:?}");
+    }
+
+    /// Link's move in one 60 fps frame, running: a round number chosen for the model, not one read from the game. What
+    /// matters is the shape: a short frame's move is the same fraction of it as the frame is of a 60 fps frame's.
+    const LINK_RUN: f32 = 0.05;
+    /// The distance parameter (+0x1c0) the distance is divided by: chosen for the model; what matters is that a running
+    /// Link's 60 fps move is under it, so the speed is not capped at 1 and a shorter move gives a slower camera.
+    const FOLLOW_PARAM: f32 = 0.2;
+    /// The rest of the target speed: one factor standing for the parts of it that don't change with the step. Chosen for
+    /// the model.
+    const FOLLOW_GAIN: f32 = 0.05;
+
+    /// The follow camera's target speed for a distance, in the shape of f_80644c80's (0x806473d8-0x806474a4).
+    fn follow_target(dist: f32) -> f32 {
+        FOLLOW_GAIN * (dist / FOLLOW_PARAM).min(1.0)
+    }
+
+    /// One update of a model of f_80644c80's state 3 while Link runs: the distance through the rule, the target speed
+    /// from it, the speed (+0x1bc) eased toward it, and the yaw (+0x1a4) eased toward `heading` (degrees) by that speed.
+    /// The eases have the game's shape, each already scaled by the step (an ease of 1 - k^step, a floor on the speed's
+    /// rise proportional to the step, a clamp proportional to the step), so the distance is the one input that isn't;
+    /// their coefficients are chosen for the model, not the game's.
+    fn follow_update(speed: &mut f32, yaw: &mut f32, heading: f32, step: f32, timed: bool) {
+        let dist = f32::from_bits(follow_distance_rule((LINK_RUN * step).to_bits(), step, timed));
+        let target = follow_target(dist);
+        let curve = (*speed / (0.5 * target)).clamp(0.0, 1.0);
+        let mut d = (target - *speed) * (1.0 - 0.99f32.powf(step));
+        let least = 0.0005 * step * curve;
+        if d > 0.0 && d < least {
+            d = least;
+        }
+        *speed = (*speed + d.clamp(-5.0 * step, 5.0 * step)).min(target);
+        let rate = 1.0 - (1.0 - *speed).powf(0.5);
+        let mut angle = heading - *yaw;
+        angle -= 360.0 * ((angle + 180.0) / 360.0).floor();
+        *yaw += angle * (1.0 - (1.0 - rate).powf(step));
+    }
+
+    /// The degrees the camera turns in a second toward a heading 90 degrees off, from `speed`.
+    fn follow_second(fps: u16, timed: bool, speed: f32) -> f32 {
+        let step = 60.0 / f32::from(fps);
+        let (mut speed, mut yaw) = (speed, 0.0);
+        for _ in 0..fps {
+            follow_update(&mut speed, &mut yaw, 90.0, step, timed);
+        }
+        yaw
+    }
+
+    #[test]
+    fn the_camera_turns_behind_link_as_fast_above_60_fps_as_at_60() {
+        // (Link running for a while: the speed at 60 fps's target; and Link starting to run, the speed from 0)
+        for start in [follow_target(LINK_RUN), 0.0] {
+            let at_60 = follow_second(60, false, start);
+            for fps in [90, 120, 144, 240] {
+                let got = follow_second(fps, true, start);
+                let d = (got - at_60).abs();
+                assert!(d < 1.0, "{fps} fps from {start}: {got} degrees in a second, 60 fps's {at_60}");
+            }
+        }
+        // (the game's own distance at 120 fps: half the move, half the target, the speed held at it)
+        let running = follow_target(LINK_RUN);
+        let (at_60, game) = (follow_second(60, false, running), follow_second(120, false, running));
+        assert!(game < 0.7 * at_60, "the game's own at 120 fps: {game} degrees, 60 fps's {at_60}");
+    }
+
+    #[test]
+    fn the_follow_distance_is_the_games_at_a_whole_step_and_at_a_cap_of_60() {
+        let d = bits(0.025);
+        assert_eq!(follow_distance_rule(d, 0.5, false), d, "a cap of 60");
+        assert_eq!(follow_distance_rule(d, 1.0, true), d, "a 60 fps frame");
+        assert_eq!(follow_distance_rule(d, 2.0, true), d, "a longer one");
+        assert_eq!(follow_distance_rule(d, 0.0, true), d, "no step");
+        assert_eq!(follow_distance_rule(d, -0.5, true), d);
+        assert_eq!(follow_distance_rule(d, f32::NAN, true), d);
+        assert_eq!(follow_distance_rule(0, 0.5, true), 0, "Link standing");
+        assert_eq!(follow_distance_rule(bits(f32::NAN), 0.5, true), bits(f32::NAN));
+        assert_eq!(follow_distance_rule(d, 0.5, true), bits(0.05), "a short frame's: a 60 fps frame's move");
+        assert_eq!(follow_distance_rule(d, 0.25, true), bits(0.1));
+    }
+
+    #[test]
+    fn the_follow_speed_callback_gives_the_divide_a_60_fps_frames_move() {
+        use crate::engine::run_site;
+        use crate::locations;
+        use host_sys::fake;
+
+        // (the time slot, its object and the time it points to, where frame_step_bits reads the step: made-up addresses)
+        let (slot, object, time) = (0x8900_0000, 0x8900_1000, 0x8900_2000);
+        fake::reset();
+        locations::fake::reset();
+        locations::fake::set(Location::time_slot, slot);
+        fake::map(slot, 8);
+        fake::map(object, 8);
+        fake::map(time, 0x20);
+        fake::write_u64(slot, object);
+        fake::write_u64(object, time);
+        let seconds = ValueId::by_name("frame.seconds").expect("the frame.seconds value");
+
+        // The registered callback at the site, after the square root (s0, the rest of q0 zero as fsqrt leaves it) and
+        // before the divide by s4: what s0 holds for the divide. The other registers are the game's.
+        let run = |step: f32, timed: bool| {
+            fake::write(time + 0x10, &bits(step).to_le_bytes());
+            rules::set_value(seconds, if timed { u64::from(bits(1.0 / 120.0)) } else { 0 });
+            let mut regs = guest::Ctx::zeroed();
+            regs.vreg[0] = [u64::from(bits(0.025)), 0];
+            regs.vreg[4] = [u64::from(bits(FOLLOW_PARAM)), 0];
+            regs.vreg[10] = [u64::from(bits(step)), 0];
+            assert_eq!(run_site("camera.followSpeed", &mut regs), 0, "a data site: the game's code goes on");
+            assert_eq!((regs.vreg[0][0] >> 32, regs.vreg[0][1]), (0, 0), "q0 past s0 as fsqrt left it");
+            assert_eq!(regs.vreg[4][0], u64::from(bits(FOLLOW_PARAM)), "s4 untouched");
+            assert_eq!(regs.vreg[10][0], u64::from(bits(step)), "s10 untouched");
+            f32::from_bits(regs.vreg[0][0] as u32)
+        };
+        let short = run(0.5, true);
+        let (whole, longer, untimed) = (run(1.0, true), run(2.0, true), run(0.5, false));
+        rules::set_value(seconds, 0);
+        assert_eq!(short, 0.05, "a short timed frame: the divide takes a 60 fps frame's move");
+        assert_eq!(whole, 0.025, "a 60 fps frame: the game's distance");
+        assert_eq!(longer, 0.025, "a longer frame: the game's distance");
+        assert_eq!(untimed, 0.025, "a cap of 60: the game's distance");
     }
 
     #[test]

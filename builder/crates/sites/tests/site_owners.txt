@@ -9,7 +9,7 @@
 # the sound job's module sites (#2983) after sound.jobStep, 2026-12-02; event.skip (Debug > Skip cinematics, #3029) after
 # opening.skipQuery, 2026-12-03; the native mouse's other camera nodes (camera.aim to camera.lockOnPitch) after
 # camera.update, 2026-12-04; the sound stop queue's lock (sound.stopQueueAdd, #3455) after sound.systemUpdate, 2026-12-07; the sound system's held
-# update (sound.systemHeld) after sound.systemUpdate, 2026-12-09.
+# update (sound.systemHeld) after sound.systemUpdate, 2026-12-09; camera.followSpeed (#3618) after navi.turnHeading, 2026-12-08.
 
 text.letterStep	system/text
 opening.request	core
@@ -144,6 +144,7 @@ anim.loopPose	core
 steer.rateLower	core
 steer.rateUpper	core
 navi.turnHeading	core
+camera.followSpeed	core
 barrier.sleepClaim	core
 barrier.sleepGather	core
 barrier.sleepDone	core

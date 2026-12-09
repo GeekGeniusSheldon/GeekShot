@@ -260,6 +260,8 @@ pub mod high_fps {
     pub const NAVI_HEADING_VREGS: [usize; 3] = [0, 1, 2];
     /// ... her up vector (s8, s9, s10).
     pub const NAVI_UP_VREGS: [usize; 3] = [8, 9, 10];
+    /// camera.followSpeed: the distance Link moved since the camera's last update (s0).
+    pub const FOLLOW_DIST_VREG: usize = 0;
 }
 
 /// The texture heap's compaction ([`crate::fixes::tex_compact`]).

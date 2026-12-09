@@ -1819,6 +1819,26 @@ signature_offset = 0x9f8
 signature = "385943a8 0a140114 1e2a0823"   # (ldurb w8, [x29, #-0x6c]; and w20, w8, w20; fmul s3, s1, s10)
 builds.e0f3ccfa = { fn = "f_808b5ff0", offset = 0x9f8 }
 
+# The follow camera's centering above 60 fps (issue 3618; game_core::fixes::high_fps).
+[[site]]
+name = "camera.followSpeed"
+engine = "hos_site_camera_follow_speed"
+doc = "The follow camera has measured how far Link moved since its last update (s0), before it divides that by its parameter (s4); s10 the camera's step"
+at = "after"
+shape = "data"
+thread = "worker"
+args = ["s0:f32:distance", "s4:f32:param", "s10:f32:step"]
+# e0f3ccfa: The follow camera's centering above 60 fps (issue 3618; game_core::fixes::high_fps). f_80644c80, the player
+# camera's update, in its state 3 (the block camera.followYaw jumps past): the target of the speed it turns behind Link
+# by (+0x1bc) is made from the horizontal distance between Link's position and the last update's (the shared state's
+# +0x98 and +0xa4) over the parameter +0x1c0, capped at 1. Its eases of that speed and of the yaw (+0x1a4) are scaled by
+# the step (s10), the distance is not: a short frame's move made the target, and the centering, slower above 60 fps.
+# The callback gives a 60 fps frame's move (the distance over the frame's step) while the step is under 1. The function
+# is camera.update's; the guard checks the code the callback relies on around the site: the parameter's load, the square
+# root the site follows, and the divide and the clamp that take s0 after it.
+guards = [{ offset = 0x2788, signature = "bd41c264 1e21c000 1e241800 1e282000 1e20cd0b" }]   # (ldr s4, [x19, #0x1c0]; fsqrt s0, s0; fdiv s0, s0, s4; fcmp s0, s8; fcsel s11, s8, s0, gt)
+builds.e0f3ccfa = { fn = "f_80644c80", within = "camera.update", offset = 0x278c }
+
 # The game's job barriers waiting for their work (game_core::fixes::barrier has the protocol and why; HOS_GAME_BARRIER_WAIT, on
 # by default).
 [[site]]
