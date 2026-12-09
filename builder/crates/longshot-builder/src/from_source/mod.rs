@@ -363,6 +363,31 @@ fn compile(ready: &Ready, fs: &Path, jobs: usize, r: &Reporter) -> Result<PathBu
         .map_err(|e| Error::player("builder_compile_failed", e))
 }
 
+/// The command line [`hand_over`] gives the commit's own builder: `from-source --self` with the archive downloaded,
+/// the commit, and the repository it came from (`url`, when this program downloaded it), so its `source.json` says so.
+pub(crate) fn hand_over_args(
+    archive: &Path,
+    commit: &str,
+    version: &str,
+    out: &Path,
+    url: Option<&str>,
+    jobs: Option<usize>,
+    json: bool,
+) -> Vec<std::ffi::OsString> {
+    let mut a: Vec<std::ffi::OsString> = ["from-source", "--self", "--archive"].map(Into::into).into();
+    a.push(archive.into());
+    a.extend(["--commit", commit, "--name", version, "--out"].map(Into::into));
+    a.push(out.into());
+    if let Some(url) = url {
+        a.extend(["--url", url].map(Into::into));
+    }
+    if let Some(n) = jobs {
+        a.extend(["--jobs".into(), n.to_string().into()]);
+    }
+    a.extend(["--output", if json { "json" } else { "text" }].map(Into::into));
+    a
+}
+
 /// The rest handed to the commit's own `builder`, which says its events itself, and its exit status this process's.
 fn hand_over(
     builder: &Path,
@@ -374,15 +399,7 @@ fn hand_over(
     json: bool,
 ) -> ! {
     let mut c = build_core::child::command(builder);
-    c.args(["from-source", "--self", "--archive"]).arg(&ready.archive);
-    c.args(["--commit", &ready.commit, "--name", version, "--out"]).arg(out);
-    if let Some(url) = url {
-        c.args(["--url", url]);
-    }
-    if let Some(n) = jobs {
-        c.args(["--jobs", &n.to_string()]);
-    }
-    c.args(["--output", if json { "json" } else { "text" }]);
+    c.args(hand_over_args(&ready.archive, &ready.commit, version, out, url, jobs, json));
     let code = match build_core::child::status(&mut c) {
         Ok(s) => s.code().unwrap_or(1),
         Err(e) => {
