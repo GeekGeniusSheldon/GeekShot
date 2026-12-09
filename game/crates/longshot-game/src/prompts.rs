@@ -13,18 +13,6 @@ use sysmod_prompts::guide::{Placement, PreparedGuide};
 
 mod guide_text;
 
-unsafe extern "C" {
-    fn pg_prepare_startup(
-        geometry: *const u8,
-        size: usize,
-        bind: *const i32,
-        result: *mut Placement,
-        textures: *const *mut u8,
-        lengths: *const usize,
-        gobs: *const i32,
-    ) -> i32;
-}
-
 /// `game.h`'s `GamePromptsRun`: a run over a game file (its offset, length, place in the list chosen, bytes).
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
@@ -122,21 +110,16 @@ pub unsafe extern "C" fn game_prompts_guide_prepare(
     if lease.try_lock().is_err() {
         return core::ptr::null();
     }
-    PreparedGuide::prepare(metadata, &layout, &textures, |placement, mut pictures, gobs| {
-        let lengths = pictures.each_ref().map(|pixels| pixels.len());
-        let pointers = pictures.each_mut().map(|pixels| pixels.as_mut_ptr());
-        // SAFETY: the five separate slices, their lengths and the logical pad positions match the solver's
-        // fixed array sizes. All remain valid during the call and the solver does not retain any of them.
+    PreparedGuide::prepare(metadata, &layout, &textures, |placement, pictures, gobs| {
+        // SAFETY: the mod's Placement is laid out as the solver's PgStartupPlacement, and lives through the call.
         unsafe {
-            pg_prepare_startup(
-                geometry.as_ptr(),
-                geometry.len(),
-                bind.as_ptr(),
-                placement,
-                pointers.as_ptr(),
-                lengths.as_ptr(),
-                gobs.as_ptr(),
-            ) != 0
+            host_sys::prompts::guide_startup(
+                geometry,
+                bind,
+                core::ptr::from_mut::<Placement>(placement).cast(),
+                pictures,
+                &gobs,
+            )
         }
     })
     .map_or(core::ptr::null(), |page| Box::into_raw(Box::new(StartupGuide { page, _lease: lease })).cast())

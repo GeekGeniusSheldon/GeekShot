@@ -933,7 +933,8 @@ fn the_exclusive_monitor_reads_and_writes_guest_memory_sequentially_consistent()
             .output()
             .unwrap();
         assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
-        let text = std::fs::read_to_string(&ll).unwrap();
+        // (clang on Windows writes the IR with CRLF line ends)
+        let text = std::fs::read_to_string(&ll).unwrap().replace("\r\n", "\n");
         for (name, _, loads, swaps, marking) in &wrappers {
             let at = text.find(&format!(" @t_{name}(")).unwrap_or_else(|| panic!("no t_{name}"));
             let body = &text[at..at + text[at..].find("\n}\n").expect("the function's end")];

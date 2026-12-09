@@ -3,7 +3,9 @@
 After VK_ERROR_DEVICE_LOST the replay went on: no submission completed again, so no capture or staging arena was let
 go, and system memory filled until the window was closed. Every VK_ERROR_DEVICE_LOST in vk_replay.cpp must now go to
 device_lost(), and none to checkpoints_report() alone: `device_lost();`, or `device_lost(why);` where the report names
-the call that failed (SlotBegin::check). LOST_FORM is that form, tried first on lines that must and must not pass.
+the call that failed (SlotBegin::check). LOST_FORM is that form, tried first on lines that must and must not pass. A
+check may also be braced and log first (the present gate's CPU release, #3570): logf lines, then device_lost as the
+block's last statement, nothing conditional (BRACED_BODY, tried first on blocks that must and must not pass).
 device_lost() is cut into a fixture with checkpoints_report() and replay_fatal() as spies, and called from several threads at once: the report must be written exactly once, and the
 process must end (exit code 3) only after it is done, whichever thread gets there first.
 replay_fatal must write out the host's queued log (MkwVkHost.log_flush, host/rx_backend.c) before it ends the process:
@@ -31,6 +33,39 @@ LOST_FORM_CASES = [("if (r == VK_ERROR_DEVICE_LOST) device_lost();", True),
                    ("if (res == VK_ERROR_DEVICE_LOST) fatal_end(why);", False),   # (no report)
                    ("if (res == VK_ERROR_DEVICE_LOST) checkpoints_report();", False),   # (the process goes on)
                    ('if (res == VK_ERROR_DEVICE_LOST) logf("vk: lost");', False)]
+# (the other form, a braced check that logs first, as the present gate's CPU release does (#3570): logf lines, then
+# device_lost as its last statement, nothing conditional; its line opens the brace)
+BRACED_OPEN = re.compile(r"== VK_ERROR_DEVICE_LOST\) \{[ \t]*$")
+BRACED_BODY = re.compile(r"\s*(?:logf\([^;{}]*\);\s*)*device_lost\(\w*\);\s*")
+BRACED_CASES = [('if (r == VK_ERROR_DEVICE_LOST) {\n    logf("vk: lost at %d", 1);\n    device_lost();\n}', True),
+                ('if (r == VK_ERROR_DEVICE_LOST) {\n    logf("a");\n    logf("b %llu",\n         v);\n    device_lost(why);\n}', True),
+                ('if (r == VK_ERROR_DEVICE_LOST) {\n    device_lost();\n}', True),
+                ('if (r == VK_ERROR_DEVICE_LOST) {\n    logf("vk: lost");\n}', False),   # (the process goes on)
+                ('if (r == VK_ERROR_DEVICE_LOST) {\n    logf("vk: lost");\n    checkpoints_report();\n}', False),
+                ('if (r == VK_ERROR_DEVICE_LOST) {\n    if (once) device_lost();\n}', False),   # (conditional)
+                ('if (r == VK_ERROR_DEVICE_LOST) {\n    device_lost();\n    return;\n}', False),   # (something after it)
+                ('if (r == VK_ERROR_DEVICE_LOST) { // device_lost();\n    logf("vk: lost");\n}', False)]
+
+
+def lost_stray(text):
+    """The VK_ERROR_DEVICE_LOST checks of `text` (a line with it and `if (`) that may not end the process: neither
+    LOST_FORM on their line nor a braced block of BRACED_BODY (test_lost_wait_said.py reads this too)"""
+    stray = []
+    at = 0
+    for line in text.splitlines(keepends=True):
+        start, at = at, at + len(line)
+        if "VK_ERROR_DEVICE_LOST" not in line or "if (" not in line or LOST_FORM.search(line):
+            continue
+        if BRACED_OPEN.search(line.rstrip("\r\n")):
+            body_at = start + line.rindex("{") + 1
+            end, depth = body_at, 1
+            while depth and end < len(text):
+                depth += (text[end] == "{") - (text[end] == "}")
+                end += 1
+            if not depth and BRACED_BODY.fullmatch(text[body_at:end - 1]):
+                continue
+        stray.append(line.strip())
+    return stray
 
 
 def block(text, marker):
@@ -88,10 +123,13 @@ def main():
     for line, ends in LOST_FORM_CASES:
         if bool(LOST_FORM.search(line)) != ends:
             raise SystemExit("FAIL: LOST_FORM %s %s" % ("misses" if ends else "takes", line))
+    for snippet, ends in BRACED_CASES:
+        if (not lost_stray(snippet)) != ends:
+            raise SystemExit("FAIL: the braced form %s %r" % ("misses" if ends else "takes", snippet))
     sites = [line.strip() for line in replay.splitlines() if "VK_ERROR_DEVICE_LOST" in line and "if (" in line]
     if len(sites) < 4:
         raise SystemExit("FAIL: fewer VK_ERROR_DEVICE_LOST checks than the four known: update this test")
-    stray = [s for s in sites if not LOST_FORM.search(s)]
+    stray = lost_stray(replay)
     if stray:
         raise SystemExit("FAIL: a device lost that does not end the process: " + "; ".join(stray))
     # (the report is logf lines, which the host queues on Windows: replay_fatal writes the queue out before _Exit)

@@ -27,6 +27,58 @@ pub fn startup_file(key: &str) -> Option<PathBuf> {
     }
 }
 
+/// The System page's Guide for this launch (`host/prompt_guides.c` `pg_prepare_startup`): laid out from the controls'
+/// `geometry` and the 16 bindings `bind` (`HOS_SW_*` order), its placement written to `placement` and its pictures drawn
+/// into the five `textures` (`gobs`: each one's block height in GOBs); true when a page was made. The stand-in host's:
+/// false, the game's own Guide kept (as with no controller), so the game side's tests link without the host.
+///
+/// # Safety
+/// `placement` is writable and laid out as `host/prompt_guides.h`'s `PgStartupPlacement` (the prompts mod's
+/// `guide::Placement`). The solver keeps none of the pointers after the call.
+#[must_use]
+pub unsafe fn guide_startup(
+    geometry: &[u8],
+    bind: &[i32; 16],
+    placement: *mut core::ffi::c_void,
+    textures: [&mut [u8]; 5],
+    gobs: &[i32; 5],
+) -> bool {
+    #[cfg(not(feature = "fake"))]
+    {
+        unsafe extern "C" {
+            fn pg_prepare_startup(
+                geometry: *const u8,
+                size: usize,
+                bind: *const i32,
+                result: *mut core::ffi::c_void,
+                textures: *const *mut u8,
+                lengths: *const usize,
+                gobs: *const i32,
+            ) -> i32;
+        }
+        let lengths = textures.each_ref().map(|t| t.len());
+        let pointers = textures.map(<[u8]>::as_mut_ptr);
+        // SAFETY: the geometry and its length, 16 bindings, the caller's placement, five buffers with their lengths
+        // and five GOB heights: the solver's fixed array sizes, all alive for the call and kept by none of it.
+        unsafe {
+            pg_prepare_startup(
+                geometry.as_ptr(),
+                geometry.len(),
+                bind.as_ptr(),
+                placement,
+                pointers.as_ptr(),
+                lengths.as_ptr(),
+                gobs.as_ptr(),
+            ) != 0
+        }
+    }
+    #[cfg(feature = "fake")]
+    {
+        let _ = (geometry, bind, placement, textures, gobs);
+        false
+    }
+}
+
 /// The entry the prompts' font needs in a size table whose entry for the game's font is `entry`: `entry` when
 /// that fits, 0 when no prompts' font is served. The stand-in host's: `entry`.
 #[must_use]

@@ -536,6 +536,7 @@ int hos_fs_resolve_read(const char *guest, char *out, size_t cap);
 /* The button prompts' file for a RomFS path by its key (lower case, '/'), written into `out` (`cap` bytes, UTF-8,
    NUL-ended): 1 with one, 0 none. `mod_file`: a mod's file for the path (UTF-8), or null. */
 int hos_prompts_romfs(const char *key, const char *mod_file, char *out, size_t cap);
+/* The launch's accepted Guide resource, if this exact RomFS key belongs to it. */
 int hos_prompts_startup_file(const char *key, char *out, size_t cap);
 /* The entry the button prompts' font needs in a size table whose entry for the game's font is `entry`: `entry`
    when that fits, 0 when no prompts' font is served. */

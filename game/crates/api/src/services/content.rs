@@ -144,6 +144,24 @@ fn word_ok(s: &str, max: usize, underscore: bool) -> bool {
 }
 
 impl Services {
+    /// (the fake game, modtool's) Waits until the reader's thread has answered every read (at most `limit`), so that
+    /// what it answered is settled at this frame, as the workers' turns are: a test's frames go by faster than the
+    /// game's, and a read asked at one frame would otherwise come a number of frames later that the PC's load decides.
+    /// `false` when a read still waits then (as `workers_settle`).
+    pub fn content_reads_settle(&self, limit: Duration) -> bool {
+        let waiting = Arc::clone(&self.content.borrow().waiting);
+        let t0 = std::time::Instant::now();
+        loop {
+            if *waiting.lock().unwrap_or_else(PoisonError::into_inner) == 0 {
+                return true;
+            }
+            if t0.elapsed() >= limit {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
     /// The content stage of a mod begins: its module's declarations are kept until [`Services::content_end`].
     /// `allow_saved`: the mod holds `save.flags` (saved flags may be declared).
     pub fn content_begin(&self, id: &ModId, default_language: &str, allow_saved: bool) {
@@ -264,6 +282,7 @@ impl Services {
                 }
             });
             if made.is_err() {
+                give_back(&s.waiting); // (no thread to count it down)
                 return Err(ApiError::host("the reader thread could not be started"));
             }
             s.reader = Some(tx);
@@ -271,6 +290,7 @@ impl Services {
         if let Some(tx) = &s.reader
             && let Err(e) = tx.send((job, promise, settle))
         {
+            give_back(&s.waiting); // (the read never reached the thread)
             (e.0).1.reject(ApiError::host("the reader thread is gone"));
         }
         Ok(())
@@ -279,6 +299,12 @@ impl Services {
     fn named(&self, cx: &CallCx<'_>, s: &str) -> String {
         if s.contains(':') { self.content_resolve(cx.mod_id, s).unwrap_or_else(|| s.to_owned()) } else { s.to_owned() }
     }
+}
+
+/// A read counted in `waiting` that will not reach the reader's thread: its count given back.
+fn give_back(waiting: &Mutex<usize>) {
+    let mut w = waiting.lock().unwrap_or_else(PoisonError::into_inner);
+    *w = w.saturating_sub(1);
 }
 
 fn language(o: &ReadTextOptions) -> ApiResult<Option<String>> {
@@ -455,6 +481,60 @@ impl ContentReadApi for Services {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::mpsc::Receiver;
+
+    use game_sites::MainThread;
+
+    use super::super::host::Hosts;
+    use crate::call::Settled;
+    use crate::disk::MemDisk;
+    use crate::value::Value;
+
+    /// A reader whose every answer waits until the test lets it go (one message on `go` a read).
+    struct HeldReader {
+        go: Mutex<Receiver<()>>,
+    }
+
+    impl ContentReader for HeldReader {
+        fn read(&self, _: &ReadJob) -> Result<Option<String>, (crate::error::ErrorClass, String)> {
+            let _ = self.go.lock().unwrap_or_else(PoisonError::into_inner).recv();
+            Ok(Some("\"held\"".into()))
+        }
+    }
+
+    fn answered(p: Promise, j: Json) {
+        p.resolve(Value::String(j.as_str().to_owned()));
+    }
+
+    /// The fake game's frame barrier (modtool's Session::frame): while the reader holds a read, the wait says so and
+    /// nothing is settled; once the reader answers, the wait ends and the answer is there to take at once, whatever the
+    /// PC's load. Without the wait the answer would come at a frame the reader's thread decides.
+    #[test]
+    fn a_frame_waits_for_a_held_read_and_takes_its_answer_at_once() {
+        let services = Services::for_tests(Arc::new(MemDisk::new()));
+        let (tx, rx) = channel();
+        services.set_hosts(Hosts { reader: Some(Arc::new(HeldReader { go: Mutex::new(rx) })), ..Hosts::default() });
+        let main = MainThread::for_tests();
+        let settlements = Arc::new(Settlements::default());
+        let job = ReadJob::Text { language: None, file: "ActorMsg/Enemy.msbt".into(), label: "x".into(), tags: false };
+        services.read_enqueue(job, settlements.promise(7), answered).unwrap();
+
+        assert!(!services.content_reads_settle(Duration::from_millis(50)), "the read is held: the wait says one waits");
+        assert!(settlements.take(&main).is_empty(), "nothing is answered while the reader holds it");
+
+        let go = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            tx.send(()).unwrap();
+        });
+        assert!(services.content_reads_settle(Duration::from_secs(5)), "the reader answered within the wait");
+        let taken = settlements.take(&main);
+        assert!(
+            matches!(taken.as_slice(), [(7, Settled::Whole(Ok(Value::String(s))))] if s == "\"held\""),
+            "the answer is there when the wait ends: {taken:?}"
+        );
+        go.join().unwrap();
+        assert!(services.content_reads_settle(Duration::ZERO), "nothing waits after it");
+    }
 
     #[test]
     fn names_are_words() {

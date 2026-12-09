@@ -183,7 +183,7 @@ int hos_mouse_native(void) { return -1; }
 int hos_mouse_in_game_menu(void) { return 0; }
 int hos_mouse_screen_buttons(uint32_t *down) { *down = 0; return 0; }   /* (Linux's game screens: none here) */
 int hos_mouse_item_choice(void) { return 0; }   /* (the item carousel not shown) */
-static int item_row_live, item_mouse_live;   /* (nn_hid.c's, npad_states' to read) */
+__attribute__((unused)) static int item_row_live, item_mouse_live;   /* (nn_hid.c's, npad_states' to read: not cut here) */
 int hos_mouse_captured_now(void) { return 0; }
 static int hos_pointer_held(void) { return 0; }
 void hos_mouse_native_free(int free) { (void)free; }

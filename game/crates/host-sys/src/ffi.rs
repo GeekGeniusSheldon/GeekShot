@@ -52,15 +52,7 @@ unsafe extern "C" {
     /// arguments). 1 when it ran.
     pub fn game_call(c: *mut Ctx, fn_addr: u64, sp: u64, nargs: c_int, args: *const u64, ret: *mut u64) -> c_int;
     /// `game_call` with what `more` adds.
-    pub fn game_call_more(
-        c: *mut Ctx,
-        fn_addr: u64,
-        sp: u64,
-        nargs: c_int,
-        args: *const u64,
-        ret: *mut u64,
-        more: *const GameCallMore,
-    ) -> c_int;
+    pub fn game_call_more(c: *mut Ctx, fn_addr: u64, sp: u64, nargs: c_int, args: *const u64, ret: *mut u64, more: *const GameCallMore) -> c_int;
     /// Runs the game's function at `fn_addr` on `c` as the lifted call would: with the registers as they are, and left
     /// as it leaves them. The same refusals as `game_call`. 1 when it ran.
     pub fn game_run(c: *mut Ctx, fn_addr: u64) -> c_int;
@@ -264,10 +256,7 @@ unsafe extern "C" {
     // ---- the game's settings as a typed snapshot (host/rx_backend.c, version 71: settings_link.rs) ----
     /// The snapshot handed to the renderer (`now`, and `at_start` for the settings that apply at the next start): 1
     /// taken.
-    pub fn rx_settings_apply(
-        now: *const crate::settings_abi::LsSettings,
-        at_start: *const crate::settings_abi::LsSettings,
-    ) -> c_int;
+    pub fn rx_settings_apply(now: *const crate::settings_abi::LsSettings, at_start: *const crate::settings_abi::LsSettings) -> c_int;
     /// What this PC can run, as the renderer knows it: 1 filled, 0 not yet.
     pub fn rx_capabilities(out: *mut crate::settings_link::LsCapabilities) -> c_int;
     /// The game's latest settings snapshot (longshot-game settings_now.rs), null before its first.
@@ -290,23 +279,13 @@ unsafe extern "C" {
     /// filled up to `cap` of them (the newest).
     pub fn rx_frame_samples(out: *mut crate::settings_link::LsStatsColumn, cap: c_int, since_ns: i64) -> c_int;
     /// A mod's screen effects (version 74): their count, `out` filled up to `cap` of them.
-    pub fn rx_renderer_effects(
-        mod_id: *const c_char,
-        out: *mut crate::settings_link::LsEffectStatus,
-        cap: c_int,
-    ) -> c_int;
+    pub fn rx_renderer_effects(mod_id: *const c_char, out: *mut crate::settings_link::LsEffectStatus, cap: c_int) -> c_int;
 
     // ---- the devices the Insert menu's settings name and its buttons drive (the game side's, api services/devices.rs). Playback devices (host/audio_output_devices.c), microphones (host/nn_audio_in.c), monitors (host/fullscreen_monitor.c), NFC tags (host/nn_nfp.c), the controller's vibration (host/pad_sdl.c) and the window (host/game_host.c, display.c, posix/display_sdl.c). Any thread's. ----
     /// The playback devices listed now.
     pub fn hos_audio_output_count() -> c_int;
     /// Playback device `index`: its endpoint ID and name, NUL-ended; 1, 0 past the last.
-    pub fn hos_audio_output_info(
-        index: c_int,
-        id: *mut c_char,
-        id_capacity: c_int,
-        name: *mut c_char,
-        name_capacity: c_int,
-    ) -> c_int;
+    pub fn hos_audio_output_info(index: c_int, id: *mut c_char, id_capacity: c_int, name: *mut c_char, name_capacity: c_int) -> c_int;
     /// The playback device chosen by its ID (`""` the system's default), taken by the audio thread.
     pub fn hos_audio_output_select(id: *const c_char);
     /// The microphones, listed again by this call.
@@ -321,14 +300,7 @@ unsafe extern "C" {
     /// The monitors listed now.
     pub fn hos_monitor_count() -> c_int;
     /// Monitor `index`: its preference ID and name, NUL-ended, and its HOS_MONITOR_* flags; 1, 0 past the last.
-    pub fn hos_monitor_get(
-        index: c_int,
-        id: *mut c_char,
-        id_capacity: c_int,
-        name: *mut c_char,
-        name_capacity: c_int,
-        flags: *mut c_int,
-    ) -> c_int;
+    pub fn hos_monitor_get(index: c_int, id: *mut c_char, id_capacity: c_int, name: *mut c_char, name_capacity: c_int, flags: *mut c_int) -> c_int;
     /// The monitor the game's window is on, its size: 1, or 0 before the monitors are known (host/fullscreen_monitor.c).
     pub fn hos_monitor_screen_size(width: *mut c_int, height: *mut c_int) -> c_int;
     /// The main screen's size (Windows' primary; Linux: the window's monitor, else the desktop): 1, or 0 where not known.
@@ -459,25 +431,13 @@ unsafe extern "C" {
     /// A `.zs` file of the RomFS decoded as it streams: `piece(arg, p, n)` for each decoded piece in order, which
     /// returns 0 to stop. 1 when the whole frame came and every piece was taken; 0 when there is no such file, it is
     /// not a frame this reads, or `piece` stopped.
-    pub fn hos_zs_romfs_stream(
-        rel: *const c_char,
-        piece: unsafe extern "C" fn(arg: *mut c_void, p: *const u8, n: usize) -> c_int,
-        arg: *mut c_void,
-    ) -> c_int;
+    pub fn hos_zs_romfs_stream(rel: *const c_char, piece: unsafe extern "C" fn(arg: *mut c_void, p: *const u8, n: usize) -> c_int, arg: *mut c_void) -> c_int;
     /// Level 0 of a texture of the game's BNTX files made RGBA8 by the renderer's CPU decoder (host/rx_backend.c over
     /// gpu/vk/texture_decode.cpp's `mkwvk_texture_decode`): `format` the BRTI's, `width` x `height` pixels, the Switch
     /// 2's block-linear layout with 2^`block_height_log2` GOBs a block, `size` bytes at `data`; `rgba` takes
     /// `width * height * 4` bytes. 1 done, 0 a format it does not take, -1 bad data, -2 no decoder yet (the renderer may
     /// still load), -3 none (it will not).
-    pub fn hos_texture_decode(
-        format: u32,
-        width: u32,
-        height: u32,
-        block_height_log2: u32,
-        data: *const c_void,
-        size: u64,
-        rgba: *mut u8,
-    ) -> c_int;
+    pub fn hos_texture_decode(format: u32, width: u32, height: u32, block_height_log2: u32, data: *const c_void, size: u64, rgba: *mut u8) -> c_int;
     /// `rel`'s spelling in the RomFS (a file or a folder), its letters in any case, into `out` (`cap` bytes): 1 with
     /// it; 0 when there is none.
     pub fn hos_romfs_case(rel: *const c_char, out: *mut c_char, cap: usize) -> c_int;
@@ -523,14 +483,7 @@ unsafe extern "C" {
     /// The wheel's notches since the last call, for a screen that takes only the wheel.
     pub fn hos_mouse_wheel_take() -> c_int;
     /// The free mouse over the game's menus: 1 shown, 2 hidden (the wheel only), 0 not the game's (and nothing).
-    pub fn hos_mouse_game_pointer(
-        x: *mut c_int,
-        y: *mut c_int,
-        w: *mut c_int,
-        h: *mut c_int,
-        pressed: *mut u32,
-        wheel: *mut c_int,
-    ) -> c_int;
+    pub fn hos_mouse_game_pointer(x: *mut c_int, y: *mut c_int, w: *mut c_int, h: *mut c_int, pressed: *mut u32, wheel: *mut c_int) -> c_int;
     /// 1 while the left mouse button is held (hos.h).
     pub fn hos_mouse_left_held() -> c_int;
 
@@ -616,29 +569,9 @@ unsafe extern "C" {
     /// Whether that kind (`HOS_NET_FETCH` 0, `HOS_NET_WEBSOCKET` 1, `HOS_NET_IPC` 2) can be had here: 1 or 0.
     pub fn hos_net_available(kind: c_int) -> c_int;
     /// What mod `mod_` may reach (nothing: withdrawn): 1 sent, 0 no engine. The acquire phase, one call at a time.
-    pub fn hos_net_grant(
-        mod_: u32,
-        id: *const c_char,
-        any: c_int,
-        lan: c_int,
-        origins: *const *const c_char,
-        norigins: c_int,
-        ipc: *const *const c_char,
-        nipc: c_int,
-    ) -> c_int;
+    pub fn hos_net_grant(mod_: u32, id: *const c_char, any: c_int, lan: c_int, origins: *const *const c_char, norigins: c_int, ipc: *const *const c_char, nipc: c_int) -> c_int;
     /// A connection opened: 1 sent (an opened event answers), 0 no engine.
-    pub fn hos_net_open(
-        mod_: u32,
-        conn: u32,
-        kind: c_int,
-        url: *const c_char,
-        method: *const c_char,
-        headers: *const c_char,
-        protocols: *const c_char,
-        body: *const u8,
-        body_len: usize,
-        timeout_ms: u32,
-    ) -> c_int;
+    pub fn hos_net_open(mod_: u32, conn: u32, kind: c_int, url: *const c_char, method: *const c_char, headers: *const c_char, protocols: *const c_char, body: *const u8, body_len: usize, timeout_ms: u32) -> c_int;
     /// A message or bytes sent, queued in order: 1, 0 no engine.
     pub fn hos_net_send(conn: u32, binary: c_int, data: *const u8, n: usize) -> c_int;
     /// A connection closed (a closed event follows): 1, 0 no engine.

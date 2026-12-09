@@ -1406,7 +1406,8 @@ update.on(() => {
     return;
   const s = inspect();
   // (a line each: a log line is cut at 239 bytes)
-  log.info(JSON.stringify({ total: s.totalMs, native: s.nativeMs, running: s.running, faults: s.faults }));
+  log.info(JSON.stringify({ total: s.totalMs, native: s.nativeMs, running: s.running, faults: s.faults,
+    fault: s.budget.frameFaultMs }));
   for (const m of s.mods)
     log.info(JSON.stringify([m.id, m.name, m.state, m.system, m.frameMs, m.budgetUsed, m.canRestart, m.canReload,
       m.claims, m.native]));
@@ -1433,10 +1434,14 @@ update.on(() => {
     const [snap, ...rest] = game.logs.map((l) => l.text).filter((t) => /^[[{]/.test(t)).map((t) => JSON.parse(t));
     const mods = rest.slice(0, 3), blog = rest[3];
     const native = { frameMs: 0.5, averageMs: 0, maxMs: 0, sitesMs: 0.25, siteCalls: 0, totalMs: 0, on: true };
-    assert.deepEqual(snap, { total: 2, native: 0.75, running: 2, faults: 2 });
+    const { fault, ...totals } = snap;
+    assert.deepEqual(totals, { total: 2, native: 0.75, running: 2, faults: 2 });
+    assert.ok(fault > 2, "the frame fault budget is over A's 2 ms");
+    // (A's share: its 2 ms of the frame fault budget, script's limits.rs MOD_FRAME_FAULT_NS, as inspect() gives it)
+    const share = Math.round((2 / fault) * 10000) / 10000;
     assert.deepEqual(mods, [
       ["system/insp", "Insp", "running", true, 0, 0, false, false, [], null],
-      ["mooki/a", "A", "running", false, 2, 0.25, false, false, ["camera"], native],
+      ["mooki/a", "A", "running", false, 2, share, false, false, ["camera"], native],
       ["mooki/b", "mooki/b", "stopped", false, 0, 0, true, false, [], null]]);
     assert.deepEqual(blog, [{ frame: 7, level: "warn", text: "b1" }]);
     assert.deepEqual(game.controls, [{ op: "setEnabled", id: "mooki/a", on: false }, { op: "restart", id: "mooki/b" }]);

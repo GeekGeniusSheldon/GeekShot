@@ -1337,6 +1337,46 @@ const struct GameProgramHookList *game_program_hooks(void);
 // `programs` and `ago` null or readable for `n` values each.
 void game_programs_seen(const uint64_t *programs, const int64_t *ago, uint32_t n);
 
+// Prepare one session's layout and line textures from the Builder's metadata and the startup bindings.
+//
+// # Safety
+// `layout` and `textures` obey [`base_of`]'s contract. `metadata` and `geometry` hold their given lengths. `bind`
+// holds the 16 logical pad positions. `lock_path` is null or a NUL-terminated UTF-8 cache ownership path.
+// All inputs are borrowed for this call. The result owns its bytes and cache lease until freed.
+const void *game_prompts_guide_prepare(const void *layout,
+                                       const void *textures,
+                                       const uint8_t *metadata,
+                                       size_t metadata_size,
+                                       const uint8_t *geometry,
+                                       size_t geometry_size,
+                                       const int32_t *bind,
+                                       const char *lock_path);
+
+// The count of Guide runs, and when `out` is supplied, append them in priority order after other prompt runs.
+//
+// # Safety
+// `guide` is null or a live result of [`game_prompts_guide_prepare`]. `out` is null or writable for `cap` runs.
+// The copied pointers remain valid while that guide lives.
+size_t game_prompts_guide_runs(const void *guide, int layout, struct GamePromptsRun *out, size_t cap, uint32_t first);
+
+// Whether a standard prompt run would write bytes reserved for the startup Guide.
+//
+// # Safety
+// `guide` is null or a live result of [`game_prompts_guide_prepare`].
+int game_prompts_guide_intersects(const void *guide, int layout, uint32_t off, uint32_t len);
+
+// Free a rejected or no longer needed Guide preparation.
+//
+// # Safety
+// `guide` is null or from [`game_prompts_guide_prepare`] and all users have finished borrowing its bytes.
+void game_prompts_guide_free(const void *guide);
+
+// Write a locale archive whose Guide icons come from the startup binding snapshot.
+//
+// # Safety
+// `key` and `out` are NUL-terminated. `bind` holds 16 readable pad positions for the duration of the call.
+int game_prompts_guide_texts(const char *key, const char *out, int face, const int32_t *bind);
+
 // `n` bytes at `bytes` read as a `.base` (copied): the base, or null when they are not one.
 //
 // # Safety
@@ -1372,14 +1412,6 @@ int game_prompts_base_at(const void *b, uint64_t off, void *dst, uint64_t n);
 //
 // `rel` and `out` NUL-terminated; `base` as [`game_prompts_base_size`]'s; the runs as [`runs`]' contract says.
 int game_prompts_patch(const char *rel, const void *base, const struct GamePromptsRun *rs, size_t n, const char *out);
-
-/* The built-in prompts mod's startup Guide. The pair's runs remain owned until game_prompts_guide_free. */
-const void *game_prompts_guide_prepare(const void *layout, const void *textures, const uint8_t *metadata,
-    size_t metadata_size, const uint8_t *geometry, size_t geometry_size, const int32_t *bind, const char *lock_path);
-size_t game_prompts_guide_runs(const void *guide, int layout, struct GamePromptsRun *out, size_t cap, uint32_t first);
-int game_prompts_guide_intersects(const void *guide, int layout, uint32_t off, uint32_t len);
-void game_prompts_guide_free(const void *guide);
-int game_prompts_guide_texts(const char *key, const char *out, int face, const int *bind);
 
 // The textures as served: their base and the runs written over it. 1 when they are a texture file known, and their
 // pool is looked for from now on.
@@ -1512,6 +1544,12 @@ int hos_mods_romfs(const char *rel, char *out, size_t cap);
 //
 // As `hos_mods_romfs`.
 int hos_mods_file(const char *rel, char *out, size_t cap);
+
+// Whether the same published mod layer table replaces any of the supplied files.
+//
+// # Safety
+//
+// `paths` is null or points to `n` valid path arguments, as in [`arg`].
 int hos_mods_replaces_any(const char *const *paths, size_t n);
 
 // Each entry the mods' layers have directly in the RomFS folder `rel`, given to `visit` by the name its mod spells it:
