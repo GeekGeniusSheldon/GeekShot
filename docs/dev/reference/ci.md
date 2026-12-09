@@ -33,13 +33,14 @@ started under Wine. The labels the workflows ask for, all on the image `docker:/
 
 | Label | For |
 |---|---|
-| `ubuntu-latest`, `ubuntu-24.04` | every check, short ones too (`changes`, `lint`, `third-party`, the title and description). No secrets: a runner anyone in the team lends can carry these |
+| `ci` | every check, short ones too (`changes`, `lint`, `third-party`, the title and description). No secrets: a runner anyone in the team lends can carry these |
 
 The short jobs had a `quick` label and a runner of their own on the server until 2026-11-30.
 
 Register a runner with `forgejo-runner register --instance https://git.magicbean.dev --token <token> --labels ...` from
 MagicBeanDev's *Settings > Actions > Runners*, and run `forgejo-runner daemon`. A runner lent by someone else gets
-`ubuntu-latest` and `ubuntu-24.04` only.
+`ci` only. The label is ours, not the runner's OS: any x86-64 Linux with Docker can carry it, mapped to the image above
+(`ci:docker://ghcr.io/catthehacker/ubuntu:act-24.04`). Until 2026-12-09 it was `ubuntu-latest` and `ubuntu-24.04`.
 
 ### Caches
 

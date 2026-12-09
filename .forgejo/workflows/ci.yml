@@ -48,7 +48,7 @@ jobs:
   # by hand runs everything. A job not needed shows as skipped, which Forgejo and forge.py count as passed)
   changes:
     name: What the change needs
-    runs-on: ubuntu-latest
+    runs-on: ci
     timeout-minutes: 5
     outputs:
       code: ${{ steps.files.outputs.code || 'true' }}
@@ -106,7 +106,7 @@ jobs:
   lint:
     name: Lint (pre-commit, ShellCheck, actionlint)
     needs: changes
-    runs-on: ubuntu-latest
+    runs-on: ci
     container:
       image: ${{ needs.changes.outputs.lite }}
     timeout-minutes: 15
@@ -151,7 +151,7 @@ jobs:
   # the runners' own image. third-party.yml keeps the nightly comparison with upstream)
   third-party:
     name: Third-party parts and guide screenshots
-    runs-on: ubuntu-latest
+    runs-on: ci
     timeout-minutes: 10
     steps:
       - name: Check out the commit, with its history
@@ -187,7 +187,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     name: Rust (rustfmt, clippy, cargo test, end to end)
-    runs-on: ubuntu-24.04
+    runs-on: ci
     env:
       LLVM_MC: /usr/bin/llvm-mc   # (named, the a64 decoder's check against it runs rather than skips)
     container:
@@ -304,7 +304,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     name: Host C for Windows (llvm-mingw, compile only)
-    runs-on: ubuntu-24.04
+    runs-on: ci
     container:
       image: ${{ needs.changes.outputs.checks }}
     timeout-minutes: 20
@@ -451,7 +451,7 @@ jobs:
             system: windows-x64
             tools: headers
             module: longshot_vk.dll
-    runs-on: ubuntu-24.04
+    runs-on: ci
     container:
       image: ${{ needs.changes.outputs.checks }}
     timeout-minutes: 45
@@ -593,7 +593,7 @@ jobs:
       fail-fast: false
       matrix:
         shard: [1/2, 2/2]
-    runs-on: ubuntu-24.04
+    runs-on: ci
     container:
       image: ${{ needs.changes.outputs.checks }}
     timeout-minutes: 60
@@ -701,7 +701,7 @@ jobs:
   website:
     name: Website build and checks
     needs: changes
-    runs-on: ubuntu-latest
+    runs-on: ci
     container:
       image: ${{ needs.changes.outputs.lite }}
     timeout-minutes: 20

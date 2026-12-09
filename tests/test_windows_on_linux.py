@@ -60,7 +60,7 @@ class WindowsOnLinuxTests(unittest.TestCase):
         job = ci[ci.index("\n  renderer:\n"):]
         job = job[:job.index("\n\n  # ")]
         self.assertIn("if: needs.changes.outputs.renderer == 'true'", job)
-        self.assertIn("runs-on: ubuntu-24.04", job)
+        self.assertIn("runs-on: ci", job)
         self.assertNotRegex(job, r"runs-on: *(release|deploy)")
         self.assertIn("system: linux-x64", job)
         self.assertIn("system: windows-x64", job)

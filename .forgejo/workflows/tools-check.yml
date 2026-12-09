@@ -30,7 +30,7 @@ defaults:
 jobs:
   make:
     name: The tools, made twice
-    runs-on: ubuntu-24.04
+    runs-on: ci
     container: ubuntu:22.04
     # (llvm and the Windows ffmpeg and shaderc, each twice, are the long ones: about an hour together)
     timeout-minutes: 240
