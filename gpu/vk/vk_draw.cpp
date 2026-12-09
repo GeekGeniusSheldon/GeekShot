@@ -1696,6 +1696,10 @@ static void movie_upscale_prewarm_dispatch() {
             VkSubmitInfo2 si{VK_STRUCTURE_TYPE_SUBMIT_INFO_2};
             si.commandBufferInfoCount = 1;
             si.pCommandBufferInfos = &csi;
+            // (one queue: the start-up screen's thread presents on it meanwhile (present_image), so the submit and the wait
+            // take its lock, as the other submits do)
+            std::lock_guard qk(dev.present_mu);
+            queue_flush_locked();
             if (vkQueueSubmit2(dev.queue, 1, &si, VK_NULL_HANDLE) != VK_SUCCESS) ok = false;
             else if (vkQueueWaitIdle(dev.queue) != VK_SUCCESS) ok = false;
         }
