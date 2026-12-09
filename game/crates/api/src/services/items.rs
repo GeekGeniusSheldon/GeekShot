@@ -48,8 +48,8 @@ use std::path::PathBuf;
 use game_sites::MainThread;
 
 use crate::bindings::{
-    EventId, GrantOptions, GrantResult, ItemCheckedEvent, ItemGrantedEvent, ItemReason, ItemsApi, Permission,
-    RemoveOptions,
+    EquipmentSlot, EventId, GrantOptions, GrantResult, ItemCheckedEvent, ItemGrantedEvent, ItemReason, ItemsApi,
+    Permission, RemoveOptions,
 };
 use crate::call::{CallCx, ModId, Promise};
 use crate::error::{ApiError, ApiResult, ErrorClass};
@@ -1025,6 +1025,29 @@ fn not_an_item(item: &str) -> ApiError {
 }
 
 impl Services {
+    fn change_native_gear(
+        &self,
+        cx: &CallCx<'_>,
+        slot: game_core::gear::Slot,
+        change: impl FnOnce() -> bool,
+    ) -> ApiResult<bool> {
+        use crate::journal::{NativeChange, NativeWrite};
+        let main = cx.main()?;
+        let Some(before) = game_core::gear::assignment(slot) else { return Ok(false) };
+        let accepted = change();
+        let Some(after) = game_core::gear::assignment(slot).filter(|after| after.age == before.age) else {
+            return Ok(false);
+        };
+        if accepted || before != after {
+            self.journal.borrow_mut().write(
+                main,
+                cx.mod_id,
+                Write::Native(NativeWrite::Equipment(NativeChange { before, after })),
+            );
+        }
+        Ok(accepted)
+    }
+
     fn own_usable_name(&self, owner: &ModId, item: &str) -> ApiResult<String> {
         let (prefix, _) = item.split_once(':').ok_or_else(|| not_an_item(item))?;
         if !prefix.is_empty() && prefix != owner.as_str() {
@@ -1036,7 +1059,97 @@ impl Services {
     }
 }
 
+fn native_slot(slot: EquipmentSlot) -> game_core::gear::Slot {
+    use game_core::gear::Slot;
+    match slot {
+        EquipmentSlot::Weapon => Slot::Weapon,
+        EquipmentSlot::Shield => Slot::Shield,
+        EquipmentSlot::Tunic => Slot::Tunic,
+        EquipmentSlot::Accessory => Slot::Accessory,
+    }
+}
+
 impl ItemsApi for Services {
+    fn equipment_eligible(&self, cx: &mut CallCx<'_>, slot: EquipmentSlot, item: &str) -> ApiResult<Option<bool>> {
+        let _ = cx.main()?;
+        let name = self.item_name(cx.mod_id, item);
+        if !game_core::items::name_ok(&name) {
+            return Err(not_an_item(&name));
+        }
+        Ok(game_core::gear::eligible(native_slot(slot), &name))
+    }
+
+    fn set_equipment(&self, cx: &mut CallCx<'_>, slot: EquipmentSlot, item: &str) -> ApiResult<bool> {
+        let _ = cx.main()?;
+        let name = self.item_name(cx.mod_id, item);
+        if !game_core::items::name_ok(&name) {
+            return Err(not_an_item(&name));
+        }
+        let slot = native_slot(slot);
+        self.change_native_gear(cx, slot, || game_core::gear::apply(slot, Some(&name)))
+    }
+
+    fn clear_equipment(&self, cx: &mut CallCx<'_>, slot: EquipmentSlot) -> ApiResult<bool> {
+        let slot = native_slot(slot);
+        self.change_native_gear(cx, slot, || game_core::gear::apply(slot, None))
+    }
+
+    fn set_accessory_worn(&self, cx: &mut CallCx<'_>, worn: bool) -> ApiResult<bool> {
+        self.change_native_gear(cx, game_core::gear::Slot::Accessory, || game_core::gear::set_worn(worn))
+    }
+
+    fn native_item_eligible(&self, cx: &mut CallCx<'_>, item: &str) -> ApiResult<Option<bool>> {
+        let _ = cx.main()?;
+        let name = self.item_name(cx.mod_id, item);
+        if !game_core::items::name_ok(&name) {
+            return Err(not_an_item(&name));
+        }
+        Ok(game_core::quick_select::eligible(&name))
+    }
+
+    fn select_native_item(&self, cx: &mut CallCx<'_>, item: &str) -> ApiResult<bool> {
+        let _ = cx.main()?;
+        let name = self.item_name(cx.mod_id, item);
+        if !game_core::items::name_ok(&name) {
+            return Err(not_an_item(&name));
+        }
+        use crate::journal::{NativeChange, NativeWrite};
+        let main = cx.main()?;
+        let Some(before) = game_core::quick_select::selection() else { return Ok(false) };
+        let accepted = game_core::quick_select::select(&name);
+        let Some(after) = game_core::quick_select::selection().filter(|after| after.age == before.age) else {
+            return Ok(false);
+        };
+        if accepted || before != after {
+            self.journal.borrow_mut().write(
+                main,
+                cx.mod_id,
+                Write::Native(NativeWrite::Shortcut(NativeChange { before, after })),
+            );
+        }
+        Ok(accepted)
+    }
+
+    fn native_item_selected(&self, cx: &mut CallCx<'_>, item: &str) -> ApiResult<Option<bool>> {
+        let _ = cx.main()?;
+        let name = self.item_name(cx.mod_id, item);
+        if !game_core::items::name_ok(&name) {
+            return Err(not_an_item(&name));
+        }
+        Ok(game_core::quick_select::selected(&name))
+    }
+
+    fn set_quick_select_hidden(&self, cx: &mut CallCx<'_>, item: &str, hidden: bool) -> ApiResult<()> {
+        let name = self.item_name(cx.mod_id, item);
+        if !game_core::items::name_ok(&name) {
+            return Err(not_an_item(&name));
+        }
+        if !game_core::quick_select::set_hidden(cx.mod_id.as_str(), &name, hidden) {
+            return Err(ApiError::limit("a mod may hide up to 128 Quick Select entries"));
+        }
+        Ok(())
+    }
+
     fn register_usable(&self, cx: &mut CallCx<'_>, item: &str) -> ApiResult<()> {
         let name = self.own_usable_name(cx.mod_id, item)?;
         if game_core::equipment::register(cx.mod_id.as_str(), &name) {

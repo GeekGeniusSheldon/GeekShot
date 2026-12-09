@@ -68,6 +68,98 @@ returns = { type = "bool", doc = "True when the game took it (or Link had none t
 throws = ["UnknownNameError"]
 unknown_name = { list = "items", param = "item" }
 
+[[function]]
+name = "equipmentEligible"
+since = "0.1"
+permission = "items.read"
+contexts = ["mod"]
+doc = "Checks whether the game's Equipment list allows this actor in the requested slot right now."
+params = [
+  { name = "slot", type = "EquipmentSlot", doc = "The native equipment slot." },
+  { name = "item", type = "string", doc = "The game's actor name." },
+]
+returns = { type = "bool?", doc = "True when eligible, false when ineligible, null when the game cannot say." }
+throws = ["UnknownNameError"]
+unknown_name = { list = "items", param = "item" }
+
+[[function]]
+name = "setEquipment"
+since = "0.1"
+permission = "state.write"
+contexts = ["mod"]
+doc = "Assigns an eligible equipment actor to a slot in gameplay through the game's normal equipment operation. Longshot journals confirmed changes to this slot."
+params = [
+  { name = "slot", type = "EquipmentSlot", doc = "The native equipment slot." },
+  { name = "item", type = "string", doc = "The game's actor name." },
+]
+returns = { type = "bool", doc = "True when the change was made or the slot already had the requested value." }
+throws = ["UnknownNameError"]
+unknown_name = { list = "items", param = "item" }
+
+[[function]]
+name = "clearEquipment"
+since = "0.1"
+permission = "state.write"
+contexts = ["mod"]
+doc = "Clears an equipped actor from the requested slot in gameplay using the game's own clear operation. Longshot journals confirmed changes to this slot."
+params = [{ name = "slot", type = "EquipmentSlot", doc = "The native equipment slot." }]
+returns = { type = "bool", doc = "True when the change was made or the slot was already empty." }
+
+[[function]]
+name = "setAccessoryWorn"
+since = "0.1"
+permission = "state.write"
+contexts = ["mod"]
+doc = "Changes whether Link wears the assigned accessory through the native wear operation. The accessory remains assigned. Longshot journals confirmed changes to its wear state."
+params = [{ name = "worn", type = "bool", doc = "True to wear, false to take off." }]
+returns = { type = "bool", doc = "True when the game accepted the request or already had the requested wear state." }
+
+[[function]]
+name = "nativeItemEligible"
+since = "0.1"
+permission = "items.read"
+contexts = ["mod"]
+doc = "Checks whether the game's Quick Select accepts this native item right now, through its normal inventory and age rules."
+params = [{ name = "item", type = "string", doc = "The game's actor name, such as `Item_DinFire` or `Item_Arrow_Fire`." }]
+returns = { type = "bool?", doc = "True for an eligible item, false for a missing or ineligible item, null when the game cannot say." }
+throws = ["UnknownNameError"]
+unknown_name = { list = "items", param = "item" }
+
+[[function]]
+name = "nativeItemSelected"
+since = "0.1"
+permission = "items.read"
+contexts = ["mod"]
+doc = "Reports whether this actor is assigned to the native item slot now, even when it is hidden or unable to be used."
+params = [{ name = "item", type = "string", doc = "The game's actor name." }]
+returns = { type = "bool?", doc = "True when selected, false when it is not selected, or null when the game cannot say." }
+throws = ["UnknownNameError"]
+unknown_name = { list = "items", param = "item" }
+
+[[function]]
+name = "selectNativeItem"
+since = "0.1"
+permission = "state.write"
+contexts = ["mod"]
+doc = "Assigns an eligible native Quick Select item in gameplay using the game's own confirmation operation. Selection leaves the item available for the player's next use. Longshot journals confirmed changes to the selection."
+params = [{ name = "item", type = "string", doc = "The game's actor name, such as `Item_DinFire` or `Item_Arrow_Fire`." }]
+returns = { type = "bool", doc = "True when the game confirmed the selected item, false when the item or game state did not permit it." }
+throws = ["UnknownNameError"]
+unknown_name = { list = "items", param = "item" }
+
+[[function]]
+name = "setQuickSelectHidden"
+since = "0.1"
+permission = "input.write"
+contexts = ["mod"]
+doc = """Hides a native item from the wheel's candidate list the next time it builds. Each mod owns its requests, and an item stays hidden as long as any owner requests it. Requests end when their mod stops or loses permission. Inventory ownership and assignments follow the game's normal rules."""
+params = [
+  { name = "item", type = "string", doc = "The game's actor name." },
+  { name = "hidden", type = "bool", doc = "True to hide the item, false to release this mod's request." },
+]
+throws = ["LimitError", "UnknownNameError"]
+unknown_name = { list = "items", param = "item" }
+
 [[event]]
 name = "checked"
 since = "0.1"

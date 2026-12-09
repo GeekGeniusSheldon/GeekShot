@@ -19,6 +19,8 @@ use game_core::layout::{actors as la, flags as lf, player as lp, state as ls};
 use game_core::locations::{Location, fake as locations};
 use serde_json::{Value as J, json};
 
+mod native_hud;
+
 /// The first address the fake game maps (above the guest's null page).
 const BASE: u64 = 0x10_0000_0000;
 /// Flags of one kind a fake game holds.
@@ -930,15 +932,19 @@ impl World {
         POUCH.with_borrow_mut(HashMap::clear);
         // (a test that ended before its rupees reached the wallet leaves none for the next world)
         WALLET_ADDS.set(0);
-        for loc in [Location::items_pouch, Location::items_pouchState] {
-            let inner = self.alloc(8);
+        let pouch = self.alloc(0x4000);
+        let state = self.alloc(0x1000);
+        for (loc, inner) in [(Location::items_pouch, pouch), (Location::items_pouchState, state)] {
             host_sys::fake::write_u64(inner, inner);
             self.global(loc, inner);
         }
-        for loc in [Location::items_actorDb, Location::items_actorInfo, Location::items_pouchManager] {
+        for loc in [Location::items_actorDb, Location::items_actorInfo] {
             let thing = self.alloc(8);
             self.global(loc, thing);
         }
+        let manager = self.alloc(0x4000);
+        self.global(Location::items_pouchManager, manager);
+        self.make_native_hud(pouch, state, manager);
         let script = self.alloc(8);
         host_sys::fake::write(script, b"Script\0");
         locations::set(Location::items_reasonScript, script);
@@ -1632,6 +1638,8 @@ impl World {
     /// Link's age: the child (`true`) or the adult.
     pub fn set_child(&mut self, child: bool) {
         self.set_flag_hash(ls::FLAG_CHILDHOOD, &FlagValue::Bool(child));
+        let state = read_u64(Location::items_pouchState.addr());
+        host_sys::fake::write(state + game_core::layout::items::SHORTCUT_AGE.offset(), &[u8::from(child)]);
     }
 
     /// The time of day, 0 up to 24.

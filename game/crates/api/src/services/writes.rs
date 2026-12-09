@@ -34,7 +34,7 @@ use game_sites::MainThread;
 use crate::bindings::{GameMode, PlayerChanges};
 use crate::call::{CallCx, ModId};
 use crate::error::{ApiError, ApiResult, ErrorClass};
-use crate::journal::{FlagKind, UndoGame, Write};
+use crate::journal::{FlagKind, NativeChange, NativeWrite, UndoGame, Undone, Write};
 
 use super::Services;
 use super::game::flag_hash;
@@ -536,6 +536,28 @@ impl UndoGame for GameUndo<'_> {
             return magic_home_write(value).is_some() && flag_write(hash, kind, value);
         }
         flag_write(hash, kind, value)
+    }
+    fn undo_native(&mut self, write: &NativeWrite) -> Undone {
+        use game_core::{gear, magic, quick_select};
+        let restored = match write {
+            NativeWrite::Equipment(NativeChange { before, after }) => {
+                let Some(now) = gear::assignment(after.slot).filter(|now| now.age == after.age) else {
+                    return Undone::Later;
+                };
+                now == *after && gear::restore(before)
+            }
+            NativeWrite::Shortcut(NativeChange { before, after }) => {
+                let Some(now) = quick_select::selection().filter(|now| now.age == after.age) else {
+                    return Undone::Later;
+                };
+                now == *after && quick_select::restore(before)
+            }
+            NativeWrite::Magic(NativeChange { before, after }) => {
+                let Some(now) = magic::read() else { return Undone::Later };
+                now == *after && magic::restore(*before)
+            }
+        };
+        if restored { Undone::Yes } else { Undone::Left }
     }
     fn items_ready(&mut self) -> bool {
         game_core::items::ready()

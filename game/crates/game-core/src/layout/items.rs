@@ -64,6 +64,25 @@ pub const COUNT_MAX: i32 = 999;
 /// A dungeon's small keys held are at most this.
 pub const SMALL_KEYS_MAX: i64 = 99;
 
+// ---- Equipped items and the Quick Select list ----
+
+/// The age index in the pouch state, 0 for adult and 1 for child.
+pub const SHORTCUT_AGE: Field<u8> = Field::new(1472);
+/// The pouch's embedded player save context passed to the equipment and magic value accessors.
+pub const POUCH_SAVE_CONTEXT: Field<u64> = Field::new(0x3bc0);
+/// The live equipment slots behind the pouch.
+pub const LIVE_EQUIPMENT: Field<u64> = Field::new(1136);
+/// The number of groups in a native equipment or Quick Select list.
+pub const SHORTCUT_GROUP_COUNT: Field<u32> = Field::new(8);
+/// The native list's array of group pointers.
+pub const SHORTCUT_GROUPS: Field<u64> = Field::new(0x10);
+/// A native actor name wrapper's string pointer.
+pub const ACTOR_NAME: Field<u64> = Field::new(0);
+/// The saved Link register in a standard frame record.
+pub const FRAME_RETURN_ADDRESS: Field<u64> = Field::new(8);
+/// The Quick Select opener's resolved actor wrapper lies this far below its frame pointer.
+pub const WHEEL_ACTOR_BELOW_FP: u64 = 552;
+
 #[cfg(test)]
 mod tests {
     use super::*;

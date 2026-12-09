@@ -18,6 +18,7 @@ pub mod guard;
 pub mod heart_protection;
 pub mod invincible;
 pub mod items;
+pub mod magic;
 pub mod menus;
 pub mod nav;
 pub mod output;

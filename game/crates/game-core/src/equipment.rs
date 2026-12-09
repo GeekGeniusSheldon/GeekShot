@@ -75,6 +75,38 @@ pub fn available() -> bool {
 pub fn custom_selected() -> bool {
     registry().equipped.is_some()
 }
+/// A registered custom shortcut that was active when a native shortcut was assigned.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CustomShortcut {
+    owner: String,
+    actor: String,
+}
+
+pub(crate) fn custom_shortcut() -> Option<CustomShortcut> {
+    let r = registry();
+    let item = r.current()?;
+    Some(CustomShortcut { owner: item.owner.clone(), actor: item.name.clone() })
+}
+
+impl CustomShortcut {
+    fn registered_slot(&self, registry: &Registry) -> Option<usize> {
+        let slot = registry.find(self.actor.as_bytes())?;
+        registry.items[slot].as_ref().filter(|item| item.owner == self.owner).map(|_| slot)
+    }
+}
+
+pub(crate) fn can_restore_custom(shortcut: &CustomShortcut) -> bool {
+    crate::items::held(&shortcut.actor).is_some_and(|count| count > 0)
+        && shortcut.registered_slot(&registry()).is_some()
+}
+
+pub(crate) fn restore_custom(shortcut: &CustomShortcut) -> bool {
+    let mut r = registry();
+    let Some(slot) = shortcut.registered_slot(&r) else { return false };
+    r.select(Some(slot));
+    true
+}
+
 /// Bind a resolved content item to its declaring mod.
 pub fn register(owner: &str, name: &str) -> bool {
     if !available() {

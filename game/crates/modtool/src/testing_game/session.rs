@@ -587,11 +587,11 @@ impl Session {
             self.game.borrow_mut().sites = sites;
         }
         self.services.mod_starting(&self.main, &id, &manifest, &grants, system);
-        // (the game starts on the title screen, where its mods start: the stores see it there before any play, as a
-        // new game's playthrough begins after it)
+        // The stores see the current game phase, including when a mod is restarted in the same playthrough.
         {
             let s = &self.services;
-            s.storage.borrow_mut().frame(&self.main, host_sys::time::now_ns(), Some(true), &mut s.journal.borrow_mut());
+            let on_title = game_core::state::read().map(|state| state.mode == game_core::state::Mode::Title);
+            s.storage.borrow_mut().frame(&self.main, host_sys::time::now_ns(), on_title, &mut s.journal.borrow_mut());
         }
         for (key, json) in settings {
             self.services.menu_setting(&self.main, id.as_str(), &key, Some(json.as_str()));

@@ -264,6 +264,10 @@ rules.price	core
 rules.priceOther	core
 items.shortcutConfirm	core
 items.nativeSelected	core
+items.quickSelectFilter	core
+items.quickSelectGroupedFilter	core
+items.quickSelectKeepHiddenAssignment	core
+magic.fullHighlight	core
 items.usableVisual	core
 items.usableCount	core
 items.usableStock	core

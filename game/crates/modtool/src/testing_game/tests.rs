@@ -2435,3 +2435,208 @@ songPlayed.on((e) => log.info(`song ${e.frame}`));
     let t = status_of(&r, "in order");
     assert_eq!(t.status, Status::Passed, "{r:#?}");
 }
+
+#[test]
+fn native_hud_actions_restore_unsaved_changes_and_preserve_later_game_state() {
+    let s = a_mod(
+        "native-hud-undo",
+        r#"
+import { has } from "longshot";
+import { flags, state, update } from "longshot/game";
+import * as items from "longshot/items";
+import * as player from "longshot/player";
+import { changed, get } from "longshot/settings";
+import log from "longshot/log";
+
+update.on(() => {
+  if (state().mode !== "play") return;
+  const value = get("warn_at");
+  if (value === 6) {
+    items.setEquipment("shield", "Weapon_Shield_Hylian");
+    player.refillMagic();
+  }
+  if (value === 7) log.info(JSON.stringify([
+    items.selectNativeItem("Item_NayruLove"),
+    items.setEquipment("shield", "Weapon_Shield_Mirror"),
+  ]));
+});
+changed.on("warn_at", () => {
+  const value = get("warn_at");
+  if (value === 2) {
+    log.info(JSON.stringify([
+      has("items.nativeItemEligible"), has("items.setEquipment"), has("player.refillMagic"),
+      items.nativeItemEligible("Weapon_Range_Bow"),
+      items.equipmentEligible("weapon", "Weapon_Sword_Kokiri"),
+      items.equipmentEligible("weapon", "Weapon_Sword_Master"),
+      items.setEquipment("weapon", "Weapon_Sword_Master"),
+      items.setEquipment("shield", "Weapon_Shield_Hylian"),
+      items.setAccessoryWorn(true),
+      items.selectNativeItem("Item_DinFire"),
+      items.nativeItemSelected("Item_DinFire"),
+      player.magic()?.current,
+      player.refillMagic(),
+      player.magic()?.current,
+    ]));
+  }
+  if (value === 3) log.info(JSON.stringify([
+    flags.text("PlayerStatus.EquipShield"), items.nativeItemSelected("Item_DinFire"),
+  ]));
+  if (value === 4) log.info(String(items.clearEquipment("accessory")));
+  if (value === 5) log.info(String(items.selectNativeItem("Item_NayruLove")));
+});
+"#,
+        r#"
+const shield = "PlayerStatus.EquipShield";
+const mask = "PlayerStatus.EquipHeadArmor";
+const worn = "PlayerStatus.IsActiveHeadArmor";
+const mp = "PlayerStatus.MP";
+
+async function enter(game) {
+  game.enterMap("test-field", { age: "child" })
+    .setHeld("Weapon_Shield_Deku", 1).setHeld("Weapon_Shield_Hylian", 1)
+    .setHeld("Weapon_Sword_Kokiri", 1).setHeld("Weapon_Sword_Master", 1)
+    .setHeld("Weapon_Range_Bow", 1).setHeld("Item_DinFire", 1)
+    .setHeld("Item_NayruLove", 1).setHeld("Item_Mask_Keaton", 1);
+  game.setFlag(shield, "Weapon_Shield_Deku", { kind: "text" });
+  game.setFlag(mask, "Armor_Child_Mask_Keaton", { kind: "text" });
+  game.setFlag("PlayerStatus.MPMax", 240, { kind: "int" });
+  game.setFlag(mp, 120, { kind: "int" });
+  await game.frames(2);
+}
+
+export default {
+  "stopping restores the native values after play resumes": async (game, assert) => {
+    await enter(game);
+    game.setSetting("warn_at", 2);
+    await game.frames(2);
+    assert.deepEqual(JSON.parse(game.logs.at(-1).text),
+      [true, true, true, false, true, false, false, true, true, true, true, 120, true, 240]);
+    assert.equal(game.flag(shield), "Weapon_Shield_Hylian");
+    assert.equal(game.flag(worn), 1);
+    game.setState({ mode: "paused" });
+    await game.turnOff();
+    await game.frames(2);
+    assert.equal(game.flag(shield), "Weapon_Shield_Hylian", "undo waits for play");
+    assert.equal(game.flag(mp), 240, "refill undo also waits for play");
+    game.setState({ mode: "play" });
+    await game.frames(2);
+    assert.equal(game.flag(shield), "Weapon_Shield_Deku");
+    assert.equal(game.flag(worn), 0);
+    assert.equal(game.flag(mp), 120);
+    await game.turnOn();
+    game.setSetting("warn_at", 3);
+    await game.frames(2);
+    assert.deepEqual(JSON.parse(game.logs.at(-1).text), ["Weapon_Shield_Deku", false]);
+  },
+  "restoring a cleared accessory restores both the assignment and wear": async (game, assert) => {
+    await enter(game);
+    game.setFlag(worn, true, { kind: "bool" });
+    game.setSetting("warn_at", 4);
+    await game.frames(2);
+    assert.equal(game.logs.at(-1).text, "true");
+    assert.equal(game.flag(mask), "");
+    await game.turnOff();
+    await game.frames(2);
+    assert.equal(game.flag(mask), "Armor_Child_Mask_Keaton");
+    assert.equal(game.flag(worn), 1);
+  },
+  "a later magic spend and player gear pick take precedence": async (game, assert) => {
+    await enter(game);
+    game.setSetting("warn_at", 2);
+    await game.frames(2);
+    game.setFlag(mp, 90, { kind: "int" });
+    game.setFlag(shield, "", { kind: "text" });
+    await game.turnOff();
+    await game.frames(2);
+    assert.equal(game.flag(mp), 90);
+    assert.equal(game.flag(shield), "");
+  },
+  "a new instance can reclaim the current value while the old undo waits": async (game, assert) => {
+    await enter(game);
+    game.setSetting("warn_at", 2);
+    await game.frames(2);
+    game.setState({ mode: "paused" });
+    await game.turnOff();
+    await game.turnOn();
+    game.setSetting("warn_at", 6);
+    await game.frames(2);
+    game.setState({ mode: "play" });
+    await game.frames(2);
+    assert.equal(game.flag(shield), "Weapon_Shield_Hylian");
+    assert.equal(game.flag(mp), 240);
+    await game.turnOff();
+    await game.frames(2);
+    assert.equal(game.flag(shield), "Weapon_Shield_Deku");
+    assert.equal(game.flag(mp), 120);
+  },
+  "refused native requests leave the old undo pending": async (game, assert) => {
+    await enter(game);
+    game.setSetting("warn_at", 2);
+    await game.frames(2);
+    game.setState({ mode: "paused" });
+    await game.turnOff();
+    await game.turnOn();
+    game.setHeld("Item_NayruLove", 0);
+    game.setSetting("warn_at", 7);
+    await game.frames(2);
+    assert.equal(game.flag(shield), "Weapon_Shield_Hylian", "undo waits for play");
+    game.setState({ mode: "play" });
+    await game.frames(2);
+    assert.deepEqual(JSON.parse(game.logs.at(-1).text), [false, false]);
+    game.setSetting("warn_at", 3);
+    await game.frames(2);
+    assert.deepEqual(JSON.parse(game.logs.at(-1).text), ["Weapon_Shield_Deku", false]);
+  },
+  "a refill after another spend restores the latest pre-refill amount": async (game, assert) => {
+    await enter(game);
+    game.setSetting("warn_at", 6);
+    await game.frames(2);
+    assert.equal(game.flag(mp), 240);
+    game.setFlag(mp, 60, { kind: "int" });
+    await game.frames(2);
+    assert.equal(game.flag(mp), 240);
+    await game.turnOff();
+    await game.frames(2);
+    assert.equal(game.flag(mp), 60);
+  },
+  "equipment undo waits for Link's original age": async (game, assert) => {
+    await enter(game);
+    game.setSetting("warn_at", 2);
+    await game.frames(2);
+    game.setState({ age: "adult" });
+    await game.turnOff();
+    await game.frames(2);
+    assert.equal(game.flag(shield), "Weapon_Shield_Hylian");
+    game.setState({ age: "child" });
+    await game.frames(2);
+    assert.equal(game.flag(shield), "Weapon_Shield_Deku");
+  },
+  "a completed save retains native changes": async (game, assert) => {
+    await enter(game);
+    game.setSetting("warn_at", 2);
+    await game.frames(2);
+    game.saveGame(0);
+    await game.frames(4);
+    await game.turnOff();
+    await game.frames(2);
+    assert.equal(game.flag(shield), "Weapon_Shield_Hylian");
+    assert.equal(game.flag(mp), 240);
+  },
+  "a refused selection leaves no assignment to record": async (game, assert) => {
+    await enter(game);
+    game.setHeld("Item_NayruLove", 0);
+    game.setSetting("warn_at", 5);
+    await game.frames(2);
+    assert.equal(game.logs.at(-1).text, "false");
+    assert.equal(game.flag(shield), "Weapon_Shield_Deku");
+  },
+};
+"#,
+    );
+    let manifest = MANIFEST
+        .replace(r#""entry":"#, r#""multiplayer":"host", "entry":"#)
+        .replace(r#"["state.read", "ui.hud"]"#, r#"["state.read", "state.write", "items.read", "ui.hud"]"#);
+    s.write("mod.toml", crate::testing::toml_of(&manifest));
+    let r = run_dir(&s, None);
+    assert_eq!(r.counts(), (9, 0, 0), "{r:#?}");
+}

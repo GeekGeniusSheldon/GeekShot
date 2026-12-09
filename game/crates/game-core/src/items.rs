@@ -775,6 +775,13 @@ pub fn ready_in(s: &crate::state::State) -> bool {
     s.mode == crate::state::Mode::Play && s.event != Some(true) && s.loading != Some(true)
 }
 
+/// Native mutations require affirmative play, load, event and pause state.
+pub(crate) fn native_play() -> bool {
+    crate::state::read()
+        .is_some_and(|s| s.mode == crate::state::Mode::Play && s.event == Some(false) && s.loading == Some(false))
+        && crate::pause::types() == Some(0)
+}
+
 /// A guest pointer's slot's value, `None` when unreadable or 0: the game's singletons, read through their slots.
 fn slot(at: Location) -> Option<u64> {
     mem::read_ptr(at.addr(), 0)
@@ -797,7 +804,9 @@ pub fn pouch_change(caller: &mut impl Caller, name: &str, delta: i32) -> Option<
         return None;
     }
     let event = item_event(caller, name, delta)?;
-    call::items::add_or_remove(caller, event).ok()?;
+    let called = call::items::add_or_remove(caller, event);
+    crate::quick_select::invalidate_candidates();
+    called.ok()?;
     // (two bits: 0 to 3)
     layout::EVENT_STATUS.read(event).map(|s| (s >> layout::EVENT_STATUS_SHIFT) as i32)
 }

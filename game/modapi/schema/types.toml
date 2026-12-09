@@ -179,6 +179,27 @@ fields = [
 select sets it while `mode` still says `title` (there is no map yet). `mode` is `loading` for a load once Link is in a map.""" },
 ]
 
+[[enum]]
+name = "EquipmentSlot"
+since = "0.1"
+doc = "A native player equipment slot."
+values = [
+  { name = "weapon", doc = "The sword slot." },
+  { name = "shield", doc = "The shield slot." },
+  { name = "tunic", doc = "The tunic slot." },
+  { name = "accessory", doc = "The accessory assigned to D-pad Up." },
+]
+
+[[record]]
+name = "MagicMeter"
+since = "0.1"
+doc = "The live magic meter in the game's own units."
+fields = [
+  { name = "current", type = "int", doc = "The usable magic." },
+  { name = "capacity", type = "int", doc = "The maximum usable magic, zero before acquisition." },
+  { name = "acquired", type = "bool", doc = "Whether Link has a magic meter." },
+]
+
 [[record]]
 name = "PlayerState"
 since = "0.1"

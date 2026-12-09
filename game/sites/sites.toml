@@ -3111,6 +3111,54 @@ signature = "d14007ff d12c43ff b001d376 2a0403f7"
 builds.e0f3ccfa = { fn = "f_81231c00" }
 
 [[site]]
+name = "items.quickSelectFilter"
+engine = "game_quick_select_filter"
+doc = "Keep a hidden actor out of the wheel's row list, before the game's list predicate is called"
+at = "jump"
+shape = "data"
+thread = "worker"
+args = ["x1:ptr:actorName", "x29:ptr:frame", "w0:u32:result"]
+signature_offset = 0x100
+signature = "b940fbe2 12000284 aa0003e1 aa1303e0 aa1703e3 94000000/fc000000 360002a0"
+builds.e0f3ccfa = { fn = "f_80a8e0d0", offset = 0x114, to = 0x118 }
+
+[[site]]
+name = "items.quickSelectGroupedFilter"
+engine = "game_quick_select_grouped_filter"
+doc = "Keep a hidden actor out of the wheel's grouped row list, using the resolved actor name"
+at = "jump"
+shape = "data"
+thread = "worker"
+args = ["x1:ptr:actorName", "x29:ptr:frame", "w0:u32:result"]
+signature_offset = 0xbd4
+signature = "b940e7e2 910223e1 12000284 aa1303e0 aa1803e3 94000000/fc000000 36000780"
+builds.e0f3ccfa = { fn = "f_80a8e0d0", offset = 0xbe8, to = 0xbec }
+
+[[site]]
+name = "items.quickSelectKeepHiddenAssignment"
+engine = "game_quick_select_keep_hidden_assignment"
+doc = "Keep a hidden current item assigned when Quick Select falls back to focusing the first visible entry"
+at = "jump"
+shape = "data"
+thread = "worker"
+args = ["x29:ptr:frame"]
+signature_offset = 0x284
+signature = "12800002 52800023 52800024 39570101 94000000/fc000000 aa1303e0 2a1f03e1"
+guards = [{ offset = 0x20, signature = "d108c3ff" }, { offset = 0x120, signature = "f90007e8" }]
+builds.e0f3ccfa = { fn = "f_833e8c40", offset = 0x294, to = 0x298 }
+
+[[site]]
+name = "magic.fullHighlight"
+doc = "Allow the native meter's full highlight after its animation frame read"
+at = "before"
+shape = "data"
+thread = "worker"
+args = ["x19:ptr:widget", "x23:u64:ordinary"]
+signature_offset = 0xb4
+signature = "f9403668 f9401100 94000000/fc000000 37000077 710006bf 54002d6a"
+builds.e0f3ccfa = { fn = "f_802efdc0", offset = 0xc0 }
+
+[[site]]
 name = "items.usableVisual"
 doc = "Custom shortcut icons use generic item geometry while keeping their own actor name"
 shape = "data"
@@ -3523,6 +3571,75 @@ builds.e0f3ccfa = { fn = "f_810355d0" }
 [[location]]
 name = "items.uiScreen"           # (a screen of the UI's, by its key: the action's own look-up)
 builds.e0f3ccfa = { fn = "f_81035510" }
+[[location]]
+name = "items.shortcutGroups"
+builds.e0f3ccfa = { fn = "f_80a8f690" }
+[[location]]
+name = "items.shortcutEntry"
+builds.e0f3ccfa = { fn = "f_80a8ef20" }
+[[location]]
+name = "items.shortcutName"
+builds.e0f3ccfa = { fn = "f_8002a4c0" }
+[[location]]
+name = "items.shortcutAllowed"
+builds.e0f3ccfa = { fn = "f_805b6af0" }
+[[location]]
+name = "items.shortcutId"
+builds.e0f3ccfa = { fn = "f_833c6860" }
+[[location]]
+name = "items.shortcutCurrent"
+builds.e0f3ccfa = { fn = "f_8019b6e0" }
+[[location]]
+name = "items.shortcutSelect"
+builds.e0f3ccfa = { fn = "f_81231c00" }
+[[location]]
+name = "items.shortcutWheelQuery"
+builds.e0f3ccfa = { fn = "f_8331efa0" }
+[[location]]
+name = "items.shortcutWheelOpen"
+builds.e0f3ccfa = { fn = "f_806a3e20" }
+[[location]]
+name = "items.shortcutWheelRefresh"
+builds.e0f3ccfa = { fn = "f_80a95770" }
+[[location]]
+name = "items.shortcutWheelSort"
+builds.e0f3ccfa = { fn = "f_8330a730" }
+[[location]]
+name = "items.readEquipment"
+builds.e0f3ccfa = { fn = "f_80a9a860" }
+[[location]]
+name = "items.accessoryWorn"
+builds.e0f3ccfa = { fn = "f_802f04a0" }
+[[location]]
+name = "items.equipByName"
+builds.e0f3ccfa = { fn = "f_80a9acd0" }
+[[location]]
+name = "items.clearEquipment"
+builds.e0f3ccfa = { fn = "f_833c6a40" }
+[[location]]
+name = "items.clearLiveEquipment"
+builds.e0f3ccfa = { fn = "f_810cceb0" }
+[[location]]
+name = "items.equipmentChanged"
+builds.e0f3ccfa = { fn = "f_833cc230" }
+[[location]]
+name = "items.setAccessoryWorn"
+builds.e0f3ccfa = { fn = "f_833c7760" }
+[[location]]
+name = "magic.readValue"
+builds.e0f3ccfa = { fn = "f_8019b3b0" }
+[[location]]
+name = "magic.writeValue"
+builds.e0f3ccfa = { fn = "f_809d39e0" }
+[[location]]
+name = "magic.component"
+builds.e0f3ccfa = { fn = "f_80964e50" }
+[[location]]
+name = "magic.componentVtable"
+builds.e0f3ccfa = { data = 0x84b6dfc0 }
+[[location]]
+name = "magic.refill"
+builds.e0f3ccfa = { fn = "f_82ea0f80" }
 # the actors (game_core::actors) and Link (game_core::player)
 [[location]]
 name = "actors.update"            # (GameActor's per-frame method: the site actors.update's function)

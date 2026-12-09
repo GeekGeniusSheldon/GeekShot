@@ -411,6 +411,8 @@ impl Services {
     /// what the mod wrote: game/DESIGN.md, "The undo journal"), its claims free, its grants and requests gone.
     pub fn mod_stopped(&mut self, main: &MainThread, id: &ModId) {
         game_core::equipment::drop_owner(id.as_str());
+        game_core::quick_select::drop_owner(id.as_str());
+        game_core::magic::highlight(id.as_str(), false);
         let live = self.journal.get_mut().take_live(id);
         for l in live {
             (l.undo)(self, main);
@@ -442,6 +444,7 @@ impl Services {
     /// At the acquire phase, before the mods' frame event: the save's moments (the journal follows them), and the
     /// stores' writes handed over. `on_title`: the game's state says the title screen (`None`: it cannot tell).
     pub fn save_frame(&mut self, main: &MainThread, now_ns: i64, on_title: Option<bool>) {
+        game_core::quick_select::invalidate_candidates();
         self.storage.get_mut().frame(main, now_ns, on_title, self.journal.get_mut());
     }
 
@@ -485,6 +488,10 @@ impl Services {
         for id in &regrant {
             if !self.holds_p(id, Permission::InputWrite) {
                 game_core::equipment::drop_owner(id.as_str());
+                game_core::quick_select::drop_owner(id.as_str());
+            }
+            if !self.holds_p(id, Permission::StateWrite) {
+                game_core::magic::highlight(id.as_str(), false);
             }
             self.net_regrant(id);
         }
