@@ -144,35 +144,25 @@ int main() {
         CHECK("RX_VK_POOL_IDLE as set", idle_presents("120", 0, false) == 120 && idle_presents("16", 2, true) == 16);
         CHECK("at least 1", idle_presents("0", 2, true) == 1 && idle_presents("-5", 0, false) == 1);
     }
-    {   // (RX_VK_TARGET_POOL_HOLD: target_pool::Demand, how often one shape was asked for)
-        using mkwvk::target_pool::Demand;
-        static_assert(Demand::kWindow == 128 && Demand::kPresents == 3);
-        Demand at_start;
-        for (unsigned long long p = 0; p < 3; ++p) at_start.asked(p);
-        CHECK("present 0 counts as one of the three", at_start.stock(2) == 1);
-        Demand d;
-        for (int i = 0; i < 5; i++) d.asked(10);
-        d.asked(20);
-        CHECK("many in one present count as one present", d.stock(20) == 0);
-        d.asked(30);
-        CHECK("three presents: the stock is the most one present asked for", d.stock(30) == 5);
-        d.asked(40);
-        CHECK("the peak counts to the window's end", d.stock(138) == 5);
-        CHECK("then the next largest in the window", d.stock(139) == 1);
-        CHECK("its three last presents out of the window: none", d.stock(149) == 0);
-        CHECK("not asked for in the window: stale", !d.stale(168) && d.stale(169));
-        Demand rise;
-        rise.asked(1), rise.asked(2), rise.asked(2), rise.asked(3), rise.asked(3), rise.asked(3);
-        CHECK("a later, larger present replaces an earlier peak", rise.stock(3) == 3 && rise.peaks.size() == 1);
-        // (RX_VK_TARGET_POOL_HOLD=<presents>: the window)
-        using mkwvk::target_pool::hold_window;
-        CHECK("unset, empty or 1: 128 presents", hold_window(nullptr) == 128 && hold_window("") == 128 && hold_window("1") == 128);
-        CHECK("0 or less: off", hold_window("0") == 0 && hold_window("-4") == 0);
-        CHECK("a number: that window, at least 3", hold_window("500") == 500 && hold_window("2") == 3);
-        Demand wide;
-        wide.asked(10, 500), wide.asked(20, 500), wide.asked(20, 500), wide.asked(30, 500);
-        CHECK("a wider window keeps the stock longer", wide.stock(500, 500) == 2 && wide.stock(500) == 0);
-        CHECK("and stays known longer", !wide.stale(530, 500) && wide.stale(531, 500));
+    {   // (RX_VK_DYNAMIC_TARGET_POOL_HOLD: target_pool::Use, one shape's use over the last kHoldWindow presents)
+        using mkwvk::target_pool::Use;
+        using mkwvk::target_pool::kHoldWindow;
+        static_assert(kHoldWindow == 500);
+        Use u;
+        u.tick(1, 2);
+        for (unsigned long long p = 2; p <= kHoldWindow; p++) u.tick(p, 1);
+        CHECK("the peak counts while its present is in the window", u.most() == 2 && u.in_use == kHoldWindow);
+        u.tick(kHoldWindow + 1, 1);
+        CHECK("and leaves with it, as the ring's slot does", u.most() == 1 && u.in_use == kHoldWindow);
+        CHECK("in use every present: kHoldWait for 16 MB and more", u.wait(8, 16ull << 20) == 100 && u.wait(8, 64ull << 20) == 100);
+        CHECK("4 times as long at a quarter of it", u.wait(8, 4ull << 20) == 400);
+        CHECK("10 times at most", u.wait(8, 64 * 1024) == 1000);
+        CHECK("never under the base", u.wait(2000, 16ull << 20) == 2000);
+        Use half;
+        for (unsigned long long p = 1; p <= kHoldWindow; p++) half.tick(p, p % 2);
+        CHECK("in use half the window: a quarter of kHoldWait", half.in_use == kHoldWindow / 2 && half.wait(8, 16ull << 20) == 25);
+        CHECK("not alive nor asked for in the window: stale", !half.stale(kHoldWindow - 1 + kHoldWindow) &&
+                                                              half.stale(kHoldWindow + kHoldWindow));
     }
     if (!fails) std::puts("PASS: a pooled render target's memory takes a new image of the same memory type, aligned, up to 1.5 times "
                           "its size, never dedicated memory, once it has waited a present");
@@ -256,11 +246,16 @@ uint64_t pool_bytes, pool_n, st_pool_reused, st_pool_resized, st_pool_stolen, st
 uint64_t st_miss[(int)target_pool::Miss::count], st_small_gap_pct;
 std::atomic<uint64_t> dead_pooled_n{0};
 uint64_t target_block_bytes() { return 16ull << 20; }
-bool hold_on = false;   // (RX_VK_TARGET_POOL_HOLD, set by the cases)
-uint64_t hold_window_now = 128;   // (RX_VK_TARGET_POOL_HOLD's window, set by the cases)
-uint64_t pool_hold_window() { return hold_on ? hold_window_now : 0; }
-bool pool_hold_on() { return hold_on; }
-std::unordered_map<uint64_t, target_pool::Demand> pool_demand;
+bool use_on = false;   // (RX_VK_DYNAMIC_TARGET_POOL_HOLD, set by the cases)
+int scale_now = 10000;   // (the render scale, set by the cases: effective_resolution_scale)
+int effective_resolution_scale() { return scale_now; }
+uint64_t st_pool_scale_resets;
+bool pool_dynamic_hold() { return use_on; }
+std::unordered_map<uint64_t, target_pool::Use> pool_use;
+std::unordered_map<uint64_t, uint32_t> pool_live;
+uint64_t pool_idle_base = target_pool::kIdlePresents;
+@USE_WAIT@
+@LIVE_ADD@
 @UNINDEX@
 @DESTROY@
 @PUT@
@@ -429,61 +424,104 @@ int run() {
         CHECK("then a fitting need takes it", take_memory(image, allocation) && allocation == &allocs[6]);
         CHECK("out of its key's bucket and the index", !target_pool.count(71) && by_class.empty() && pool_n == 0);
     }
-    // (RX_VK_TARGET_POOL_HOLD: a shape asked for in 3 of the last 128 presents keeps as many images as one present asked for)
+    // (RX_VK_DYNAMIC_TARGET_POOL_HOLD. The fixture's base wait is 64 presents: an integrated GPU with the take by size. In use every
+    // present a 4 MB image waits 400 presents (16 MB / 4 MB times kHoldWait), an 8 MB one 200)
     {
-        by_class.clear(), pool_demand.clear(), taken_by_size.clear();
+        by_class.clear(), taken_by_size.clear(), pool_use.clear(), pool_live.clear();
         need.size = 4 * MB, need.alignment = 4096;
-        // (key 95 asked for at presents 6000, 6001 (twice) and 6002: its stock is 2)
-        auto ask = [&](uint64_t key, uint64_t at, int times) {
-            frame_no = at;
-            for (int i = 0; i < times; i++) pool_take(key, image, allocation, v2);   // (the pool has none: each a miss)
-        };
-        auto two_of_95 = [&](uint64_t at) {   // (its two images back in the pool)
-            frame_no = at;
-            dead_one(6, 95, 4 * MB), dead_one(7, 95, 4 * MB);
-        };
-        // (off: nothing asked is recorded, and the trim and the take by size as before)
-        ask(95, 6000, 1), ask(95, 6001, 2), ask(95, 6002, 1);
-        CHECK("off: no demand recorded", pool_demand.empty());
-        two_of_95(6002);
-        frame_no = 6004;
+        const uint64_t W = target_pool::kHoldWindow;
+        auto run_to = [&](uint64_t from, uint64_t to) { for (frame_no = from; frame_no <= to; frame_no++) pool_trim(); frame_no = to; };
+        // (off: images go after the base wait, and a take by size takes them, as before)
+        use_on = false;
+        frame_no = 8000;
+        dead_one(6, 95, 4 * MB), dead_one(7, 95, 4 * MB);
+        frame_no = 8002;
         CHECK("off: a take by size takes one", take_memory(image, allocation) && pool_n == 1);
-        frame_no = 6002 + target_pool::kIdlePresentsReuse + 1;
+        frame_no = 8000 + target_pool::kIdlePresentsReuse + 1;
         pool_trim();
-        CHECK("off: the other idles out", pool_n == 0);
+        CHECK("off: the other idles out", pool_n == 0 && pool_use.empty());
 
-        hold_on = true;
-        ask(95, 7000, 1), ask(95, 7001, 2);
-        CHECK("asked for in two presents: no stock yet", pool_demand.count(95) && pool_demand[95].stock(7001) == 0);
-        ask(95, 7002, 1);
-        CHECK("in three: its stock is the most one present asked for", pool_demand[95].stock(7002) == 2);
-        two_of_95(7002);
-        frame_no = 7004;
+        use_on = true;
+        pool_live_add(96, +1), pool_live_add(96, +1);   // (two targets of 96 alive from 9000 on: its peak 2)
+        CHECK("the alive are counted", pool_live[96] == 2);
+        run_to(9000, 9000 + W - 1);
+        CHECK("in use in all of the window", pool_use.count(96) && pool_use[96].in_use == W && pool_use[96].most() == 2);
+        const uint64_t at = 9000 + W;
+        frame_no = at;
+        dead_one(6, 96, 4 * MB), dead_one(7, 96, 4 * MB);   // (a spare set in the pool, the two still alive)
+        frame_no = at + 2;
         const uint64_t held = st_miss[(int)target_pool::Miss::held];
         CHECK("a held image is not taken by size", !take_memory(image, allocation) && pool_n == 2 &&
               st_miss[(int)target_pool::Miss::held] == held + 1);
-        frame_no = 7002 + target_pool::kIdlePresentsReuse + 1;
-        pool_trim();
-        CHECK("a held image does not idle out", pool_n == 2);
-        // (a third image beyond the stock: the oldest idles out, the stock stays)
-        frame_no = 7010;
-        dead_one(5, 95, 4 * MB);
-        frame_no = 7010 + target_pool::kIdlePresentsReuse + 1;
-        pool_trim();
-        CHECK("over the stock: one let go, the stock kept", pool_n == 2);
-        frame_no = 7000 + target_pool::Demand::kWindow;   // (7000, the oldest of its last three presents, still in the window)
-        pool_trim();
-        CHECK("held to the window's end", pool_n == 2);
-        // (one present later 7000 is out: no stock, and its images go as before)
-        frame_no++;
-        CHECK("out of the window: no stock", pool_demand[95].stock(frame_no) == 0);
-        CHECK("then a take by size gets one", take_memory(image, allocation) && pool_n == 1);
-        pool_trim();
-        CHECK("and the other idles out", pool_n == 0);
+        run_to(at + 1, at + 65);
+        CHECK("kept past the base", pool_n == 2);
+        run_to(at + 66, at + 400);
+        CHECK("kept to its wait", pool_n == 2);
+        run_to(at + 401, at + 401);
+        CHECK("then let go", pool_n == 0);
+        // (more in the pool than were ever alive at once: the ones beyond wait the base)
+        const uint64_t more = at + 500;
+        frame_no = more;
+        dead_one(5, 96, 4 * MB), dead_one(6, 96, 4 * MB), dead_one(7, 96, 4 * MB);
+        run_to(more + 1, more + 65);
+        CHECK("over the alive peak: one goes at the base, the peak's stay", pool_n == 2);
+        run_to(more + 66, more + 401);
+        CHECK("and then the peak's", pool_n == 0);
+        // (each image waits by its own size: an 8 MB one 200 presents, a 4 MB one of the same shape 400)
+        const uint64_t sizes = more + 500;
+        frame_no = sizes;
+        dead_one(6, 96, 4 * MB), dead_one(7, 96, 8 * MB);
+        run_to(sizes + 1, sizes + 201);
+        CHECK("the larger goes after its own wait", pool_n == 1 && pool_bytes == 4 * MB);
+        run_to(sizes + 202, sizes + 401);
+        CHECK("the smaller after its own", pool_n == 0);
+        // (an image whose wait is over but still in the pool, the trim not having come to it: a take by size gets it)
+        const uint64_t left = sizes + 500;
+        frame_no = left;
+        dead_one(6, 96, 4 * MB);
+        frame_no = left + 401;
+        CHECK("its wait over: a take by size takes it", take_memory(image, allocation) && allocation == &allocs[6] && pool_n == 0);
+        // (a render scale change: two presents later a shape with none alive forgets its use, its images wait the base; a shape
+        // still alive keeps its hold)
+        const uint64_t moved = left + 500;
+        pool_live_add(97, +1);   // (97 alive throughout, 96's two alive too: both in use)
+        run_to(moved - W, moved);
+        frame_no = moved;
+        dead_one(6, 96, 4 * MB), dead_one(7, 97, 4 * MB);
+        pool_live_add(96, -1), pool_live_add(96, -1);   // (the old size's targets gone)
+        scale_now = 7500;
+        run_to(moved + 1, moved + 3);
+        CHECK("the scale moved: the shape left behind forgot its use", pool_use[96].in_use == 0 && pool_use[96].most() == 0 &&
+                                                                       st_pool_scale_resets == 1);
+        CHECK("a shape still alive kept it", pool_use[97].in_use > 0);
+        run_to(moved + 4, moved + 65);
+        CHECK("its image goes at the base, the alive shape's stays", pool_n == 1 && target_pool.count(97));
+        run_to(moved + 66, moved + 500);
+        pool_live_add(97, -1), pool_live_add(96, +1), pool_live_add(96, +1);   // (back as before for the cases below)
+        pool_by_age.clear(), target_pool.clear(), pool_bytes = pool_n = 0;
+        run_to(moved + 501, moved + 501 + W);
+        // (an old size's target outliving the first look, two presents after the change: its shape forgets its use when it
+        // goes, within kHoldScaleSettle presents; a shape alive past that keeps it)
+        const uint64_t late = moved + 502 + W;
+        pool_live_add(98, +1), pool_live_add(99, +1);
+        run_to(late, late + 20);
+        scale_now = 10000;
+        run_to(late + 21, late + 23);
+        const uint64_t looked = st_pool_scale_resets;
+        CHECK("at the first look a shape still alive keeps its use", pool_use[98].in_use > 0 && pool_use[99].in_use > 0);
+        pool_live_add(98, -1);   // (98's last target goes a few presents after the first look)
+        run_to(late + 24, late + 30);
+        CHECK("an old size's shape whose last target went after the first look forgot its use",
+              pool_use[98].in_use == 0 && st_pool_scale_resets == looked + 1);
+        run_to(late + 31, late + 23 + target_pool::kHoldScaleSettle + 5);
+        pool_live_add(99, -1);   // (99 goes past kHoldScaleSettle: not the old size's)
+        run_to(late + 24 + target_pool::kHoldScaleSettle + 5, late + 30 + target_pool::kHoldScaleSettle + 5);
+        CHECK("a shape that goes past kHoldScaleSettle keeps its use", pool_use[99].in_use > 0 && st_pool_scale_resets == looked + 1);
         // (over the pool's bound, and VRAM critical: held images go as any)
-        ask(95, 7200, 1), ask(95, 7201, 2), ask(95, 7202, 1);
-        two_of_95(7202);
-        frame_no = 7203;
+        const uint64_t bound = moved + 1100 + W;
+        frame_no = bound;
+        dead_one(6, 96, 4 * MB), dead_one(7, 96, 4 * MB);
+        frame_no = bound + 1;
         cap_bytes = 4 * MB;
         pool_trim();
         CHECK("over the bound: held images go too", pool_n == 1 && pool_bytes == 4 * MB);
@@ -491,12 +529,12 @@ int run() {
         pool_trim();
         CHECK("VRAM critical: held images go too", pool_n == 0);
         pool_pressure = 0;
-        // (a shape not asked for in the window is forgotten at the next multiple of the window)
-        frame_no = 7202 + target_pool::Demand::kWindow + 1;
-        frame_no += target_pool::Demand::kWindow - frame_no % target_pool::Demand::kWindow;
-        pool_trim();
-        CHECK("a stale shape is forgotten", !pool_demand.count(95));
-        hold_on = false;
+        // (no longer alive: its share falls, and with none alive nor asked for in the window it is forgotten)
+        pool_live_add(96, -1), pool_live_add(96, -1);
+        CHECK("the gone are counted", !pool_live.count(96));
+        run_to(bound + 2, bound + 2 + W + 64);
+        CHECK("a shape neither alive nor asked for in the window is forgotten", !pool_use.count(96));
+        use_on = false;
     }
     if (!fails) std::puts("PASS: pool_take_memory takes the smallest fit that waited a present, from the pool alone, and counts "
                           "the misses it causes");
@@ -552,7 +590,9 @@ class TakeTests(unittest.TestCase):
                   .replace("@UNINDEX@", block(tex, "void pool_unindex(std::list<Pooled>::iterator it)"))
                   .replace("@DESTROY@", block(tex, "void pool_destroy(Pooled& p)"))
                   .replace("@PUT@", block(tex, "void pool_put(Dead& d)"))
-                  .replace("@HELD@", block(tex, "bool pool_held(uint64_t key)"))
+                  .replace("@HELD@", block(tex, "bool pool_held(const Pooled& p)"))
+                  .replace("@USE_WAIT@", block(tex, "uint64_t pool_wait(const Pooled& p)"))
+                  .replace("@LIVE_ADD@", block(tex, "void pool_live_add(uint64_t key, int d)"))
                   .replace("@TRIM@", block(tex, "size_t pool_trim()"))
                   .replace("@TAKE@", block(tex, "bool pool_take(uint64_t key, VkImage& image"))
                   .replace("@TAKE_MEMORY@", block(tex, "bool pool_take_memory(ImageNeed& need"))
@@ -632,7 +672,7 @@ class ReuseMemoryTests(unittest.TestCase):
                      "dead queue), %llu with none in it a present yet, %llu with none of a kind they can use, %llu with all smaller ",
                      "(the largest %llu%% short on average), %llu with all bigger (over 1.5 times), %llu with some of each, %llu over ",
                      "a block, %llu refused by the driver, %llu not bound, %llu with every one that fit held for its own shape ",
-                     "(RX_VK_TARGET_POOL_HOLD); the pool let go of %llu over its bound and %llu idle"):
+                     "(RX_VK_DYNAMIC_TARGET_POOL_HOLD); the pool let go of %llu over its bound and %llu idle"):
             self.assertIn(part, self.tex)
         self.assertIn('SETTING(RX_VK_TARGET_REUSE_MEMORY, "system/memory-settings:target_reuse_memory")', switches(self))
         for part in ("`RX_VK_TARGET_REUSE_MEMORY=1`, the default",

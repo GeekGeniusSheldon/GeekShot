@@ -20,6 +20,7 @@
    same functions as the proc table (nvn2_dispatch, from gen/nvn2_exports.c). */
 #include "hos.h"
 #include "shadow_slot.h"   /* (the storage a character's shadow map reserves) */
+#include <stdatomic.h>
 #include "scene_format.h"   /* (the scene's light in RGBA16F with PsychoV35) */
 #include "../gpu/render/rx_nvn.h"
 #include "../gpu/vk/vk_api.h"
@@ -717,6 +718,22 @@ static int shadow_slot_layout(const nvn_texdesc *d, nvn_texlayout *out) {
     slot.width = slot.height = side;
     nvn_tex_layout(&slot, out);
     return 1;
+}
+/* (longshot) shadow.characterSide: the game is about to store a character's shadow map side (w8, at its shadow object's
+   +0x5e8: f_8049dd00), which its render target, viewport and matrices are made from. Rounded up to a multiple of 64 by
+   shadow_slot.h hos_shadow_side_round (HOS_SHADOW_SIDE=0: the game's own), so the map keeps one size over many frames. The
+   switch is read on the first call (atomic: job threads may make the first maps at once) */
+int hos_site_shadow_character_side(Ctx *c) {
+    static _Atomic int on = -1;
+    int v = atomic_load_explicit(&on, memory_order_relaxed);
+    if (v < 0) {
+        v = env_on_or("HOS_SHADOW_SIDE", 1);
+        int unset = -1;
+        if (atomic_compare_exchange_strong(&on, &unset, v) && v)
+            hos_log("nvn: a character's shadow map side is rounded up to a multiple of %d (HOS_SHADOW_SIDE)", HOS_SHADOW_SIDE_STEP);
+    }
+    if (v) c->x[8] = hos_shadow_side_round((uint32_t)c->x[8]);
+    return 0;
 }
 NV(nvnTextureBuilderGetStorageSize) {
     if (no_builder(c, "storage size")) { RET(0); return; }

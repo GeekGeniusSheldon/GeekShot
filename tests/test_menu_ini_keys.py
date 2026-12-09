@@ -480,6 +480,8 @@ RETIRED = {
     # The old Rayleigh keys did not drive the combined scattering control.
     "fog_ground_rayleigh": FROZEN["fog_ground_rayleigh"],   # (a key a line: longshot-game's settings_now test reads them)
     "fog_sky_rayleigh": FROZEN["fog_sky_rayleigh"],
+    # #2843's fixed render target hold, replaced by the dynamic hold (RX_VK_DYNAMIC_TARGET_POOL_HOLD, a switch)
+    "target_pool_hold": FROZEN["target_pool_hold"],
 }
 # (the system mods' rows that save no line: the cheats mod's rows, which hold for the run only (game/mods/cheats
 # settings.rs PER_RUN), and the HUD's Reset button)

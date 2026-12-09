@@ -513,6 +513,8 @@ unsafe extern "C" {
     pub fn hos_site_frame_limiter_wait(c: *mut Ctx) -> c_int;
     /// `present.pollSleep`, the next sleep counted as the present poll's.
     pub fn hos_site_present_poll_sleep(c: *mut Ctx) -> c_int;
+    /// `shadow.characterSide`, a character's shadow map side rounded up to a multiple of 64 (HOS_SHADOW_SIDE).
+    pub fn hos_site_shadow_character_side(c: *mut Ctx) -> c_int;
     /// `present.queueWait`, the presentation thread's idle wait watched.
     pub fn hos_site_present_queue_wait(c: *mut Ctx) -> c_int;
     /// `present.preAcquire`, the preview window published or swapped back.

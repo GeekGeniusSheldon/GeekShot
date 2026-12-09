@@ -249,23 +249,6 @@ hidden = true
 abi = ["renderer"]
 
 [[settings]]
-id = "target_pool_hold"
-switch = "RX_VK_TARGET_POOL_HOLD"
-switchAdd = 1
-type = "slider"
-min = 0
-max = 100001
-step = 1
-default = 0
-label = "Render target hold"
-help = "The window, in presents, over which a render target's shape asked for in 3 of its last 128 presents keeps as many pooled images as one present of that window asked for at most. 0 Auto: 128; else the value minus one (1: off, the pool lets them go after their idle presents; 2: 128). Applies after a restart."
-store = "options"
-restart = true
-presetExempt = true
-hidden = true
-abi = ["renderer"]
-
-[[settings]]
 id = "target_reuse_memory"
 switch = "RX_VK_TARGET_REUSE_MEMORY"
 switchValues = ["", "0", "1", "2"]

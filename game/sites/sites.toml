@@ -2124,6 +2124,23 @@ signature_offset = 0x260
 signature = "b94166c8 8b081ae0 f9400308 d63f0100 7100041f"   # (ldr w8, [x22, #0x164]; add x0, x23, x8, lsl #6; ldr x8, [x24]; blr x8; cmp w0, #1)
 builds.e0f3ccfa = { fn = "f_805902c0", offset = 0x26c }
 
+# e0f3ccfa: f_8049dd00 sizes each shadow-casting character's shadow map every frame: the side is a float product (a factor of
+# the camera's distance, clamped to 0.01-5.0, times the object's base side at +0x6b0) made an integer, at least 1 (fcvtzs; cmp;
+# csinc), and stored at the shadow object's +0x5e8 (x27), which the render target's size, its viewport and its matrices are
+# made from (found with the write-watch). Before the store the host rounds w8 up to a multiple of 64 (HOS_SHADOW_SIDE=0: off),
+# so the map keeps one size over many frames and the render target pool its image.
+[[site]]
+name = "shadow.characterSide"
+engine = "hos_site_shadow_character_side"
+doc = "A character's shadow map side is about to be stored (w8, at x27 + 0x5e8): rounded up to a multiple of 64 (HOS_SHADOW_SIDE)"
+at = "before"
+shape = "data"
+thread = "worker"
+args = ["w8:u32:side", "x27:ptr:shadow"]
+signature_offset = 0x14d4
+signature = "bd46b361 1e200980 5e21d821 1e210800 1e380008 7100051f 1a9fc508 b905eb68"   # (ldr s1, [x27, #0x6b0]; fmul s0, s12, s0; scvtf s1, s1; fmul s0, s0, s1; fcvtzs w8, s0; cmp w8, #1; csinc w8, w8, wzr, gt; str w8, [x27, #0x5e8])
+builds.e0f3ccfa = { fn = "f_8049dd00", offset = 0x14f0 }
+
 [[site]]
 name = "frame.limiterWait"
 engine = "hos_site_frame_limiter_wait"

@@ -25,6 +25,7 @@ FIXTURE = r"""
 #include <cstdint>
 #include <cstdio>
 #include <deque>
+#include <mutex>
 #include <set>
 #include <unordered_map>
 #include <vector>
@@ -51,6 +52,7 @@ struct Texture {   // (the real one is larger; destroy_later reads these)
     uint32_t id = 7;   // (its creation number: destroy_later names it to gone_note)
     std::vector<VkDeviceMemory> sparse_chunks;
     uint64_t sparse_tl = 0;
+    uint64_t live_key = 0;   // (the dynamic hold: the shape it counts as alive in)
     std::unordered_map<uint64_t, VkImageView> views;
     struct BlockAttachment { VkImage image; VmaAllocation allocation; int format; uint32_t level; };
     std::vector<BlockAttachment> block_attachments;
@@ -70,6 +72,8 @@ namespace {
 std::deque<Dead> dead;
 std::atomic<uint64_t> dead_pooled_n{0};   // (vk_texture.cpp: render targets' images in the dead list on their way to the pool)
 void pool_put(Dead& d) { pooled.insert(d.image); }
+std::mutex pool_mu;   // (the pool's lock: destroy_later counts one alive fewer under it)
+void pool_live_add(uint64_t, int) {}
 /* GONE */
 /* DESTROY_LATER */
 void dead_list(uint64_t completed) {
