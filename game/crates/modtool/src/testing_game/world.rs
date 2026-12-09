@@ -287,6 +287,99 @@ thread_local! {
     static ANIM_POOL: std::cell::Cell<(u64, u64)> = const { std::cell::Cell::new((0, 0)) };
     /// The pouch's counts by item name (this thread's fake game).
     static POUCH: std::cell::RefCell<HashMap<String, i32>> = std::cell::RefCell::new(HashMap::new());
+    /// The pickup window: its screen (0 none), the item a request asked for, and the windows shown (item, frame).
+    static PICKUP: std::cell::RefCell<PickUp> = std::cell::RefCell::new(PickUp::default());
+    /// Rupees added since the last frame, put into the wallet at the next (the pouch's add has no world at hand).
+    static WALLET_ADDS: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
+}
+
+/// A rupee's worth, for the fake wallet (a test's choice of values: green 1, blue 5, red 20, any other 50).
+fn rupee_worth(name: &str) -> i64 {
+    match name {
+        "Obj_Rupee_Green" => 1,
+        "Obj_Rupee_Blue" => 5,
+        "Obj_Rupee_Red" => 20,
+        _ => 50,
+    }
+}
+
+/// The fake pickup window, run as the game's: a request waits [`PICKUP_WAIT`] frames, is then shown (its timers set to
+/// [`PICKUP_SHOWN`], then run down a frame at a time to [`PICKUP_END`]), and one the window takes while the timers are
+/// above 0 is dropped. Left in a map change while it shows
+/// an item or a request waits, it stops, its fields as they were, until the next request runs it again.
+#[derive(Default)]
+struct PickUp {
+    screen: u64,
+    asked: String,
+    shown: Vec<(String, u64)>,
+    stopped: bool,
+}
+
+/// A map change, for the fake pickup window: one that shows an item or has a request waiting stops.
+fn pick_up_window_map_change() {
+    use game_core::layout::items as li;
+    let screen = PICKUP.with_borrow(|p| p.screen);
+    if screen == 0 {
+        return;
+    }
+    let f32_at = |f: game_core::mem::Field<f32>| {
+        f32::from_le_bytes(host_sys::fake::read(screen + f.offset(), 4).try_into().unwrap_or_default())
+    };
+    let busy =
+        host_sys::fake::read(screen + li::PICKUP_PENDING.offset(), 1)[0] != 0 || f32_at(li::PICKUP_SHOWING[0]) > 0.0;
+    PICKUP.with_borrow_mut(|p| p.stopped |= busy);
+}
+
+/// Frames the fake window waits before it shows a request. A test's own value, as are the two below: only their order
+/// matters (a request's wait longer than what is left of the timers, the timers running past 0 to an end below it).
+pub(crate) const PICKUP_WAIT: f32 = 12.0;
+/// The fake window's show timers when it shows an item.
+pub(crate) const PICKUP_SHOWN: f32 = 10.0;
+/// Where the fake window's show timers stop running down.
+const PICKUP_END: f32 = -40.0;
+
+/// One frame of the fake pickup window, over its screen's fields (`game_core::layout::items`' `PICKUP_*`).
+fn pick_up_window_frame(frame: u64) {
+    use game_core::layout::items as li;
+    let (screen, stopped) = PICKUP.with_borrow(|p| (p.screen, p.stopped));
+    if screen == 0 || stopped {
+        return;
+    }
+    let f32_at = |f: game_core::mem::Field<f32>| {
+        f32::from_le_bytes(host_sys::fake::read(screen + f.offset(), 4).try_into().unwrap_or_default())
+    };
+    let set = |f: game_core::mem::Field<f32>, v: f32| host_sys::fake::write(screen + f.offset(), &v.to_le_bytes());
+    let showing = f32_at(li::PICKUP_SHOWING[0]);
+    if showing > PICKUP_END {
+        for f in li::PICKUP_SHOWING {
+            set(f, (showing - 1.0).max(PICKUP_END));
+        }
+    }
+    if host_sys::fake::read(screen + li::PICKUP_PENDING.offset(), 1)[0] == 0 {
+        return;
+    }
+    let delay = f32_at(li::PICKUP_DELAY);
+    if delay > 0.0 {
+        set(li::PICKUP_DELAY, delay - 1.0);
+        return;
+    }
+    host_sys::fake::write(screen + li::PICKUP_PENDING.offset(), &[0]);
+    // (taken while it shows one: dropped, as the game's window does)
+    if showing > 0.0 {
+        return;
+    }
+    for f in li::PICKUP_SHOWING {
+        set(f, PICKUP_SHOWN);
+    }
+    PICKUP.with_borrow_mut(|p| {
+        let item = core::mem::take(&mut p.asked);
+        p.shown.push((item, frame));
+    });
+}
+
+/// The pickup windows the fake game showed: the item and the frame, oldest first.
+pub(crate) fn pick_up_windows() -> Vec<(String, u64)> {
+    PICKUP.with_borrow(|p| p.shown.clone())
 }
 
 fn held(name: &str) -> i32 {
@@ -316,7 +409,12 @@ fn mem_text(at: u64) -> String {
 /// reason) or remove (down to none).
 fn pouch_add(cell: u64, text: u64, name: &str, delta: i32, reason: game_core::items::Reason) {
     let n = held(name);
-    POUCH.with_borrow_mut(|p| p.insert(name.to_owned(), (n + delta).clamp(0, game_core::layout::items::COUNT_MAX)));
+    // (a rupee goes to the wallet, as the game's: its pouch count stays 0, while the add is reported)
+    if name.starts_with("Obj_Rupee_") {
+        WALLET_ADDS.set(WALLET_ADDS.get() + i64::from(delta.max(0)) * rupee_worth(name));
+    } else {
+        POUCH.with_borrow_mut(|p| p.insert(name.to_owned(), (n + delta).clamp(0, game_core::layout::items::COUNT_MAX)));
+    }
     if delta <= 0 {
         return;
     }
@@ -830,6 +928,8 @@ impl World {
     /// game-core's game-call boundary: its counts by name, not the game's pouch in memory.)
     fn make_items(&mut self) {
         POUCH.with_borrow_mut(HashMap::clear);
+        // (a test that ended before its rupees reached the wallet leaves none for the next world)
+        WALLET_ADDS.set(0);
         for loc in [Location::items_pouch, Location::items_pouchState] {
             let inner = self.alloc(8);
             host_sys::fake::write_u64(inner, inner);
@@ -862,6 +962,39 @@ impl World {
             host_sys::call::CallResult::default()
         });
         locations::set(Location::items_addOrRemove, change);
+        // the pickup window: the UI's screens (a holder of their manager), the manager's look-up of the window's
+        // screen by its key, and the event action that asks the window to show an item
+        PICKUP.with_borrow_mut(|p| *p = PickUp::default());
+        let screen = self.alloc(0x400);
+        let manager = self.alloc(8);
+        let holder = self.alloc(8);
+        host_sys::fake::write_u64(holder, manager);
+        self.global(Location::saves_screenMgrRef, holder);
+        let look = self.alloc(8);
+        host_sys::fake::add_function(look, move |a| {
+            use game_core::layout::items as li;
+            let found = a[0] == manager && a[1] == li::PICKUP_SCREEN_KEY;
+            host_sys::call::CallResult { x0: if found { screen } else { 0 }, ..Default::default() }
+        });
+        locations::set(Location::items_uiScreen, look);
+        let window = self.alloc(8);
+        host_sys::fake::add_function(window, move |a| {
+            use game_core::layout::items as li;
+            let event = a[0];
+            // (the name through the event's pointers, as the game's action reads it)
+            let name = mem_text(read_u64(read_u64(event + 0x20)));
+            PICKUP.with_borrow_mut(|p| {
+                p.asked = name;
+                p.stopped = false;
+            });
+            host_sys::fake::write(screen + li::PICKUP_PENDING.offset(), &[1]);
+            host_sys::fake::write(screen + li::PICKUP_DELAY.offset(), &PICKUP_WAIT.to_le_bytes());
+            let s = event + li::EVENT_STATUS.offset();
+            host_sys::fake::write_u32(s, (li::STATUS_DONE as u32) << li::EVENT_STATUS_SHIFT);
+            host_sys::call::CallResult::default()
+        });
+        locations::set(Location::items_pickUpWindow, window);
+        PICKUP.with_borrow_mut(|p| p.screen = screen);
         self.cell = cell;
         let stack = self.alloc(0x10000);
         host_sys::fake::set_own_sp(Some(stack + 0x10000 - 0x100));
@@ -1493,6 +1626,7 @@ impl World {
 
     pub fn set_map(&mut self, map: &str) {
         self.set_flag_hash(ls::FLAG_CURRENT_BANC, &FlagValue::Text(map.to_owned()));
+        pick_up_window_map_change();
     }
 
     /// Link's age: the child (`true`) or the adult.
@@ -1510,6 +1644,10 @@ impl World {
     /// What the game does from now on: the load flag, the event, the map left on the title screen; a pause stops
     /// Link's update (it reads paused at once: his last update a second ago).
     pub fn set_mode(&mut self, mode: Mode) {
+        // (a load begins: the pickup window left busy stops there, as at a map change)
+        if mode == Mode::Loading && self.mode != Mode::Loading {
+            pick_up_window_map_change();
+        }
         self.mode = mode;
         self.set_flag_hash(ls::FLAG_LOADING_BANC, &FlagValue::Bool(mode == Mode::Loading));
         host_sys::fake::write_u64(self.events + ls::EVENTMGR_EVENT.offset(), u64::from(mode == Mode::Movie));
@@ -2052,6 +2190,18 @@ impl World {
         // before then, added after the mods' phase, as the watch starts at the first poll)
         if game_core::items::watching() {
             self.pick_up();
+        }
+        // (the rupees the pouch's add sent to the wallet since the last frame, up to the wallet's size when it has one)
+        let adds = WALLET_ADDS.replace(0);
+        if adds > 0 {
+            let now = self.number(Self::RUPEES).unwrap_or(0);
+            let max = self.number(Self::MAX_RUPEES).unwrap_or(i64::MAX);
+            self.set_number(Self::RUPEES, now.saturating_add(adds).min(max));
+        }
+        // (the window runs while the game plays: in a load or an event (a map's arrival) it holds still, as the
+        // game's does)
+        if self.mode == Mode::Play {
+            pick_up_window_frame(self.frame);
         }
         // (each actor's update, while the game plays: what the site `actors.update` records; Link is a GameActor too,
         // updated each frame he plays)

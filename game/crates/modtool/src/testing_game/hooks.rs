@@ -1170,6 +1170,12 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
             }
             Ok(J::Null)
         }
+        "pickUpWindows" => {
+            let list = super::world::pick_up_windows()
+                .into_iter()
+                .map(|(item, frame)| json!({ "item": item, "frame": frame }));
+            Ok(J::Array(list.collect()))
+        }
         "grants" => {
             let grants = services.map(|s| s.grants_of(g.id.as_str())).unwrap_or_default();
             let state = |c| match c {

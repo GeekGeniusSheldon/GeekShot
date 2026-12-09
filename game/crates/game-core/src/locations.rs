@@ -59,6 +59,11 @@ locations! {
     items_pouchManager = "items.pouchManager",
     /// The script that names why an item was given.
     items_reasonScript = "items.reasonScript",
+    /// The event function that asks the pickup window to show an item (the window the game shows over Link when he
+    /// picks one up: the item's picture and how many he has).
+    items_pickUpWindow = "items.pickUpWindow",
+    /// The manager's look-up of one of its screens by its key (the manager, the key).
+    items_uiScreen = "items.uiScreen",
 
     // ---- the actors (crate::actors) and Link (crate::player) ----
     /// The GameActor method the game calls once per actor each frame (the actors.update site's function).

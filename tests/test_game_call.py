@@ -7,7 +7,8 @@ neither; the callee sees the stack pointer aligned down to 16, LR 0 and the argu
 context is put back whole, except that a core request pending before the call or asked during it leaves poll set; and the
 refusals (no function, 9 or a negative count of arguments, none given, no context, another context, not a guest thread) call
 nothing.
-game_call_more gives x8 and LR when asked, hands back s0 and s1, and puts the context back the same way.
+game_call_more gives x8 and LR when asked, hands back s0 and s1, and puts the context back the same way; its copy of the
+context reads every field but poll (another thread stores it at any time: its atomic load is its one read).
 Then host/hos_thread.c's hos_vcore_held, hos_vcore_away and hos_vcore_back, cut from it, over a made-up thread: virtual
 cores off, not a guest thread, a core held, given up, escaped, escaped and then given up.
 
@@ -61,10 +62,24 @@ static void vc_acquire(HosThread *t) { t->vc_held = 1; }
 '''
 
 
+def check_poll_not_copied(source):
+    """game_call_more's copy of the context into `saved` reads every field but poll: another thread may store poll at any
+    time (hos_thread.c's vc_wake_holder), so a plain read of it there races that store; the atomic load is its one read.
+    (A race cannot be made to happen on demand, so this reads the copy as written.)"""
+    body = block(source, "int game_call_more(")
+    if "memcpy(&saved, c, sizeof saved)" in body:
+        raise SystemExit("FAIL: game_call_more copies the whole context, poll included, into saved")
+    for need in ("memcpy(&saved, c, at)", "memcpy((char *)&saved + past, (const char *)c + past, sizeof saved - past)"):
+        if need not in body:
+            raise SystemExit("FAIL: game_call_more does not copy the context around poll: %s is missing" % need)
+    print("PASS: game_call_more copies the context into saved around poll, which only its atomic load reads")
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--cc", default="gcc")
     a = p.parse_args()
+    check_poll_not_copied((ROOT / "host" / "game_call.c").read_text(encoding="utf-8"))
     thread = (ROOT / "host" / "hos_thread.c").read_text(encoding="utf-8")
     # (the first of each: the virtual cores' own, not the stand-ins of a build without them, after #else)
     cut = "\n".join(block(thread, head, unique=False) for head in ("int hos_vcore_away(void) {", "void hos_vcore_back(void) {",

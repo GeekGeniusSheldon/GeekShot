@@ -532,6 +532,7 @@ not have is an ArgumentError."""
 fields = [
   { name = "count", type = "int", doc = "How many, 1 to 999; 1 when left out." },
   { name = "key", type = "string", doc = "A key that makes the grant once only (such as a multiworld item's index), 1 to 200 bytes; left out, the grant has none." },
+  { name = "show", type = "bool", doc = "`true`: also ask the game's own pickup window to show the item over Link once it is given (its picture and how many he has), as when he picks one up. Best effort: the item is given either way. The windows show one at a time, each when the window is free, after 60 frames of play, out of a load and an event, counted from the first window waiting, and the game's own short wait; at most 16 wait, each let go after 1,800 frames, at a map's load, or when its mod stops. None for a song or a dungeon item (flags, which the window has no picture for), an item that waited for room, a grant given again (a save loaded, a restart), or on a build without the window (`items.grant`'s window locations absent). Left out or `false`: none, as before." },
 ]
 
 [[record]]

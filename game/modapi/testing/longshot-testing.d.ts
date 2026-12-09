@@ -833,6 +833,8 @@ declare module "longshot/testing" {
     giftCountFor(item: string, where?: { map?: string | null; giver?: string | null }, count?: number): number;
     /** The mod's grants (items.grant) as the game's queue keeps them. */
     readonly grants: readonly GrantRecord[];
+    /** The game's pickup windows shown (a grant's `show`), oldest first; `frame` is the fake game's frame. */
+    readonly pickUpWindows: readonly { item: string; frame: number }[];
     /** Confirm a Quick Select Items choice. Null selects native equipment. */
     selectUsable(item: string | null, options?: { cancel?: boolean }): this;
     /** Count and selection supplied by the item, or null if it is unregistered. */
