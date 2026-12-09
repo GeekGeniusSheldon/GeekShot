@@ -463,8 +463,8 @@ pub struct NodeProps {
     /// A Window's `titleBar={false}`: no title bar (no title, close box or pop-out box), so the player does not drag
     /// it; Back and its `closeOn` still close it.
     pub no_title_bar: bool,
-    /// A Window's `popOut={false}`: its title bar has no pop-out box, so it stays in the game's picture.
-    pub no_pop_out: bool,
+    /// A Window's `popOut={true}`: its title bar has a pop-out box (left out, it stays in the game's picture).
+    pub pop_out: bool,
     /// A Window's `popOutOnTop`: popped out, its system window is asked to stay above ordinary windows, as its mod's
     /// author chose; else it is a window like any (the game's covers it when the game is in front).
     pub pop_out_on_top: bool,
@@ -1060,15 +1060,15 @@ impl NodeProps {
                         _ => self.pop_out_on_top = b,
                     }
                 }
-                "titleBar" | "popOut" => {
+                "titleBar" => {
                     only(&[K::Window])?;
-                    // (both on unless given false: a window has its title bar and its pop-out box by default)
-                    let none = !off && !boolean(v, k)?;
-                    if k == "titleBar" {
-                        self.no_title_bar = none;
-                    } else {
-                        self.no_pop_out = none;
-                    }
+                    // (on unless given false: a window has its title bar by default)
+                    self.no_title_bar = !off && !boolean(v, k)?;
+                }
+                "popOut" => {
+                    only(&[K::Window])?;
+                    // (off unless given true: a window pops out only when its mod opts in)
+                    self.pop_out = !off && boolean(v, k)?;
                 }
                 "closeOn" => {
                     only(&[K::Window])?;

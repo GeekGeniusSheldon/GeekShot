@@ -55,7 +55,7 @@ function Viewer() {
   const shown = useGame(() => dump(address), (a, b) => JSON.stringify(a) === JSON.stringify(b));
   const go = (to: number) => setAddress(Math.max(0, to));
   return (
-    <Window title="Memory" width={560}>
+    <Window title="Memory" width={560} popOut>
       <Column gap={6}>
         <Text style={s.muted}>{`${parts.length} part${parts.length === 1 ? "" : "s"} of the game's memory`}</Text>
         <Row gap={8}>

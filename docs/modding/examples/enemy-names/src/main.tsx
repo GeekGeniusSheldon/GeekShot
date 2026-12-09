@@ -115,7 +115,7 @@ function Debug() {
   const [open, setOpen] = useState(false);
   const [withHidden, setWithHidden] = useState(false);
   return (
-    <Window title="Enemies" onOpen={() => setOpen(true)} onClose={() => setOpen(false)}>
+    <Window title="Enemies" popOut onOpen={() => setOpen(true)} onClose={() => setOpen(false)}>
       {open ? (
         <Column gap={16}>
           <Row>

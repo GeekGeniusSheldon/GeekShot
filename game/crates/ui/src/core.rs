@@ -233,7 +233,7 @@ struct Root {
     /// Painted again this tick, not laid out (an animation steps).
     repaint: bool,
     shown: bool,
-    /// A window laid out with its title bar, and with room for its pop-out box (`titleBar` and `popOut` not false), as
+    /// A window laid out with its title bar, and with room for its pop-out box (`titleBar` not false, `popOut` true), as
     /// it was last painted: what a click is tested against until its new props are laid out and painted.
     titled: bool,
     poppable: bool,
@@ -1705,7 +1705,7 @@ impl Core {
         if !can {
             self.pop_want.clear();
         }
-        // (a window its mod gave `titleBar={false}` or `popOut={false}` since it popped out: back in the picture, where
+        // (a window its mod gave `titleBar={false}` or took its `popOut` away since it popped out: back in the picture, where
         //  it was, as its pop-in box brings it back; its place is kept in `pop_want` until it is put back below)
         let kept_in: Vec<Key> = self
             .pop_want
@@ -1715,7 +1715,7 @@ impl Core {
                 self.mods
                     .get(&k.0)
                     .and_then(|d| d.nodes.get(&k.1))
-                    .is_some_and(|n| n.props.no_title_bar || n.props.no_pop_out)
+                    .is_some_and(|n| n.props.no_title_bar || !n.props.pop_out)
             })
             .collect();
         for p in input.popouts.iter().filter(|p| p.close) {
@@ -1860,7 +1860,7 @@ impl Core {
                     .mods
                     .get(&w.0)
                     .and_then(|d| d.nodes.get(&w.1))
-                    .is_some_and(|n| n.props.no_pop_out || n.props.no_title_bar)
+                    .is_some_and(|n| !n.props.pop_out || n.props.no_title_bar)
                 {
                     return;
                 }
@@ -2856,12 +2856,12 @@ impl Core {
             _ => self.roots.get(&k).map_or([0.0, 0.0], |r| r.at),
         };
         let chrome =
-            self.mods.get(&k.0).and_then(|d| d.nodes.get(&k.1)).map(|n| (n.props.no_title_bar, n.props.no_pop_out));
+            self.mods.get(&k.0).and_then(|d| d.nodes.get(&k.1)).map(|n| (n.props.no_title_bar, n.props.pop_out));
         let r = self.roots.entry(k).or_default();
         r.layout = lay;
         r.at = at;
         r.surface = surface;
-        (r.titled, r.poppable) = chrome.map_or((true, true), |(no_bar, no_pop)| (!no_bar, !no_bar && !no_pop));
+        (r.titled, r.poppable) = chrome.map_or((true, false), |(no_bar, pop)| (!no_bar, !no_bar && pop));
         if self.retarget(k) {
             // (laid out at the size it eases from, not at the one it eases to)
             self.relayout_avail(k, surface, cascade, avail);

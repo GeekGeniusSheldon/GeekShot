@@ -856,9 +856,10 @@ window by its title bar and, when `resizable`, resizes it; `onMove` and `onResiz
 `width` and `height` props win again when they change. A `fullscreen` window fills the screen and is never dragged.
 The player closing a window always closes it: `isOpen` turns false and `onClose` hears it after, as a notice.
 
-Where the host can show a window in a system window of its own (a desktop), the title bar has a pop-out box left of the
-close box: the player moves the window out of the game's picture, and the same box (or its close box, Esc or B) puts it
-back. `popOut={false}` takes that box away, for a window made for the game's picture (a popped-out one comes back).
+A window stays in the game's picture unless its mod opts in with `popOut`: then, where the host can show a window in a
+system window of its own (a desktop), the title bar has a pop-out box left of the close box: the player moves the
+window out of the game's picture, and the same box (or its close box, Esc or B) puts it back. Give it to a window the
+player may want beside the game (a tracker, a log, a tool); a window taking `popOut` away again while out comes back.
 A popped-out window is a window like any: when the player clicks the game, the game's window covers it, so with the game
 in full screen on one monitor it is out of view until the player switches to it (Alt+Tab). `popOutOnTop` asks the system
 to keep it above ordinary windows instead, other programs' too while it is out (Windows: a topmost window; Linux under

@@ -94,7 +94,7 @@ function RupeeLog() {
   const summary = changes.length === 0 ? "No change yet" : changes.length === 1 ? "1 change"
     : `${changes.length} changes`;
   return (
-    <Window title="Rupees" width={420} onClose={() => log.info("rupee log closed")}>
+    <Window title="Rupees" width={420} popOut onClose={() => log.info("rupee log closed")}>
       <Column gap={8}>
         <Text style={s.muted}>{summary}</Text>
         <List
