@@ -156,3 +156,170 @@ fn the_layout() {
     assert_eq!(l.mods(), l.dir().join("mods"));
     assert!(Layout::new("rel").dir().is_absolute(), "made whole");
 }
+
+/// A file in memory whose writing fails once, after `fail_after` bytes of it.
+struct Failing {
+    bytes: Vec<u8>,
+    at: usize,
+    written: usize,
+    fail_after: Option<usize>,
+}
+
+impl Failing {
+    fn new(bytes: &[u8], fail_after: Option<usize>) -> Self {
+        Failing { bytes: bytes.to_vec(), at: 0, written: 0, fail_after }
+    }
+}
+
+impl std::io::Read for Failing {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = buf.len().min(self.bytes.len().saturating_sub(self.at));
+        buf[..n].copy_from_slice(&self.bytes[self.at..self.at + n]);
+        self.at += n;
+        Ok(n)
+    }
+}
+
+impl std::io::Write for Failing {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        if self.fail_after == Some(self.written) {
+            self.fail_after = None;
+            return Err(std::io::Error::other("the disk is full"));
+        }
+        if self.at == self.bytes.len() {
+            self.bytes.push(buf[0]);
+        } else {
+            self.bytes[self.at] = buf[0];
+        }
+        self.at += 1;
+        self.written += 1;
+        Ok(1)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl std::io::Seek for Failing {
+    fn seek(&mut self, to: std::io::SeekFrom) -> std::io::Result<u64> {
+        let std::io::SeekFrom::Start(n) = to else { return Err(std::io::Error::other("only from the start")) };
+        self.at = usize::try_from(n).unwrap();
+        Ok(n)
+    }
+}
+
+impl InPlace for Failing {
+    fn cut(&mut self, len: u64) -> std::io::Result<()> {
+        self.bytes.resize(usize::try_from(len).unwrap(), 0);
+        Ok(())
+    }
+    fn sync(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// A write in place that fails part way leaves the file as it was, never part old and part new; one that lands is
+/// the new bytes alone, cut to their length.
+#[test]
+fn a_write_in_place_that_fails_part_way_puts_back_what_was_there() {
+    // (their first bytes differ: part of each shows however soon the write fails)
+    let old = b"OLD: the file as it was, its bytes all kept";
+    let new = b"new: what was asked to be written, longer than what it was";
+    for after in [0, 1, 10, old.len(), new.len() - 1] {
+        let mut f = Failing::new(old, Some(after));
+        assert!(replace_in_place(&mut f, new).is_err(), "failed after {after} bytes");
+        assert_eq!(f.bytes, old, "failed after {after} bytes: as it was");
+    }
+    let mut f = Failing::new(new, None);
+    replace_in_place(&mut f, old).unwrap();
+    assert_eq!(f.bytes, old, "the new bytes alone, cut to their length");
+    // (a file made for the write: empty again when it fails)
+    let mut f = Failing::new(b"", Some(3));
+    assert!(replace_in_place(&mut f, new).is_err());
+    assert!(f.bytes.is_empty());
+}
+
+/// A file on the disk whose cut always fails.
+struct CutFails(std::fs::File);
+
+impl std::io::Read for CutFails {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.0.read(buf)
+    }
+}
+
+impl std::io::Write for CutFails {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.write(buf)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.flush()
+    }
+}
+
+impl std::io::Seek for CutFails {
+    fn seek(&mut self, to: std::io::SeekFrom) -> std::io::Result<u64> {
+        self.0.seek(to)
+    }
+}
+
+impl InPlace for CutFails {
+    fn cut(&mut self, _len: u64) -> std::io::Result<()> {
+        Err(std::io::Error::other("the cut failed"))
+    }
+    fn sync(&mut self) -> std::io::Result<()> {
+        self.0.sync_all()
+    }
+}
+
+/// A write in place that fails takes away a file it made (none is left where there was none), and says so when what
+/// the file held could not be put back either.
+#[test]
+fn a_failed_write_in_place_takes_away_the_file_it_made_and_says_when_nothing_was_put_back() {
+    let d = scratch("in-place");
+    let path = d.join("trust.json");
+    let cut_fails = |p: &Path, make: bool| open_in_place(p, make).map(CutFails);
+    assert!(write_file_in_place_by(&path, b"{\"mods\": []}", cut_fails).is_err());
+    assert!(!path.exists(), "none was there: none left");
+    std::fs::write(&path, b"{\"mods\": [1]}").unwrap();
+    let e = write_file_in_place_by(&path, b"{\"mods\": [1, 2, 3]}", cut_fails).unwrap_err();
+    assert!(e.to_string().contains("could not be put back"), "{e}");
+    assert!(path.exists(), "one there before: kept");
+    write_file_in_place(&path, b"{}").unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), b"{}");
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+/// A file with more bytes than a copy is kept of is not written: nothing of it changes.
+#[test]
+fn a_file_too_large_to_keep_a_copy_of_is_not_written() {
+    let d = scratch("in-place-large");
+    let path = d.join("settings.toml");
+    let big = vec![b'#'; usize::try_from(KEPT_MAX).unwrap() + 1];
+    std::fs::write(&path, &big).unwrap();
+    let e = write_file_in_place(&path, b"x = 1\n").unwrap_err();
+    assert_eq!(e.kind(), std::io::ErrorKind::InvalidData, "{e}");
+    assert!(std::fs::read(&path).unwrap() == big, "as it was");
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+/// A link whose target is not there is written through, its target made, as a write that follows links makes it;
+/// the link stays a link, and a failed write takes away the target it made, never the link.
+#[cfg(unix)]
+#[test]
+fn a_link_to_a_missing_file_is_written_through() {
+    let d = scratch("in-place-link");
+    let (link, target) = (d.join("settings.toml"), d.join("elsewhere.toml"));
+    std::os::unix::fs::symlink("elsewhere.toml", &link).unwrap();
+    let cut_fails = |p: &Path, make: bool| open_in_place(p, make).map(CutFails);
+    assert!(write_file_in_place_by(&link, b"x = 1\n", cut_fails).is_err());
+    assert!(!target.exists(), "the target it made taken away");
+    assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink(), "the link kept");
+    write_file_in_place(&link, b"x = 1\n").unwrap();
+    assert_eq!(std::fs::read(&target).unwrap(), b"x = 1\n");
+    assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink(), "still a link");
+    std::fs::remove_dir_all(&d).unwrap();
+}

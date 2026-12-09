@@ -419,8 +419,9 @@ alone, over the player's, and is never written ([system mods](../../modding/syst
 
 ### One copy per profile
 
-Play holds its profile while it builds and while the game runs, and `build --profile` while it builds (a build and a
-play of one profile never run together): an OS file lock on `<profile>/.longshot.lock`
+Play holds its profile while it builds and while the game runs, `build --profile` while it builds (a build and a
+play of one profile never run together), and `mod settings` for the few seconds it changes a profile's settings (a Play
+then is told the profile is in use): an OS file lock on `<profile>/.longshot.lock`
 (`build_core::lock::ProfileLock`), which goes with the builder however it ends (a crash too), and the builder's pid in
 `<profile>/.longshot.pid` beside it (Windows keeps a locked file's bytes from every other program). A second start for
 the same profile (a second click on the icon, Steam's Play again, the game started by itself while one runs) starts no

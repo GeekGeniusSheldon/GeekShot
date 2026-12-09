@@ -21,7 +21,8 @@ code-mods = { workspace = true, optional = true }
 # (a profile's mods from sources, read through the store's records: store_disk.rs)
 mod-store = { workspace = true, optional = true }
 profile-mods = { workspace = true, optional = true }
-# (the profile's edit lock, the launcher's and the builder's too: a change of its trust file made whole under it)
+# (the profile's edit lock, the launcher's and the builder's too: a change of its trust file made whole under it; and
+#  the write in place of a profile's file that puts back what it held when it fails part way)
 launcher-profile = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
 lewton = { workspace = true, optional = true }

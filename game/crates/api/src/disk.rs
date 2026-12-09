@@ -100,7 +100,7 @@ pub trait Disk: Send + Sync {
     fn write_atomic(&self, path: &Path, data: &[u8]) -> bool;
     /// The file written in place (an existing one overwritten and cut to the new length, else made): for a file the
     /// sandbox's rule names, which a move over it would lose. `true` written whole; `false` leaves it as it was, as far
-    /// as the disk lets that be put back ([`replace_in_place`]).
+    /// as the disk lets that be put back (`launcher_profile::replace_in_place`).
     fn write_in_place(&self, path: &Path, data: &[u8]) -> bool;
     /// A file moved over another: `true` moved.
     fn rename(&self, from: &Path, to: &Path) -> bool;
@@ -120,56 +120,6 @@ pub trait Disk: Send + Sync {
     fn writes(&self) -> bool {
         true
     }
-}
-
-/// A file opened to be written in place ([`replace_in_place`]): its bytes read and written from a place, cut to a
-/// length, and kept on the disk.
-pub trait InPlace: std::io::Read + std::io::Write + std::io::Seek {
-    /// Cut (or grown) to `len` bytes.
-    ///
-    /// # Errors
-    /// The system's, when it could not be.
-    fn cut(&mut self, len: u64) -> std::io::Result<()>;
-    /// On the disk.
-    ///
-    /// # Errors
-    /// The system's, when it could not be.
-    fn sync(&mut self) -> std::io::Result<()>;
-}
-
-impl InPlace for std::fs::File {
-    fn cut(&mut self, len: u64) -> std::io::Result<()> {
-        self.set_len(len)
-    }
-    fn sync(&mut self) -> std::io::Result<()> {
-        self.sync_all()
-    }
-}
-
-/// `f`'s bytes replaced by `data` in place: written over from its start, cut to their length, and on the disk before
-/// it says so (the trust file holds the player's answers): `true` written whole. When they do not all land (a write,
-/// the cut or the sync fails part way), what it held is put back, so a failure leaves the file as it was, not part of
-/// each. Only that failing too leaves it otherwise; a reader of a trust file or a list then finds no list in it and takes
-/// nothing from it. A file whose bytes cannot be read first is not written.
-pub fn replace_in_place(f: &mut impl InPlace, data: &[u8]) -> bool {
-    let mut old = Vec::new();
-    if f.read_to_end(&mut old).is_err() {
-        return false;
-    }
-    if put_in_place(f, data) {
-        return true;
-    }
-    let _ = put_in_place(f, &old);
-    false
-}
-
-/// `bytes` written over `f` from its start, it cut to their length and synced: `true` all of it.
-fn put_in_place(f: &mut impl InPlace, bytes: &[u8]) -> bool {
-    f.seek(std::io::SeekFrom::Start(0)).is_ok()
-        && f.write_all(bytes).is_ok()
-        && f.flush().is_ok()
-        && f.cut(bytes.len() as u64).is_ok()
-        && f.sync().is_ok()
 }
 
 /// A profile's edit lock while it lives ([`Disk::edit_lock`]).
@@ -325,32 +275,8 @@ impl Disk for OsDisk {
 
     fn write_in_place(&self, path: &Path, data: &[u8]) -> bool {
         // (the file there opened first, never asked to be made: a sandbox may let the game write a file it names and make
-        // none. Made by this write only when it was not there, as the open that made it says, never a look before it,
-        // which another program's file made in between would make wrong; one made in between is opened as theirs)
-        let there = || std::fs::OpenOptions::new().read(true).write(true).open(path);
-        let (mut f, made) = match there() {
-            Ok(f) => (f, false),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                match std::fs::OpenOptions::new().read(true).write(true).create_new(true).open(path) {
-                    Ok(f) => (f, true),
-                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => match there() {
-                        Ok(f) => (f, false),
-                        Err(_) => return false,
-                    },
-                    Err(_) => return false,
-                }
-            }
-            Err(_) => return false,
-        };
-        if replace_in_place(&mut f, data) {
-            return true;
-        }
-        // (a file this write made goes again: no empty one is left where there was none)
-        drop(f);
-        if made {
-            let _ = std::fs::remove_file(path);
-        }
-        false
+        // none; one this write made taken away again when it fails)
+        launcher_profile::write_file_in_place(path, data).is_ok()
     }
 
     fn edit_lock(&self, profile: &Path) -> Option<EditLock> {
@@ -596,91 +522,6 @@ impl Disk for MemDisk {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// A file in memory whose writing fails once, after `fail_after` bytes of it.
-    struct Failing {
-        bytes: Vec<u8>,
-        at: usize,
-        written: usize,
-        fail_after: Option<usize>,
-    }
-
-    impl Failing {
-        fn new(bytes: &[u8], fail_after: Option<usize>) -> Self {
-            Failing { bytes: bytes.to_vec(), at: 0, written: 0, fail_after }
-        }
-    }
-
-    impl std::io::Read for Failing {
-        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-            let n = buf.len().min(self.bytes.len().saturating_sub(self.at));
-            buf[..n].copy_from_slice(&self.bytes[self.at..self.at + n]);
-            self.at += n;
-            Ok(n)
-        }
-    }
-
-    impl std::io::Write for Failing {
-        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-            if buf.is_empty() {
-                return Ok(0);
-            }
-            if self.fail_after == Some(self.written) {
-                self.fail_after = None;
-                return Err(std::io::Error::other("the disk is full"));
-            }
-            if self.at == self.bytes.len() {
-                self.bytes.push(buf[0]);
-            } else {
-                self.bytes[self.at] = buf[0];
-            }
-            self.at += 1;
-            self.written += 1;
-            Ok(1)
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-
-    impl std::io::Seek for Failing {
-        fn seek(&mut self, to: std::io::SeekFrom) -> std::io::Result<u64> {
-            let std::io::SeekFrom::Start(n) = to else { return Err(std::io::Error::other("only from the start")) };
-            self.at = usize::try_from(n).unwrap();
-            Ok(n)
-        }
-    }
-
-    impl InPlace for Failing {
-        fn cut(&mut self, len: u64) -> std::io::Result<()> {
-            self.bytes.resize(usize::try_from(len).unwrap(), 0);
-            Ok(())
-        }
-        fn sync(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-
-    /// A write in place that fails part way leaves the file as it was, never part old and part new; one that lands is
-    /// the new bytes alone, cut to their length.
-    #[test]
-    fn a_write_in_place_that_fails_part_way_puts_back_what_was_there() {
-        // (their first bytes differ: part of each shows however soon the write fails)
-        let old = b"OLD: the file as it was, its bytes all kept";
-        let new = b"new: what was asked to be written, longer than what it was";
-        for after in [0, 1, 10, old.len(), new.len() - 1] {
-            let mut f = Failing::new(old, Some(after));
-            assert!(!replace_in_place(&mut f, new), "failed after {after} bytes");
-            assert_eq!(f.bytes, old, "failed after {after} bytes: as it was");
-        }
-        let mut f = Failing::new(new, None);
-        assert!(replace_in_place(&mut f, old));
-        assert_eq!(f.bytes, old, "the new bytes alone, cut to their length");
-        // (a file made for the write: empty again when it fails)
-        let mut f = Failing::new(b"", Some(3));
-        assert!(!replace_in_place(&mut f, new));
-        assert!(f.bytes.is_empty());
-    }
 
     /// The operating system's disk's edit lock is the profile's, the launcher's and the builder's: not taken while one
     /// of theirs holds it, and theirs waits while the game's is held.

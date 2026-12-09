@@ -17,17 +17,21 @@
 //! ```
 //!
 //! What is here: [`Profile`], `profile.json` read and written keeping every key it does not know as it is, in its
-//! place (the Mod API's `"mods"` among them); [`Layout`], the folder's paths. The builder's play
+//! place (the Mod API's `"mods"` among them); [`Layout`], the folder's paths; [`write_file_in_place`], a profile's
+//! file written in place with what it held put back when the write fails part way (the game's, the mod tools' and the
+//! builder's writes of `profile.json`, `trust.json` and `settings.toml`). The builder's play
 //! (build_driver::play::Profile) reads and writes the file through it alone.
 
 mod edit;
 mod file;
+mod in_place;
 mod mods;
 
 pub use edit::{EDIT_LOCK, EditGuard, LockError, WAIT as EDIT_WAIT, edit_lock};
 pub use mods::{ModsError, UNSAFE_TIER, set_mods};
 
 pub use file::{Error, FILE_MAX, Profile, Upscaler, VERSION, write_in_place};
+pub use in_place::{InPlace, KEPT_MAX, open_in_place, replace_in_place, write_file_in_place, write_file_in_place_by};
 /// A value as the file has it ([`Profile::raw`], [`Profile::put`]).
 pub use serde_json::value::RawValue;
 

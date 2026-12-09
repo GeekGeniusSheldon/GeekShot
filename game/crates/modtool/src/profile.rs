@@ -36,7 +36,6 @@
 //! `profile.json` is read the way #2286's `launcher_profile::Profile` reads it (one object, no key twice, `"v"` 1 or
 //! none, every value kept as its text): when that crate is in this tree, the file's half of this module becomes it.
 
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use api::loader::list::{COPIED, ModsList, RECORDED};
@@ -935,17 +934,21 @@ impl Trust {
         Ok(())
     }
 
-    /// Written in place (never a new file moved over it: the sandbox's read rule is on the file).
+    /// Written in place (never a new file moved over it: the sandbox's read rule is on the file), as the game writes it
+    /// (`launcher_profile::write_file_in_place`): on the disk before it says written, and a write that fails part way
+    /// leaves the file as it was, never part old and part new, which its readers would take nothing from.
     pub fn write(&self) -> Result<()> {
+        self.write_by(launcher_profile::open_in_place)
+    }
+
+    /// [`Trust::write`] with the file opened by `open` (`launcher_profile::open_in_place`'s arguments): a test's file
+    /// that fails.
+    pub(crate) fn write_by<F: launcher_profile::InPlace>(
+        &self,
+        open: impl FnMut(&Path, bool) -> std::io::Result<F>,
+    ) -> Result<()> {
         let data = self.text.as_deref().unwrap_or_default();
-        // (on the disk before it says written: the file holds the player's answers)
-        let written = (|| {
-            let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(false).open(&self.path)?;
-            f.write_all(data)?;
-            f.set_len(data.len() as u64)?;
-            f.sync_all()
-        })();
-        written.map_err(|e| ProfileError::io(&self.path, e))
+        launcher_profile::write_file_in_place_by(&self.path, data, open).map_err(|e| ProfileError::io(&self.path, e))
     }
 }
 
@@ -1264,6 +1267,123 @@ mod tests {
         let text = std::fs::read(s.path().join(TRUST_FILE)).unwrap();
         let list = ModsList::parse(&text).unwrap();
         assert_eq!(list.entry("a/b").unwrap().string("accepted"), Some(Some(hash)));
+    }
+
+    /// Which step of a write fails, once: a write after so many bytes, the cut to the new length, the sync.
+    #[derive(Debug, Clone, Copy)]
+    enum Fails {
+        Write(usize),
+        Cut,
+        Sync,
+    }
+
+    /// The trust file on the disk, its writing failing once where `fails` says.
+    struct Flaky {
+        f: std::fs::File,
+        fails: Option<Fails>,
+        written: usize,
+    }
+
+    impl std::io::Read for Flaky {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            self.f.read(buf)
+        }
+    }
+
+    impl std::io::Write for Flaky {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            let mut buf = buf;
+            if let Some(Fails::Write(after)) = self.fails
+                && self.written + buf.len() > after
+            {
+                if self.written >= after {
+                    self.fails = None;
+                    return Err(std::io::Error::other("the disk is full"));
+                }
+                buf = &buf[..after - self.written];
+            }
+            let n = self.f.write(buf)?;
+            self.written += n;
+            Ok(n)
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            self.f.flush()
+        }
+    }
+
+    impl std::io::Seek for Flaky {
+        fn seek(&mut self, to: std::io::SeekFrom) -> std::io::Result<u64> {
+            self.f.seek(to)
+        }
+    }
+
+    impl launcher_profile::InPlace for Flaky {
+        fn cut(&mut self, len: u64) -> std::io::Result<()> {
+            if matches!(self.fails, Some(Fails::Cut)) {
+                self.fails = None;
+                return Err(std::io::Error::other("the cut failed"));
+            }
+            self.f.set_len(len)
+        }
+        fn sync(&mut self) -> std::io::Result<()> {
+            if matches!(self.fails, Some(Fails::Sync)) {
+                self.fails = None;
+                return Err(std::io::Error::other("the sync failed"));
+            }
+            self.f.sync_all()
+        }
+    }
+
+    /// The trust file opened as `Trust::write` opens it, failing once where `fails` says.
+    fn flaky(fails: Option<Fails>) -> impl FnMut(&Path, bool) -> std::io::Result<Flaky> {
+        move |path, make| {
+            let f = launcher_profile::open_in_place(path, make)?;
+            Ok(Flaky { f, fails, written: 0 })
+        }
+    }
+
+    /// A write of the trust file that fails part way (a write, the cut or the sync) leaves it as it was: never part old
+    /// and part new, which its readers (the game's, the builder's) would take nothing from, losing every acceptance and
+    /// grant in it. One there was none of before is not left behind.
+    #[test]
+    fn a_trust_write_failing_part_way_leaves_the_file_as_it_was() {
+        let s = Scratch::new("trust-write-fails");
+        let path = s.path().join(TRUST_FILE);
+        let hash = format!("sha256:{}", "a".repeat(64));
+        let f = format!("content:sha256:{}", "1".repeat(64));
+        let mut t = Trust::read(s.path()).unwrap();
+        t.set("a/kept", &f, "accepted", &hash).unwrap();
+        t.set("a/kept", &f, "granted", "[\"memory.read\"]").unwrap();
+        t.write().unwrap();
+        let old = std::fs::read(&path).unwrap();
+        // (the next answer: a/kept forgotten, b/new accepted; shorter, so a cut that fails leaves the old bytes' end)
+        let next = || {
+            let mut t = Trust::read(s.path()).unwrap();
+            t.forget("a/kept").unwrap();
+            t.set("b/new", &f, "accepted", &hash).unwrap();
+            t
+        };
+        let new = next().text.unwrap();
+        assert!(new.len() < old.len(), "shorter: {} bytes, then {}", old.len(), new.len());
+        // (the first byte that differs: a write that fails past it leaves part of each)
+        let differs = new.iter().zip(&old).position(|(a, b)| a != b).unwrap();
+        for fails in [Fails::Write(0), Fails::Write(differs + 1), Fails::Write(new.len() - 1), Fails::Cut, Fails::Sync]
+        {
+            std::fs::write(&path, &old).unwrap();
+            assert!(next().write_by(flaky(Some(fails))).is_err(), "{fails:?}: said");
+            assert!(std::fs::read(&path).unwrap() == old, "{fails:?}: the file as it was");
+            let back = Trust::read(s.path()).expect("still read");
+            assert_eq!(back.accepted("a/kept", &f).as_deref(), Some(hash.as_str()), "{fails:?}: the answer kept");
+            assert_eq!(back.granted("a/kept", &f), ["memory.read"], "{fails:?}: the grant kept");
+        }
+        // (none there before: none left by a write that failed)
+        std::fs::remove_file(&path).unwrap();
+        assert!(next().write_by(flaky(Some(Fails::Write(20)))).is_err());
+        assert!(!path.exists(), "no part of a file left where there was none");
+        // (one that lands: the new bytes alone)
+        std::fs::write(&path, &old).unwrap();
+        next().write_by(flaky(None)).unwrap();
+        assert!(std::fs::read(&path).unwrap() == new);
     }
 
     #[test]
