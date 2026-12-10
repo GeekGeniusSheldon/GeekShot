@@ -37,7 +37,7 @@ def main():
     for header in ('algorithm', 'cstdio', 'cstdlib', 'cstring', 'functional', 'string', 'vector'):
         flags += ['-include', header]
     flags += ['-I' + str(p) for p in (vk / 'compat', root / 'gpu/compat', vk / 'eden',
-              root / 'gpu/third_party/suyu', vk / 'sirit/include', vk / 'sirit/src', args.headers)]
+              vk / 'sirit/include', vk / 'sirit/src', args.headers)]
     with tempfile.TemporaryDirectory(prefix='texture-phi-') as temp:
         folder = Path(temp).resolve()
         exe = folder / 'fixture.exe'

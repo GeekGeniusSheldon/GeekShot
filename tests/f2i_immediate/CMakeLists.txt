@@ -34,7 +34,7 @@ if(LONGSHOT_TEST_LIB)
 endif()
 target_include_directories(f2i_immediate PRIVATE
     "${REPO_ROOT}/gpu/vk/compat" "${REPO_ROOT}/gpu/compat"
-    "${REPO_ROOT}/gpu/vk/eden" "${REPO_ROOT}/gpu/third_party/suyu"
+    "${REPO_ROOT}/gpu/vk/eden"
     "${REPO_ROOT}/gpu/vk/sirit/include" "${REPO_ROOT}/gpu/vk/sirit/src"
     "${SPIRV_HEADERS_ROOT}/include")
 target_compile_definitions(f2i_immediate PRIVATE NDEBUG MKWVK_INCLUDES=2 VK_NO_PROTOTYPES)

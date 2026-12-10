@@ -607,8 +607,7 @@ fn plan_host(
 }
 
 /// The renderer's own files: `gpu/vk/*.cpp` (bar the NGX runtime shim), its Insert menu's modules, Eden's
-/// recompiler and sirit, and the CPU texture decoders (`gpu/vk/texdecode`: ported code, its PROVENANCE.md). suyu's
-/// sources (`gpu/third_party/suyu`) are not compiled: only its headers are read.
+/// recompiler and sirit, and the CPU texture decoders (`gpu/vk/texdecode`: ported code, its PROVENANCE.md).
 pub fn vk_sources(gpu: &Path) -> Vec<PathBuf> {
     let vk = gpu.join("vk");
     let mut out = Vec::new();
@@ -661,11 +660,8 @@ fn plan_renderer(i: &Inputs, p: &mut Plan, tracy_flags: &[String]) -> Result<()>
     if st.release {
         vf.push("-DLONGSHOT_RELEASE".into()); // (the shaders prepared before the game)
     }
-    // (Eden's recompiler before suyu's root: suyu has its own shader_recompiler/ headers, and a Shader::Info of the other
-    // layout in some objects crashed the descriptor walk. The order is in the key, with the -I flags)
-    for d in
-        [vk.join("compat"), gpu.join("compat"), vk.join("eden"), gpu.join("third_party/suyu"), vk.join("sirit/include")]
-    {
+    // (the order is in the key, with the -I flags)
+    for d in [vk.join("compat"), gpu.join("compat"), vk.join("eden"), vk.join("sirit/include")] {
         vf.push(inc(&d));
     }
     vf.push(inc(&vk.join("sirit/src")));
@@ -1013,9 +1009,9 @@ mod tests {
     }
 
     #[test]
-    fn the_renderer_compiles_the_cpu_texture_decoders_and_none_of_suyu_s_sources() {
+    fn the_renderer_compiles_the_cpu_texture_decoders_and_no_gpu_third_party_source() {
         // (main's #2307: the CPU decoders are texdecode's, compiled as the renderer's own files with its profile, and
-        // suyu's decoders.cpp and astc.cpp leave the build)
+        // suyu's decoders.cpp and astc.cpp left the build; gpu/third_party, suyu's folder, is gone from the tree since)
         let gpu = crate::testdir("vk-sources");
         for f in [
             "vk/vk_draw.cpp",
@@ -1048,7 +1044,7 @@ mod tests {
                 "vk/vk_draw.cpp"
             ]
         );
-        // (the checkout's own: every texdecode source in it, none of suyu's, no two units of one object)
+        // (the checkout's own: every texdecode source in it, none from gpu/third_party, no two units of one object)
         let real = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../gpu");
         let list = vk_sources(&real);
         for f in sorted_files(&real.join("vk/texdecode"), |f| f.ends_with(".cpp")) {

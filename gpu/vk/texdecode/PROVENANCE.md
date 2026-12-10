@@ -23,8 +23,8 @@ Switch 1 GOB with offset bits 5 and 6 swapped), in the passive voice; its notice
 Neither says it was ocarina-recomp's own work, and nothing here claims so: the split and the bit order may have been made by
 ocarina-recomp, by TotK Recomp or by anyone in between. (An earlier version of this note said they were made in a repository
 that is itself GPL-3.0; the files do not say that.) No Eglantine code is listed under either file in the notices, and none is
-used here; the bit order is a fact about the hardware that suyu's `SWIZZLE_X_BITS` / `SWIZZLE_Y_BITS` (already in the tree)
-state alike.
+used here; the bit order is a fact about the hardware that suyu's `SWIZZLE_X_BITS` / `SWIZZLE_Y_BITS` (in the tree
+until 2026-12-10) state alike.
 
 Not taken: `tex_astc_mt.c` (no licence line in its header, no row in the notices file; it needs that project's host and
 platform headers; threading is the caller's here), `tex.h` (a mixed header of that project's, with the NVN descriptor

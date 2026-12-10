@@ -61,7 +61,7 @@ def emit(args, tree, folder):
     for header in ('algorithm', 'cstdio', 'cstdlib', 'cstring', 'functional', 'string', 'vector'):
         flags += ['-include', header]
     flags += ['-I' + str(p) for p in (vk / 'compat', tree / 'gpu/compat', vk / 'eden',
-              tree / 'gpu/third_party/suyu', vk / 'sirit/include', vk / 'sirit/src', args.headers)]
+              vk / 'sirit/include', vk / 'sirit/src', args.headers)]
     exe = folder / 'fixture.exe'
     lib = check_libs.inputs('recompiler', args.cxx, args.headers, given=args.lib, tree=tree)
     fixture_build.build_fixture(args.cxx, flags, [ROOT / 'tests/image_arrays_ir.cpp'], exe, libs=lib)

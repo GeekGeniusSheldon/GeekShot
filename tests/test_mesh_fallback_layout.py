@@ -50,7 +50,7 @@ def flags(args):
            "-DVK_NO_PROTOTYPES", "-DMKWVK_INCLUDES=2", "-DNDEBUG"]
     for header in ("algorithm", "cstdio", "cstdlib", "cstring", "functional", "string", "vector"):
         out += ["-include", header]
-    return out + ["-I" + str(p) for p in (VK, VK / "compat", ROOT / "gpu/compat", VK / "eden", ROOT / "gpu/third_party/suyu",
+    return out + ["-I" + str(p) for p in (VK, VK / "compat", ROOT / "gpu/compat", VK / "eden",
                                           VK / "sirit/include", VK / "sirit/src", args.headers)]
 
 

@@ -50,8 +50,8 @@ RECOMPILER_SOURCES = ["gpu/vk/eden/shader_recompiler/backend/spirv/**/*.cpp",
                       "gpu/vk/sirit/src/**/*.cpp"]
 RECOMPILER_FLAGS = ["-std=c++20", "-include", "{tree}/gpu/vk/compat/longshot_env.h", "-O1", "-D_CRT_SECURE_NO_WARNINGS",
                     "-DVK_NO_PROTOTYPES", "-DMKWVK_INCLUDES=2"] + FORCED
-RECOMPILER_INCLUDES = ["gpu/vk/compat", "gpu/compat", "gpu/vk/eden", "gpu/third_party/suyu", "gpu/vk/sirit/include",
-                       "gpu/vk/sirit/src", "{spirv_headers}"]
+RECOMPILER_INCLUDES = ["gpu/vk/compat", "gpu/compat", "gpu/vk/eden", "gpu/vk/sirit/include", "gpu/vk/sirit/src",
+                       "{spirv_headers}"]
 LIBS = {
     # (the SPIR-V back end with everything it runs: tests/test_depth_sample_types.py's flags, as the renderer's)
     "recompiler": {"sources": RECOMPILER_SOURCES, "flags": RECOMPILER_FLAGS, "includes": RECOMPILER_INCLUDES},
@@ -62,7 +62,7 @@ LIBS = {
     "recompiler_ir": {"sources": ["gpu/vk/eden/shader_recompiler/frontend/ir/*.cpp"],
                       "flags": ["-std=c++20", "-include", "{tree}/gpu/vk/compat/longshot_env.h", "-O1",
                                 "-D_CRT_SECURE_NO_WARNINGS", "-DMKWVK_INCLUDES=2"] + FORCED,
-                      "includes": ["gpu/vk/compat", "gpu/compat", "gpu/vk/eden", "gpu/third_party/suyu"]},
+                      "includes": ["gpu/vk/compat", "gpu/compat", "gpu/vk/eden"]},
     # (Sirit, the SPIR-V emitter, for the checks whose fixture writes modules with it)
     "sirit": {"sources": ["gpu/vk/sirit/src/**/*.cpp"], "flags": ["-std=c++20", "-O1", "-D_CRT_SECURE_NO_WARNINGS"],
               "includes": ["gpu/vk/sirit/include", "gpu/vk/sirit/src", "{spirv_headers}"]},

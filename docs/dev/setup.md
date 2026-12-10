@@ -246,7 +246,8 @@ above; it needs nothing else, and unpacks what it carries into its cache at the 
 | `game/sites/sites.toml` | The hook sites' definitions: what each is and its callback's contract, the same in every game build ([hooks.md](reference/hooks.md)) |
 | `game/sites/` | `sites.toml`: the core's hook sites, each with where it is in each supported game build (its `builds.<id>` entry), which the lift finds and hooks ([hooks.md](reference/hooks.md)). Function names, offsets and a few masked instruction words; no other game data. In the tree because every `longshot-builder` carries it: a pull request built with a nightly's tools gets its own tables |
 | `gpu/vk/` | The Vulkan renderer, with Eden's shader recompiler and sirit ([architecture](reference/architecture.md)) |
-| `gpu/render/`, `gpu/third_party/` | The op stream the host records and the renderer replays; suyu's headers, kept whole (none of its sources is compiled) |
+| `gpu/render/` | The op stream the host records and the renderer replays |
+| `gpu/LICENSES/` | The GPL texts the GPL-2.0-or-later and GPL-3.0-or-later files under `gpu/` name ([gpu/PROVENANCE.md](../../gpu/PROVENANCE.md)) |
 | `scripts/` | Development builds, test runs, profile readers, release tooling (`longshot_builder.py`: the release's `longshot-builder` and `longshot-packager` built with the pinned Rust; the latter makes its pack and deltas); `scripts/linux/` (the Linux build tools) |
 | `tests/` | The game-free checks ([developing](developing.md#run-the-checks)) |
 | `third_party/` | Unmodified upstream code, each part with its `PROVENANCE.md` |

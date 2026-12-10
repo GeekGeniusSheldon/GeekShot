@@ -152,8 +152,7 @@ def main():
     flags = ['-std=c++20', '-include', ENV_ON_H, '-O1', '-w', '-DNDEBUG', '-DVK_NO_PROTOTYPES', '-DMKWVK_INCLUDES=2']
     for header in ('algorithm', 'cstdio', 'cstdlib', 'cstring', 'functional', 'string', 'vector'):
         flags += ['-include', header]
-    includes = [vk, vk / 'compat', args.source / 'gpu/compat', vk / 'eden',
-                args.source / 'gpu/third_party/suyu', args.headers]
+    includes = [vk, vk / 'compat', args.source / 'gpu/compat', vk / 'eden', args.headers]
     if os.name != 'nt':
         includes.insert(0, args.source / 'host/posix')
     flags += ['-I' + str(path.resolve()) for path in includes]

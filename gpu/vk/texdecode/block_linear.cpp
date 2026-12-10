@@ -9,7 +9,7 @@
 //   GOB = 64 bytes x 8 rows = 512 bytes; offset of (x byte, y row) within a GOB =
 //     (x%64/32)*256 + (y%8/4)*128 + (x%32/16)*64 + (y%4/2)*32 + (y%2)*16 + x%16
 //     i.e. x[3:0] -> bits 0-3, y[0] -> 4, y[1] -> 5, x[4] -> 6, y[2] -> 7, x[5] -> 8: the Switch 1 GOB with offset bits 5
-//     and 6 swapped (the Switch 2's native tiling; gpu/third_party/suyu's SWIZZLE_X_BITS / SWIZZLE_Y_BITS say the same)
+//     and 6 swapped (the Switch 2's native tiling; suyu's SWIZZLE_X_BITS / SWIZZLE_Y_BITS say the same)
 //   block = 1 GOB wide x 2^tile_h GOBs high x 2^tile_d GOBs deep, ordered y first then z inside a block; blocks fill the
 //   level in x -> y -> z order (z outermost).
 #include "texdecode.h"

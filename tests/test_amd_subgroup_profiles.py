@@ -165,7 +165,7 @@ void check_stamp(uint32_t size, uint32_t pinned, bool workaround, bool forced) {
     with tempfile.TemporaryDirectory(prefix="longshot-subgroup-profile-") as tmp:
         cpp, exe = Path(tmp) / "fixture.cpp", Path(tmp) / "fixture.exe"
         cpp.write_text(fixture, encoding="utf-8")
-        subprocess.run([args.cxx, "-std=c++20", "-I", str(VK / "eden"), "-I", str(ROOT / "gpu/third_party/suyu"),
+        subprocess.run([args.cxx, "-std=c++20", "-I", str(VK / "eden"), "-I", str(VK / "compat"),
                         str(cpp), "-o", str(exe)], check=True, timeout=60)
         # A fresh process per device: the real profiles are cached once for the selected GPU.
         # Inputs: default lanes, maximum lanes, pinned-stage mask, proprietary AMD driver.

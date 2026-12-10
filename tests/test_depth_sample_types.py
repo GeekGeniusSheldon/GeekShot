@@ -37,7 +37,7 @@ def main():
     for header in ('algorithm', 'cstdio', 'cstdlib', 'cstring', 'functional', 'string', 'vector'):
         flags += ['-include', header]
     flags += ['-I' + str(p) for p in (vk / 'compat', ROOT / 'gpu/compat', vk / 'eden',
-              ROOT / 'gpu/third_party/suyu', vk / 'sirit/include', vk / 'sirit/src', args.headers)]
+              vk / 'sirit/include', vk / 'sirit/src', args.headers)]
     work = ROOT / 'work'
     work.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='depth-types-', dir=work) as temp:

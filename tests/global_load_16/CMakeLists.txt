@@ -34,7 +34,6 @@ target_include_directories(global_load_16_ir PRIVATE
     "${REPO_ROOT}/gpu/vk/compat"
     "${REPO_ROOT}/gpu/compat"
     "${REPO_ROOT}/gpu/vk/eden"
-    "${REPO_ROOT}/gpu/third_party/suyu"
     "${REPO_ROOT}/gpu/vk/sirit/include"
     "${REPO_ROOT}/gpu/vk/sirit/src"
     "${SPIRV_HEADERS_ROOT}/include")
