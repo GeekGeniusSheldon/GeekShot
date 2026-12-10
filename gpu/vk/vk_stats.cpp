@@ -1,6 +1,11 @@
 // The frame statistics a mod reads (longshot/stats: the FPS counter is the system mod fps-counter): the frames counted,
 // the frame time's parts and the counter's footer.
 #include "settings/internal.h"
+#include "mfg_unlocker_rules.h"
+#ifdef _WIN32
+#include <psapi.h>   // (K32EnumProcessModules: kernel32's own, no psapi.dll)
+#include <cwchar>
+#endif
 
 namespace mkwvk {
 
@@ -18,6 +23,69 @@ const char* framegen_maker_name() {
     case FgMaker::DlssPaused: return "DLSS FG paused";
     default: return nullptr;
     }
+}
+
+/// (Windows) Whether MFG Unlocker (mfg_unlocker_rules.h) is loaded from the game program's own folder: a DLL there whose
+/// version resource names it, as the launcher places it (winmm.dll) or a player under another name. Asked once: the
+/// program's own imports are loaded before the renderer, MFG Unlocker with them. Said once in the log. Nothing is loaded
+/// but version.dll, from System32, to read the resources (as vk_dlss.cpp reads DLSS 5's)
+static bool mfg_unlocker_loaded() {
+#ifdef _WIN32
+    static const bool loaded = [] {
+        std::vector<wchar_t> program(32768), path(32768);
+        const DWORD n = GetModuleFileNameW(nullptr, program.data(), (DWORD)program.size());
+        HMODULE mods[1024];
+        DWORD need = 0;
+        if (n == 0 || n >= program.size() || !K32EnumProcessModules(GetCurrentProcess(), mods, sizeof mods, &need)) return false;
+        const std::wstring_view exe(program.data(), n);
+        const HMODULE version = LoadLibraryExW(L"version.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        using Size = DWORD(WINAPI*)(LPCWSTR, LPDWORD);
+        using Info = BOOL(WINAPI*)(LPCWSTR, DWORD, DWORD, LPVOID);
+        using Query = BOOL(WINAPI*)(LPCVOID, LPCWSTR, LPVOID*, PUINT);
+        const auto size = version ? (Size)GetProcAddress(version, "GetFileVersionInfoSizeW") : nullptr;
+        const auto info = version ? (Info)GetProcAddress(version, "GetFileVersionInfoW") : nullptr;
+        const auto query = version ? (Query)GetProcAddress(version, "VerQueryValueW") : nullptr;
+        bool found = false;
+        const DWORD count = std::min<DWORD>(need / sizeof(HMODULE), DWORD(sizeof mods / sizeof mods[0]));
+        for (DWORD i = 0; i < count && !found && size && info && query; ++i) {
+            const DWORD len = GetModuleFileNameW(mods[i], path.data(), (DWORD)path.size());
+            if (len == 0 || len >= path.size()) continue;
+            const std::wstring_view file(path.data(), len);
+            if (!mfg_unlocker_rules::beside_program(file, exe)) continue;
+            DWORD unused = 0;
+            const DWORD bytes = size(path.data(), &unused);
+            if (bytes == 0 || bytes > 16 * 1024 * 1024) continue;
+            std::vector<uint8_t> data(bytes);
+            if (!info(path.data(), 0, bytes, data.data())) continue;
+            // (its ProductName in each language the resource lists, then US English's)
+            std::vector<std::pair<unsigned, unsigned>> langs;
+            WORD* listed = nullptr;
+            UINT listed_bytes = 0;
+            if (query(data.data(), L"\\VarFileInfo\\Translation", (LPVOID*)&listed, &listed_bytes) && listed)
+                for (UINT k = 0; k + 1 < listed_bytes / sizeof(WORD); k += 2) langs.emplace_back(listed[k], listed[k + 1]);
+            langs.emplace_back(0x0409u, 0x04b0u);
+            for (const auto& [lang, page] : langs) {
+                wchar_t key[64];
+                swprintf(key, sizeof key / sizeof key[0], L"\\StringFileInfo\\%04x%04x\\ProductName", lang, page);
+                wchar_t* name = nullptr;
+                UINT chars = 0;
+                if (query(data.data(), key, (LPVOID*)&name, &chars) && name && chars &&
+                    mfg_unlocker_rules::is_product(std::wstring_view(name, chars))) {
+                    found = true;
+                    char shown[1024] = {};
+                    WideCharToMultiByte(CP_UTF8, 0, file.data(), (int)file.size(), shown, (int)sizeof shown - 1, nullptr, nullptr);
+                    logf("vk: MFG Unlocker is loaded beside the game (%s): the FPS counter says DLSS FG runs with it", shown);
+                    break;
+                }
+            }
+        }
+        if (version) FreeLibrary(version);
+        return found;
+    }();
+    return loaded;
+#else
+    return false;
+#endif
 }
 
 std::atomic<int64_t> game_frames{0}, shown_frames{0};
@@ -269,6 +337,11 @@ void stats_tick() {
         work.game_fps = work.framegen ? game : shown;   // (the game's own against its cap, with frame generation too)
         const char* who = work.framegen ? framegen_maker_name() : nullptr;   // (DLSS FG, FSR 3.1 FG or Built-in FG, or DLSS FG paused)
         stats_put(work.framegen_by, sizeof work.framegen_by, who ? who : "");
+        // (MFG Unlocker: a line of its own under the frame generation line, only while DLSS FG makes the frames; its
+        // DLLs are looked at only then, never for FSR 3.1 FG or the built-in one)
+        const FgMaker maker = work.framegen ? framegen_maker() : FgMaker::None;
+        const bool dlss = maker == FgMaker::Dlss || maker == FgMaker::DlssPaused;
+        work.framegen_with = mfg_unlocker_rules::framegen_with(work.framegen != 0, dlss, dlss && mfg_unlocker_loaded());
         changed = true;
     }
     if (now >= texts_next) {   // (the lines past the number: four times a second, each over the last half second)

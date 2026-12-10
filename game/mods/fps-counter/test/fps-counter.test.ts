@@ -6,7 +6,7 @@ import type { Assert, FakeGame, FakeStats, Tests, UiDraw } from "longshot/testin
 import log from "longshot/log";
 import { now } from "longshot/time";
 import { measure } from "longshot/ui";
-import { baseText, lowText, msText, rateGrade, steadyRate, Steady } from "../src/counter.ts";
+import { baseText, lowText, msText, rateGrade, steadyRate, Steady, withText } from "../src/counter.ts";
 import { graphTop } from "../src/graph.ts";
 
 /** A bold text's width in the game's menu font, virtual px, as the counter measures it: a style's fontSize is 6 at the
@@ -115,6 +115,9 @@ export default {
     assert.equal(graphTop(0, 30), 64);
     const st = { frameGeneration: true, gameFps: 71.8, frameGenerationBy: "DLSS FG" } as Parameters<typeof baseText>[0];
     assert.equal(baseText(st), "Base 72, DLSS FG");
+    assert.equal(withText({ frameGeneration: true, frameGenerationWith: "MFG Unlocker" }), "(MFG Unlocker)");
+    assert.equal(withText({ frameGeneration: true, frameGenerationWith: undefined }), "");
+    assert.equal(withText({ frameGeneration: false, frameGenerationWith: "MFG Unlocker" }), "", "frame generation off");
   },
 
   "the number holds on the edge between two, and follows a real change at once": async (_game, assert) => {
@@ -331,6 +334,22 @@ export default {
     game.setSetting("fps_counter", 1);
     await game.frames(16);
     assert.ok(texts(game).includes("Base 72, DLSS FG"));
+    assert.ok(!texts(game).includes("(MFG Unlocker)"), "DLSS FG on its own: no line under it");
+  },
+
+  "frame generation through MFG Unlocker: a line of its own under who makes the frames": async (game, assert) => {
+    game.frameStats({ ...STATS, detail: "fps", frameGenerationWith: "MFG Unlocker" });
+    game.setSetting("fps_counter", 1);
+    await game.frames(16);
+    const lines = game.ui.findAll({ kind: "Canvas" }).flatMap((c) => game.ui.canvas(c) as UiDraw[]);
+    const at = (text: string) => lines.find((l) => l.text === text);
+    const by = at("Base 72, DLSS FG"), via = at("(MFG Unlocker)");
+    assert.ok(by && via, "both lines drawn");
+    assert.ok(Number(via!.y) > Number(by!.y), "under the frame generation line");
+    assert.equal(via!.align, by!.align, "at the same edge");
+    game.frameStats({ ...STATS, detail: "fps", frameGeneration: false, frameGenerationWith: "MFG Unlocker" });
+    await game.frames(16);
+    assert.ok(!texts(game).includes("(MFG Unlocker)"), "with frame generation off, no line");
   },
 
   "Frame time: and the frame time with its 1% low": async (game, assert) => {

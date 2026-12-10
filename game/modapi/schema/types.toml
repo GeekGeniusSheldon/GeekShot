@@ -2711,6 +2711,7 @@ fields = [
   { name = "gameFps", type = "number", doc = "The game's own frames a second (with frame generation on, fewer than `fps`)." },
   { name = "frameGeneration", type = "bool", doc = "Frame generation is on." },
   { name = "frameGenerationBy", type = "string?", doc = "Who makes the frames (`\"DLSS FG\"`, `\"FSR 3.1 FG\"`, `\"Built-in FG\"`, `\"DLSS FG paused\"`), null none." },
+  { name = "frameGenerationWith", type = "string?", doc = "`\"MFG Unlocker\"` when the community mod is detected beside the game's program and `frameGenerationBy` is `\"DLSS FG\"` or `\"DLSS FG paused\"`; otherwise null." },
   { name = "targetMs", type = "number", doc = "The frame time the game aims for (the frame rate cap's, or V-Sync's), 0 for none (Uncapped)." },
   { name = "frameMs", type = "number?", doc = "The mean frame time over the last half second; null with no frames in it." },
   { name = "lowFps", type = "number", doc = "The 1% low over the last 10 s: the rate of its slowest 1% of frames; 0 for none." },

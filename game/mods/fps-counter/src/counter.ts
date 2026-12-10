@@ -236,6 +236,12 @@ export function baseText(st: Pick<FrameStats, "frameGeneration" | "gameFps" | "f
   const rate = Math.round(st.gameFps);
   return st.frameGenerationBy ? t("Base %.0f, %s", [rate, st.frameGenerationBy]) : t("Base %.0f", [rate]);
 }
+/** The line under it: what the frame generation runs with, "(MFG Unlocker)" (a product's name, the same in every
+ *  language); "" with nothing, or with frame generation off. A line of its own, as the head's width has no room for more
+ *  beside "DLSS FG" at Large in a 16:9 window. */
+export function withText(st: Pick<FrameStats, "frameGeneration" | "frameGenerationWith">): string {
+  return st.frameGeneration && st.frameGenerationWith ? "(" + st.frameGenerationWith + ")" : "";
+}
 
 /** The number shown for a rate, with hysteresis: it moves only once the rate is HOLD past the number shown, so a rate
  *  on the edge between two (143.5) does not flicker between them at each reading; a real change shows at once. */
@@ -326,8 +332,8 @@ export function plan(st: FrameStats, sys: SystemInfo | null, look: Look, measure
   digits: number): Plan {
   const s = scaleOf(look), t = s * TEXT, level = look.level, left = (look.corner & 1) === 1;
   const gw = (level >= BREAKDOWN ? 280 : 208) * s, row = ROW * s, lh = LH * s;
-  const base = baseText(st);
-  const head = 32 * s + (base ? row : 0) + (level >= FRAME_TIME && st.frameMs !== null ? row : 0);
+  const base = baseText(st), via = base ? withText(st) : "";
+  const head = 32 * s + (base ? row : 0) + (via ? row : 0) + (level >= FRAME_TIME && st.frameMs !== null ? row : 0);
   const rtLane = level >= BREAKDOWN && st.renderThread !== null;
   const graph = level >= GRAPH ? 8 * s + GH * s + (rtLane ? 6 * s + LANE * s : 4 * s) : 0;
   // (the column's height under the head as the renderer's counter had it (vk_menu.cpp draw_fps `h`), the room it left
@@ -405,6 +411,7 @@ export function plan(st: FrameStats, sys: SystemInfo | null, look: Look, measure
       + Math.max(width(lowText(st.lowFps), small), width(lowText(1000 / 99.9), small));
   }
   const raw = Math.max(level >= GRAPH ? gw + 36 * s : 0, num, base ? width(base, textPx(SMALL, t)) : 0,
+    via ? width(via, textPx(SMALL, t)) : 0,
     level >= FRAME_TIME ? 150 * s : 0, frameRow,
     ...footer.map((l) => Math.min(width(l, textPx(LABEL, t)), gw)));
   const step = 16 * s;   // (widths in steps: a line a little longer or shorter does not move the counter's edge)
@@ -489,6 +496,12 @@ export function drawHead(d: Draw, st: FrameStats, rate: number, p: Plan): void {
   if (base) {
     say(d, p, base, { x: edge, y, color: SOFT, size: small, weight: "bold", align });
     y += ROW * s;
+    // (what it runs with, a line of its own under it: "(MFG Unlocker)")
+    const via = withText(st);
+    if (via) {
+      say(d, p, via, { x: edge, y, color: SOFT, size: small, weight: "bold", align });
+      y += ROW * s;
+    }
   }
   if (level >= FRAME_TIME && st.frameMs !== null) {
     const mc = GRADE[rateGrade(1000 / st.frameMs, st.targetMs)];

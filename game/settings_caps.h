@@ -335,7 +335,8 @@ typedef struct LsFrameStats {
     uint32_t vram_over;       /* the VRAM in use past what the driver allows */
     int32_t shaders_built;    /* over the graph's 4 s */
     int32_t draws_left_out;   /* likewise */
-    uint32_t reserved;
+    uint32_t framegen_with;   /* what the frame generation shown runs with (gpu/vk/mfg_unlocker_rules.h): 0 nothing, 1 MFG
+                                 Unlocker (a community mod beside the game's program, which DLSS FG runs through) */
     double fps;               /* the frames shown a second, over the last half second */
     double game_fps;          /* the game's own (fps without frame generation) */
     double target_ms;         /* the frame time aimed for (the cap's, or V-Sync's), 0 none */

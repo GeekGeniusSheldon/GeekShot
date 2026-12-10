@@ -16,6 +16,8 @@ declare module "longshot/testing" {
     gameFps?: number;
     frameGeneration?: boolean;
     frameGenerationBy?: string;
+    /** "MFG Unlocker": the renderer found it loaded beside the game (LsFrameStats.framegen_with 1); left out: nothing. */
+    frameGenerationWith?: string;
     targetMs?: number;
     frameMs?: number;
     lowFps?: number;

@@ -12,7 +12,9 @@ and the render lines (the size the 3D is drawn at, and what upscales it).
 
 One HUD root: a column of up to three Canvases with no plate, drawn as the renderer's own counter drew them, every text
 outlined by the game (`d.text`'s `shadow`): the head (the number, in even digit cells so it never shifts, held on the
-edge between two rates so it does not flicker), the graph (its line over an area fading to the floor, or the
+edge between two rates so it does not flicker; with frame generation on, the game's own rate and who makes the
+frames under it, "Base 72, DLSS FG", and "(MFG Unlocker)" on a line of its own under that while DLSS FG runs through
+that community mod, `frameGenerationWith`), the graph (its line over an area fading to the floor, or the
 Breakdown's parts as bars) and the body (the legend, Dev's
 numbers, the footer). Nothing runs while the counter is Off, and the renderer then measures nothing. While it shows, a
 timer reads the texts four times a second. From the graph on, its columns are read by their time as a new one comes

@@ -957,6 +957,8 @@ pub fn stats(a: &J) -> Result<J, String> {
         put_text(line, t.as_str().unwrap_or_default());
     }
     put_text(&mut s.framegen_by, &text(a, "frameGenerationBy"));
+    // (the renderer's one value: MFG Unlocker, gpu/vk/mfg_unlocker_rules.h)
+    s.framegen_with = u32::from(text(a, "frameGenerationWith") == "MFG Unlocker");
     put_text(&mut s.version, &text(a, "version"));
     put_text(&mut s.cpu, &text(a, "cpu"));
     put_text(&mut s.gpu, &text(a, "gpu"));
