@@ -162,6 +162,9 @@ fn write_tree(tree: &Path) {
     }
     std::fs::create_dir_all(tree.join("assets")).unwrap();
     std::fs::write(tree.join("VERSION"), "synthetic\n").unwrap();
+    // (the checkout's runtime header, whose game module ABI the build checks: a tree named by --root without one is refused)
+    std::fs::create_dir_all(tree.join("builder/rt")).unwrap();
+    std::fs::copy(repo.join("builder/rt/a64.h"), tree.join("builder/rt/a64.h")).unwrap();
     // (the checkout's build tools, where a builder's bundle has them: the build compiles with them as a player's does)
     if repo.join("tools").is_dir() {
         std::os::unix::fs::symlink(repo.join("tools"), tree.join("tools")).unwrap();

@@ -165,6 +165,13 @@ int hos_ab_value_at(const char *name, int normal, int side) {
     }
     return (e & 1) && side == 1 ? ab.value : normal;
 }
+/* (whether this run's A/B, its plan taken, names the switch, and its value there: for a reader's log line, before its
+   side runs) */
+int hos_ab_names(const char *name, int *value) {
+    if (!__atomic_load_n(&ab.on, __ATOMIC_ACQUIRE) || strcmp(name, ab.name)) return 0;
+    if (value) *value = ab.value;
+    return 1;
+}
 int hos_ab(void) { return hos_ab_side() == 1; }   /* (TOTKPort's hos_prof.c name, which mkw_glue.c stood in for: side 1 runs) */
 
 /* ---- the host's sums: every present's interval by its side (rx_nvn_present, the thread that presents) */

@@ -9,7 +9,8 @@
 #ifndef FAKE_BASE
 #define FAKE_BASE A64_HOST_BASE
 #endif
-static uint8_t dirty[A64_DIRTY_PAGES], gpu_pages[A64_DIRTY_PAGES / 8];
+/* (the marks and their summary; an ABI-2 module's marks alone, as one built before the summary has them) */
+static uint8_t dirty[FAKE_ABI == 2 ? A64_DIRTY_PAGES : A64_DIRTY_BYTES], gpu_pages[A64_DIRTY_PAGES / 8];
 static _Thread_local uint64_t callee;
 static void fn(Ctx *A64_NOESC c) { c->x[0] = 42; }
 static A64Fn lookup(uint64_t a) { return a == 0x80001000 ? fn : NULL; }
@@ -34,5 +35,7 @@ __attribute__((unused)) static const A64Module module = {
 };
 int fake_page_marked(void) { return dirty[3] == 1; }
 #ifndef FAKE_NO_ENTRY
-const A64Module *ls_game_module(uint32_t abi) { return abi == A64_MODULE_ABI && FAKE_ABI == A64_MODULE_ABI ? &module : NULL; }
+/* (as builder/rt/a64_module.c answers, built at its own ABI: its table for that ABI alone. A runtime that asked an older
+   module for its ABI would get the table) */
+const A64Module *ls_game_module(uint32_t abi) { return abi == FAKE_ABI ? &module : NULL; }
 #endif

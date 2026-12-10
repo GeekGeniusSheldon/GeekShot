@@ -111,8 +111,17 @@ int hos_mem_region(uint64_t addr, uint64_t size);      /* (hos_mem.c) the contro
 static inline void hos_mark_written_here(const void *p, size_t n) {
     const uintptr_t a = (uintptr_t)p - (uintptr_t)A64_MEM;
     if (!n || (uintptr_t)p < (uintptr_t)A64_MEM || a >= HOS_GUEST_SPACE) return;
-    for (uintptr_t q = a >> 12; q <= (a + n - 1) >> 12 && q < A64_DIRTY_PAGES; q++)
-        __atomic_store_n(&A64_DIRTY[q], 1, __ATOMIC_RELEASE);
+    uintptr_t q = a >> 12, last = (a + n - 1) >> 12;
+    if (last >= A64_DIRTY_PAGES) last = A64_DIRTY_PAGES - 1;
+    /* (group by group, each group of the range from its first page's to its last's: the marks of the pages its window
+       holds, up to the next group's first page, then its summary byte, rt/a64.h A64_DIRTY_SUM, before any later page's
+       mark. A walk that takes the byte then sees no mark of this range that the window does not read: host/rx_backend.c
+       collect_sum. A range that ends on a group's first page sets that group's byte too, as A64_MARK does) */
+    for (uintptr_t g = q >> A64_DIRTY_SUM_SHIFT; g <= last >> A64_DIRTY_SUM_SHIFT && g < A64_DIRTY_SUMS; g++) {
+        const uintptr_t next = (g + 1) << A64_DIRTY_SUM_SHIFT, end = next < last ? next : last;
+        for (; q <= end; q++) __atomic_store_n(&A64_DIRTY[q], 1, __ATOMIC_RELEASE);
+        __atomic_store_n(&A64_DIRTY[A64_DIRTY_PAGES + g], 1, __ATOMIC_RELEASE);
+    }
 }
 #define HOS_WRITTEN(p, n) hos_mark_written_here((p), (n))
 #elif defined(A64_WRITE_TRACK) && !defined(__EMSCRIPTEN__)
@@ -193,6 +202,7 @@ static inline int hos_ab_value(const char *name, int normal) {
     return side < 0 ? normal : hos_ab_value_at(name, normal, side);
 }
 int hos_ab_frame(int64_t from_ns, int64_t to_ns);
+int hos_ab_names(const char *name, int *value);   /* (this run's A/B, its plan taken, names the switch; *value: its value) */
 void hos_ab_start(void);     /* (hos_main.c, before the game's threads) */
 void hos_ab_present(void);   /* (rx_nvn_present: the host's per-side sums) */
 void hos_ab_end(void);       /* (hos_close_finish: their line in the log) */

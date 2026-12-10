@@ -583,7 +583,9 @@ work folder (or the whole cache) is always safe; the next build is a first build
 
 `rt/` is the lifter's own runtime: what the IR calls (`a64_svc`, `a64_trap`, `a64_icall_site`, `a64_ijump_site`,
 `a64_lookup`, the exclusive monitor `recomp_ldxr` ... `recomp_clrex`, `recomp_cntpct`, the setjmp calls `recomp_sj_*`,
-`a64_icall`; the data every lifted store or replace site touches it defines: `a64_dirty`, `a64_gpu_pages` (which the
+`a64_icall`; the data every lifted store or replace site touches it defines: `a64_dirty` (the page marks, a byte per 4 KB
+page, then their summary, a byte per 256 pages that a store sets after its marks: `A64_DIRTY_SUM`, which the host's walk
+of the marks reads first, `host/rx_backend.c` `collect_sum`), `a64_gpu_pages` (which the
 host sets), the thread-local `hos_site_callee` (which the host and the game's Rust read and put back through
 `hos_site_callee_get` and `_set`); `a64_poll_cur` and `lsp_register` are the host's), and what the
 host uses of it (the context, `recomp_load*`/`store*`, `A64_MARK`, `A64_POLL`, `a64_vset64`, the weak hooks it

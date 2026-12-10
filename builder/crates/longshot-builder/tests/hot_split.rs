@@ -232,7 +232,7 @@ const HARNESS: &str = r#"
 #else
 #include <sys/mman.h>
 #endif
-uint8_t a64_dirty[1u << 27];
+uint8_t a64_dirty[(1u << 27) + (1u << 19)];   /* (the marks and their summary: rt/a64.h A64_DIRTY_BYTES) */
 int calls;   /* (the guest call is in the region moved out alone: a call says that region ran) */
 void f_80002000(uint8_t *c) { uint64_t x0; memcpy(&x0, c, 8); x0 = x0 * 3 + 7; memcpy(c, &x0, 8); calls++; }
 void f_80001000(uint8_t *c);

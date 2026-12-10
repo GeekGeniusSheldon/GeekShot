@@ -524,7 +524,7 @@ const HARNESS: &str = r#"
 #include <stdio.h>
 #include <string.h>
 typedef struct { uint64_t x[32], pc; uint8_t nzcv[4]; int halted; uint64_t v[32][2]; uint8_t rest[864 - 784]; } Ctx;
-uint8_t a64_dirty[4096];
+uint8_t a64_dirty[4096 + 4096 / 256];   /* (the marks and their summary: rt/a64.h A64_DIRTY_BYTES) */
 static int answer, calls;
 static uint64_t seen;
 static int cb(Ctx *c) { calls++; seen = c->x[0]; return answer; }
@@ -656,7 +656,7 @@ const SPLIT_HARNESS: &str = r#"
 #include <stdio.h>
 #include <string.h>
 typedef struct { uint64_t x[32], pc; uint8_t nzcv[4]; int halted; uint64_t v[32][2]; uint8_t rest[856 - 784]; uint32_t poll, piece; } Ctx;
-uint8_t a64_dirty[4096];
+uint8_t a64_dirty[4096 + 4096 / 256];   /* (the marks and their summary: rt/a64.h A64_DIRTY_BYTES) */
 void a64_poll_cur(void) {}
 void f_80000000(Ctx *);
 SPLITS
@@ -740,7 +740,7 @@ const MORE_HARNESS: &str = r#"
 #include <stdio.h>
 #include <string.h>
 typedef struct { uint64_t x[32], pc; uint8_t nzcv[4]; int halted; uint64_t v[32][2]; uint8_t rest[864 - 784]; } Ctx;
-uint8_t a64_dirty[4096];
+uint8_t a64_dirty[4096 + 4096 / 256];   /* (the marks and their summary: rt/a64.h A64_DIRTY_BYTES) */
 static int answer, calls, hook_calls;
 static char order[8];
 static uint64_t seen_callee, seen_lr;

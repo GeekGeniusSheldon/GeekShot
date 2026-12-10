@@ -447,8 +447,9 @@ fn a_call_of_a_setjmp_owner_takes_a_host_setjmp() {
 }
 
 #[test]
-fn a_host_store_on_the_gpu_bitmap_marks_when_its_last_page_is_the_gpu_s() {
-    // (A64_MARK as the lifted code marks: a store from a page the GPU does not map into one it does marks both)
+fn a_host_store_on_the_gpu_bitmap_marks_when_either_of_its_pages_is_the_gpu_s() {
+    // (A64_MARK as the lifted code marks: a store from a page the GPU does not map into one it does marks both, and one
+    // from a page it maps into one it does not, each with its group's summary)
     let Some(cc) = clang() else { return };
     let d = scratch("mark-bitmap");
     let rt = d.join("rt");
@@ -459,18 +460,32 @@ fn a_host_store_on_the_gpu_bitmap_marks_when_its_last_page_is_the_gpu_s() {
     let c = d.join("m.c");
     std::fs::write(
         &c,
-        "#include \"a64.h\"\n#include <stdint.h>\nuint8_t a64_dirty[A64_DIRTY_PAGES];\n\
+        "#include \"a64.h\"\n#include <stdint.h>\n#include <string.h>\nuint8_t a64_dirty[A64_DIRTY_BYTES];\n\
          uint8_t a64_gpu_pages[A64_DIRTY_PAGES / 8];\n\
          int main(void) {\n    a64_gpu_pages[0] = 2; /* page 1 the GPU's, page 0 not */\n\
              A64_MARK(0x0f00, 0x200); /* from page 0 into page 1 */\n\
              A64_MARK(0x2f00, 0x200); /* pages 2 and 3, neither the GPU's */\n\
-             return !(a64_dirty[0] && a64_dirty[1] && !a64_dirty[2] && !a64_dirty[3]);\n}\n",
+             int ok = a64_dirty[0] && a64_dirty[1] && !a64_dirty[2] && !a64_dirty[3];\n\
+             ok = ok && a64_dirty[A64_DIRTY_PAGES] && !a64_dirty[A64_DIRTY_PAGES + 1]; /* group 0's summary alone */\n\
+             memset(a64_dirty, 0, sizeof a64_dirty); /* each store across groups on a clean table */\n\
+             a64_gpu_pages[0x20] = 1; /* page 0x100, group 1's first */\n\
+             A64_MARK(0xfff00, 0x200); /* page 0xff (group 0) into 0x100 (group 1): its last page alone the GPU's */\n\
+             ok = ok && a64_dirty[0xff] && a64_dirty[0x100] && a64_dirty[A64_DIRTY_PAGES] && a64_dirty[A64_DIRTY_PAGES + 1];\n\
+             memset(a64_dirty, 0, sizeof a64_dirty);\n\
+             a64_gpu_pages[0x20] = 0;\n\
+             a64_gpu_pages[0x3f] = 0x80; /* page 0x1ff (group 1's last) the GPU's, page 0x200 (group 2's first) not */\n\
+             A64_MARK(0x1fff00, 0x200); /* from page 0x1ff into 0x200: its first page alone the GPU's */\n\
+             ok = ok && a64_dirty[0x1ff] && a64_dirty[0x200] && a64_dirty[A64_DIRTY_PAGES + 1] && a64_dirty[A64_DIRTY_PAGES + 2];\n\
+             return !ok;\n}\n",
     )
     .unwrap();
     let exe = d.join("m");
     let r = Command::new(&cc).args(["-O1", "-mcx16", "-I"]).arg(&rt).arg(&c).arg("-o").arg(&exe).output().unwrap();
     assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
-    assert!(Command::new(&exe).status().unwrap().success(), "both pages marked, and only those");
+    assert!(
+        Command::new(&exe).status().unwrap().success(),
+        "both pages marked, and only those, with their groups' summary"
+    );
     let _ = std::fs::remove_dir_all(&d);
 }
 
@@ -842,6 +857,303 @@ fn the_exclusive_monitor_reads_and_writes_guest_memory_sequentially_consistent()
     let Some(cc) = clang() else { return };
     // (a line as LLVM reads it, for its ordering: comments, attached metadata (alias scopes and the like), `volatile`
     // and `weak` dropped: a weak compare-exchange may fail spuriously, as STXR may)
+    // (where a pointer of a body's lines points into rt/a64.h's dirty-page table, @a64_dirty: None, not into it; Ok((false,
+    // page)) the mark of page index `page` (A64_DIRTY_AT: `and (lshr <address>, 12), <pages - 1>`); Ok((true, page)) the
+    // summary byte of that page's group, past the marks (A64_DIRTY_SUM: the marks' size plus `lshr <page>, 8`); Err, into
+    // it at an offset these checks do not read. The offset is read as the sum of its terms, however LLVM writes the
+    // additions: a getelementptr chain, a constant getelementptr as the base, an array type's leading 0, `add` or `or
+    // disjoint` (Clang 18 and Clang 23 differ in each); no flag is asked for)
+    fn dirty_target(lines: &[String], p: &str) -> Option<Result<(bool, String), String>> {
+        let def = |n: &str| lines.iter().find_map(|l| l.strip_prefix(n).and_then(|r| r.strip_prefix(" = ")));
+        // (a getelementptr's base and its byte offsets' terms, from what follows `getelementptr`)
+        fn gep(g: &str) -> Option<(String, Vec<String>)> {
+            let mut g = g.trim_start();
+            while let Some(r) = ["inbounds ", "nuw ", "nusw "].iter().find_map(|f| g.strip_prefix(f)) {
+                g = r.trim_start();
+            }
+            let (ty, after) = g.split_once(", ptr ")?;
+            let (base, mut terms, tail) = match after.strip_prefix("getelementptr ") {
+                Some(c) => {
+                    let (open, close) = (c.find('(')?, c.rfind(')')?);
+                    let (b, t) = gep(&format!("{} {}", &c[..open], &c[open + 1..close]))?;
+                    (b, t, &c[close + 1..])
+                }
+                None => {
+                    let (b, t) = after.split_once(',').unwrap_or((after, ""));
+                    (b.trim().to_string(), Vec::new(), t)
+                }
+            };
+            let mut own: Vec<String> =
+                tail.split(',').filter_map(|i| i.split_whitespace().last()).map(String::from).collect();
+            // (an array of bytes' leading index steps over whole arrays: 0 only; any other element is not read)
+            if ty.starts_with('[') && ty.ends_with(" x i8]") && own.first().map(String::as_str) == Some("0") {
+                own.remove(0);
+            } else if ty != "i8" {
+                own.push(format!("?{ty}"));
+            }
+            terms.extend(own);
+            Some((base, terms))
+        }
+        let words = |n: &str| def(n.trim_end_matches(',')).map(|r| r.split_whitespace().collect::<Vec<_>>());
+        let mut terms = Vec::new();
+        let mut p = p.to_string();
+        let reached = (0..8).any(|_| {
+            let Some((base, t)) = def(&p).and_then(|r| r.strip_prefix("getelementptr ")).and_then(gep) else {
+                return false;
+            };
+            terms.extend(t);
+            p = base;
+            p == "@a64_dirty"
+        });
+        if !reached && p != "@a64_dirty" {
+            return None;
+        }
+        // (the terms summed: constants added up, `add` and `or disjoint` opened, what is left the offset's values)
+        let (mut sum, mut values) = (0u64, Vec::new());
+        while let Some(t) = terms.pop() {
+            if let Ok(c) = t.parse::<u64>() {
+                sum += c;
+                continue;
+            }
+            let w = words(&t).unwrap_or_default();
+            let adds = w.first() == Some(&"add") || w[..w.len().min(2)] == ["or", "disjoint"];
+            match w.iter().position(|&x| x == "i64") {
+                Some(i) if adds && t.starts_with('%') && w.len() == i + 3 && values.len() + terms.len() < 8 => {
+                    terms.extend([w[i + 1].trim_end_matches(','), w[i + 2]].map(String::from))
+                }
+                _ => values.push(t),
+            }
+        }
+        let mask = (llvm::abi::DIRTY_PAGES - 1).to_string();
+        let page = |n: &str| match words(n).as_deref() {
+            Some(["and", "i64", x, m]) if *m == mask => matches!(words(x).as_deref(), Some(["lshr", "i64", _, "12"])),
+            _ => false,
+        };
+        let shift = llvm::abi::DIRTY_SUM_SHIFT.to_string();
+        Some(match (sum, &values[..]) {
+            (0, [v]) if page(v.as_str()) => Ok((false, v.clone())),
+            (s, [g]) if s == llvm::abi::DIRTY_PAGES => match words(g.as_str()).as_deref() {
+                Some(["lshr", "i64", v, n]) if *n == shift && page(v) => {
+                    Ok((true, v.trim_end_matches(',').to_string()))
+                }
+                _ => Err(format!("the marks' size plus {g}")),
+            },
+            _ => Err(format!("{sum} plus {values:?}")),
+        })
+    }
+    // (a store's operands, `store <type> <value>, ptr <pointer>, align <n>` split at the commas outside brackets of any
+    // kind: a value may be a constant expression or a vector with commas of its own)
+    fn store_ops(line: &str) -> Vec<&str> {
+        let (mut depth, mut cut) = (0i32, vec![0]);
+        for (i, c) in line.char_indices() {
+            depth += "([{<".contains(c) as i32 - ")]}>".contains(c) as i32;
+            if c == ',' && depth == 0 {
+                cut.push(i + 1);
+            }
+        }
+        cut.push(line.len() + 1);
+        cut.windows(2).map(|w| line[w[0]..w[1] - 1].trim()).collect()
+    }
+    // (a value's definition in a body's lines)
+    fn def<'a>(lines: &'a [String], n: &str) -> Option<&'a str> {
+        lines.iter().find_map(|l| l.strip_prefix(n).and_then(|r| r.strip_prefix(" = ")))
+    }
+    // (a pointer operand as written, `%x` or a constant expression whole, its ordering words after it left out)
+    fn pointer(op: &str) -> Option<&str> {
+        let op = op.strip_prefix("ptr ")?;
+        Some(if op.contains('(') { op } else { op.split_whitespace().next()? })
+    }
+    // (the objects a pointer may be made from, followed through GEPs' bases, casts, a select's values and a phi's, and
+    // through integers (ptrtoint, inttoptr, arithmetic: every value in them): `@global`s and `%x`s from allocas; and
+    // whether some path ends at another: an argument, a value read from memory, a call's)
+    fn objects(lines: &[String], p: &str) -> (Vec<String>, bool) {
+        let (mut found, mut other, mut todo, mut seen) = (Vec::new(), false, vec![p.to_string()], Vec::new());
+        while let Some(p) = todo.pop() {
+            if seen.contains(&p) {
+                continue;
+            }
+            seen.push(p.clone());
+            if let Some(at) = p.find('@') {
+                let g = &p[at..];
+                found.push(g[..g.find([',', ' ', ')']).unwrap_or(g.len())].to_string());
+                continue;
+            }
+            let Some(d) = def(lines, &p) else {
+                other = true;
+                continue;
+            };
+            let ops = store_ops(d);
+            let next: Option<Vec<String>> = match d.split_whitespace().next() {
+                Some("alloca") => {
+                    found.push(p);
+                    Some(Vec::new())
+                }
+                Some("getelementptr") => ops.get(1).and_then(|o| pointer(o)).map(|b| vec![b.to_string()]),
+                Some("bitcast" | "addrspacecast") => d.split_whitespace().nth(2).map(|b| vec![b.to_string()]),
+                Some("select") => ops.get(1..).and_then(|vs| vs.iter().map(|o| pointer(o).map(String::from)).collect()),
+                // (a phi's `[ value, %block ]`s, each split at its commas outside brackets: a value may be a constant
+                // expression with commas of its own)
+                Some("phi") => ops
+                    .iter()
+                    .map(|o| store_ops(o.get(o.find('[')? + 1..o.rfind(']')?)?).first().map(|v| v.to_string()))
+                    .collect(),
+                Some(
+                    "inttoptr" | "ptrtoint" | "zext" | "sext" | "trunc" | "freeze" | "add" | "sub" | "mul" | "shl"
+                    | "lshr" | "ashr" | "and" | "or" | "xor",
+                ) => Some(
+                    d.split(|c: char| c.is_whitespace() || ",()[]".contains(c))
+                        .filter(|w| w.starts_with(['%', '@']))
+                        .map(String::from)
+                        .collect(),
+                ),
+                _ => None,
+            };
+            match next {
+                Some(n) => todo.extend(n),
+                None => other = true,
+            }
+        }
+        (found, other)
+    }
+    // (the module's text, and the table's names in it: @a64_dirty and each alias whose aliasee names one of them)
+    struct Ir<'a> {
+        text: &'a str,
+        table: Vec<String>,
+    }
+    // (whether a text names one of names: as a whole name, not another name that starts with it)
+    fn names_one(names: &[String], text: &str) -> bool {
+        names.iter().any(|g| {
+            text.match_indices(g.as_str()).any(|(at, n)| {
+                !text[at + n.len()..].starts_with(|c: char| c.is_ascii_alphanumeric() || "-$._".contains(c))
+            })
+        })
+    }
+    fn ir_of(text: &str) -> Ir<'_> {
+        let mut table = vec!["@a64_dirty".to_string()];
+        loop {
+            let more: Vec<String> = text
+                .lines()
+                .filter_map(|l| l.split_once(" = "))
+                .filter(|(g, rest)| {
+                    rest.split_whitespace().any(|w| w == "alias")
+                        && !table.iter().any(|t| t == g)
+                        && names_one(&table, rest)
+                })
+                .map(|(g, _)| g.to_string())
+                .collect();
+            if more.is_empty() {
+                return Ir { text, table };
+            }
+            table.extend(more);
+        }
+    }
+    fn names_table(module: &Ir, text: &str) -> bool {
+        names_one(&module.table, text)
+    }
+    // (whether a value read from a global may point into the table: unless the global is a constant this module
+    // defines for good, its initializer naming no table: not a declaration (`external`), nor a definition another may
+    // replace (weak, linkonce, common, available_externally))
+    fn global_may(module: &Ir, g: &str) -> bool {
+        let init = module.text.lines().find_map(|l| l.strip_prefix(g).and_then(|r| r.strip_prefix(" = ")));
+        let replaceable = [
+            "external",
+            "extern_weak",
+            "weak",
+            "weak_odr",
+            "linkonce",
+            "linkonce_odr",
+            "common",
+            "available_externally",
+        ];
+        init.is_none_or(|i| {
+            let w: Vec<&str> = i.split_whitespace().collect();
+            !w.contains(&"constant") || w.iter().any(|x| replaceable.contains(x)) || names_table(module, i)
+        })
+    }
+    // (an atomic's pointer: its first operand's, `atomicrmw <op> ptr <p>` or `cmpxchg ptr <p>`, a constant expression
+    // whole)
+    fn target(line: &str) -> Option<&str> {
+        let first = store_ops(line).first().copied()?;
+        pointer(&first[first.find("ptr ")?..])
+    }
+    // (what a line of a body writes to memory, and where: a store's value, an exchange's new value, a read-modify-write's
+    // operand)
+    fn written(line: &str) -> Option<(&str, &str)> {
+        let ops = store_ops(line);
+        if line.starts_with("store ") {
+            Some((ops.first().copied()?, pointer(ops.get(1).copied()?)?))
+        } else if line.contains(" = atomicrmw ") {
+            Some((ops.get(1).copied()?, target(line.split_once(" = ")?.1)?))
+        } else if line.contains(" = cmpxchg ") {
+            Some((ops.get(2).copied()?, target(line.split_once(" = ")?.1)?))
+        } else {
+            None
+        }
+    }
+    // (whether a pointer of a body's lines may point into the dirty-page table at all, at whatever offset: the table (or
+    // an alias of it) in it as written (a constant expression in place), or a value made from one that may, followed
+    // through each of its operands, integers too (ptrtoint, arithmetic, inttoptr), a select's values (not its
+    // condition), an inbounds GEP's base (its result stays in the base's object; another GEP's indices too), a call's
+    // arguments (llvm.ptrmask's answer is in its pointer's object); a value read back from memory (a load's, or the old
+    // value an exchange or a read-modify-write answers): from a global, unless the global is a constant whose
+    // initializer names no table; from other memory, when the body writes such a value anywhere the read may see it (two
+    // allocas or globals apart never); not a comparison; a plain store's check)
+    // (each value is walked once: `seen`, the values walked so far)
+    fn into_table(lines: &[String], module: &Ir, p: &str, seen: &mut Vec<String>) -> bool {
+        if names_table(module, p) {
+            return true;
+        }
+        if !p.starts_with('%') || seen.iter().any(|s| s == p) {
+            return false;
+        }
+        seen.push(p.to_string());
+        let Some(d) = def(lines, p) else {
+            return false;
+        };
+        // (a value read from memory: a load's, or the old value an exchange or a read-modify-write answers)
+        let read_from = if d.starts_with("load ") {
+            Some(store_ops(d).get(1).copied().and_then(pointer))
+        } else if d.starts_with("cmpxchg ") || d.starts_with("atomicrmw ") {
+            Some(target(d))
+        } else {
+            None
+        };
+        if let Some(from) = read_from {
+            let Some(from) = from else {
+                return true;
+            };
+            // (each object the address may be made from: a global by its initializer; constant globals alone, nothing more)
+            let (read, other) = objects(lines, from);
+            if read.iter().any(|o| o.starts_with('@') && global_may(module, o)) {
+                return true;
+            }
+            if !other && read.iter().all(|o| o.starts_with('@')) {
+                return false;
+            }
+            let apart = |q: &str| {
+                let (qs, q_other) = objects(lines, q);
+                !other && !q_other && qs.iter().all(|q| !read.contains(q))
+            };
+            return lines.iter().filter_map(|l| written(l)).any(|(v, q)| !apart(q) && mentions(lines, module, v, seen));
+        }
+        if d.starts_with("icmp ") || d.starts_with("fcmp ") {
+            return false;
+        }
+        if d.starts_with("getelementptr inbounds ")
+            && let Some(base) = store_ops(d).get(1).copied().and_then(pointer)
+        {
+            return mentions(lines, module, base, seen);
+        }
+        let d = d.strip_prefix("select ").map_or(d, |s| s.split_once(", ").map_or(s, |(_, values)| values));
+        mentions(lines, module, d, seen)
+    }
+    // (whether a text names the table, or a value that may point into it)
+    fn mentions(lines: &[String], module: &Ir, text: &str, seen: &mut Vec<String>) -> bool {
+        names_table(module, text)
+            || text
+                .split(|c: char| c.is_whitespace() || ",[]()".contains(c))
+                .any(|w| into_table(lines, module, w, seen))
+    }
     fn tidy(l: &str) -> String {
         let l = l.split(';').next().unwrap_or("").split(", !").next().unwrap_or("");
         l.split_whitespace().filter(|w| !["volatile", "weak"].contains(w)).collect::<Vec<_>>().join(" ")
@@ -935,16 +1247,57 @@ fn the_exclusive_monitor_reads_and_writes_guest_memory_sequentially_consistent()
         assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
         // (clang on Windows writes the IR with CRLF line ends)
         let text = std::fs::read_to_string(&ll).unwrap().replace("\r\n", "\n");
+        let ir = ir_of(&text);
         for (name, _, loads, swaps, marking) in &wrappers {
             let at = text.find(&format!(" @t_{name}(")).unwrap_or_else(|| panic!("no t_{name}"));
             let body = &text[at..at + text[at..].find("\n}\n").expect("the function's end")];
             let lines: Vec<String> = body.lines().skip(1).map(tidy).collect();
-            let marks = |p: &str| {
-                let def = format!("{p} = getelementptr ");
-                lines.iter().any(|l| l.starts_with(&def) && l.split_whitespace().any(|w| w == "@a64_dirty,"))
+            let marks = |p: &str| dirty_target(&lines, p).is_some();
+            // (the wrapper's guest address, its second parameter, and the bytes its store writes: A64_MARK's two pages are
+            // its first byte's and its last's)
+            let head = body.lines().next().and_then(|d| d.split_once(&format!("@t_{name}("))).map(|(_, ps)| ps);
+            let a =
+                head.and_then(|ps| ps.split_whitespace().filter(|w| w.starts_with('%')).nth(1)).expect("its address");
+            let a = a.trim_end_matches([',', ')']);
+            let width: u64 = match name.split_once('_') {
+                Some(("stxp", n)) => 2 * n.parse::<u64>().unwrap(),
+                Some((_, n)) => n.parse().unwrap(),
+                None => unreachable!(),
             };
-            let (mut loaded, mut swapped, mut marked, mut from) = (Vec::new(), Vec::new(), 0, Vec::new());
-            for line in &lines {
+            let def = |n: &str| lines.iter().find_map(|l| l.strip_prefix(n).and_then(|r| r.strip_prefix(" = ")));
+            let words = |n: &str| def(n.trim_end_matches(',')).map(|r| r.split_whitespace().collect::<Vec<_>>());
+            // (a page index, `and (lshr X, 12), <pages - 1>`: X as the address plus a constant, the constant taken modulo
+            // the bits the index reads (2^39), as LLVM may set the others freely; None, X from anything else)
+            let offset = |page: &str| -> Option<u64> {
+                let bits = (llvm::abi::DIRTY_PAGES << 12) - 1;
+                let w = words(page)?;
+                let x = match w[..] {
+                    ["and", "i64", x, _] => x.trim_end_matches(','),
+                    _ => return None,
+                };
+                let w = words(x)?;
+                let x = match w[..] {
+                    ["lshr", "i64", x, "12"] => x.trim_end_matches(','),
+                    _ => return None,
+                };
+                if x == a {
+                    return Some(0);
+                }
+                let w = words(x)?;
+                let plain: Vec<&str> = w.iter().copied().filter(|f| !["nuw", "nsw"].contains(f)).collect();
+                let (y, k) = match (&plain[..], &w[..]) {
+                    (["add", "i64", y, k], _) | (_, ["or", "disjoint", "i64", y, k]) => (*y, *k),
+                    _ => return None,
+                };
+                (y.trim_end_matches(',') == a).then(|| k.parse::<i64>().ok().map(|k| k as u64 & bits)).flatten()
+            };
+            // (each block's page marks and summary bytes: (the line's place, the page))
+            let mut table: std::collections::BTreeMap<&str, [Vec<(usize, String)>; 2]> = Default::default();
+            let (mut loaded, mut swapped, mut from, mut block) = (Vec::new(), Vec::new(), Vec::new(), "");
+            for (at, line) in lines.iter().enumerate() {
+                if let Some(label) = line.strip_suffix(':') {
+                    block = label;
+                }
                 let t: Vec<&str> = line.split_whitespace().collect();
                 if t.iter().any(|w| ["call", "invoke", "callbr"].contains(w)) {
                     // (a call's accesses are not in this body: the check would miss them)
@@ -953,9 +1306,13 @@ fn the_exclusive_monitor_reads_and_writes_guest_memory_sequentially_consistent()
                         "t_{name} {module:?}: calls out: {line}"
                     );
                 }
-                // (a plain store into the dirty-page table: a mark without its ordering)
-                if let ["store", _, _, "ptr", p, ..] = t[..] {
-                    let plain = marks(p.trim_end_matches(','));
+                // (a plain store that may write the dirty-page table: a mark without its ordering, or a mark or summary
+                // byte cleared. Its pointer read whole: a value, followed through what makes it, or a constant written in
+                // the store itself)
+                if t.first() == Some(&"store") && t.get(1) != Some(&"atomic") {
+                    let ops = store_ops(line);
+                    let op = ops.get(1).and_then(|o| o.strip_prefix("ptr ")).expect("a store's pointer");
+                    let plain = into_table(&lines, &ir, op, &mut Vec::new());
                     assert!(!plain, "t_{name} {module:?}: a plain store into the dirty-page table: {line}");
                 }
                 if !["atomic", "cmpxchg", "fence"].iter().any(|w| line.contains(w)) {
@@ -969,7 +1326,14 @@ fn the_exclusive_monitor_reads_and_writes_guest_memory_sequentially_consistent()
                     [_, "=", "cmpxchg", "ptr", _, ty, _, ty2, _, "seq_cst", "seq_cst,", "align", _] if ty == ty2 => {
                         swapped.push(ty)
                     }
-                    ["store", "atomic", "i8", "1,", "ptr", p, "release,", "align", "1"] if marks(p) => marked += 1,
+                    ["store", "atomic", "i8", "1,", "ptr", p, "release,", "align", "1"] if marks(p) => {
+                        match dirty_target(&lines, p) {
+                            Some(Ok((sum, page))) => table.entry(block).or_default()[sum as usize].push((at, page)),
+                            why => panic!(
+                                "t_{name} {module:?}: a mark at an offset these checks do not read ({why:?}): {line}"
+                            ),
+                        }
+                    }
                     _ => panic!("t_{name} {module:?}: {line}"),
                 }
             }
@@ -982,7 +1346,32 @@ fn the_exclusive_monitor_reads_and_writes_guest_memory_sequentially_consistent()
                 let skipped = reached(&lines, &|l| l == load.as_str(), &|l| l.starts_with("ret "));
                 assert!(!skipped, "t_{name} {module:?}: a return without {load}:\n{body}");
             }
+            let marked: usize = table.values().map(|[pages, _]| pages.len()).sum();
             assert_eq!(marked > 0, *marking, "t_{name} {module:?}: its marks:\n{body}");
+            // (in each block that marks, its page marks and then the summary bytes of the same pages' groups: A64_MARK's
+            // two of each, a summary on no other path than its pages' marks, and after them)
+            for (b, [pages, sums]) in &table {
+                let of = |v: &Vec<(usize, String)>| {
+                    let mut p: Vec<String> = v.iter().map(|(_, p)| p.clone()).collect();
+                    p.sort_unstable();
+                    p
+                };
+                assert_eq!(
+                    of(pages),
+                    of(sums),
+                    "t_{name} {module:?}: block {b}: the summary bytes of other pages:\n{body}"
+                );
+                let after = pages.iter().map(|(at, _)| at).max() < sums.iter().map(|(at, _)| at).min();
+                assert!(after, "t_{name} {module:?}: block {b}: a summary byte before a page's mark:\n{body}");
+                // (A64_MARK's two page marks, of its first byte's page and its last's: not one pair, nor a page past it)
+                let mut got: Vec<Option<u64>> = pages.iter().map(|(_, p)| offset(p)).collect();
+                got.sort_unstable();
+                assert_eq!(
+                    got,
+                    vec![Some(0), Some(width - 1)],
+                    "t_{name} {module:?}: block {b}: the page marks are not its first byte's and its last's:\n{body}"
+                );
+            }
             // (each load its own address: LDXP's second doubleword is not its first again)
             let mut distinct = from.clone();
             distinct.sort_unstable();

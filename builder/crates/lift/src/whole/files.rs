@@ -8,13 +8,15 @@ use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 /// The runtime's files, as gen/rt/ holds them (builder/rt/): `a64_config.h` is the lift ABI's fixed choices, which
-/// the runtime is built with and every lift's IR is written with (llvm's `abi`).
+/// the runtime is built with and every lift's IR is written with (llvm's `abi`). In the order the lift writes them:
+/// `a64.h` last, whose module ABI the compile checks, so a lift stopped among them leaves no header over the last
+/// lift's other runtime files.
 pub const RUNTIME: &[(&str, &str)] = &[
-    ("a64.h", include_str!("../../../../rt/a64.h")),
     ("a64_config.h", include_str!("../../../../rt/a64_config.h")),
     ("a64_rt.c", include_str!("../../../../rt/a64_rt.c")),
     ("a64_fp.c", include_str!("../../../../rt/a64_fp.c")),
     ("a64_module.c", include_str!("../../../../rt/a64_module.c")),
+    ("a64.h", include_str!("../../../../rt/a64.h")),
 ];
 
 const PH_K1: u64 = 0x9E37_79B9_7F4A_7C15;

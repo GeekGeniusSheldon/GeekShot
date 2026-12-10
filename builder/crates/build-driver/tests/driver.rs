@@ -283,6 +283,10 @@ fn tree(d: &Path) -> PathBuf {
     std::fs::write(fonts.join("LongshotDisplay-OFL.txt"), "OFL fixture\n").unwrap();
     std::fs::write(fonts.join("LongshotDisplay-SOURCE.md"), "Source fixture\n").unwrap();
     std::fs::write(root.join("VERSION"), "v9.9-test\n").unwrap();
+    // (a checkout's runtime header, of this builder's game module ABI: a tree named by --root without one is refused)
+    std::fs::create_dir_all(root.join("builder/rt")).unwrap();
+    let abi = format!("#define A64_MODULE_ABI {}\n", lift::whole::module_abi_here());
+    std::fs::write(root.join("builder/rt/a64.h"), abi).unwrap();
     root
 }
 
