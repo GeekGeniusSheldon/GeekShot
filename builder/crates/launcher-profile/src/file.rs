@@ -182,13 +182,27 @@ fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 /// # Errors
 /// The `.bak` or the file could not be written.
 pub fn write_in_place(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    write_in_place_if(path, bytes, &|| true).map(|_| ())
+}
+
+/// [`write_in_place`], `go` asked once `<path>.bak` is flushed, before the file is touched: `false` (a caller whose
+/// deadline passed meanwhile, the `.bak`'s flush slow) takes the `.bak` away and leaves the file as it was,
+/// `Ok(false)`. `Ok(true)`: written.
+///
+/// # Errors
+/// The `.bak` or the file could not be written.
+pub fn write_in_place_if(path: &Path, bytes: &[u8], go: &dyn Fn() -> bool) -> std::io::Result<bool> {
     let mut bak = path.as_os_str().to_owned();
     bak.push(".bak");
     let bak = std::path::PathBuf::from(bak);
     write_whole(&bak, bytes)?;
+    if !go() {
+        let _ = std::fs::remove_file(&bak);
+        return Ok(false);
+    }
     crate::in_place::write_file_in_place(path, bytes)?;
     let _ = std::fs::remove_file(&bak);
-    Ok(())
+    Ok(true)
 }
 
 impl Default for Profile {

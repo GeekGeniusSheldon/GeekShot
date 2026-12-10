@@ -1024,21 +1024,32 @@ fn granted_now(text: Option<&[u8]>, job: &TrustJob) -> String {
 /// request to the builder starts once the close has stopped them. What came of it, and the file as it was left under
 /// the lock ([`TrustSeen`]).
 fn trust_save(disk: &dyn Disk, job: &TrustJob, tries: u32, state: &TrustShared) -> (TrustSaved, TrustSeen) {
-    let saved = |kept: bool| if kept { TrustSaved::Kept } else { TrustSaved::Not };
     let builder = || {
         // (the close stopped changes: no request to the builder starts either)
         if !state.admits_now() {
-            return false;
+            return TrustSaved::Not;
         }
-        host_sys::files::trust_set(&job.id, &job.key, &job.value).unwrap_or(false)
+        // (named for the copy the loader found: the builder makes it only while that is the profile's copy, under its
+        // lock, since the mod may be replaced between the check below and its write)
+        match host_sys::files::trust_set(&job.id, &job.key, &job.value, &job.from) {
+            Some(host_sys::files::TrustSet::Kept) => TrustSaved::Kept,
+            Some(host_sys::files::TrustSet::Replaced) => {
+                log(&format!(
+                    "mods: {}: {}: the profile's copy of the mod is another now (it was replaced): left as it is",
+                    job.id, job.key
+                ));
+                TrustSaved::Stale
+            }
+            Some(host_sys::files::TrustSet::Not) | None => TrustSaved::Not,
+        }
     };
     if job.confined {
-        // (a confined game reads the file, and never writes it: the builder, whose request names the mod alone, is not
-        // asked for a copy the file no longer names, which it would take the change to)
+        // (a confined game reads the file, and never writes it: the builder is not asked for a copy the file no longer
+        // names; one replaced after this check the builder finds itself, under the lock)
         if disk.read(&job.path, list::LIST_MAX - 1).is_ok_and(|t| replaced_copy(&t, job)) {
             return (TrustSaved::Stale, None);
         }
-        return (saved(builder()), None);
+        return (builder(), None);
     }
     let Some(dir) = job.path.parent() else { return (TrustSaved::Not, None) };
     for attempt in 0..tries {
@@ -1085,8 +1096,8 @@ fn trust_save(disk: &dyn Disk, job: &TrustJob, tries: u32, state: &TrustShared) 
         state.refused();
         drop(lock);
         return match builder() {
-            true => (TrustSaved::Kept, None),
-            false => (TrustSaved::Not, Some(text)),
+            TrustSaved::Not => (TrustSaved::Not, Some(text)),
+            saved => (saved, None),
         };
     }
     log(&format!(

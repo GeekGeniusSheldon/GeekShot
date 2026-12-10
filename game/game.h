@@ -714,13 +714,16 @@ int game_builder_message_box(const char *title, const char *text);
 int game_builder_clip_cursor(int on);
 
 // The builder's `trust` (build_driver::game_ops: kept only when it narrows the profile's `trust.json`, a grant taken
-// back): 1 kept, 0 not, -1 when the game has no channel to a builder. `host/game_host.h` `hos_trust_set`, any thread
-// but a frame's (it waits for the answer).
+// back, in the entry of the copy `from`, the one the game loaded): 1 kept, 0 not (refused, failed, or no copy of the
+// mod in the profile at all), 2 not made because the builder finds another copy of the mod in the profile (replaced
+// since), -1 when the game has no channel to a builder. `from` null: the request names no copy, and the builder binds
+// it to its own (an older game's). `host/game_host.h` `hos_trust_set`, any thread but a frame's (it waits for the
+// answer).
 //
 // # Safety
 //
-// `id`, `key` and `value` are each null or a NUL-terminated string.
-int game_builder_trust(const char *id, const char *key, const char *value);
+// `id`, `key`, `value` and `from` are each null or a NUL-terminated string.
+int game_builder_trust(const char *id, const char *key, const char *value, const char *from);
 
 // The builder's `perf_send` (build_driver::game_ops: a summary of the game folder's `perf_pending/` posted to the
 // stamp's address): the HTTP status, 0 none (refused, busy or no answer), -1 when the game has no channel to a builder

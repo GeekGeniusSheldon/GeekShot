@@ -740,3 +740,68 @@ fn set_mods_keeps_the_switch_of_a_mod_copied_in_since_the_start() {
     g.end();
     std::fs::remove_dir_all(d).unwrap();
 }
+
+/// A store mod the launcher moved to another source while the game runs (`profile.json` now pins another copy): a
+/// confined game's trust change for the copy it loaded is not made (`stale`), and the replacement's entry is left byte
+/// for byte. The builder reads the profile's list as it is under the lock, never its copy from the start.
+#[test]
+fn a_trust_change_for_a_copy_the_launcher_replaced_is_stale() {
+    use mod_store::{Data, Input, Meta, Source, Store};
+    let (d, cfg) = profile("trust-replaced");
+    let api = api::bindings::API_VERSION;
+    let store = Store::in_cache(&cfg.cache);
+    let (url_a, url_b) = ("https://a.example/longshot-repo.json", "https://b.example/longshot-repo.json");
+    let put = |version: &str, url: &str| {
+        let manifest = format!(
+            "id = \"mooki/x\"\nname = \"X\"\nversion = \"{version}\"\napi = \"{api}\"\nruntime = \"js\"\nentry = \"main.js\"\noptionalPermissions = [\"memory.read\"]\n"
+        );
+        let meta = Meta {
+            id: "mooki/x".into(),
+            version: version.into(),
+            source: Source { url: url.into(), ..Source::default() },
+            expected: None,
+        };
+        let inputs = vec![
+            Input { path: "mod.toml".into(), data: Data::Bytes(manifest.into_bytes()) },
+            Input { path: "main.js".into(), data: Data::Bytes(b"1".to_vec()) },
+        ];
+        store.put(&meta, inputs, std::time::SystemTime::now()).unwrap().hash
+    };
+    let (ha, hb) = (put("1.0.0", url_a), put("2.0.0", url_b));
+    let list = cfg.profile.join("profile.json");
+    let pin = |version: &str, hash: &str| {
+        format!(r#"{{"v":1,"mods":[{{"id":"mooki/x","version":"{version}","hash":"{hash}","on":true}}]}}"#)
+    };
+    std::fs::write(&list, pin("1.0.0", &ha)).unwrap();
+    let (fa, fb) = (::code_mods::from_source("mooki/x", url_a), ::code_mods::from_source("mooki/x", url_b));
+    let trust = cfg.profile.join("trust.json");
+    let mut g = Game::plain(cfg);
+    g.hello();
+    // (the launcher, after the game started: the profile's copy is b's now, and the player granted it memory.read)
+    std::fs::write(&list, pin("2.0.0", &hb)).unwrap();
+    let had = api::loader::trust::edit(None, "mooki/x", &fb, "granted", "[\"memory.read\"]").unwrap();
+    std::fs::write(&trust, &had).unwrap();
+    let ask = |id: u32, from: &str| {
+        format!(r#"{{"id":{id},"op":"trust","args":{{"id":"mooki/x","key":"granted","value":"[]","from":"{from}"}}}}"#)
+    };
+    // (the answer to request `id`, past the events the launcher's write brings, `profile_changed`)
+    let answer = |g: &mut Game, id: u32, line: &str| {
+        g.say(line);
+        loop {
+            let r = g.hear();
+            if r["id"] == id {
+                break r;
+            }
+            assert!(r.get("event").is_some(), "{r}");
+        }
+    };
+    let r = answer(&mut g, 2, &ask(2, &fa));
+    assert_eq!(r["code"], "stale", "{r}");
+    assert_eq!(std::fs::read_to_string(&trust).unwrap(), had, "the replacement's entry is left as it was");
+    // (the copy the profile holds: kept)
+    let r = answer(&mut g, 3, &ask(3, &fb));
+    assert_eq!(r["ok"], true, "{r}");
+    assert!(!std::fs::read_to_string(&trust).unwrap().contains("memory.read"));
+    g.end();
+    std::fs::remove_dir_all(d).unwrap();
+}

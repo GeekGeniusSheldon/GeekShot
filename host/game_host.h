@@ -523,9 +523,10 @@ int hos_romfs_case(const char *rel, char *out, size_t cap);
 /* ---- files (host/nn_fs.c, host/game_host.c) */
 /* A file written whole or not at all (`<path>.hosnew` written, flushed and moved over `path`): 1, or 0. */
 int hos_write_whole(const char *path, const void *data, size_t size);
-/* A change of the trust file asked of the builder (a confined game cannot write it): 1 kept, 0
-   refused or failed, -1 no builder. */
-int hos_trust_set(const char *id, const char *key, const char *value);
+/* A change of the trust file asked of the builder (a confined game cannot write it), for the copy of the mod `from`
+   names (its "from"; NULL none, the builder's own): 1 kept, 0 refused or failed (also when the profile has no copy of
+   the mod), 2 not made, the builder finding another copy of the mod in the profile, -1 no builder. */
+int hos_trust_set(const char *id, const char *key, const char *value, const char *from);
 /* host/control.h: a control bridge client the builder handed over (an fd or a handle), the bridge's: 1 taken. */
 int hos_control_adopt(intptr_t h);
 /* A host path's part under the RomFS folder (a pointer into `path`), null when it is not in it. */

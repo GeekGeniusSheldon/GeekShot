@@ -633,8 +633,10 @@ pub fn serve_with(
                 shared.send(&r.line(Some(id)));
             }
             "trust" => {
-                // (bound to the copy the builder finds itself, never one the game names)
-                let from_of = |id: &str| mod_from(&shared, id);
+                // (bound to the copy the builder finds itself, never one the game names: the game's `from` can only
+                // stop the change, `stale`. Read from the profile's list as it is now, under the trust op's lock: the
+                // launcher may have replaced the mod since the start, and the confined game cannot write that file)
+                let from_of = |id: &str| mods_reading(&shared.cfg, |cx| modtool::trust_from(cx, id));
                 let r = Reply::of(shared.ops.trust(&shared.cfg.profile, &args, &from_of));
                 shared.send(&r.line(Some(id)));
             }
@@ -1041,13 +1043,6 @@ fn mods_reading<R>(c: &crate::channel::Config, f: impl FnOnce(&modtool::BuilderC
         confirm: &no,
     };
     f(&cx)
-}
-
-/// The `"from"` of the profile's copy of `id` as the builder reads it itself (`modtool::trust_from`, the builder's own
-/// copy of the list), `None` when the profile has none: what its changes of the trust file are bound to.
-fn mod_from(s: &Arc<Shared>, id: &str) -> Option<String> {
-    let list = s.mods_list.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
-    mods_reading(&s.cfg, |cx| modtool::trust_from(cx, list, id))
 }
 
 /// The network permissions (`net:*`, `net.lan`, `net:<origin>`) `id`'s manifest requires that the trust file's

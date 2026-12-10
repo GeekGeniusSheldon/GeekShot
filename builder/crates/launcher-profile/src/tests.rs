@@ -293,6 +293,30 @@ fn a_failed_write_in_place_takes_away_the_file_it_made_and_says_when_nothing_was
     std::fs::remove_dir_all(&d).unwrap();
 }
 
+/// A write in place asked once its `.bak` is flushed whether to go on (a caller whose deadline may have passed
+/// meanwhile, the `.bak`'s flush stalling): told no, it leaves the file as it was and takes the `.bak` away; told yes, it
+/// writes as ever.
+#[test]
+fn a_write_in_place_told_to_stop_after_its_bak_leaves_the_file_as_it_was() {
+    let d = scratch("in-place-stop");
+    let (path, bak) = (d.join("trust.json"), d.join("trust.json.bak"));
+    std::fs::write(&path, b"{\"mods\": [1]}").unwrap();
+    let asked = std::cell::Cell::new(false);
+    let stop = || {
+        assert_eq!(std::fs::read(&bak).unwrap(), b"{}", "asked once the .bak holds the new text");
+        asked.set(true);
+        false
+    };
+    assert!(!write_in_place_if(&path, b"{}", &stop).unwrap(), "not written");
+    assert!(asked.get());
+    assert_eq!(std::fs::read(&path).unwrap(), b"{\"mods\": [1]}", "as it was");
+    assert!(!bak.exists(), "the .bak taken away");
+    assert!(write_in_place_if(&path, b"{}", &|| true).unwrap());
+    assert_eq!(std::fs::read(&path).unwrap(), b"{}");
+    assert!(!bak.exists());
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
 /// A file with more bytes than a copy is kept of is not written: nothing of it changes.
 #[test]
 fn a_file_too_large_to_keep_a_copy_of_is_not_written() {

@@ -13,12 +13,15 @@
 //!   is the game folder, which the game cannot write, so it cannot rename `logs/` or `bug-reports/`; a folder in them it
 //!   swaps after that last check is its own to show (Windows: a folder's name holds no '.', so a swapped-in file is one
 //!   no program is bound to). One a second (`busy` sooner), a refused path or link counting too (`refused`).
-//! - `trust` `{"id": "<mod>", "key": "accepted" | "granted" | "net", "value": "<text>"}`: a change of the profile's
-//!   `trust.json` kept only when it narrows what the file holds, a grant taken back (`api::loader::trust::record`,
-//!   the game's own rule), written in place under the profile's edit lock. The change is bound to the copy of the mod
-//!   the builder finds in the profile itself (its entry's `"from"`, `modtool::trust_from`), never one the game names:
-//!   no copy, `refused`. Code accepted and an unsafe grant added are
-//!   `refused`: the game may have been taken over. At most [`TRUST_MAX`] kept a run (`busy` after).
+//! - `trust` `{"id": "<mod>", "key": "accepted" | "granted" | "net", "value": "<text>", "from": "<copy>"}`: a change of
+//!   the profile's `trust.json` kept only when it narrows what the file holds, a grant taken back
+//!   (`api::loader::trust::record_for`, the game's own rule), written in place under the profile's edit lock. The
+//!   change is bound to the copy of the mod the builder finds in the profile itself (its entry's `"from"`,
+//!   `modtool::trust_from`, read under the lock), never one the game names: no copy, `refused`. `from` is the copy the
+//!   game loaded and checked the change against: when the builder finds another (the mod replaced since), the change
+//!   is not made and the answer is `stale`. A request without `from` is an older game's: bound to
+//!   the builder's copy, as before. Code accepted and an unsafe grant added are `refused`: the game may have been taken
+//!   over. At most [`TRUST_MAX`] kept a run (`busy` after).
 //! - `perf_send` `{"path": "<a summary>"}`: a performance summary posted to the stamp's `perf_reports=` address (never
 //!   one the game names), with the system's curl (`crash::post`). The path is the builder's to check: a `.json` file of
 //!   at most 1 MiB directly in the game folder's `perf_pending/` (an organized folder's `diagnostics/perf_pending/`),
@@ -271,15 +274,45 @@ impl GameOps {
         let (Some(id), Some(key), Some(value)) = (field("id"), field("key"), field("value")) else {
             return Err(OpError::new("bad_args", "trust takes args.id, args.key and args.value, three strings"));
         };
-        if args.as_object().is_some_and(|a| a.len() != 3) {
-            return Err(OpError::new("bad_args", "trust takes id, key and value alone"));
+        // (the copy the game asks for: only ever compared with the builder's own; none, an older game's request)
+        let named = match args.get("from") {
+            None => None,
+            Some(Value::String(f)) if trust::from_ok(f) => Some(f.as_str()),
+            Some(_) => return Err(OpError::new("bad_args", "trust's from is a copy's \"from\", a string")),
+        };
+        // (the deadline to start the change's write, Unix ms, 4 s after the game sent it: no write starts after it, the
+        // time checked last once the write's `.bak` is flushed. A write started by then may end after it; the game
+        // says the change kept only when it has this reply as its 5 s wait ends. None, an older game's request)
+        let until = match args.get("until") {
+            None => None,
+            // (checked: a time past what the system's clock can hold is refused, never a panic)
+            Some(u) => match u.as_u64().and_then(|ms| std::time::UNIX_EPOCH.checked_add(Duration::from_millis(ms))) {
+                Some(t) => Some(t),
+                None => return Err(OpError::new("bad_args", "trust's until is a time in Unix ms, a whole number")),
+            },
+        };
+        if args.as_object().is_some_and(|a| a.len() != 3 + usize::from(named.is_some()) + usize::from(until.is_some()))
+        {
+            return Err(OpError::new("bad_args", "trust takes id, key, value, from and until alone"));
+        }
+        let late = || Err(OpError::new("late", "the deadline to start this change's write (until) passed: not made"));
+        // (what is left before `until`, `None` once it passed)
+        let left = || until.map(|u| u.duration_since(std::time::SystemTime::now()).ok());
+        if left() == Some(None) {
+            return late();
         }
         let mut kept = self.trusted.lock().unwrap_or_else(|p| p.into_inner());
         if *kept >= TRUST_MAX {
             return Err(OpError::new("busy", "no more changes of the trust file this run"));
         }
-        let _lock = match launcher_profile::EditGuard::take(profile, TRUST_WAIT) {
+        let wait = match left() {
+            None => TRUST_WAIT,
+            Some(None) => return late(),
+            Some(Some(l)) => l.min(TRUST_WAIT),
+        };
+        let _lock = match launcher_profile::EditGuard::take(profile, wait) {
             Ok(l) => l,
+            Err(launcher_profile::LockError::Busy) if left() == Some(None) => return late(),
             Err(launcher_profile::LockError::Busy) => {
                 return Err(OpError::new("busy", "another change to the profile is going on"));
             }
@@ -294,17 +327,30 @@ impl GameOps {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
             Err(e) => return Err(OpError::new("failed", format!("the trust file cannot be read ({e})"))),
         };
-        match trust::record(text.as_deref(), &trust::request(id, key, value), from_of) {
+        match trust::record_for(text.as_deref(), &trust::request(id, key, value), named, from_of) {
+            // (`until` passed while the builder read the profile: not started)
+            Ok(_) if left() == Some(None) => late(),
             Ok((_, _, out)) => {
-                // (in place: the file stays the one the game's start named)
-                launcher_profile::write_in_place(&path, out.as_bytes())
+                // (in place: the file stays the one the game's start named; `until` checked again once the `.bak` is
+                // flushed, before the file is touched. The write itself, one small file's, is not called back once
+                // started, and may end after `until`. The game says the change kept only when it has this reply as
+                // its 5 s wait ends (`Link::wait_for` takes a reply already queued before it looks at the clock, so
+                // one queued just past the 5 s may count: a true answer), which leaves the last second for the write
+                // and the reply; a reply that comes later, even for a write that ended in time, is said not kept while
+                // the file holds the change: the grant taken back, the player's own change)
+                let go = || left() != Some(None);
+                let written = launcher_profile::write_in_place_if(&path, out.as_bytes(), &go)
                     .map_err(|e| OpError::new("failed", format!("the trust file cannot be written ({e})")))?;
+                if !written {
+                    return late();
+                }
                 *kept += 1;
                 Ok(json!({}))
             }
             Err(e @ (trust::RecordError::NotAList(_) | trust::RecordError::TooLarge(_))) => {
                 Err(OpError::new("failed", e.to_string()))
             }
+            Err(e @ trust::RecordError::Replaced(_)) => Err(OpError::new("stale", e.to_string())),
             Err(e) => Err(OpError::new("refused", e.to_string())),
         }
     }
@@ -954,6 +1000,83 @@ mod tests {
         let code = json!({"id": "mooki/x", "key": "accepted", "value": format!("sha256:{}", "a".repeat(64))});
         assert_eq!(b.trust(&dir, &code, &of).unwrap_err().code, "refused", "code is never accepted");
         assert_eq!(b.trust(&dir, &json!({"id": "mooki/x"}), &of).unwrap_err().code, "bad_args");
+        drop(launcher_profile::EditGuard::take(&dir, std::time::Duration::ZERO).expect("the lock is let go"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A confined game's change carries the deadline to start its write (`until`, Unix ms, 4 s after the game sent it):
+    /// the builder starts no write of it after that, its wait for the lock or a request handled late (queued behind
+    /// another op) included. Before it, the change is made as ever.
+    #[test]
+    fn a_trust_write_is_not_started_past_its_until() {
+        let dir = crate::scratch("trust-until");
+        let from = format!("content:sha256:{}", "1".repeat(64));
+        let had = api::loader::trust::edit(None, "mooki/x", &from, "granted", "[\"memory.read\"]").unwrap();
+        std::fs::write(dir.join("trust.json"), &had).unwrap();
+        let b = GameOps::default();
+        let finds = |_: &str| Some(from.clone());
+        let now = || {
+            u64::try_from(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis())
+                .unwrap()
+        };
+        let ask =
+            |until: Value| json!({"id": "mooki/x", "key": "granted", "value": "[]", "from": from, "until": until});
+        let late = b.trust(&dir, &ask(json!(now() - 1)), &finds).map(|_| ()).unwrap_err();
+        assert_eq!(late.code, "late", "{}", late.text);
+        assert_eq!(std::fs::read_to_string(dir.join("trust.json")).unwrap(), had, "left as it was");
+        // (the lock held past `until`: not started once it passed)
+        let held = launcher_profile::EditGuard::take(&dir, Duration::ZERO).unwrap();
+        let late = b.trust(&dir, &ask(json!(now() + 50)), &finds).map(|_| ()).unwrap_err();
+        assert_eq!(late.code, "late", "{}", late.text);
+        drop(held);
+        assert_eq!(std::fs::read_to_string(dir.join("trust.json")).unwrap(), had, "left as it was");
+        for bad in [json!("soon"), json!(-1), json!(1.5)] {
+            assert_eq!(b.trust(&dir, &ask(bad.clone()), &finds).map(|_| ()).unwrap_err().code, "bad_args", "{bad}");
+        }
+        // (a time past what the system's clock can hold is refused, never a panic of the builder's channel: Windows'
+        // clock, 100 ns steps in 64 bits, can't hold `u64::MAX` ms; a 64-bit Unix clock can, and makes the change then)
+        #[cfg(windows)]
+        assert_eq!(b.trust(&dir, &ask(json!(u64::MAX)), &finds).map(|_| ()).unwrap_err().code, "bad_args");
+        b.trust(&dir, &ask(json!(now() + 60_000)), &finds).expect("made while the game waits");
+        assert!(!std::fs::read_to_string(dir.join("trust.json")).unwrap().contains("memory.read"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A confined game's change names the copy it is for (`from`): when the builder finds another in the profile (the
+    /// mod replaced between the game's check and the builder's lock), it is answered `stale` and leaves the
+    /// replacement's entry as it is; no copy at all is `refused`, as ever; the copy the builder finds is changed as
+    /// ever, and a request naming none keeps an older game's meaning (the builder's copy).
+    #[test]
+    fn trust_names_the_copy_and_leaves_a_replacements_entry() {
+        // (the crate's own scratch folder, under the target folder: never one of the system's temporary folder)
+        let dir = crate::scratch("trust-copy");
+        let (old, new) = (format!("content:sha256:{}", "1".repeat(64)), format!("content:sha256:{}", "2".repeat(64)));
+        // (the replacement's entry: the player granted it memory.read in the launcher after the game checked the old)
+        let had = api::loader::trust::edit(None, "mooki/x", &new, "granted", "[\"memory.read\"]").unwrap();
+        std::fs::write(dir.join("trust.json"), &had).unwrap();
+        let b = GameOps::default();
+        let finds_new = |_: &str| Some(new.clone());
+        let ask = |from: &str| json!({"id": "mooki/x", "key": "granted", "value": "[]", "from": from});
+        let stale = b.trust(&dir, &ask(&old), &finds_new).map(|_| ()).unwrap_err();
+        assert_eq!(stale.code, "stale", "the old copy's change is not the replacement's: {}", stale.text);
+        assert_eq!(std::fs::read_to_string(dir.join("trust.json")).unwrap(), had, "the replacement's entry as it was");
+        let gone = b.trust(&dir, &ask(&old), &|_| None).map(|_| ()).unwrap_err();
+        assert_eq!(gone.code, "refused", "no copy in the profile: {}", gone.text);
+        assert_eq!(b.trust(&dir, &ask("content:sha256:12"), &finds_new).unwrap_err().code, "bad_args", "not a from");
+        assert_eq!(
+            b.trust(&dir, &json!({"id": "mooki/x", "key": "granted", "value": "[]", "from": 1}), &finds_new)
+                .unwrap_err()
+                .code,
+            "bad_args"
+        );
+        b.trust(&dir, &ask(&new), &finds_new).expect("the copy the builder finds is the one named: kept");
+        let now = std::fs::read_to_string(dir.join("trust.json")).unwrap();
+        assert!(!now.contains("memory.read") && now.contains(&new), "{now}");
+        // (an older game's request, naming no copy: bound to the builder's, as before)
+        let again = api::loader::trust::edit(None, "mooki/x", &new, "granted", "[\"memory.read\"]").unwrap();
+        std::fs::write(dir.join("trust.json"), &again).unwrap();
+        b.trust(&dir, &json!({"id": "mooki/x", "key": "granted", "value": "[]"}), &finds_new).expect("kept");
+        assert!(!std::fs::read_to_string(dir.join("trust.json")).unwrap().contains("memory.read"));
         drop(launcher_profile::EditGuard::take(&dir, std::time::Duration::ZERO).expect("the lock is let go"));
         let _ = std::fs::remove_dir_all(&dir);
     }
