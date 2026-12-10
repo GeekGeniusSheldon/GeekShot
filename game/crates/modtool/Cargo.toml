@@ -17,8 +17,6 @@ content.workspace = true
 # (the profile's edit lock: #2286's, the one every program that writes a profile takes)
 launcher-profile.workspace = true
 ed25519-dalek.workspace = true
-# (mod publish --new-key: a key's seed from the OS)
-getrandom.workspace = true
 # (mod data: the game's files as the builder reads them: the romfs index of a version folder, a dump's folder, and
 #  the .zs files with the game's zstd dictionaries)
 build-assets.workspace = true

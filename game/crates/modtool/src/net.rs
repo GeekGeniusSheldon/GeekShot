@@ -47,19 +47,6 @@ pub struct Remote {
     pub tags: Vec<(String, String)>,
 }
 
-/// A mod folder's own git checkout, as `mod publish --git` pins it.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct LocalGit {
-    /// Its `HEAD`'s full commit id.
-    pub commit: String,
-    /// Its `origin` remote's URL (empty when it has none).
-    pub url: String,
-    /// The folder's place in the repository (`None`: its root).
-    pub path: Option<String>,
-    /// Whether the work tree is clean (nothing changed, nothing untracked that is not ignored).
-    pub clean: bool,
-}
-
 /// What a fetch may stop for: the caller's cancel flag, and where its progress goes (`done`, `total` bytes, `total`
 /// 0 when not known).
 pub struct Watch<'a> {
@@ -86,8 +73,6 @@ pub trait Net {
     /// `url` and checked out into `into` (a new or empty folder; its `.git` is left there, a dot folder no mod ships).
     /// The commit's full id.
     fn git_fetch(&self, url: &str, rev: &str, into: &Path, watch: &Watch<'_>) -> Result<String, NetError>;
-    /// The git checkout the folder `dir` is in: its commit, its `origin`, the folder's place, whether it is clean.
-    fn git_local(&self, dir: &Path) -> Result<LocalGit, NetError>;
 }
 
 #[cfg(test)]
@@ -338,21 +323,6 @@ impl Net for SystemNet {
         let head = Self::run_git(Self::git().arg("-C").arg(into).args(["rev-parse", "HEAD"]), url)?;
         Ok(String::from_utf8_lossy(&head).trim().to_owned())
     }
-
-    fn git_local(&self, dir: &Path) -> Result<LocalGit, NetError> {
-        let what = dir.display().to_string();
-        let ask = |args: &[&str]| -> Result<String, NetError> {
-            let out = Self::run_git(Self::git().arg("-C").arg(dir).args(args), &what)?;
-            Ok(String::from_utf8_lossy(&out).trim().to_owned())
-        };
-        let commit = ask(&["rev-parse", "--verify", "HEAD"])?;
-        let prefix = ask(&["rev-parse", "--show-prefix"])?;
-        let clean = ask(&["status", "--porcelain", "--untracked-files=normal"])?.is_empty();
-        // (no origin: an empty URL, which the caller refuses with its own words)
-        let url = ask(&["remote", "get-url", "origin"]).unwrap_or_default();
-        let path = prefix.trim_end_matches('/');
-        Ok(LocalGit { commit, url, path: (!path.is_empty()).then(|| path.to_owned()), clean })
-    }
 }
 
 /// `git ls-remote --symref <url> HEAD refs/tags/*`'s answer read: `None` when it names no `HEAD`.
@@ -428,8 +398,6 @@ pub struct FakeNet {
     pub repos: Mutex<BTreeMap<String, FakeRepo>>,
     /// Every URL fetched (downloads, then git as `git <url> <rev>`), in order.
     pub log: Mutex<Vec<String>>,
-    /// Local folders and the git checkout each is in.
-    pub locals: Mutex<BTreeMap<PathBuf, LocalGit>>,
 }
 
 impl FakeNet {
@@ -441,11 +409,6 @@ impl FakeNet {
     /// A git repository served at `url`.
     pub fn serve_git(&self, url: &str, repo: FakeRepo) {
         self.repos.lock().expect("lock").insert(url.into(), repo);
-    }
-
-    /// The folder `dir` made a checkout of a git repository.
-    pub fn local_git(&self, dir: &Path, git: LocalGit) {
-        self.locals.lock().expect("lock").insert(dir.to_path_buf(), git);
     }
 
     /// Changes the repository at `url`.
@@ -516,11 +479,6 @@ impl Net for FakeNet {
         }
         std::fs::create_dir_all(into.join(".git")).map_err(|e| NetError::Failed(e.to_string()))?;
         Ok(commit)
-    }
-
-    fn git_local(&self, dir: &Path) -> Result<LocalGit, NetError> {
-        let locals = self.locals.lock().expect("lock");
-        locals.get(dir).cloned().ok_or_else(|| NetError::Failed(format!("{}: not a git checkout", dir.display())))
     }
 }
 

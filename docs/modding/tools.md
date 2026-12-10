@@ -1,9 +1,9 @@
 # The tools: Longshot.exe mod
 
 Every mod tool is the builder's: the program the launcher runs to build your game (`Longshot.exe` on Windows, the
-builder's binary of the same name elsewhere) answers `Longshot.exe mod <command>`. It makes, checks, tests, packs and
-publishes a mod, and installs mods from sources, on the game's own crates: the same manifest reader, TypeScript
-compiler (oxc), script engine and package reader the game uses. Nothing needs Node, npm, Python or a Longshot checkout.
+builder's binary of the same name elsewhere) answers `Longshot.exe mod <command>`. It makes, checks, tests and packs
+a mod, and installs mods from sources, on the game's own crates: the same manifest reader, TypeScript compiler (oxc),
+script engine and package reader the game uses. Nothing needs Node, npm, Python or a Longshot checkout.
 `Longshot.exe mod help` lists every command and its options.
 
 ```text
@@ -44,7 +44,6 @@ are in).
 | [`vendor`](#vendor) | The npm packages it imports copied into `vendor/` |
 | [`pack`](#pack) | Its `.lsmod` |
 | [`anim`](#anim) | A glTF's animations as a file the game plays |
-| [`publish`](#publish) | A release and its repo entry, signed |
 | [`data`](#data) | Your own game's names, on your PC alone |
 | [`source`, `search`, `tags`, `details`, `install`, `update`, `pin`, `enable`, `remove`, `installed`, `show`, `add`, `import`, `emulators`, `gc`](#sources-and-the-store) | Mod sources, the store and the profile's mods |
 | [`permissions`](#permissions) | The API's permissions as the game asks for them |
@@ -56,7 +55,7 @@ are in).
 
 ## What the tools run on your PC
 
-`check`, `pack` and `publish` read the mod's files and compile its modules without running any of them. **`test` runs
+`check` and `pack` read the mod's files and compile its modules without running any of them. **`test` runs
 the mod's code and its test files** on the game's engine, outside the game's sandbox; **`run` plays the game with the mod in it**, under the game's own sandbox and with the permissions you granted.
 `check --types` runs tsgo, the mod's own when its `node_modules/.bin` has one. So run `test` and `check --types` only on
 mods you trust, as you would `npm test` on a project you cloned. `vendor` copies files and never runs a package's code
@@ -373,43 +372,6 @@ fails when a `.spv` there is not what its `.glsl` compiles to now.
 
 Result: `{"files", "ok", "failed"}` (the `.glsl` files, `/`-separated, relative to the folder).
 
-## publish
-
-```text
-Longshot.exe mod publish [folder] [--git] [--url URL] [--repo DIR --key FILE [--name NAME]]
-Longshot.exe mod publish --new-key FILE
-```
-
-A release of the mod and its entry in a repo's index (`longshot-repo.json` v1: [publishing](publishing.md)). The mod is
-checked first, as `check` checks it.
-
-The release is one of two kinds:
-
-- **A package release** (the default): the mod packed as `pack` packs it. The entry's `files` is the package's URL:
-  `--url`, the file's own URL, or the folder it is served from when it does not end in `.lsmod`; with `--repo` and no
-  `--url`, the folder the repo's other packages are served from.
-- **A git pin** (`--git`): the mod's folder is in a git checkout, its work tree clean, and the entry pins the checkout's
-  `HEAD`. The commit is fetched back from the checkout's `origin`, so it must have been pushed, and its files must be
-  the folder's. The entry's `git` is that URL, the full commit id and the folder's place in the repository.
-
-Either way the entry's `sha256` is the mod's content hash, `size` the package's bytes (a git release's: its shipped
-files' bytes), and `api` and `permissions` the manifest's.
-
-- **With `--repo DIR`** (a static repo's folder, served as it is): the release is added to the mod in the folder's
-  `longshot-repo.json` (made when missing, named `--name` or the folder's name, its key yours), the package copied
-  beside it, and the file signed with your key (`--key FILE`) into `longshot-repo.json.sig`. **A version can't be
-  published twice**: one the repo has already is refused, as is a key that is not the repo's.
-- **Without `--repo`**, the entry is printed: put it in a pull request to a git-based repo (one that keeps its
-  `longshot-repo.json` in git, signed by its maintainer).
-
-**Keys.** `--new-key FILE` writes a new Ed25519 key pair for your repo: the private key to `FILE` (a PKCS#8 PEM; keep
-it private and backed up) and the public key, in base64, printed: the key players accept when they add your repo.
-`--key` takes that PEM, one `openssl genpkey -algorithm ed25519` makes, or the 32-byte seed, raw or in base64. A lost
-key means a new key, which every player must accept again.
-
-Result: `{"id", "entry", "repo", "file"}` (`entry` a repo mod with this one release; `repo` and `file` the index and
-the package written, `null` when none); with `--new-key`, `{"key", "file"}`.
-
 ## data
 
 ```text
@@ -432,7 +394,7 @@ input's when it is a dump's folder; with the game's own readers. It fetches noth
 
 **Never share it.** It carries a notice near its start: *"longshot mod data: made on this PC from the player's own game
 (its names and texts). Keep it on this PC: never put it in a mod, a package, a repository, an issue or a chat."*
-**`--out` inside a mod's folder is refused**, and `check`, `pack` and `publish` refuse a mod folder that holds a file
+**`--out` inside a mod's folder is refused**, and `check` and `pack` refuse a mod folder that holds a file
 with the notice. With `--output json` the result is the document when `--json` is given, else `{"file", "counts"}`.
 
 ## Sources and the store

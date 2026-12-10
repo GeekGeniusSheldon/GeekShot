@@ -91,10 +91,6 @@ pub const USAGE: &str = "usage: Longshot.exe [--profile DIR] [--output text|json
     sites port [folder] --to IMAGE [--from IMAGE] [--write] [--json]
                                         a mod's own sites (sites.toml) found in another game build, --write
                                         adding each one's builds entry (IMAGE: what a lift made of it)
-    publish [folder] [--git] [--url URL] [--repo DIR --key FILE [--name NAME]]
-                                        the release: check, pack (or pin the commit), the repo entry; with --repo
-                                        added to a static repo's longshot-repo.json and signed
-    publish --new-key FILE              an Ed25519 key pair for your repo (the public key printed)
     data [--out FILE] [--json] [--lists a,b] [--language L]
                                         the game data reference, from your own game (never share it)
 
@@ -186,7 +182,6 @@ fn dispatch(command: &str, rest: &[OsString], cx: &BuilderCx<'_>, out: &mut Out)
         "anim" => cmd::anim::run(rest, cx, out),
         "skeleton" => cmd::skeleton::run(rest, cx, out),
         "sites" => cmd::sites::run(rest, cx, out),
-        "publish" => cmd::publish::run(rest, cx, out),
         "data" => cmd::data::run(rest, cx, out),
         "serve" => cmd::serve::run(rest, cx, out),
         "source" => cmd::source::run(rest, cx, out),
