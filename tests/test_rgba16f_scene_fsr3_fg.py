@@ -115,7 +115,7 @@ bool memory_read_as_submitted(uint64_t,float* c,size_t n){
 }
 template<class...T>void logf(T...){}
 /* CAMERA */
-struct State{std::mutex mu;Camera cam;} state;
+struct State{std::mutex mu;Camera cam;uint64_t cam_takes=0;} state;
 State& st(){return state;}
 /* HELPERS */
 /* COLOR */

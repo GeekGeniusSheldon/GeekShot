@@ -72,6 +72,7 @@
 #include "vk_fsr3fi.h"     // (frames_wanted)
 #include "vk_fsr3.h"          // (AMD FSR 3.1 in the gameplay upscale's place)
 #include "vk_fsr3_inputs.h"
+#include "jitter_tie_bias.h"   // (dynamic_state: the see-through effects laid on a surface, with the jitter on)
 #include "reactive_policy.h"
 #include "upscaler_rows.h"
 #include "linux_pressure.h"
@@ -7572,6 +7573,7 @@ struct DynFast {
     int nb = 0;
     uint32_t wm0 = 0, wm_n = 0;
     uint64_t hooks_gen = 0;   // (the pipeline hooks' generation it was made under; 0 none)
+    bool tie = false;         // (the tie bias was on for it: tie_bias_wanted)
 };
 /// What this thread's command buffer has bound, which the next draw does not bind or set again: the pipeline, the vertex
 /// streams, the index buffer, the dynamic state and the graphics descriptors. One object a recording thread (bound()), so
@@ -7742,6 +7744,68 @@ int dyn_pack(const NvnState& s, const Targets& at, VkPrimitiveTopology topo, boo
     return atb + 8;
 }
 
+/// (longshot) RX_VK_JITTER_TIE_BIAS: the tie bias (jitter_tie_bias.h), on unless set off
+bool tie_switch_on() {
+    static const bool on = [] {
+        const char* e = getenv("RX_VK_JITTER_TIE_BIAS");
+        return !(e && env_value_off(e));
+    }();
+    return on;
+}
+
+/// (longshot) The wide ratio the host's jitter hook tests a view's shape against (host/hos_main.c sets hos_aspect_ratio and
+/// hos_wide_ratio together; 0: 16:9 only), for the tie bias's publish
+float tie_wide() {
+    return host && host->aspect_ratio ? host->aspect_ratio() : 0.0f;
+}
+
+/// (longshot) Whether target i's blend reads what is under it (jitter_tie_bias.h's see-through draw): a written channel whose
+/// blend takes the destination as a factor or through MIN or MAX
+bool tie_reads_destination(const NvnState& s, const Targets& at, const Program& p, int i) {
+    if (!(s.color.blend_en >> i & 1) || !at.color_format[i]) return false;
+    const uint32_t wm = target_write_mask(p, s, i);
+    const nvn_blend_st& b = s.blend[i];
+    // (SRC_ALPHA_SATURATE reads the destination's alpha for the colour; for the alpha it is 1)
+    const auto reads = [](VkBlendFactor f, bool alpha) {
+        return f == VK_BLEND_FACTOR_DST_COLOR || f == VK_BLEND_FACTOR_ONE_MINUS_DST_COLOR || f == VK_BLEND_FACTOR_DST_ALPHA ||
+               f == VK_BLEND_FACTOR_ONE_MINUS_DST_ALPHA || (f == VK_BLEND_FACTOR_SRC_ALPHA_SATURATE && !alpha);
+    };
+    const auto part = [&](uint32_t src, uint32_t dst, uint32_t eq, bool alpha) {
+        const VkBlendOp op = blend_op(eq);
+        return op == VK_BLEND_OP_MIN || op == VK_BLEND_OP_MAX || blend_factor(dst) != VK_BLEND_FACTOR_ZERO ||
+               reads(blend_factor(src), alpha);
+    };
+    const uint32_t rgb = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT;
+    return ((wm & rgb) && part(b.src_rgb, b.dst_rgb, b.eq_rgb, false)) ||
+           ((wm & VK_COLOR_COMPONENT_A_BIT) && part(b.src_a, b.dst_a, b.eq_a, true));
+}
+
+/// (longshot) Whether the draw gets the tie bias (jitter_tie_bias.h): decided before dynamic_state's fast path, which
+/// compares it too, since it depends on the depth target and the frame's jitter, which the packed state does not hold.
+/// The cheap conditions first; the scene cameras' published answer last, read without a lock
+bool tie_bias_wanted(const NvnState& s, const Targets& at, const Program& p, const program_hooks::Table* hooks,
+                     bool pipeline_hooks) {
+    if (!tie_switch_on() || sw().no_depth || !at.depth || !depth_aspect(at.depth_format)) return false;
+    jitter_tie::Draw t;
+    t.switch_on = true;
+    t.tests = s.ds.dt, t.writes = s.ds.dw;
+    t.ties_win = compare_op(s.ds.df) == VK_COMPARE_OP_LESS_OR_EQUAL;   // (LESS: the game leaves a tie to the surface)
+    t.own_bias = s.poly.offset_en != 0;
+    if (!t.tests || t.writes || !t.ties_win || t.own_bias) return false;
+    for (int i = 0; i < at.n && !t.reads_destination; i++) t.reads_destination = tie_reads_destination(s, at, p, i);
+    if (!t.reads_destination) return false;
+    if (pipeline_hooks) {   // (a mod's bias override for it: the mod's choice stands, a zero one too)
+        program_hooks::Bias b{0.0f, 0.0f, 0.0f, false};
+        t.own_bias = hooks->bias(p.key, {(uint32_t)at.n, at.depth != nullptr, at.width, at.height}, b);
+        if (t.own_bias) return false;
+    }
+    // (the scene depth as the chain or FSR 3.1's own inputs took it this frame, its camera's jitter as read back from its
+    // uniform buffer: a view the jitter was not put on (another shape) or another level or layer does not count)
+    t.scene_jittered = at.depth_level == 0 && at.depth_layer == 0 &&
+                       (temporal_scene_depth_jittered(at.depth) || fsr3_inputs::scene_depth_jittered(at.depth));
+    return jitter_tie::wanted(t);
+}
+
 /// p: the draw's program, for its dynamic write masks
 void dynamic_state(VkCommandBuffer cmd, const NvnState& s, const Targets& at, VkPrimitiveTopology topo, bool mesh, const Program& p) {
     Pass& ps = pass();   // (once: the accessor is a call and a thread-local read at each use. The same object for the thread's life: draw_begin_recording resets it in place)
@@ -7756,8 +7820,9 @@ void dynamic_state(VkCommandBuffer cmd, const NvnState& s, const Targets& at, Vk
     const program_hooks::Table* hooks = program_hooks_now();
     const bool pipeline_hooks = hooks && !hooks->pipelines.empty();
     const uint64_t hooks_gen = pipeline_hooks ? hooks->generation : 0;
+    const bool tie = tie_bias_wanted(s, at, p, hooks, pipeline_hooks);   // (the packed state does not hold it: compared too)
     if (!dump_on() && !(pipeline_hooks && hooks->pipelines_by_program) && cb.dyn_valid && cb.dyn_fast.on &&
-        cb.dyn_fast.hooks_gen == hooks_gen && cb.dyn_fast.nb == nb &&
+        cb.dyn_fast.hooks_gen == hooks_gen && cb.dyn_fast.tie == tie && cb.dyn_fast.nb == nb &&
         dyn_same(df, kDynF, du, kDynU, db, nb, cb.dyn_fast.fp, cb.dyn_fast.up, cb.dyn_fast.raw)) {
         ps.wm_or |= cb.dyn_fast.wm0, ps.wm_n = cb.dyn_fast.wm_n;   // (the pass trace still sees the masks)
         FINE_N(FC_DYN_FAST, 1);
@@ -7841,6 +7906,14 @@ void dynamic_state(VkCommandBuffer cmd, const NvnState& s, const Targets& at, Vk
             d.bias_en = VK_TRUE;
             d.bias[0] = -eq_bias, d.bias[1] = 0.0f, d.bias[2] = 0.0f;
         }
+        // (longshot) A see-through effect the game lays on a surface with no bias of its own (the light wall in the Master Sword
+        // cutscene on the platform's rim) gets the game's own decal bias while a temporal upscaler's camera jitter is on: the
+        // two equal depths' winner then no longer flips with the jitter step (jitter_tie_bias.h, tie_bias_wanted)
+        if (tie) {
+            bool bias_on = d.bias_en != VK_FALSE;
+            jitter_tie::apply(tie, d.bias, bias_on);
+            d.bias_en = bias_on ? VK_TRUE : VK_FALSE;
+        }
     }
     d.st = stencil && s.ds.st;
     d.sops[0][0] = stencil_op(s.ds.fail_f), d.sops[0][1] = stencil_op(s.ds.zpass_f), d.sops[0][2] = stencil_op(s.ds.zfail_f);
@@ -7920,7 +7993,7 @@ void dynamic_state(VkCommandBuffer cmd, const NvnState& s, const Targets& at, Vk
     }
     cb.dyn = d;
     cb.dyn_valid = true;
-    cb.dyn_fast.on = true, cb.dyn_fast.nb = nb, cb.dyn_fast.hooks_gen = hooks_gen;
+    cb.dyn_fast.on = true, cb.dyn_fast.nb = nb, cb.dyn_fast.hooks_gen = hooks_gen, cb.dyn_fast.tie = tie;
     std::memcpy(cb.dyn_fast.fp, df, sizeof df);
     std::memcpy(cb.dyn_fast.up, du, sizeof du);
     std::memcpy(cb.dyn_fast.raw, db, (size_t)nb);
@@ -11755,10 +11828,14 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
             kEnvFsr3Inputs, upscaler_row, opts.framegen, upscaler_rows::FSR3);
         if (lean_mode == 1) {
             if (draw_overhead_lean::scene_draw_ubo_ready(s.ubo[0][0].addr, s.ubo[0][0].size)) {
-                if (temporal_scene_on) [[unlikely]]
+                if (temporal_scene_on) [[unlikely]] {
                     temporal_note_scene_draw(at.color[0], at.width, at.height, at.depth, s.ubo[0][0].addr, s.ubo[0][0].size);
-                if (fsr3_scene_on) [[unlikely]]
+                    if (tie_switch_on()) temporal_note_tie_scene(at.depth, at.depth_level, at.depth_layer, tie_wide());
+                }
+                if (fsr3_scene_on) [[unlikely]] {
                     fsr3_inputs::note_scene_draw(at.color[0], at.width, at.height, at.depth, s.ubo[0][0].addr, s.ubo[0][0].size);
+                    if (tie_switch_on()) fsr3_inputs::note_tie_scene(at.depth, at.depth_level, at.depth_layer, tie_wide());
+                }
                 if (upscale_route::wanted_fast() && route_scene_format(at.color[0]->format) && upscale_route::wanted()) [[unlikely]]
                     upscale_route::note_scene(at.width, at.height);
             }
@@ -11784,11 +11861,19 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
                                  route_fast_0, route_leg);
             temporal_note_scene_draw(at.color[0], at.width, at.height, at.depth, s.ubo[0][0].addr, s.ubo[0][0].size);
             fsr3_inputs::note_scene_draw(at.color[0], at.width, at.height, at.depth, s.ubo[0][0].addr, s.ubo[0][0].size);
+            if (tie_switch_on()) {
+                temporal_note_tie_scene(at.depth, at.depth_level, at.depth_layer, tie_wide());
+                fsr3_inputs::note_tie_scene(at.depth, at.depth_level, at.depth_layer, tie_wide());
+            }
             if (route_leg && ubo_ok && route_scene_format(at.color[0]->format))
                 upscale_route::note_scene(at.width, at.height);
         } else {
             temporal_note_scene_draw(at.color[0], at.width, at.height, at.depth, s.ubo[0][0].addr, s.ubo[0][0].size);
             fsr3_inputs::note_scene_draw(at.color[0], at.width, at.height, at.depth, s.ubo[0][0].addr, s.ubo[0][0].size);
+            if (tie_switch_on()) {
+                temporal_note_tie_scene(at.depth, at.depth_level, at.depth_layer, tie_wide());
+                fsr3_inputs::note_tie_scene(at.depth, at.depth_level, at.depth_layer, tie_wide());
+            }
             if (upscale_route::wanted() && s.ubo[0][0].addr && s.ubo[0][0].size >= 0x230 && route_scene_format(at.color[0]->format))
                 upscale_route::note_scene(at.width, at.height);
         }

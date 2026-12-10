@@ -56,6 +56,13 @@ void note_scene_draw(const Texture* color0, uint32_t width, uint32_t height, Tex
 /// upscale's shape that is not one of the known ones, as vk_temporal.cpp's temporal_upscale tells them apart
 bool is_scene(const Texture* in);
 
+/// (longshot) The depth is this frame's scene depth as these inputs took it, and that camera carries a jitter (FSR 3.1 on
+/// its own, RX_VK_FSR3_CHAIN=0: vk_draw.cpp tie_bias_wanted)
+bool scene_depth_jittered(const Texture* depth);
+/// (longshot) After note_scene_draw, by the same draw: publishes what scene_depth_jittered answers (vk_temporal.h
+/// temporal_note_tie_scene)
+void note_tie_scene(const Texture* depth, uint32_t level, uint32_t layer, float wide);
+
 /// At the gameplay upscale's dispatch: its input as the network samples it (in, in_view), this frame's camera and depth into
 /// FSR's inputs (shaders/fsr3_prep.comp). False when they cannot be made (no camera this frame, another size, ...): the
 /// reason is logged when it changes
