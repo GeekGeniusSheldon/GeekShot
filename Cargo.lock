@@ -3561,6 +3561,7 @@ dependencies = [
  "content",
  "ed25519-dalek",
  "effect-compiler",
+ "flate2",
  "game-core",
  "game-files",
  "game-sites",
@@ -3589,6 +3590,7 @@ dependencies = [
  "serde_json",
  "site-table",
  "sites",
+ "tar",
  "thiserror 2.0.21",
  "toml 1.2.2+spec-1.1.0",
 ]

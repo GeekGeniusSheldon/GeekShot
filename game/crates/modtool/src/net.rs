@@ -205,7 +205,11 @@ impl SystemNet {
     fn run_git(c: &mut Command, what: &str) -> Result<Vec<u8>, NetError> {
         let out = build_core::child::output(c).map_err(|e| {
             NetError::Failed(if e.kind() == std::io::ErrorKind::NotFound {
-                "git is not installed on this PC (a git source needs it: https://git-scm.com)".into()
+                concat!(
+                    "git is not installed on this PC (a git source needs it, and a mod released as a commit on a host ",
+                    "whose archive of it Longshot can't use: https://git-scm.com)"
+                )
+                .into()
             } else {
                 format!("git did not start: {e}")
             })

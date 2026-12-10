@@ -14,6 +14,7 @@
 
 mod anim;
 mod apitypes;
+pub mod archive;
 pub mod args;
 pub mod bridge;
 mod cmd;

@@ -234,7 +234,10 @@ Releases of two sources are never mixed: an installed mod remembers its source, 
 - A release has `version` (a manifest version), `api` (the major of the manifest's `api`), `sha256`, `size` (its files'
   bytes), `permissions` (the manifest's), and its files one of two ways (or both):
   - **`files`**: release files, `.lsmod` packages at HTTPS URLs, each holding the same files (mirrors);
-  - **`git`**: a commit of a git repository (`url`, the full `commit` id, and `path`, the mod's folder in it).
+  - **`git`**: a commit of a git repository (`url`, the full `commit` id, and `path`, the mod's folder in it). On
+    GitHub, GitLab, Codeberg and git.magicbean.dev the builder downloads the host's `.tar.gz` of the commit first, so
+    the player needs no git; it goes on to git when the host is another or the archive's files don't have the
+    release's `sha256`.
 - A release may also say, all optional: from its `mod.toml`, `api_minor` (the minor of `api`, which decides what
   fits a 0.x API), `dependencies` (as the manifest writes them) and `licence` (its `license`, an SPDX expression; the
   reader takes `license` as the key's name too); from the submission, `prerelease` and `withdrawn` (taken back: never

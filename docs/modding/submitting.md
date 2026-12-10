@@ -26,8 +26,14 @@ To run a repo of your own instead, signed with your own key, see [publishing](pu
 ## 1. Host the mod
 
 Put the mod in a **public git repository** of its own. GitHub or GitLab is recommended; any host that serves git
-over `https://` works the same (Codeberg, git.magicbean.dev, another Forgejo or Gitea). The index fetches your release
-over https, without credentials: a private repository can't be read.
+over `https://` works (Codeberg, git.magicbean.dev, another Forgejo or Gitea). The index fetches your release over
+https, without credentials: a private repository can't be read.
+
+On **GitHub, GitLab, Codeberg and git.magicbean.dev** players need no git: the builder downloads the host's archive of
+the commit (its `.tar.gz`) and checks it against the release's content hash. Elsewhere, or when the archive is not the
+commit's files (a `.gitattributes` with `export-ignore` or `export-subst` on a shipped file, files kept with Git LFS),
+it fetches the commit with git, which most Windows players don't have: there, attach a package (`.lsmod`) to the
+release too.
 
 - **The layout.** `mod.toml` at the repository's root, or in a folder of it (you give that folder as the release's
   `path`). `Longshot.exe mod init` makes the files a mod needs, and its `.gitignore` leaves out what the tools write

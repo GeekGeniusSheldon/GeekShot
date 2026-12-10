@@ -43,6 +43,9 @@ serde_json = { workspace = true, features = ["raw_value"] }
 thiserror.workspace = true
 # (mod pack: a package's deflate, the archive reader's own)
 miniz_oxide.workspace = true
+# (a git release fetched as its host's archive of the commit, a .tar.gz: no git needed to install it)
+flate2.workspace = true
+tar.workspace = true
 # (mod check and mod vendor: a module's imports, the API members it uses and the names it binds, read by the game
 # compiler's parser; mod vendor: where a package import leads, found with oxc's resolver)
 oxc_allocator.workspace = true
