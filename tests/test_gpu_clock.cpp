@@ -76,6 +76,7 @@ static_assert(sizeof(union drm_amdgpu_ctx) == 16, "vk_gpu_clock.cpp's Ctx");
 static_assert(offsetof(struct drm_amdgpu_ctx_in, op) == 0 && offsetof(struct drm_amdgpu_ctx_in, flags) == 4 &&
                   offsetof(struct drm_amdgpu_ctx_in, ctx_id) == 8 && offsetof(struct drm_amdgpu_ctx_in, priority) == 12,
               "vk_gpu_clock.cpp's CtxIn");
+static_assert(offsetof(union drm_amdgpu_ctx_out, alloc.ctx_id) == 0, "vk_gpu_clock.cpp's CtxOut: the context's number first");
 #define HAVE_AMDGPU_HEADER 1
 #endif
 
@@ -108,6 +109,8 @@ struct FakeIo {
     void theirs(const char*, unsigned) { theirs_n++; }
     void refused(unsigned, unsigned) { refused_n++; }
     void changed(unsigned to, const gpu_clock::Adapt&, int) { changed_to.push_back(to); }
+    int begun = 0;   // (Worker confirming: the rule begun, the waits sampled from there)
+    void begin() { begun++; }
 };
 // (gpu_clock::start with a made-up device: each call in order, a letter each (n node, l level, r render thread, o own,
 // f open, c context, s state, x close, h held, a adapt), and what it was given)
@@ -144,8 +147,48 @@ struct FakeStart {
         return state_ok;
     }
     void close(int f) { calls += 'x'; closed = f; }
-    void held(const gpu_clock::Choice&, const char* l) { calls += 'h'; held_level = l ? l : "(null)"; }
-    void adapt(int f, uint32_t id, unsigned p) { calls += 'a'; adapt_fd = f, adapt_id = id, adapted = p; }
+    gpu_clock::Readback held_ok = gpu_clock::Readback::as_asked;   // (held's answer: the level read back)
+    gpu_clock::Readback held(const gpu_clock::Choice&, const char* l) {
+        calls += 'h';
+        held_level = l ? l : "(null)";
+        return held_ok;
+    }
+    bool confirm = false;   // (adapt's: the level read back first)
+    void adapt(int f, uint32_t id, unsigned p, bool c) { calls += 'a'; adapt_fd = f, adapt_id = id, adapted = p, confirm = c; }
+};
+
+// (FakeIo whose thread pauses, the game's waits going on at `rate` meanwhile. pauses: the first right after the tick's
+// first read, whichever it is (the clock's or the waits': a sample read in an order the code does not fix is torn either
+// way), the rest right after the next reads of the clock's, in turn. arm(): a tick's pauses, its first read to come)
+struct PausingIo : FakeIo {
+    mutable int64_t pt = 0, pw = 0;
+    mutable std::vector<int64_t> pauses;
+    mutable bool first = true;
+    mutable int clock_reads = 0, wait_reads = 0;   // (now()'s and waited()'s calls: a tick tried again reads both again)
+    double rate = 0.099;
+    void arm(std::vector<int64_t> p) { pauses = std::move(p), first = true; }
+    void pause() const {
+        first = false;
+        if (pauses.empty()) return;
+        pt += pauses.front(), pw += (int64_t)(rate * pauses.front());
+        pauses.erase(pauses.begin());
+    }
+    int64_t now() const {
+        const int64_t r = pt;
+        clock_reads++;
+        pause();
+        return r;
+    }
+    int64_t waited() const {
+        const int64_t r = pw;
+        wait_reads++;
+        if (first) pause();
+        return r;
+    }
+    // (the sample the rule last counted is one point: its waits are those the fake had at its time, as pw = rate * pt here)
+    bool one_point(const gpu_clock::Adapt& a) const {
+        return a.tick_t < 0 || std::llabs(a.tick_w - (int64_t)(rate * a.tick_t)) < 1'000;
+    }
 };
 
 // (a tick every half second as adapt_start makes them, the game waiting for the GPU share of each)
@@ -169,6 +212,8 @@ int main() {
     expect(steam_deck("AMD Custom GPU 0405 (RADV VANGOGH)", nullptr, true), "the Deck LCD by its name");
     expect(steam_deck("AMD Custom GPU 0932 (RADV VANGOGH)", nullptr, true), "the Deck OLED by its name");
     expect(steam_deck("AMD Radeon 780M (RADV PHOENIX)", "1", true), "SteamOS's SteamDeck=1");
+    expect(steam_deck("AMD Radeon 780M (RADV PHOENIX)", "01", true) && !steam_deck("AMD Radeon 780M (RADV PHOENIX)", "2", true),
+           "SteamDeck's flag read as the device policy reads it (atoi): 01 is 1, 2 is not");
     expect(!steam_deck("AMD Radeon 780M (RADV PHOENIX)", "0", true) && !steam_deck("AMD Radeon 780M (RADV PHOENIX)", nullptr, true),
            "another APU is not the Deck");
     expect(!steam_deck("AMD Radeon RX 7900 XTX (RADV NAVI31)", "1", false),
@@ -449,34 +494,37 @@ int main() {
         mkwvk::gpu_clock_adapting = false;
     }
 
-    // (RX_VK_GPU_CLOCK=adaptive: asked by name on an AMD GPU whose level is auto; from the standard. The default stays the peak)
+    // (RX_VK_GPU_CLOCK=adaptive: asked by name where 1 asks for Adapt's rule, the Deck's APU (deck: or SteamDeck=1 on an
+    // integrated GPU) whose level is auto; from the standard. Any other GPU: the driver's own, looked at and said)
     asked = apu;
     asked.env = "adaptive";
-    expect(choose(asked).pstate == STANDARD && choose(asked).adapt && looked_at(asked), "adaptive on an AMD GPU: from the standard");
-    Facts on_deck = deck;   // (and on the Deck itself, its APU and SteamOS as they are)
+    expect(choose(asked).pstate == NONE && !choose(asked).adapt && looked_at(asked),
+           "adaptive on another AMD GPU: not measured, left to the driver, said");
+    asked.render_thread = true;
+    expect(choose(asked).pstate == NONE && !choose(asked).adapt, "adaptive on another AMD GPU with the render thread: left to the driver");
+    asked.render_thread = false, asked.auto_adapt = true;   // (the policy alone does not make another GPU the Deck)
+    expect(choose(asked).pstate == NONE, "adaptive on another AMD GPU, the policy's rule set: left to the driver");
+    Facts on_deck = deck;   // (on the Deck itself, its APU and SteamOS as they are)
     on_deck.env = "adaptive";
     expect(choose(on_deck).pstate == STANDARD && choose(on_deck).adapt && looked_at(on_deck), "adaptive on the Steam Deck: from the standard");
-    on_deck.render_thread = true;
+    on_deck.auto_adapt = false;   // (SteamDeck=1 on an integrated GPU, or the Deck under Windows' policy: as 1 does)
+    expect(choose(on_deck).pstate == STANDARD && choose(on_deck).adapt, "adaptive where deck holds without the policy: from the standard");
+    on_deck.auto_adapt = true, on_deck.render_thread = true;
     expect(choose(on_deck).pstate == PEAK && !choose(on_deck).adapt, "adaptive on the Steam Deck with the render thread: the peak");
-    for (const char* level : {"manual", "high", "low", "profile_standard", "profile_peak", "profile_min_sclk", "profile_min_mclk", "profile_exit", "perf_determinism"}) {
-        asked.level = level;
-        expect(choose(asked).pstate == NONE && !choose(asked).adapt, "adaptive with a level someone chose: left alone");
+    for (bool rt : {false, true}) {   // (a level someone chose, or one unread, stays theirs, with the render thread too)
+        on_deck.render_thread = rt;
+        for (const char* level : {"manual", "high", "low", "profile_standard", "profile_peak", "profile_min_sclk", "profile_min_mclk", "profile_exit", "perf_determinism"}) {
+            on_deck.level = level;
+            expect(choose(on_deck).pstate == NONE && !choose(on_deck).adapt, "adaptive on the Deck with a level someone chose: left alone");
+        }
+        on_deck.level = nullptr;
+        expect(choose(on_deck).pstate == NONE && !choose(on_deck).adapt, "adaptive on the Deck, the level unread: left alone");
+        on_deck.level = "auto";
     }
-    asked.level = nullptr;
-    expect(choose(asked).pstate == NONE && !choose(asked).adapt, "adaptive, the level unread: left alone");
     nvidia.env = "adaptive";
     expect(choose(nvidia).pstate == NONE && !choose(nvidia).adapt, "adaptive, not AMD: nothing");
-    asked = apu;
-    asked.env = "adaptive", asked.render_thread = true;
-    expect(choose(asked).pstate == PEAK && !choose(asked).adapt, "adaptive with the render thread: the peak, not adaptive");
-    for (const char* level : {"manual", "high", "low", "profile_standard", "profile_peak", "profile_min_sclk", "profile_min_mclk", "profile_exit", "perf_determinism"}) {   // (and a level someone chose stays theirs then too)
-        asked.level = level;
-        expect(choose(asked).pstate == NONE && !choose(asked).adapt, "adaptive with the render thread and a level someone chose: left alone");
-    }
-    asked.level = nullptr;
-    expect(choose(asked).pstate == NONE && !choose(asked).adapt, "adaptive with the render thread, the level unread: left alone");
-    asked = nvidia, asked.render_thread = true;
-    expect(choose(asked).pstate == NONE && !choose(asked).adapt, "adaptive with the render thread, not AMD: nothing");
+    asked = nvidia, asked.render_thread = true, asked.deck = true;
+    expect(choose(asked).pstate == NONE && !choose(asked).adapt, "adaptive with the render thread, not AMD (deck set): nothing");
     Facts by_default = deck;
     by_default.env = nullptr;
     expect(choose(by_default).pstate == STANDARD && choose(by_default).adapt, "unset on the Deck: adaptive by default");
@@ -544,7 +592,7 @@ int main() {
         }
         expect(busy.first(gpu_clock::PEAK) == 5'500'000'000, "adaptive: a long tick's waits count whole, up to the cap");
     }
-    {   // (a second of 60 % waits over a scene's 8.3 %, the most Adapt's comment says it holds for (Hyrule Field's is 7.1 %),
+    {   // (a second of 60 % waits over a scene's 8.3 %, the most Adapt's comment says it holds for (Hyrule Field's was 7.1 % on 2026-12-05),
         // wherever it falls within the ticks: every 50 ms of offset)
         bool held = true;
         for (int64_t off = -500'000'000; off < 1'000'000'000; off += 50'000'000) {   // (from 19.5 s: either side of a look's end)
@@ -585,37 +633,52 @@ int main() {
         Adapt a;
         a.change(PEAK, 0);
         a.step(Adapt::kHoldNs, 0);   // (the try of the standard: the hold was 30 s)
-        int64_t t = Adapt::kHoldNs, w = 0;
+        int64_t t = Adapt::kHoldNs, w = 0, back = -1;   // (back: the tick the peak came back at)
         const int64_t ticks[] = {500, 500, 1500, 500, 500, 500, 500, 500, 500};   // (one tick a second late: back at 5.5 s)
-        for (int64_t ms : ticks) t += ms * 1'000'000, w += ms * 150'000, a.step(t, w);
-        expect(a.state == PEAK && t - Adapt::kHoldNs == 5'500'000'000 && a.hold == 2 * Adapt::kHoldNs,
+        for (int64_t ms : ticks) t += ms * 1'000'000, w += ms * 150'000, a.step(t, w), back = back < 0 && a.state == PEAK ? t : back;
+        expect(a.state == PEAK && back - Adapt::kHoldNs == 5'500'000'000 && a.hold == 2 * Adapt::kHoldNs,
                "adaptive: a try back at the peak in 5.5 s came straight back: the hold doubled");
         Adapt b;
         b.change(PEAK, 0);
         b.step(Adapt::kHoldNs, 0);
-        t = Adapt::kHoldNs, w = 0;
-        for (int i = 0; i < 13; i++) t += 500'000'000, w += (i >= 1 && i <= 4 ? 25 : 75) * 1'000'000, b.step(t, w);   // (one look of 5 %)
-        expect(b.state == PEAK && t - Adapt::kHoldNs == 6'500'000'000 && b.hold == Adapt::kHoldNs,
+        t = Adapt::kHoldNs, w = 0, back = -1;
+        for (int i = 0; i < 13; i++)
+            t += 500'000'000, w += (i >= 1 && i <= 4 ? 25 : 75) * 1'000'000, b.step(t, w), back = back < 0 && b.state == PEAK ? t : back;   // (one look of 5 %)
+        expect(b.state == PEAK && back - Adapt::kHoldNs == 6'500'000'000 && b.hold == Adapt::kHoldNs,
                "adaptive: a try back at the peak in 6.5 s, after a look below the line, had held: the hold stays 30 s");
+    }
+    {   // (the standard's log: the time at the peak, the hold's 30 s, or 40 s where the level was not read for 10 s after it)
+        Adapt a;
+        a.change(PEAK, 0);
+        const Adapt before = a;
+        expect(a.step(Adapt::kHoldNs, 0) == STANDARD && a.held_for == Adapt::kHoldNs,
+               "adaptive: the standard tried after the hold, its time at the peak 30 s");
+        Adapt late = a;
+        late.applied(Adapt::kHoldNs + 3'000'000'000);
+        expect(late.held_for == Adapt::kHoldNs + 3'000'000'000 && late.since == Adapt::kHoldNs + 3'000'000'000,
+               "adaptive: the standard made 3 s after the tick that asked it: its time at the peak 33 s");
+        a.not_made(before);
+        expect(a.step(Adapt::kHoldNs + 10'000'000'000, 0) == STANDARD && a.held_for == Adapt::kHoldNs + 10'000'000'000,
+               "adaptive: the standard tried 10 s after the hold (the level not read meanwhile), its time at the peak 40 s");
     }
     {   // (a try back at the peak in 6.5 s, both looks above the line, a tick 2.5 s late: later than 6 s, so not straight back)
         Adapt a;
         a.change(PEAK, 0);
         a.step(Adapt::kHoldNs, 0);
-        int64_t t = Adapt::kHoldNs, w = 0;
+        int64_t t = Adapt::kHoldNs, w = 0, back = -1;   // (back: the tick the peak came back at)
         const int64_t ticks[] = {500, 500, 500, 500, 500, 500, 500, 500, 2500};
-        for (int64_t ms : ticks) t += ms * 1'000'000, w += ms * 150'000, a.step(t, w);
-        expect(a.state == PEAK && t - Adapt::kHoldNs == 6'500'000'000 && a.hold == Adapt::kHoldNs,
+        for (int64_t ms : ticks) t += ms * 1'000'000, w += ms * 150'000, a.step(t, w), back = back < 0 && a.state == PEAK ? t : back;
+        expect(a.state == PEAK && back - Adapt::kHoldNs == 6'500'000'000 && a.hold == Adapt::kHoldNs,
                "adaptive: a try back at the peak in 6.5 s, every look above the line: the hold stays 30 s");
     }
     {   // (a try back at the peak in 6.0 s exactly, a tick 1.5 s late: straight back, the hold doubled)
         Adapt a;
         a.change(PEAK, 0);
         a.step(Adapt::kHoldNs, 0);
-        int64_t t = Adapt::kHoldNs, w = 0;
+        int64_t t = Adapt::kHoldNs, w = 0, back = -1;   // (back: the tick the peak came back at)
         const int64_t ticks[] = {500, 500, 500, 500, 500, 500, 500, 500, 2000};
-        for (int64_t ms : ticks) t += ms * 1'000'000, w += ms * 150'000, a.step(t, w);
-        expect(a.state == PEAK && t - Adapt::kHoldNs == Adapt::kTryNs && a.hold == 2 * Adapt::kHoldNs,
+        for (int64_t ms : ticks) t += ms * 1'000'000, w += ms * 150'000, a.step(t, w), back = back < 0 && a.state == PEAK ? t : back;
+        expect(a.state == PEAK && back - Adapt::kHoldNs == Adapt::kTryNs && a.hold == 2 * Adapt::kHoldNs,
                "adaptive: a try back at the peak in 6.0 s exactly came straight back");
     }
     {   // (a change not made, the level not read: what the looks saw is dropped, so a scene that waits for the CPU by the
@@ -738,6 +801,98 @@ int main() {
         while (io.asked.size() == 3 && io.t < 110 * s) tick(wk, 0.12);
         expect(tried && back && io.asked.size() == 4 && io.asked[3].second == STANDARD && io.asked[3].first >= 101 * s,
                "worker: the standard's try timed from the change made: back at the peak 5.94 s after it, the hold doubled (60 s)");
+    }
+    {   // (a pause of the rule's thread between its read of the clock and its read of the waits, 250 ms at a tick of each
+        // look, the game waiting 9.9 % of the time throughout: the pause's waits are not charged to the tick before it,
+        // so the scene stays at the standard (sol round 76: read in that order once, its tick was 14.85 % and the look 10.3 %))
+        PausingIo io;
+        Worker<PausingIo> wk(io, STANDARD);
+        bool on = true, one = true;
+        for (int i = 1; on && i <= 240; i++) {
+            io.pt += 500'000'000, io.pw += (int64_t)(io.rate * 500'000'000);
+            io.arm(i % 4 == 1 ? std::vector<int64_t>{250'000'000} : std::vector<int64_t>{});
+            on = wk.tick();
+            one = one && io.one_point(wk.a);
+        }
+        expect(on && io.asked.empty(), "worker: a pause between the clock's read and the waits' read: 9.9 % waits stay at the standard");
+        expect(one, "worker: each counted tick's time and waits from one point, after the retry");
+    }
+    {   // (pauses at every try: three of 3 ms, then 250 ms before the last read of the waits, at a tick of each look; the
+        // reads still apart after the tries, the tick is not counted, and the scene stays at the standard (sol round 77:
+        // counted, its tick was 14.76 % and the look 10.29 %))
+        PausingIo io;
+        Worker<PausingIo> wk(io, STANDARD);
+        bool on = true;
+        bool skipped = true;
+        for (int i = 1; on && i <= 240; i++) {
+            io.pt += 500'000'000, io.pw += (int64_t)(io.rate * 500'000'000);
+            io.arm(i % 4 == 1 ? std::vector<int64_t>{3'000'000, 3'000'000, 3'000'000, 250'000'000} : std::vector<int64_t>{});
+            const int64_t before = wk.a.tick_t;
+            on = wk.tick();
+            if (i % 4 == 1 && i > 1) skipped = skipped && wk.a.tick_t == before;   // (its pauses' tick: not counted)
+        }
+        expect(on && io.asked.empty(), "worker: reads still apart after the tries: the tick not counted, 9.9 % waits stay at the standard");
+        expect(skipped, "worker: a tick whose reads stay 3 ms and more apart through the tries is not counted");
+    }
+    {   // (a 3 ms pause after the first read of the clock at every tick, the game waiting 15 %: the second try reads close
+        // together, so the ticks count and the peak comes; read once only, every tick would be skipped)
+        PausingIo io;
+        io.rate = 0.15;
+        Worker<PausingIo> wk(io, STANDARD);
+        bool on = true;
+        bool retried = true;
+        for (int i = 1; on && i <= 40 && io.asked.empty(); i++) {
+            io.pt += 500'000'000, io.pw += (int64_t)(io.rate * 500'000'000);
+            io.arm({3'000'000});
+            const int reads = io.clock_reads, waits = io.wait_reads;
+            on = wk.tick();
+            // (3 ms apart: read again, not taken; the waits read again with the clock, not kept from the first try)
+            retried = retried && io.clock_reads - reads >= 3 && io.wait_reads - waits >= 2;
+        }
+        expect(retried, "worker: two clock reads 3 ms apart are read again, the waits with them, not counted as they are");
+        expect(on && io.asked.size() == 1 && io.asked[0].second == PEAK,
+               "worker: a short pause at every tick's first read: the tries read again, the ticks count, 15 % waits ask the peak");
+    }
+    {   // (the start's read back failed: the thread reads the level at each tick, sampling and asking nothing, the game
+        // waiting for the GPU half the time; once it reads the standard the rule begins, settles and looks, then the peak)
+        FakeIo io;
+        io.lvl = nullptr;
+        Worker<FakeIo> wk(io, STANDARD, true);
+        bool on = true;
+        for (int i = 0; i < 6 && on; i++) on = tick(wk, 0.5);
+        const bool waited_quietly = on && io.reads == 6 && io.asked.empty() && !io.begun && !io.unreads && !io.theirs_n;
+        io.lvl = "profile_standard";
+        on = tick(wk, 0.5);
+        const bool begun = on && io.begun == 1 && io.asked.empty() && wk.a.since == io.t;
+        const int64_t from = io.t;
+        while (on && io.asked.empty() && io.t < from + 20 * s) on = tick(wk, 0.5);
+        expect(waited_quietly && begun && io.asked.size() == 1 && io.asked[0].second == PEAK && io.asked[0].first >= from + 2 * s,
+               "worker confirming: the level read until it can be, nothing asked; the rule from its read of the standard (L1)");
+    }
+    {   // (confirming, the first level read another: someone else's, the adapting ends with nothing asked nor begun)
+        FakeIo io;
+        io.lvl = nullptr;
+        Worker<FakeIo> wk(io, STANDARD, true);
+        bool on = tick(wk, 0.5);
+        io.lvl = "manual";
+        const bool ended = on && !tick(wk, 0.5);
+        expect(ended && io.theirs_n == 1 && !io.begun && io.asked.empty(),
+               "worker confirming: the first level read is another: it ends, nothing asked, the rule never begun (L1)");
+    }
+    {   // (a 3 ms pause after a tick's first clock read, then 250 ms after its closing one: the try after it reads the waits
+        // again, past the long pause, and the tick counted is the last try's clock and waits, one point; a rule given the
+        // first try's waits with the last try's clock is not)
+        PausingIo io;
+        Worker<PausingIo> wk(io, STANDARD);
+        bool on = true, one = true;
+        for (int i = 1; on && i <= 40; i++) {
+            io.pt += 500'000'000, io.pw += (int64_t)(io.rate * 500'000'000);
+            io.arm({3'000'000, 250'000'000});
+            const int64_t started = io.pt;   // (the tick's first clock read: the tries' reads come 3 ms and 253 ms after it)
+            on = wk.tick();
+            one = one && io.one_point(wk.a) && wk.a.tick_t >= started + 253'000'000;   // (the last try's, past both pauses)
+        }
+        expect(on && one, "worker: a tick tried again past a long pause counts its last try's clock and waits together, not a try before");
     }
     {   // (a scene that waits for the CPU: nothing read, nothing asked)
         FakeIo io;
@@ -898,6 +1053,17 @@ int main() {
                    io.held_level == "auto",
                "start, the Deck's Auto, its level auto: the node, the level and the render thread, then the standard asked on "
                "the context made on the node's file, held, kept open, and the rule's thread last");
+        expect(!io.confirm, "start, the level read back as asked: the rule's thread begins at once");
+        FakeStart elsewhere;
+        elsewhere.held_ok = Readback::other;
+        start(elsewhere, deck);
+        expect(elsewhere.calls == "nlrfcsh" && elsewhere.asked == STANDARD && elsewhere.adapted == NONE && elsewhere.closed == -1,
+               "start, the Deck's Auto, the level read back someone else's: said, no rule's thread (it would take it for its own)");
+        FakeStart unread_back;
+        unread_back.held_ok = Readback::unread;
+        start(unread_back, deck);
+        expect(unread_back.calls == "nlrfcsha" && unread_back.adapted == STANDARD && unread_back.confirm && unread_back.closed == -1,
+               "start, the Deck's Auto, the level not read back: the rule's thread, to read it first (BeanBot L1)");
         FakeStart rt;
         rt.rt = true;
         start(rt, deck);
@@ -1000,9 +1166,10 @@ int main() {
         desk.env = "adaptive";
         FakeStart desk_adaptive;
         start(desk_adaptive, desk);
-        expect(desk_adaptive.calls == "nlrfcsha" && desk_adaptive.asked == STANDARD &&
-                   desk_adaptive.adapted == STANDARD,
-               "start, RX_VK_GPU_CLOCK=adaptive on another AMD GPU at auto: the standard held, the rule's thread started");
+        expect(desk_adaptive.calls == "nlro" && desk_adaptive.own_level == "auto" && desk_adaptive.asked == NONE &&
+                   desk_adaptive.adapted == NONE,
+               "start, RX_VK_GPU_CLOCK=adaptive on another AMD GPU at auto: measured on the Deck only, the driver's own, said, "
+               "nothing opened");
     }
 
     if (failures) return EXIT_FAILURE;

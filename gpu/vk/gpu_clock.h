@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 
 #include "../../host/deck_identity.h"   // (the Deck's own model name, Jupiter and Galileo: the same read host/hos_video_order.h makes)
@@ -73,7 +74,7 @@ inline bool deck_apu(const char* device_name) { return deck_variant(device_name)
 /// The Steam Deck's APU, or Steam's flag (SteamDeck=1) on an integrated GPU: as vk_main.cpp auto_profile's hw.handheld (Steam
 /// sets the flag in Gaming Mode on desktops with a discrete card too)
 inline bool steam_deck(const char* device_name, const char* steamdeck_env, bool integrated) {
-    return (steamdeck_env && !strcmp(steamdeck_env, "1") && integrated) || deck_apu(device_name);
+    return (steamdeck_env && atoi(steamdeck_env) == 1 && integrated) || deck_apu(device_name);   // (atoi, as vk_main.cpp's)
 }
 
 struct Facts {
@@ -104,9 +105,11 @@ inline bool asked(const char* env) {
 /// 2026-12-07: 1% lows +5.1%, CPU time a frame -2.7%, frames over 50 ms 11 -> 4, fps +0.8%). With the render thread, the
 /// peak (Adapt's numbers are the Deck's without it). Unset or 1: that rule; elsewhere the driver's own, where it was not
 /// measured (on a discrete card the peak state may sit below the clock the driver boosts to). peak or standard: that state on
-/// any AMD GPU, whatever its level (asked by name: peak is the Deck's default before Adapt); adaptive: Adapt's rule on any
-/// AMD GPU whose level is auto (the level the driver gives back at the end is auto, so a level someone chose is never taken).
-/// Empty, 0 or off: the driver's own. (These are the values as the renderer is given them. The game's launcher takes the
+/// any AMD GPU, whatever its level (asked by name: peak is the Deck's default before Adapt); adaptive: Adapt's rule where 1
+/// asks for it, the Deck's APU (or SteamDeck=1 on an integrated GPU) whose level is auto (the level the driver gives back at
+/// the end is auto, so a level someone chose is never taken), and the driver's own on any other GPU: its thresholds and its
+/// two states were measured on the Deck only, and on a discrete card the states may sit below the clock the driver boosts
+/// to. Empty, 0 or off: the driver's own. (These are the values as the renderer is given them. The game's launcher takes the
 /// switch through the setting's own values, 0, peak, standard and adaptive (mod.toml switchValues; its empty entry is
 /// Auto's, which no launch value picks): an empty value, 1, off and any other leave the saved setting in place, with a
 /// warning in the log, and never reach this)
@@ -123,6 +126,7 @@ inline Choice choose(const Facts& f) {
     if (e && !strcmp(e, "peak")) return {PEAK, "RX_VK_GPU_CLOCK=peak"};
     if (e && !strcmp(e, "standard")) return {STANDARD, "RX_VK_GPU_CLOCK=standard"};
     if (e && !strcmp(e, "adaptive")) {   // (only from auto: the driver gives back the level it found as auto at the end)
+        if (!f.deck) return {NONE, "RX_VK_GPU_CLOCK=adaptive is measured on the Steam Deck only (peak or standard asks a state here)"};
         if (!f.level) return {NONE, "the GPU's power level could not be read"};
         if (strcmp(f.level, "auto")) return {NONE, "the GPU's power level was chosen (not auto): it stays"};
         return adapt_or_peak(f, "RX_VK_GPU_CLOCK=adaptive",
@@ -131,7 +135,7 @@ inline Choice choose(const Facts& f) {
     if (e && strcmp(e, "1")) return {NONE, "RX_VK_GPU_CLOCK is not 0, 1, peak, standard or adaptive"};
     if (!(e ? f.deck : f.auto_adapt))   // (unset: where the device policy says, the Deck's own APU on Linux; another handheld
                                         // with SteamDeck=1 was not measured)
-        return {NONE, "measured on the Steam Deck only (RX_VK_GPU_CLOCK=1, adaptive or peak asks for it here)"};
+        return {NONE, "measured on the Steam Deck only (peak or standard asks a state here)"};
     if (!f.level) return {NONE, "the GPU's power level could not be read"};
     if (strcmp(f.level, "auto")) return {NONE, "the GPU's power level was chosen (not auto): it stays"};
     return e ? adapt_or_peak(f, "RX_VK_GPU_CLOCK=1 on the Steam Deck's APU",
@@ -155,18 +159,23 @@ inline bool looked_at(const Facts& f) {
 /// Forest -5.8 %; Deck OLED, 15 W, 3 pairs each, 2026-12-05). The sign is the time the game waits for the GPU (WaitSpan:
 /// nvnSyncWait's and the frame limiter's waits, overlapping waits once, and the frame limiter's that hands the wait back
 /// after a part of it too; with the recorder thread, the Deck's Auto, they hold its waits for work not yet recorded too, as
-/// they did when measured), as a share of the time (measured as the host's "GPU waits in 5 s" line sums them: at the standard state
-/// Kokiri Forest's were 14.4-15.4 %, Hyrule Field's 6.3-7.1 % and Market's 5.5-5.9 %; RECHECK). At the peak the scenes overlap
-/// (Kokiri 7.4-8.0 %, Hyrule 5.5-8.0 %), so the peak cannot tell when the standard would do: it is left now and then for a
-/// try of the standard, held longer after each try that came straight back. A tick about every half second (step), the
-/// times in ns from any one clock, and the waits' running total. Each tick counts alike in its look, however late it came,
-/// and its share only up to kTickCap: a burst of waits (a load, a hitch) of up to a second, wherever it falls, does not move
-/// the clock in a steady scene whose own share is under 8.3 % (it caps at most two ticks of one look and one of the next:
-/// Hyrule Field's 7.1 % gives 11.05 % and 9.1 %; a wait counts in the tick it ends in, so right under that line one
-/// that ends just past a tick can tip it). A longer burst, or one over an uneven share, may: the peak for its hold, as by
-/// default (30 s; up to 240 s during a try after a scene that waited for the GPU). A wait counts whole in the tick it ends
-/// in: a frame that waits for the GPU in many short waits (Kokiri Forest: ~18 of ~4 ms a tick) is seen as it is; one wait
-/// longer than a tick, a frame under 2 fps, is capped to a tick's 15 %
+/// they did when measured), as a share of the time. At the standard state, 2026-12-05, as the host's "GPU waits in 5 s"
+/// line sums them: Kokiri Forest 14.4-15.4 %, Hyrule Field 6.3-7.1 %, Market 5.5-5.9 %. Rechecked 2026-12-08 with this
+/// signal on main efa57d9d (one run a scene and the runs of #3487's comment 116156; no wait began while another was
+/// under way, so the span was the sum): the looks that moved to the peak read Kokiri Forest 10.3-14.0 % and Hyrule
+/// Field 10.1-14.3 %, and Market 3.4-6.6 % a 5 s piece, at the standard throughout. Hyrule Field now waits for the GPU
+/// as Kokiri Forest does: the peak, with tries of the standard (the standard held there, 2026-12-07: -2.6 % fps, better
+/// lows). At the peak the scenes overlap (Kokiri 7.4-8.0 %, Hyrule 5.5-8.0 %), so the peak cannot tell when the
+/// standard would do: it is left now and then for a try of the standard, held longer after each try that came straight
+/// back. A tick about every half second (step), the times in ns from any one clock, and the waits' running total. Each
+/// tick counts alike in its look, however late it came, and its share only up to kTickCap: a burst of waits (a load, a
+/// hitch) of up to a second, wherever it falls, does not move the clock in a steady scene whose own share is under 8.3
+/// % (it caps at most two ticks of one look and one of the next: a scene at 7.1 %, Hyrule Field's on 2026-12-05, gives
+/// 11.05 % and 9.1 %; a wait counts in the tick it ends in, so right under that line one that ends just past a tick can
+/// tip it). A longer burst, or one over an uneven share, may: the peak for its hold, as by default (30 s; up to 240 s
+/// during a try after a scene that waited for the GPU). A wait counts whole in the tick it ends in: a frame that waits
+/// for the GPU in many short waits (Kokiri Forest: ~18 of ~4 ms a tick) is seen as it is; one wait longer than a tick,
+/// a frame under 2 fps, is capped to a tick's 15 %
 struct Adapt {
     static constexpr int64_t kSettleNs = 500'000'000;        // (after a change: not looked at, the frames in flight)
     static constexpr int kLookTicks = 4;                     // (one look: this many ticks, about 2 s)
@@ -188,14 +197,17 @@ struct Adapt {
     bool trying = false;        // (the standard is a try, after the peak)
     int64_t hold = kHoldNs;     // (the peak's hold before the next try)
     double share = 0;           // (the last look's share, for the log)
+    int64_t held_for = 0;       // (the last change's time in the state it left, to the change made, for the log)
+    int64_t held_from = 0;      // (when the state the last change left was set)
 
     unsigned change(unsigned to, int64_t now) {
         trying = to == STANDARD && state == PEAK;
+        held_from = since, held_for = now - since;
         state = to, since = now, looking = false, ups = 0;
         return to;
     }
     /// The change step asked for was made at now (its hold and its settling from there)
-    void applied(int64_t now) { since = now; }
+    void applied(int64_t now) { since = now, held_for = now - held_from; }
     /// The change step asked for was not made (the level not read): the rule as before that tick, its looks begun again
     /// (what they saw is old by the time the level can be read), its hold and its try kept; that tick's waits dropped (the
     /// next tick counts from it)
@@ -295,21 +307,44 @@ inline const char* name(unsigned pstate) {
 /// driver left them (amdgpu sets the level only once the change is made, and may have set some of its limits before it
 /// failed: the Deck's vangogh_set_performance_level sets them one by one), as a held state's refused start does, since a
 /// request for that same level again is answered without a change
+constexpr int64_t kReadGapNs = 2000000;   // (Worker::tick: 2 ms between the clock's two reads at most, 0.4 % of a tick)
 template <class Io>
 struct Worker {
     Io& io;
     Adapt a;
     int changes = 0;
     bool unread = false;   // (a read of the level failed: said once)
-    Worker(Io& io_, unsigned start) : io(io_) {
+    // (the start's read back of its state failed: the level is read at each tick until it can be, nothing sampled nor asked
+    // meanwhile; the rule begins once it reads the state asked (Io begin(): the game's waits sampled from there), and ends
+    // where the first level read is another)
+    bool confirming = false;
+    Worker(Io& io_, unsigned start, bool confirm = false) : io(io_), confirming(confirm) {
         a.state = start;
         a.change(start, io.now());
     }
     /// One tick: false once the adapting ends
     bool tick() {
+        if (confirming) {
+            char level[48] = "";
+            if (!io.level(level, sizeof level)) return true;   // (not yet: the start said so)
+            if (strcmp(level, a.state == PEAK ? "profile_peak" : "profile_standard")) {
+                io.theirs(level, a.state);
+                return false;
+            }
+            confirming = false;
+            a.change(a.state, io.now());   // (the rule from here: its settling, then its looks)
+            io.begin();
+            return true;
+        }
         const Adapt before = a;
         const unsigned held = a.state;
-        const unsigned want = a.step(io.now(), io.waited());
+        // (the waits' total read between two reads of the clock, retried while a pause of the thread came between them:
+        // waits counted in a tick whose time did not hold them would overstate its share; and in a fixed order, as a
+        // call's arguments are not)
+        int64_t t = io.now(), w = io.waited(), t2 = io.now();
+        for (int i = 0; i < 3 && t2 - t > kReadGapNs; i++) t = t2, w = io.waited(), t2 = io.now();
+        if (t2 - t > kReadGapNs) return true;   // (still apart after the tries: this tick not counted, the next one's span holds it)
+        const unsigned want = a.step(t, w);
         if (want == held) return true;   // (no change: nothing asked of the driver)
         char level[48] = "";
         if (!io.level(level, sizeof level)) {
@@ -354,8 +389,11 @@ NoWorker no_worker(Io& io, unsigned start) {
 /// where it is not the device's render node; context(fd, id): amdgpu's context made on it; state(fd, id, pstate): asked on
 /// it; close(fd): the file, the context with it, where either is refused) and the file kept open once it is held (the
 /// driver puts the level back at the process's end); the rule's thread started last (adapt(fd, id, pstate)). Logged:
-/// own(choice, level) for the driver's own clocks chosen, held(choice, level) once the state is held, and each refusal by
-/// the Io's call that met it
+/// own(choice, level) for the driver's own clocks chosen, held(choice, level) once the state is held (its answer, Readback:
+/// the level read back as asked, not read, or another), and each refusal by the Io's call that met it. The rule's thread
+/// starts where the level read back is the state asked, and where it could not be read, to read it first (Worker
+/// confirming); not where it reads another, set elsewhere meanwhile, which the thread would take for its own
+enum class Readback { as_asked, unread, other };
 template <class Io>
 void start(Io& io, Facts f) {
     if (!looked_at(f)) return;   // (no line: not the Deck and not asked, =0, or another vendor, with no such state)
@@ -379,8 +417,9 @@ void start(Io& io, Facts f) {
         io.close(fd);   // (the context with it)
         return;
     }
-    io.held(c, f.level);   // (the file stays open, and the context on it, until the process ends)
-    if (c.adapt) io.adapt(fd, id, c.pstate);
+    // (the file stays open, and the context on it, until the process ends)
+    const Readback r = io.held(c, f.level);
+    if (r != Readback::other && c.adapt) io.adapt(fd, id, c.pstate, r == Readback::unread);
 }
 
 } // namespace gpu_clock
