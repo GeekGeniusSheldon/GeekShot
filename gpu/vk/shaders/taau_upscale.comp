@@ -1,8 +1,9 @@
 #version 450
-// (longshot) the game's gameplay TAAU network (fd029a317a9a4b94) stood in for (vk_draw.cpp taau_stand_in): its input, the
-// scene colour in RGB9E5 that its first passes made, sampled with a linear filter and written to its output at the
-// output's size. The network's translation loses the blue channel (the yellow cast); this keeps the picture right at
-// the cost of its temporal anti-aliasing.
+// (longshot) the game's 75% spatial gameplay network (fd029a317a9a4b94, preceded by SMAA) stood in for (vk_draw.cpp
+// taau_stand_in): its input, perceptually encoded scene colour (RGB9E5 or RGBA16F when scene_rgba16f() is active),
+// sampled with a linear filter and written to its output at the output's size. Originally added when translation lost
+// the blue channel (the yellow cast) and now kept as the fallback for slow software matrix multiplies or RX_VK_NO_F16,
+// trading the network's neural spatial upscaling for a fast stand-in.
 //
 // Against one-frame flashes: the picture before (`hist`, this pass's own last output) bounds each pixel, which may
 // rise to 1.5x and fall to 0.6x of it in a frame (a light change or a camera cut settles over a few frames). Some

@@ -13120,8 +13120,9 @@ bool upscale_stub(VkCommandBuffer cmd, const NvnState& s, uint64_t key) {
             logf("vk: movie upscaling uses the linear compute path");
         return true;
     }
-    // Failed upscales can receive RGB9E5 bits in a shared R11 image, including the gameplay networks (the 75% TAAU and the
-    // full-size pass). Match the observed base-level 2D case only; other fallbacks keep their existing blit.
+    // Failed upscales can receive RGB9E5 bits in a shared R11 image, including the gameplay networks (the 75% spatial
+    // network preceded by SMAA, and the full-size pass). Match the observed base-level 2D case only; other fallbacks keep
+    // their existing blit.
     const bool gameplay_taau = key == 0xfd029a317a9a4b94ull;
     const bool gameplay_full = key == 0x9dc98871eb7fc101ull;
     if (gameplay_taau && scene_rgba16f() &&
@@ -13228,10 +13229,12 @@ bool upscale_stub(VkCommandBuffer cmd, const NvnState& s, uint64_t key) {
     return true;
 }
 
-/// (longshot) the game's gameplay TAAU network (fd029a317a9a4b94) stood in for: its input upscaled into its output
-/// (shaders/taau_upscale.comp). The network's translation loses the blue channel, the yellow cast over every
-/// scene; with this the picture is right, without the network's temporal anti-aliasing.
-/// RX_VK_TAAU_KEYS=<program key prefixes,...> (default fd029a317a9a4b94; "-": none, the network runs)
+/// (longshot) the game's 75% spatial gameplay network (fd029a317a9a4b94, preceded by SMAA) stood in for: its input
+/// upscaled into its output (shaders/taau_upscale.comp). Originally added when translation lost the blue channel (the
+/// yellow cast) and now kept as the fallback for slow software matrix multiplies or RX_VK_NO_F16, trading the
+/// network's neural spatial upscaling for a fast stand-in.
+/// RX_VK_TAAU_KEYS=<program key prefixes,...> (default "-": none, the network runs; defaults to "fd029a317a9a4b94"
+/// when software matrix multiplies or RX_VK_NO_F16 are active)
 bool taau_key(uint64_t key) {
     // (the real network where the card runs it as the console does; on the software multiplies it cost most of a frame on AMD's cards, and a
     // locked 60 with this in its place: Longshot issue 52)
