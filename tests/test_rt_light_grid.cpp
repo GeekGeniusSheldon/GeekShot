@@ -1,10 +1,11 @@
 // The world light grid (gpu/vk/rt_light_grid.h) run on invented lights: a light is found from every cell its range sphere touches and from none other, the choice of a cell
 // that more lights reach than it holds is the cell's and the lights' alone (the same whatever the order they came in, ties by key), the hash with collisions, the book's fades and when
-// the grid is rebuilt (a light added, let go, moved, its range grown: yes; the live gain, the fade, a smaller range: no), and what a rebuild of a thousand lights costs.
-// tests/test_rt_light_grid.py builds and runs this. No Vulkan, no game.
+// the grid is rebuilt (a light added, let go, moved, its range grown: yes; the live gain, the fade, a smaller range: no), and, with --timing, what a rebuild of a thousand lights costs.
+// tests/test_rt_light_grid.py builds and runs this, tests/test_rt_light_grid_timing.py with --timing. No Vulkan, no game.
 #include "../gpu/vk/rt_light_grid.h"
 
 #include <algorithm>
+#include <cstring>
 #include <cstdio>
 #include <random>
 #include <set>
@@ -46,7 +47,8 @@ re::Emitter emitter(float x, float y, float z, float range, float colour, uint64
 }
 }  // namespace
 
-int main() {
+/// The grid's behaviour: every check but the cost
+static int grid_checks() {
     rg::Params p;
     p.cell = 8.0f;
     p.per_cell = 24;
@@ -236,7 +238,16 @@ int main() {
         CHECK("the buffer's size", rg::buffer_bytes(d) == (8ull + 1024 * 12 + (1ull << 16) * 4 + (1ull << 19)) * 4);
     }
 
-    // what a rebuild of a thousand lights costs: lights over 200 x 40 x 200 m, ranges 3 to 30 m (the cost is told, the bound is generous)
+    std::printf("ok\n");
+    return 0;
+}
+
+/// What a rebuild of a thousand lights costs: lights over 200 x 40 x 200 m, ranges 3 to 30 m (the cost is told, the bound is generous). Run with
+/// --timing, by tests/test_rt_light_grid_timing.py alone: beside other checks on a loaded runner the bound failed.
+static int thousand_lights() {
+    rg::Params p;
+    p.cell = 8.0f;
+    p.per_cell = 24;
     {
         std::mt19937 rng(3);
         std::uniform_real_distribution<float> px(0.0f, 200.0f), py(0.0f, 40.0f), rr(3.0f, 30.0f);
@@ -258,3 +269,5 @@ int main() {
     std::printf("ok\n");
     return 0;
 }
+
+int main(int argc, char** argv) { return argc > 1 && std::strcmp(argv[1], "--timing") == 0 ? thousand_lights() : grid_checks(); }
