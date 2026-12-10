@@ -4,7 +4,8 @@
 //!
 //! - `open` `{"what": "<a link or a path>"}`: an https link under Longshot's pages or the stamp's `crash_issue=`
 //!   address opened in the browser; a folder, or a `.txt`/`.json`/`.log` file, under the game folder's `logs/` and
-//!   `bug-reports/` (an organized folder's `diagnostics/` ones) opened with what the system opens it with. A file is
+//!   `bug-reports/` (an organized folder's `diagnostics/` ones) opened with what the system opens it with; `logs`, the
+//!   word alone, is the logs folder itself (the sandboxed game sees other paths than the builder's). A file is
 //!   copied first into the builder's own folder, so a link the game swaps in after the check is never what the viewer
 //!   opens. A folder on Linux is walked by fd, each part with no link followed, its identity (device and inode) checked
 //!   against the one checked again just before the viewer starts, and the viewer is given its real path (never a
@@ -49,6 +50,8 @@ pub const LONGSHOT_PAGES: &str = "https://git.magicbean.dev/MagicBeanDev/Longsho
 const COPY_MAX: u64 = 64 << 20;
 /// How many copies are kept at once (the oldest removed first: time enough for the viewer to read it).
 const COPIES: usize = 4;
+/// `open`'s word for the game's logs folder.
+pub const LOGS: &str = "logs";
 /// The least time between two opens.
 const OPEN_EVERY: Duration = Duration::from_secs(1);
 
@@ -336,7 +339,17 @@ impl GameOps {
             }
             what.to_owned()
         } else {
-            let p = Path::new(what);
+            // (`logs`: the game's logs folder, named by the builder, since the sandboxed game sees other paths)
+            let named = (what == LOGS).then(|| open_roots_named(game).into_iter().find(|r| r.ends_with("logs")));
+            let logs_path;
+            let p = match named {
+                Some(Some(r)) => {
+                    logs_path = r;
+                    logs_path.as_path()
+                }
+                Some(None) => return refused("the game folder has no logs folder"),
+                None => Path::new(what),
+            };
             if !lexically_under(p, &open_roots_named(game)) {
                 return refused("only the game's logs and bug reports are opened");
             }

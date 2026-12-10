@@ -285,6 +285,8 @@ pub struct NativeUse {
     /// The headings of a choice's options on a picking button's page (`"headings"`): each a title and the first option
     /// under it, in order.
     pub headings: Vec<(String, i64)>,
+    /// A button whose press closes the Insert menu first (`"closesMenu"`): what it opens is shown over the game.
+    pub closes_menu: bool,
     /// A choice held at its ends, as a slider (`"stopsAtEnds"`).
     pub stops_at_ends: bool,
     /// A slider that goes round past its ends (`"wraps"`).

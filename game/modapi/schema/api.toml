@@ -19,7 +19,7 @@ namespaces = ["longshot", "log", "game", "game.flags", "game.pauseMenu", "player
               "input.pointer", "camera", "rules", "rules.damageTaken", "rules.damageDealt", "rules.rewards", "rules.skips",
               "rules.actorLife", "rules.prices", "rules.heals", "rules.falls", "rules.rupees", "rules.bottles", "actors",
               "world", "nav", "gfx", "gfx.world", "gfx.programs", "memory", "romfs", "hooks", "content", "content.read", "audio",
-              "files", "settingsHost", "modsHost", "stats"]
+              "files", "settingsHost", "modsHost", "stats", "benchmark"]
 
 # ---- modules: what a script imports ----
 # The API is reached only by import: there is no global. Each module has named exports and a default export, its
@@ -240,6 +240,11 @@ the game at its first import."""
 name = "longshot/mods-host"
 doc = """The Mods tab's data and edits: for Longshot's own Mods tab, a system mod (`mods.host`, which a player's mod \
 cannot hold)."""
+
+[[module]]
+name = "longshot/benchmark"
+doc = """The built-in benchmark's run: for Longshot's own benchmark, a system mod (`benchmark`, which a player's mod cannot \
+hold)."""
 
 [[module]]
 name = "longshot/stats"
@@ -889,3 +894,12 @@ raw = true
 # (#2434: the FPS counter's footer, stats.system(). After stats.read, so no permission's number moved. Medium, and raw: the
 # hardware's names with Longshot's version are a fingerprint of the PC, so a mod that holds it never holds a way off the
 # PC, as romfs.read and memory.read.)
+
+[[permission]]
+name = "benchmark"
+risk = "high"
+told = "Can restart the game into Longshot's benchmark and end the benchmark's run"
+since = "0.1"
+system = true
+# (#2501: the built-in benchmark, game/mods/benchmark. System only, as mods.host: the loader refuses it for a player's mod.
+# Added last, so no permission's number moved.)

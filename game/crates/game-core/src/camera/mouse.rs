@@ -329,7 +329,11 @@ impl MouseLook {
         // target is a turn behind, and putting it back would snap the view back for a frame as the stick is let go)
         let stick = held || self.was_held;
         self.was_held = held;
-        if !self.target_ok || self.own_camera != cam || stick || settling {
+        // (a replay wrote the recording's view into the camera at this update (HOS_INPUT_SYNC, or its start): the
+        // angles held here are the replay's own, which drifted; the recording's are the camera's now. Without this the
+        // correction was written over by the held angles below and never reached the game)
+        let put = movie == 1 && mc.put != 0;
+        if !self.target_ok || self.own_camera != cam || stick || settling || put {
             let (Some(yaw), Some(pitch)) = (layout::PLAYER_CAMERA_YAW.read(cam), layout::PLAYER_CAMERA_PITCH.read(cam))
             else {
                 end(h, movie, &mc);

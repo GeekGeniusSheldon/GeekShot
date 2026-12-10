@@ -168,5 +168,6 @@
  "unsafe": "unsicher",
  "Loads last": "Lädt zuletzt",
  "Your mods load top to bottom, after the built-in ones. A lower mod wins a file two mods have.": "Deine Mods laden von oben nach unten, nach den integrierten. Bei einer Datei, die zwei Mods haben, gewinnt der untere.",
- "Mods marked Loads last stay at the bottom.": "Mods mit „Lädt zuletzt“ bleiben unten."
+ "Mods marked Loads last stay at the bottom.": "Mods mit „Lädt zuletzt“ bleiben unten.",
+ "Can restart the game into Longshot's benchmark and end the benchmark's run": "Kann das Spiel in den Benchmark von Longshot neu starten und den Benchmark-Lauf beenden"
 }

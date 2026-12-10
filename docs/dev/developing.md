@@ -609,6 +609,8 @@ it. A run that ended neither cleanly nor through its crash handler (killed, out 
 | `HOS_INPUT_PLAY=<file>` | Plays a recording back in place of the player's devices, the script and the bridge, and logs where the run first leaves it |
 | `HOS_INPUT_SYNC=<n>` | With `HOS_INPUT_PLAY`: Link and the camera put back on the recording at every n-th update (1 by default; 0 never, the exact test) |
 | `HOS_INPUT_SYNC_MAX=<m>` | Past this many metres (1) from the recording the replay has diverged: said once, nothing put back after it |
+| `HOS_INPUT_SYNC_MIN=<m>` | Verify: Link nearer than this (0.05 m) to the recording is left where he is |
+| `HOS_INPUT_VERIFY=1` | A playback started in a running game is Verify (the game's physics, corrected), not Follow (pinned to the recording by game time) |
 | `HOS_INPUT_ROUTE=1` | With `HOS_INPUT_RECORD`: a [route](reference/input.md#routes), no guest words or addresses; `HOS_INPUT_SAVE` names its save |
 | `HOS_INPUT_FROM=boot` | A recording starts at the game's first controller read, not the frame after Link's first update |
 | `RX_VK_MENU_SCRIPT=<s>:<key>,...` | Timed Insert-menu keys: `INS UP DOWN LEFT RIGHT ESC ENTER TABL TABR PADS PADE PADW PADN`, `TYPE:<text>`, and in a text field `HOME END BACK DEL`; the run counts as focused for the microphone test |
@@ -632,7 +634,8 @@ that went another way is seen, not taken for a result.
 1. **Record it once.** In the game: the Insert menu's Debug tab, Input recording, Record input; press it again to stop.
    The file is `recordings/<date>-<time>-<map>.jsonl` in the run's user folder. Over the bridge: `record` and `record
    action=stop` (its `path`). From the start: `HOS_INPUT_RECORD=<file>`. A recording to commit is a
-   [route](reference/input.md#routes): `dev.py route record --save <name> --name <route>`. Record at the 60 cap with the
+   [route](reference/input.md#routes): `dev.py route record --save <name> --name <route>` (from the save's load), or `--here` (from where Link stands when
+   you press Debug, Record input). Record at the 60 cap with the
    Per frame step and `HOS_FIXED_TIME`, as a replay runs.
 2. **Play it on the change**, through the queue (`--mode shared`), with
    `LONGSHOT_SET=system/gameplay:game_speed=0 HOS_FIXED_TIME=1767225600 HOS_FPS_MAX=60` as it was recorded:

@@ -592,7 +592,14 @@ impl Menu {
                 shell.pad_used = true;
             }
         }
-        self.debug_keys(mod_keys, take);
+        // (#2501: a benchmark run takes no input: the menu's keys and buttons, taken above, do nothing, and no mod's
+        // debug page opens)
+        if crate::benchmark::run().is_some() && !self.open {
+            toggle = false;
+            esc = false;
+        } else {
+            self.debug_keys(mod_keys, take);
+        }
 
         match self.prompt.tick(i.prompt, self.open) {
             Prompt::Open => {

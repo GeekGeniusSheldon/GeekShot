@@ -456,8 +456,10 @@ int hos_input_movie_playing(void);
 int hos_input_movie_action(int live, int *dropped);
 /* The action the game took, recorded (0 none). */
 void hos_input_movie_action_taken(int a);
-/* Link's position after his update: 1 with `to` when he is to be put back there. */
-int hos_input_movie_link(const float pos[3], float to[3]);
+/* Link's position and facing (radians, atan2 of his facing's x and z; NaN when not read) after his update: 1 with
+   `to` when he is to be put there, and `*to_face` the facing to turn him to (NaN: left as it is). */
+int hos_input_movie_link(const float pos[3], float face, const float *vel, float to[3], float *to_face, float to_vel[3],
+                         int *exact);
 /* The game clock in 60ths while a recording runs, else -1 (hos.h). */
 double hos_input_movie_clock(void);
 /* Recording: a menu choice of the mouse's (kind 1 a focus change, `button`; 2 an item choice, `key`). */

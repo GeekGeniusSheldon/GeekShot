@@ -20,8 +20,8 @@
    again) leaves the frames after it where they were, where a count from the start shifted every one after it. Their
    counts from the start (`n` of a cam, view or mark line, `c` of a gyro line) are written too, for people and the log.
 
-   The file is ls-input-recording/1, the format of mooki's ls-workbench (play/pilot/inputlog.py): JSON lines, the first a
-   header ({"format":"ls-input-recording/1","fps":60,...}), then one object a line with its `f` and `cmd`. The game writes
+   The file is ls-input-recording/2, the format of mooki's ls-workbench (play/pilot/inputlog.py): JSON lines, the first a
+   header ({"format":"ls-input-recording/2","fps":60,...}), then one object a line with its `f` and `cmd`. The game writes
    these commands, which that tool's converters pass over:
      {"f":F,"cmd":"pad","frames":N,"bits":"0x...","buttons":"A+ZL","lx":0,"ly":32767,"rx":0,"ry":0}
          the word (NpadButton bits, as the game reads them) and the sticks (-32767..32767) for N frames from frame F;
@@ -52,9 +52,13 @@
          to from (f_80644c80 reads +0x45c..+0x464 and +0x484..+0x48c; the renderer's sun shadow fits a box at
          +0x478..+0x48c of an object like it each frame, rendering.md): told apart from the camera's own state, and put
          back before the camera reads them
-     {"f":F,"cmd":"mark","n":K,"i":I,"pos":[x,y,z]}
-         Link's position after his K-th update since the start, the I-th of frame F (written when he moved): the run's
-         fingerprint; a replay compares its own update (F, I) with the last mark at or before it, exactly
+     {"f":F,"cmd":"mark","n":K,"i":I,"pos":[x,y,z],"face":R,"vel":[x,y,z]}
+         Link's position after his K-th update since the start, the I-th of frame F (written when he moved, turned or
+         his velocity changed): the run's fingerprint; Verify compares its own update (F, I) with the last mark at or
+         before it, exactly, and Follow pins him to the marks by time. "face": his facing in radians, atan2 of his
+         facing's x and z (0 toward +z), which a correction turns him back to with his position, and a run-time
+         playback's start pose (movie_pose_step) turns him to at the first mark. "vel": his controller's body's velocity,
+         metres a second, which Follow sets with each pin (format 2; a mark without it: taken from the positions)
      {"f":F,"cmd":"action","a":A}
          a Debug tools action the game took at Link's update in frame F (game-core's debug.rs: from
          the Insert menu, HOS_INPUT_LIVE's !cheat or the control bridge): 2 Mark, 3 Return, 100-123 the hour, 200-348 a
@@ -80,7 +84,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define MOVIE_FORMAT "ls-input-recording/1"
+#define MOVIE_FORMAT "ls-input-recording/2"
 #define MOVIE_RUN_MAX 600u   /* (flush a held pad on the first read 600 ticks or more from its start) */
 #define MOVIE_MOTION_FLOATS 18
 #define MOVIE_CALLS_MAX 1000   /* (a hook's calls in one frame, at most: `i` past it refuses the line) */
@@ -151,9 +155,17 @@ static inline int movie_pad_line(char *out, size_t cap, uint32_t f, uint32_t fra
     return n > 0 && (size_t)n < cap ? n : 0;
 }
 
-static inline int movie_mark_line(char *out, size_t cap, uint32_t f, uint32_t i, uint32_t k, const float pos[3]) {
-    const int n = snprintf(out, cap, "{\"f\":%u,\"cmd\":\"mark\",\"n\":%u,\"i\":%u,\"pos\":[%.9g,%.9g,%.9g]}\n", f, k, i,
-                           (double)pos[0], (double)pos[1], (double)pos[2]);
+/* (a mark: Link's position, his facing `face` in radians (atan2 of his facing's x and z: 0 toward +z; NaN: none written)
+   and his controller's velocity `vel`, metres a second (NULL: none written)) */
+static inline int movie_mark_line(char *out, size_t cap, uint32_t f, uint32_t i, uint32_t k, const float pos[3], float face,
+                                  const float *vel) {
+    char fc[128] = "";
+    int o = 0;
+    if (isfinite(face)) o = snprintf(fc, sizeof fc, ",\"face\":%.9g", (double)face);
+    if (vel && o >= 0 && (size_t)o < sizeof fc)
+        snprintf(fc + o, sizeof fc - (size_t)o, ",\"vel\":[%.9g,%.9g,%.9g]", (double)vel[0], (double)vel[1], (double)vel[2]);
+    const int n = snprintf(out, cap, "{\"f\":%u,\"cmd\":\"mark\",\"n\":%u,\"i\":%u,\"pos\":[%.9g,%.9g,%.9g]%s}\n", f, k, i,
+                           (double)pos[0], (double)pos[1], (double)pos[2], fc);
     return n > 0 && (size_t)n < cap ? n : 0;
 }
 
@@ -234,6 +246,8 @@ typedef struct {
     uint8_t native, free, held, moved;
     float dyaw, dpitch;   /* (subtracted from the yaw, added to the pitch, as game_core::camera::mouse does) */
     uint32_t i;           /* (the camera's update within frame f) */
+    uint32_t put;         /* (playing: the recording's view was written into the block at this update, so the mouse
+                             camera takes the block's angles as its own (game_core::camera::mouse), not the ones it held) */
 } MovieCam;
 
 typedef struct {
@@ -406,7 +420,11 @@ typedef struct {
     uint32_t frame, end, link_apart, link_checked, syncs, anchors, anchors_wanted;
     float largest;   /* (metres: Link's largest correction) */
     char path[512];  /* (the file recorded or played; nothing: the last recording made) */
-    char why[128];   /* (why the last playback started at run time ended before its start: "" none) */
+    char why[128];   /* (why the last playback started at run time ended before its start or not cleanly: "" none) */
+    /* (the last playback's end, kept until the next play starts: over, it ended (or was given up); clean, it played to
+       its file's end and never diverged; its frame, last frame, whether it diverged and its corrections then) */
+    int last_over, last_clean, last_diverged;
+    uint32_t last_frame, last_end, last_syncs;
 } HosInputMovieStatus;
 
 /* (a clock for the host's own decisions by time (game-core's fixes/ocb_hold.rs's hold, fixes/tex_compact.rs's gap): the wall clock,
@@ -498,6 +516,10 @@ typedef struct {
     uint32_t k, f;
     float pos[3];
     uint32_t i;   /* (Link's update within frame f) */
+    float face;   /* (his facing in radians, atan2 of the facing's x and z; has_face 0: an older recording's, none) */
+    int has_face;
+    float vel[3]; /* (his controller's velocity, metres a second; has_vel 0: none) */
+    int has_vel;
 } MovieMark;
 
 typedef struct {
@@ -661,6 +683,10 @@ static inline int movie_parse_line(MovieTape *t, const char *line) {
         if (!movie_long_in(line, "n", 0, 0x7fffffff, &k) || !movie_json_floats(line, "pos", m.pos, 3) || movie_call_of(line, &m.i))
             return -1;
         m.k = (uint32_t)k, m.f = (uint32_t)f;
+        m.has_face = movie_json_float(line, "face", &m.face);   /* (optional: newer recordings' marks) */
+        if (!m.has_face) m.face = 0;
+        m.has_vel = movie_json_floats(line, "vel", m.vel, 3);
+        if (!m.has_vel) memset(m.vel, 0, sizeof m.vel);
         if (t->nm && (m.k < t->m[t->nm - 1].k || movie_key(m.f, m.i) < movie_key(t->m[t->nm - 1].f, t->m[t->nm - 1].i))) return -1;
         return movie_push((void **)&t->m, &t->nm, &t->cap_m, sizeof m, &m) ? 1 : -1;
     }
@@ -795,6 +821,65 @@ static inline const MovieMark *movie_tape_mark(const MovieTape *t, uint32_t f, u
     return lo ? &t->m[lo - 1] : NULL;
 }
 
+/* (two facings' difference in radians, in [-pi, pi]) */
+static inline float movie_face_apart(float a, float b) {
+    return (float)remainder((double)a - (double)b, 2.0 * 3.14159265358979323846);
+}
+
+/* ---- a run-time playback's start pose: Link put at the recording's first mark (and facing), then held still ----
+
+   A playback started in a running game (the menu, the bridge), once Link is on the recording's map at its age, puts
+   him at its first mark (with its facing, when the mark has one) at each of MOVIE_POSE_PUTS updates in a row while no
+   event or load plays (the game's move of his controller lands an update late; a load or an event starts the puts
+   again), then waits until he has stood still (moved less than MOVIE_POSE_STILL_M) for MOVIE_POSE_STILL updates. Still
+   but further than MOVIE_POSE_NEAR from the mark (he slid off a ledge, fell to the floor below it): put there again, at
+   most MOVIE_POSE_ROUNDS times. Frame 0 is then the frame after his next update, as from a save's load. Past
+   MOVIE_POSE_MAX updates it starts from where he is. */
+#define MOVIE_POSE_PUTS 5
+#define MOVIE_POSE_STILL 10
+#define MOVIE_POSE_STILL_M 0.002f
+#define MOVIE_POSE_NEAR 0.25f
+#define MOVIE_POSE_ROUNDS 3
+#define MOVIE_POSE_MAX 900
+enum { MOVIE_POSE_WAIT, MOVIE_POSE_PUT, MOVIE_POSE_READY, MOVIE_POSE_GIVEN_UP };
+
+typedef struct {
+    uint32_t updates, puts, still, rounds;
+    float last[3];
+    int have_last;
+} MoviePose;
+
+static inline float movie_dist(const float a[3], const float b[3]) {
+    const float dx = a[0] - b[0], dy = a[1] - b[1], dz = a[2] - b[2];
+    return sqrtf(dx * dx + dy * dy + dz * dz);
+}
+
+/* One of Link's updates before the start (pos after it; busy: an event or a load plays): MOVIE_POSE_PUT and *to (and
+   *to_face, NaN for none) when he is to be put at the mark m0; READY when he stands there still; WAIT; GIVEN_UP */
+static inline int movie_pose_step(MoviePose *p, const MovieMark *m0, const float pos[3], int busy, float to[3],
+                                  float *to_face) {
+    if (p->updates++ >= MOVIE_POSE_MAX) return MOVIE_POSE_GIVEN_UP;
+    if (busy) {
+        p->puts = p->still = 0, p->have_last = 0;
+        return MOVIE_POSE_WAIT;
+    }
+    const int moved = !p->have_last || movie_dist(pos, p->last) > MOVIE_POSE_STILL_M;
+    memcpy(p->last, pos, sizeof p->last), p->have_last = 1;
+    if (p->puts < MOVIE_POSE_PUTS) {
+        p->puts++, p->still = 0;
+        memcpy(to, m0->pos, sizeof m0->pos);
+        *to_face = m0->has_face ? m0->face : NAN;
+        return MOVIE_POSE_PUT;
+    }
+    p->still = moved ? 0 : p->still + 1;
+    if (p->still < MOVIE_POSE_STILL) return MOVIE_POSE_WAIT;
+    if (movie_dist(pos, m0->pos) > MOVIE_POSE_NEAR && p->rounds + 1 < MOVIE_POSE_ROUNDS) {
+        p->rounds++, p->puts = p->still = 0;   /* (still, but not where the recording starts: put there again) */
+        return MOVIE_POSE_WAIT;
+    }
+    return MOVIE_POSE_READY;
+}
+
 /* the view the camera's update (f, i) is held to: the last view line at or before it, NULL before the first */
 static inline const MovieView *movie_tape_view(const MovieTape *t, uint32_t f, uint32_t i) {
     const uint64_t key = movie_key(f, i);
@@ -805,6 +890,60 @@ static inline const MovieView *movie_tape_view(const MovieTape *t, uint32_t f, u
         else hi = mid;
     }
     return lo ? &t->view[lo - 1] : NULL;
+}
+
+/* ---- Follow: the recording by the game clock's time ----
+
+   A replay in a running game plays at the run's own step, where the game's updates fall between the recording's frames
+   (three or so to a frame uncapped), so Link and the camera are held to where the recording has them at the game clock's
+   time t (in 60ths from frame 0), not at the nearest frame: a mark holds until the frame before the next mark, and from
+   there moves to it in a straight line (a mark is written only when something in it changed, so a gap between two is him
+   standing still) */
+
+/* where the recording has Link at time t (0 before its first mark) */
+static inline int movie_tape_pos_at(const MovieTape *t, double ft, float out[3]) {
+    if (!t->nm) return 0;
+    const uint32_t f = ft > 0 ? (uint32_t)ft : 0;
+    const MovieMark *a = movie_tape_mark(t, f, UINT32_MAX);
+    if (!a) {
+        memcpy(out, t->m[0].pos, sizeof t->m[0].pos);
+        return 1;
+    }
+    memcpy(out, a->pos, sizeof a->pos);
+    const size_t n = (size_t)(a - t->m) + 1;
+    if (n < t->nm) {
+        const MovieMark *b = &t->m[n];
+        const double from = b->f ? (double)b->f - 1.0 : 0.0;
+        if (ft > from) {
+            const double u = ft - from > 1.0 ? 1.0 : ft - from;
+            for (int c = 0; c < 3; c++) out[c] = (float)(a->pos[c] + (b->pos[c] - a->pos[c]) * u);
+        }
+    }
+    return 1;
+}
+
+/* (two angles in degrees apart, in [-180, 180]) */
+static inline float movie_deg_apart(float a, float b) {
+    return (float)remainder((double)a - (double)b, 360.0);
+}
+
+/* the camera's yaw and pitch (degrees) the recording has at time t, as Link's marks; 0 before its first view */
+static inline int movie_tape_view_at(const MovieTape *t, double ft, float *yaw, float *pitch) {
+    const uint32_t f = ft > 0 ? (uint32_t)ft : 0;
+    const MovieView *a = movie_tape_view(t, f, UINT32_MAX);
+    if (!a) return 0;
+    *yaw = a->yaw, *pitch = a->pitch;
+    const size_t n = (size_t)(a - t->view) + 1;
+    if (n < t->nview) {
+        const MovieView *b = &t->view[n];
+        const double from = b->f ? (double)b->f - 1.0 : 0.0;
+        if (ft > from) {
+            const float u = (float)(ft - from > 1.0 ? 1.0 : ft - from);
+            *yaw = (float)remainder((double)(a->yaw + movie_deg_apart(b->yaw, a->yaw) * u), 360.0);
+            *pitch = a->pitch + (b->pitch - a->pitch) * u;
+        }
+    }
+    return 1;
 }
 
 /* the camera's update (f, i) as recorded: native, free and held from the last line at or before it, the turn only from a

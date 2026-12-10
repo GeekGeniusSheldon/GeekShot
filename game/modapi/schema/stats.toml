@@ -47,7 +47,7 @@ the renderer's 62.5 ms slots of the last 4 s with the slowest frame of each (as 
 start: those starting at `since` or later, the newest (still filling) among them; pass `next` back as `since` to read \
 only the new ones, the newest again as it fills. With `raw`, every frame presented after `since` instead (its present, \
 its time, its parts when measured), the last 4 s at most and 4096 frames: read only while a mod asks, so it costs \
-nothing otherwise. The columns are measured while a `frame` read asks for `graph` or more; the frames always, their parts at `breakdown`. Null without a renderer."""
+nothing otherwise. The columns are measured while a `frame` read asks for `graph` or more, the frames while one asks for `frameTime` or more (the renderer keeps none below it), their parts at `breakdown`. Null without a renderer."""
 params = [
   { name = "since", type = "number", doc = "Ms on the present clock: 0 for all the window holds." },
   { name = "raw", type = "bool", doc = "Every frame, not the columns." },

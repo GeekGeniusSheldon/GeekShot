@@ -168,5 +168,6 @@
  "unsafe": "不安全",
  "Loads last": "最後載入",
  "Your mods load top to bottom, after the built-in ones. A lower mod wins a file two mods have.": "你的模組在內建模組之後依由上到下的順序載入。兩個模組有同一檔案時，以下面的為準。",
- "Mods marked Loads last stay at the bottom.": "標有「最後載入」的模組一律排在底部。"
+ "Mods marked Loads last stay at the bottom.": "標有「最後載入」的模組一律排在底部。",
+ "Can restart the game into Longshot's benchmark and end the benchmark's run": "可以將遊戲重新啟動進入 Longshot 的基準測試，並結束該測試"
 }

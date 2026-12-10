@@ -296,8 +296,14 @@ in the replay (the game side answers those rows with the recording's), nor the r
   the corrections), Last recording (after a restart, the folder's newest), then the folder's recordings newest first, or
   No recordings yet. A recording plays from where it started: Link is taken to its age and map first (the Debug tab's age
   switch and teleport, each asked again after 12 s, up to three times) and put at its start; only a map no teleport goes
-  to is refused. Link and the camera are held to the recording for its first 30 updates (`MOVIE_SETTLE`: the game's move
-  of Link lands an update late), not counted as corrections. While it plays the menu closes; Stop playback (the Debug tab) stops it. **Drift correction** is its `HOS_INPUT_SYNC` (Off, every
+  to is refused. **The start pose:** once he is there and no event or load plays, Link is put at the recording's first
+  mark (turned to its facing, when the mark has one) at 5 updates in a row, and the camera at its first view (the mouse
+  camera takes those angles as its own), then the replay waits until he has stood still for 10 updates (moved under
+  2 mm; still but more than 0.25 m from the mark, he is put there again, up to three rounds; 15 s at most) before frame
+  0 is the frame after his next update, as from a save's load. The log says `input: playback: Link stands still after N
+  updates, D m from the recording's first mark`. Link and the camera are then held to the recording for its first 30
+  updates (`MOVIE_SETTLE`: the game's move of Link lands an update late), not counted as corrections. A playback from
+  the switches (`HOS_INPUT_PLAY`, from a save's load) has none of this: it starts in place, as before. While it plays the menu closes; Stop playback (the Debug tab) stops it. **Drift correction** is its `HOS_INPUT_SYNC` (Off, every
   update, every second, every 5 s). The rows work with Enable cheats on or off.
 - **Over the control bridge:** `record` and `play` ([the bridge](control-bridge.md)), and `status`'s `recorder`: an
   agent's or a test's way ([replay a recording](../developing.md#replay-a-recording)).
@@ -325,19 +331,52 @@ HOS_INPUT_PLAY=run.jsonl   LONGSHOT_SET=system/gameplay:game_speed=0 HOS_FIXED_T
   load takes longer it waits at the anchor's frame (giving that frame's pad again) until its own. The input after a load
   is where it was against the game, however long the load took. A load the recording does not have, or one that has not
   ended 15 s after the recording's, is a divergence.
-- **Fingerprints.** After each of Link's updates the recording notes his position when it moved (`mark`), and at each
+- **Fingerprints.** After each of Link's updates the recording notes his position, facing and velocity when one changed
+  (`mark`; the facing as `face`: radians, `atan2` of his facing's x and z, 0 toward +z; the velocity as `vel`, his
+  controller's body's, metres a second), and at each
   camera update its state block (`view`: 14 words from `+0x178`) and inputs (`in`: 13 words from `+0x45c` of the object
   in the named location `camera.viewInputs`). A replay holds each update to them exactly, by its frame and its call within the frame (`i`), so one
   more or one fewer camera update, motion read or Link update in a frame (the jobs' race) leaves the frames after it
   alone. It logs the first that differs, and ends with `input: playback over at frame N of N: ...`.
-- **Drift correction (`HOS_INPUT_SYNC`, on by default).** Where a replay leaves a fingerprint, Link is moved back to the
+- **Two modes.** A replay in a running game (the Insert menu, the bridge's `play`) with its drift correction on is
+  **Follow**: it plays at the run's own speed and step and holds Link and the camera to the recording by the game
+  clock's time. One from a load (`HOS_INPUT_PLAY`), one with its drift correction off (the menu's Drift correction Off,
+  the bridge's `sync=0`, `dev.py ab --route --sync 0`), or any with `HOS_INPUT_VERIFY=1`, is **Verify**: the game's
+  own physics, corrected (or not, at sync 0), for tests. The benchmark's route asks for Follow itself
+  (`hos_input_play_follow`), whatever `HOS_INPUT_VERIFY` says, so it is followed the same way on every PC; where Follow
+  cannot be had (a build without the game clock) it ends at its start, not clean, and the log says why. A default play
+  in such a build is Verify. Follow pins at every n-th update as Verify corrects (the bridge's and the menu's `sync`;
+  the benchmark's 1). The log says the mode at
+  the start, and at the end the wall time and the game's time played against the recording's length.
+- **Follow.** At Real time or a cap above 60 the game's updates fall between the recording's frames, so each frame
+  takes the recording's input at the game clock's time, and at every n-th update (its `sync`; every update through the start's settle) Link is pinned to where the recording has
+  him then (a mark held until the frame before the next, then a straight line to it), not to the nearest frame. The pin
+  is the actor's own direct set of his position (`SeqOneShotSetPlayerPos`'s, `actors.setPositionDirect`): no sweep, no
+  collision, shown two updates on after his own move of the update between. So he is set where the recording has him
+  two updates of game time on, less one update of its velocity then, and his velocity is set to the recording's, on
+  his controller and its body: left to the controller, a fall's speed grew at every update while he was set back, and
+  he slid off a ledge the recording stood on. A mark without `vel` gives the velocity from the positions (worse at
+  turns). The camera's yaw and pitch are put back past 0.05 degrees the same way, the rest of its block its own. Past
+  `HOS_INPUT_SYNC_MAX` (1 m) before a pin the replay has diverged (a load the recording does not have): said once,
+  nothing pinned after it. The end gives the pins' count and Link's largest and mean distance before them. On a 12 s
+  route with a drop and a ramp: a mean 4 mm uncapped, 1.8 cm at the 60 cap, the largest at a turn of the stick.
+- **Verify (`HOS_INPUT_SYNC`, on by default).** Where a replay leaves a fingerprint, Link is moved back to the
   mark through the game's own move of his character controller (`OneShotPhysicsCctChangePosition`, as Mark and Return
-  do), and the camera's block and inputs are written back, at every update (`HOS_INPUT_SYNC=<n>`: every n-th; `0`: never,
-  the exact test). Only while Link is within `HOS_INPUT_SYNC_MAX` (1 m) of the mark: further than that, the replay went
+  do), turned to the mark's facing where it has one (the flight's turn: the move's rotation and his pose), and the
+  camera's block and inputs are written back, at every update (`HOS_INPUT_SYNC=<n>`: every n-th; `0`: never,
+  the exact test). Only past `HOS_INPUT_SYNC_MIN` (0.05 m): a move is not free (it lands an update late and runs his
+  collision), and one every update for a millimetre made a drift of its own. His facing is checked on its own: apart
+  by more than 0.05 rad, he is turned back in place where he stands even when his position is within the minimum. Only while Link is within
+  `HOS_INPUT_SYNC_MAX` (1 m) of the mark: further than that, the replay went
   another way (a hit taken, a door missed), which is not float noise. It is said once (`input: the replay diverged at
   frame N: ...`) and nothing is put back after it, so a test fails on it rather than being steered back. Velocities, other
   actors and timers stay the replay's own: a corrected replay follows a route, it does not prove the run. The end gives
-  the corrections' count, the largest and the mean.
+  the corrections' count, the largest and the mean. As the move lands an update late, he is put at the mark of the
+  next update when the recording has one (put at this update's, each correction lost him a frame of motion: the mean
+  correction 0.112 m on a run through Zora's Domain, 0.028 m with the lead). A view written back is also the native mouse camera's new start
+  (`MovieCam.put`, `game_core::camera::mouse`): the mouse camera holds its own angles and writes them over the camera
+  every update, so without that the correction was undone in the same update and the replay's camera stayed where it
+  had drifted (a route's camera off by degrees, and Link walking another way, until he diverged).
 - **The host's own time-based choices.** A run that records or plays takes the OptimizeChangeBank hold
   (`game_core::fixes::ocb_hold`) and the texture heap's compaction gap (`game_core::fixes::tex_compact`) by the game clock's time
   instead of the wall's (`hos_input_movie_time`), so they land on the same frame of a replay as of its recording. One
@@ -355,13 +394,19 @@ HOS_INPUT_PLAY=run.jsonl   LONGSHOT_SET=system/gameplay:game_speed=0 HOS_FIXED_T
 A route is a recording that can be committed: `HOS_INPUT_ROUTE=1` (or the bridge's `record` with `route`) writes no guest
 words and no addresses (the camera's angles alone, no menu mouse lines) and names the repository save it starts from in
 its header (`HOS_INPUT_SAVE`). `dev.py route record --save <name> --name <route>` records one from a repository save into
-`assets/routes/`, `dev.py route check` holds it to what a route may contain (as `tests/test_routes.py` does), and
+`assets/routes/`, from the save's load. `dev.py route record --here --name <route> [--save <name>]` (kokiri-start by
+default) records one that starts anywhere: the game starts from the save with route mode on but records nothing from
+the load (`HOS_INPUT_HERE`); the player teleports (Insert, Debug), sets Link where the route starts, stands still and
+presses Debug, Record input. That recording is a route (header `map` where Link is, `save` the session's; its first mark
+holds his position and `face`, its first view the camera), stopped by Record input again or by closing the game. Played
+in a running game (the bridge's `play`, the menu), Link is teleported to its map and put in that pose first (the start
+pose above). `dev.py route check` holds it to what a route may contain (as `tests/test_routes.py` does), and
 `dev.py ab --route <route>` measures while it plays. The rules are in [assets/routes](../../../assets/routes/README.md).
 
 ### Format
 
-ls-input-recording/1, the JSON lines of mooki's [ls-workbench](https://github.com/mooki000/ls-workbench)
-(`play/pilot/inputlog.py`): a header, then one object a line with its frame `f` and `cmd` (`pad`, `cam`, `gyro`,
+ls-input-recording/2: the JSON lines of mooki's [ls-workbench](https://github.com/mooki000/ls-workbench)
+(`play/pilot/inputlog.py`, its version 1) with Link's velocity in each `mark` (`vel`); a version 1 file is refused: a header, then one object a line with its frame `f` and `cmd` (`pad`, `cam`, `gyro`,
 `motion`, `focus`, `itemkey`, `frames`, `view`, `mark`, `action`, `option`, `anchor`; a replay's own recording also
 `result`). A replay passes over that format's bridge commands (`press`, `stick`, `sequence`, `live`), and refuses a
 file with a NaN or an infinity in it. A recording other than a route holds the game's memory words: it stays on the PC.

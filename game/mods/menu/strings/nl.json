@@ -1041,5 +1041,21 @@
  "Sharper: a good floor at 1440p and above.": "Scherper: een goede ondergrens vanaf 1440p.",
  "Lets the renderer adjust the 3D resolution automatically between the configured minimum (50% by default) and 100% (92% with DLSS, FSR 4 and XeSS, whose 100% is their Native AA) when the GPU is busy, including with frame generation.": "Laat de renderer de 3D-resolutie automatisch aanpassen tussen het ingestelde minimum (standaard 50%) en 100% (92% met DLSS, FSR 4 en XeSS, waarvan 100% hun Native AA is) als de GPU het druk heeft, ook met frame generation.",
  "The frame rate Dynamic resolution holds, frame generation's frames not counted, never above the Game frame rate cap. Auto: the cap (with V-Sync, no higher than the display's refresh), or the display's refresh when Uncapped.": "De framerate die Dynamische resolutie vasthoudt, zonder de frames van frame generation, nooit boven de framerate-limiet van het spel. Auto: de limiet (met V-Sync niet hoger dan de verversingssnelheid van het scherm), of zonder limiet de verversingssnelheid van het scherm.",
- "Game's own goes no lower than 50%, so Dynamic resolution stops at 50% here. 33% works with the other upscalers, 42% with all but NVIDIA DLSS.": "Die van het spel gaat niet lager dan 50%, dus Dynamische resolutie stopt hier op 50%. 33% werkt met de andere upscalers, 42% met alle behalve NVIDIA DLSS."
+ "Game's own goes no lower than 50%, so Dynamic resolution stops at 50% here. 33% works with the other upscalers, 42% with all but NVIDIA DLSS.": "Die van het spel gaat niet lager dan 50%, dus Dynamische resolutie stopt hier op 50%. 33% werkt met de andere upscalers, 42% met alle behalve NVIDIA DLSS.",
+ "Benchmark": "Benchmark",
+ "Benchmark settings": "Benchmarkinstellingen",
+ "Your settings": "Jouw instellingen",
+ "Your own graphics settings, as they are now (V-Sync off and no frame rate cap, as for every benchmark).": "Je eigen grafische instellingen zoals ze nu zijn (V-Sync uit en geen framelimiet, zoals bij elke benchmark).",
+ "The settings Run benchmark measures with: yours, or one of the presets for comparing PCs. A preset holds for the benchmark alone; every benchmark runs with V-Sync off and no frame rate cap.": "De instellingen waarmee Benchmark starten meet: de jouwe, of een van de voorinstellingen om pc's te vergelijken. Een voorinstelling geldt alleen voor de benchmark; elke benchmark draait met V-Sync uit en zonder framelimiet.",
+ "Run benchmark": "Benchmark starten",
+ "Run": "Starten",
+ "The game starts again into a new game of its own (your saves are not opened), runs through the Market, Hyrule Field and Zora's Domain, then starts again into your game and shows the results. About three minutes.": "Het spel start opnieuw in een eigen nieuw spel (je opslagen worden niet geopend), gaat door het marktplein, de Hyrule-vlakte en het Zora-domein, start dan weer in jouw spel en toont de resultaten. Ongeveer drie minuten.",
+ "The game starts again into the benchmark, then back into your game. Unsaved progress is lost. Run it?": "Het spel start opnieuw in de benchmark en daarna weer in jouw spel. Niet-opgeslagen voortgang gaat verloren. Starten?",
+ "Last results": "Laatste resultaten",
+ "Show": "Tonen",
+ "Shows the results of the last benchmark.": "Toont de resultaten van de laatste benchmark.",
+ "1280x720, with no upscaler and no frame generation. Your own settings are not changed.": "1280x720, zonder upscaler en zonder framegeneratie. Je eigen instellingen blijven ongewijzigd.",
+ "1920x1080, with no upscaler and no frame generation. Your own settings are not changed.": "1920x1080, zonder upscaler en zonder framegeneratie. Je eigen instellingen blijven ongewijzigd.",
+ "2560x1440, with no upscaler and no frame generation. Your own settings are not changed.": "2560x1440, zonder upscaler en zonder framegeneratie. Je eigen instellingen blijven ongewijzigd.",
+ "3840x2160, with no upscaler and no frame generation. Your own settings are not changed.": "3840x2160, zonder upscaler en zonder framegeneratie. Je eigen instellingen blijven ongewijzigd."
 }

@@ -11,7 +11,11 @@ positions and the camera's angles, all as numbers. No guest memory words and no 
 
 - **Recorded from a repository save**, `dev.py route record --save <name> --name <route>`. It starts the game from that
   save (`assets/saves/`), at the 60 cap with the Per frame step and the fixed clock, records from Link's first update
-  after the save's load, and writes `assets/routes/<route>.jsonl` when you close the game.
+  after the save's load, and writes `assets/routes/<route>.jsonl` when you close the game. Or **from where Link stands**,
+  `dev.py route record --here --name <route>` (the save kokiri-start unless `--save`): nothing is recorded from the load;
+  teleport (Insert, Debug), set Link where the route starts, stand still, then Insert, Debug, Record input; Record input
+  again or closing the game stops it. A playback teleports to the route's map and puts Link and the camera in its first
+  pose before it plays.
 - **Checked**: `dev.py route check` (and `tests/test_routes.py` in CI) passes. The header is a route's (`profile`
   `route`, a repository `save`, `from` `play`), and every line is one a route holds, with numbers or hex words only.
 - **One route or a change to one per pull request**, saying what it does (where it goes, how long, the loads in it) and

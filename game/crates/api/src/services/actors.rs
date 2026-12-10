@@ -23,7 +23,7 @@ use crate::bindings::{
     ActorDamage, ActorEvent, ActorGuard, ActorInfo, ActorLiftEvent, ActorQuery, ActorSpawn, ActorsApi, AnimPlayOptions,
     AnimRateOptions, AnimSlots, AnimationRule, AnimationSlot, AnswerFilter, AttachMode, AttachOptions, BehaviourQuery,
     BonePose, BoneState, DamageSourceKind, DamageType, DespawnOptions, DropKind, EventId, GameMode, GuardReaction,
-    HandleType, LiftState, Permission, PlayerAttention, Rotation, Vec3,
+    HandleType, LiftState, Permission, PlayerAttention, PositionOptions, Rotation, Vec3,
 };
 use crate::call::{CallCx, ModId, Promise};
 use crate::error::{ApiError, ApiResult, ErrorClass};
@@ -386,8 +386,9 @@ impl Services {
         s.queued.push(Queued { owner: id.clone(), perm: "state.write", w });
     }
 
-    /// `player.setPosition`: Link moved by his character controller at his next update.
-    pub(crate) fn actor_write_position(&self, cx: &CallCx<'_>, link: u64, p: &Vec3) -> ApiResult<bool> {
+    /// `player.setPosition`: Link moved by his character controller at his next update, or set there by his own direct
+    /// set (`exact`).
+    pub(crate) fn actor_write_position(&self, cx: &CallCx<'_>, link: u64, p: &Vec3, exact: bool) -> ApiResult<bool> {
         let main = cx.main()?;
         if ![p.x, p.y, p.z].iter().all(|v| finite_within(*v, POSITION_LIMIT)) {
             return Err(ApiError::argument(format!(
@@ -396,12 +397,14 @@ impl Services {
         }
         if self.game_mode() != GameMode::Play
             || !game_core::actors::features().contains(game_core::actors::Features::WRITE_POS)
+            || (exact && !game_core::actors::features().contains(game_core::actors::Features::WRITE_POS_EXACT))
             || game_core::actors::controller(link).is_none()
         {
             return Ok(false);
         }
         let mut w = ActorWrite::new(WriteTarget::Address(link));
         w.pos = Some([p.x as f32, p.y as f32, p.z as f32]);
+        w.exact = exact;
         self.queue_write(main, cx.mod_id, "state.write", w)
     }
 
@@ -1184,7 +1187,13 @@ impl ActorsApi for Services {
         self.queue_checked(cx, actor, w)
     }
 
-    fn set_position(&self, cx: &mut CallCx<'_>, actor: Handle, position: &Vec3) -> ApiResult<bool> {
+    fn set_position(
+        &self,
+        cx: &mut CallCx<'_>,
+        actor: Handle,
+        position: &Vec3,
+        options: &PositionOptions,
+    ) -> ApiResult<bool> {
         let p = [position.x, position.y, position.z];
         if !p.iter().all(|v| finite_within(*v, POSITION_LIMIT)) {
             return Err(ApiError::argument(format!(
@@ -1193,6 +1202,7 @@ impl ActorsApi for Services {
         }
         let mut w = ActorWrite::new(WriteTarget::Listed(game_handle(actor)));
         w.pos = Some(p.map(|v| v as f32));
+        w.exact = options.exact.unwrap_or(false);
         self.queue_checked(cx, actor, w)
     }
 

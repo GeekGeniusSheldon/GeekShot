@@ -1252,6 +1252,12 @@ fn skip_title_passes_its_tests() {
     assert!(r.counts().0 >= 4, "its tests ran: {:?}", r.counts());
 }
 
+/// The benchmark (`game/mods/benchmark`, #2501): its numbers, its script, its rows' request and the results window.
+#[test]
+fn the_benchmark_passes_its_tests() {
+    system_mod_passes_its_tests("benchmark");
+}
+
 /// Controller speaker (`game/mods/controller-speaker`) passes its own tests on the fake game.
 #[test]
 fn controller_speaker_passes_its_tests() {

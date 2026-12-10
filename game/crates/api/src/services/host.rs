@@ -772,6 +772,10 @@ pub trait ModsTabHost: Send + Sync {
     fn cheats(&self) -> Vec<CheatLine>;
     /// A data cheat switched, at the cheats mod's next frame.
     fn cheat_set(&self, index: usize, on: bool);
+    /// The game's logs folder opened by the builder (the benchmark's Open logs), not waited for: false with no builder.
+    fn open_logs(&self) -> bool {
+        false
+    }
 }
 
 /// The host's parts the services use, each optional.

@@ -37,23 +37,30 @@
    wipe it, so it is refused and the playback goes on unrecorded.
    Neither set (a player's game): every hook returns after one atomic load (movie_mode_now), and its callers read and copy
    nothing for it (hos_input_movie_active).
-   HOS_INPUT_SYNC=<updates> (with a playback; 1 by default, 0 off): where the replay leaves a fingerprint it is put back,
+   Two modes. Follow, a playback started in a running game (the menu, the bridge): at the run's own speed and step,
+   Link pinned at every update to where the recording has him by the game clock's time, by the actor's own direct set
+   with the recording's velocity (movie_follow), and the camera's angles the same way. Verify, a playback from the
+   switches (or HOS_INPUT_VERIFY=1): the game's own physics, corrected as below, for tests.
+   Verify's HOS_INPUT_SYNC=<updates> (1 by default, 0 off): where the replay leaves a fingerprint it is put back,
    at every <updates>-th update: the camera's state block (the view line's 14 words) at the start of its update, its
    inputs first, and Link at the mark's position through the game's own move of his character controller
    (host/hos_main.c). Only while it is close: Link further than HOS_INPUT_SYNC_MAX metres (1 by default) from the mark is
    a replay that went another way (a hit taken, a door missed), not float noise: it is said once ("diverged") and nothing
-   is put back after it, so a test fails on it rather than being steered back. The input stays the recording's; what else
+   is put back after it, so a test fails on it rather than being steered back. Link is turned to the mark's facing too,
+   where it has one; the camera's block put back is the mouse camera's new start (MovieCam.put), or the angles it holds
+   would be written over it in the same update. The input stays the recording's; what else
    the game has (velocities, other actors, timers) is not put back, so a corrected replay follows the recording without
    proving that it would have: HOS_INPUT_SYNC=0 is the exact test. Every correction is counted, and the end says how
    many, the largest and the mean.
+   A playback started at run time first puts Link at the recording's first mark and facing and the camera at its first
+   view, and starts once he stands still (movie_pose_step); one from the switches starts in place, as from the save.
    A recording made for assets/routes/ (HOS_INPUT_ROUTE=1, or the bridge's record route): no guest words and no addresses,
    so it can be committed: views with the yaw and pitch alone, no menu mouse lines (a route uses the controller), and the
    save it starts from in its header (HOS_INPUT_SAVE).
 
-   A replay is exact only where the game is: the 60 cap with the Per frame game speed (system/gameplay:game_speed=0), the same clock
-   (HOS_FIXED_TIME), the same save and the same settings. The log says at the start when the step is the wall clock's: a
-   cap above 60 or Real time, where the frames are the game clock's sixtieths of a second, several of the game's frames to
-   one, and a replay follows the recording by its time (corrected at each update), not frame for frame. A run that records
+   Verify is exact only where the game is: the 60 cap with the Per frame game speed (system/gameplay:game_speed=0), the
+   same clock (HOS_FIXED_TIME), the same save and the same settings; its log says at the start when the step is the wall
+   clock's (a cap above 60 or Real time, the frames then the game clock's sixtieths, several of the game's to one). A run that records
    or plays from its start also takes the host's own time-based choices by the game clock (hos_input_movie_time), and has
    no movie pacing (host/nn_vi.c). */
 #include "hos.h"
@@ -118,6 +125,11 @@ typedef struct {
     uint32_t view_drifts, view_checked, input_drifts;
     int sync;                           /* (HOS_INPUT_SYNC: put back at every sync-th update; 0 never) */
     float sync_max;                     /* (HOS_INPUT_SYNC_MAX: metres past which Link is not put back: diverged) */
+    float sync_min;                     /* (HOS_INPUT_SYNC_MIN: metres under which Link is left where he is) */
+    int follow;                         /* (Follow: pinned to the recording by game time; 0 Verify: the game's physics, corrected) */
+    int want;                           /* (the mode asked for: MOVIE_WANT_*) */
+    float last_vel[3];                  /* (recording: Link's velocity in the last mark) */
+    int64_t wall0;                      /* (hos_now_ns at frame 0) */
     uint32_t syncs_input, syncs_view, syncs_link;
     float sync_largest;                 /* (metres, Link's largest correction) */
     double sync_total;
@@ -134,14 +146,28 @@ typedef struct {
        Debug tab's age switch and teleport (movie_prep_step); prep 1 while that goes on) */
     int prep, want_child, want_dest, prep_tries, prep_step, prep_ticket;   /* (prep_step: 1 the age switch, 2 the teleport) */
     int64_t prep_at;
+    /* (then, there: Link put at the recording's first mark and facing and the camera at its first view, until he stands
+       still (movie_pose_step); pose 1 while that goes on) */
+    int pose;
+    MoviePose pose_st;
+    float last_face;                    /* (recording: the facing last written in a mark) */
     char path[1024], rec_path[1024], map[64];
 } MovieState;
 static MovieState S;
+enum { MOVIE_WANT_DEFAULT, MOVIE_WANT_FOLLOW };   /* (S.want) */
+#define MOVIE_VIEW_MIN 0.05f    /* (degrees: Follow's camera left where it is under it) */
+#define MOVIE_FOLLOW_LAG 2.0    /* (updates: the actor's direct set shows that many on) */
+#define MOVIE_FOLLOW_APART 0.01f   /* (metres: Follow's Link counted as apart past it) */
 
 /* (a replay's settings so far, under movie_lock: movie_options_play) */
 static int32_t movie_opt_v[MOVIE_OPTIONS];
 static uint32_t movie_opt_have;
 static char movie_last_path[1024];   /* (the last recording written: the menu's Last recording) */
+static char movie_why[128];   /* (why the last run-time playback was given up before its start, or did not end cleanly: the
+                                 menu's line; under movie_lock) */
+/* (the last playback's end, kept from its end until the next play starts, under movie_lock: what a poll after the end
+   reads, the playback's own state being reset then) */
+static struct { int over, clean, diverged; uint32_t frame, end, syncs; } movie_last;
 
 static void movie_reset(void) {   /* (under movie_lock: nothing recorded or played) */
     movie_tape_free(&S.tape);
@@ -186,7 +212,13 @@ static void movie_summary(const char *how) {
             "%u not met; %u of %u camera updates apart from it (its inputs at %u); %u frames had another count of reads", how,
             S.frame, S.tape.end, S.drifts, S.checked, S.menu_given, S.menu_missed, S.view_drifts, S.view_checked,
             S.input_drifts, S.resyncs);
-    if (S.sync)
+    hos_log("input: played in %.1f s of wall time and %.1f s of the game's; the recording %.1f s",
+            S.wall0 ? (double)(hos_now_ns() - S.wall0) / 1e9 : 0.0, S.by_clock && movie_clock() >= 0 ? (movie_clock() - S.clock0) / 60.0 : S.frame / 60.0, S.tape.end / 60.0);
+    if (S.follow)
+        hos_log("input: Follow: Link pinned at %u updates, before each the largest %.4f m and the mean %.4f m from the "
+                "recording; the camera put back at %u%s", S.syncs_link, (double)S.sync_largest,
+                S.syncs_link ? S.sync_total / S.syncs_link : 0.0, S.syncs_view, S.diverged ? "; diverged" : "");
+    else if (S.sync)
         hos_log("input: HOS_INPUT_SYNC: put back the camera's inputs at %u updates, the camera at %u and Link at %u (the "
                 "largest %.4f m, the mean %.4f m)%s", S.syncs_input, S.syncs_view, S.syncs_link, (double)S.sync_largest,
                 S.syncs_link ? S.sync_total / S.syncs_link : 0.0, S.diverged ? "; diverged" : "");
@@ -238,6 +270,14 @@ static void movie_finish(const char *how) {
     if (mode == MOVIE_PLAY && S.started && !S.over) {
         S.over = 1;
         movie_summary(how);
+    }
+    if (mode == MOVIE_PLAY) {   /* (kept for a poll after the end: hos_input_movie_status's last_*) */
+        movie_last.over = 1, movie_last.diverged = S.diverged;
+        movie_last.clean = S.started && !S.diverged && !strcmp(how, "over");
+        movie_last.frame = S.frame, movie_last.end = S.tape.end, movie_last.syncs = S.syncs_link;
+        if (!movie_last.clean)
+            snprintf(movie_why, sizeof movie_why, "The playback %s at frame %u of %u%s.", !strcmp(how, "over") ? "ended" : how,
+                     S.frame, S.tape.end, S.diverged ? " after it diverged" : "");
     }
     __atomic_store_n(&movie_mode, MOVIE_OFF, __ATOMIC_RELEASE);
     movie_reset();
@@ -338,7 +378,12 @@ static int movie_play_setup(const char *path, int sync, float sync_max) {
     snprintf(S.path, sizeof S.path, "%s", path);
     if (!movie_load(path)) return 0;
     S.sync = sync, S.sync_max = sync_max;
-    if (S.sync)
+    /* (a put is not free: the move of his controller lands late and runs its collision, and putting him back every
+       update for a millimetre made a drift of its own, 0.12 m an update, where the uncorrected replay stayed within 5 mm) */
+    const char *min = getenv("HOS_INPUT_SYNC_MIN");
+    S.sync_min = min && *min ? strtof(min, NULL) : 0.05f;
+    if (!(S.sync_min >= 0)) S.sync_min = 0.05f;
+    if (S.sync && !S.runtime)
         hos_log("input: HOS_INPUT_SYNC=%d: Link and the camera are put back where the replay leaves the recording, at every "
                 "%d-th update, while Link is within %.2f m (HOS_INPUT_SYNC_MAX)", S.sync, S.sync, (double)S.sync_max);
     return 1;
@@ -438,7 +483,27 @@ static void movie_start(double clock) {
        in a run measured uncapped (dev.py ab --route), Link and the camera put back at each update. No clock: each change
        of it a frame) */
     S.clock0 = clock, S.by_clock = clock >= 0;
-    if (realtime || timed)
+    S.wall0 = hos_now_ns();
+    /* (the mode: Follow when asked for (the benchmark's play), else by default for a running game's play with its drift
+       correction on (sync above 0) and HOS_INPUT_VERIFY unset; Verify otherwise: from the switches, sync 0 (the menu's
+       Drift correction Off, the bridge's sync=0, dev.py ab --sync 0), or HOS_INPUT_VERIFY=1) */
+    const char *verify = getenv("HOS_INPUT_VERIFY");
+    const int verify_on = verify && *verify && strcmp(verify, "0");
+    S.follow = movie_mode == MOVIE_PLAY && (S.want == MOVIE_WANT_FOLLOW || (S.want == MOVIE_WANT_DEFAULT && S.runtime &&
+                                                                            S.sync > 0 && !verify_on));
+    if (S.follow && !S.by_clock) {   /* (Follow is by the game clock: a build without the step's hook has none) */
+        S.follow = 0;
+        if (S.want == MOVIE_WANT_FOLLOW) {   /* (asked for (the benchmark): ended, not clean, saying why) */
+            movie_diverge(0, "Follow was asked for and needs the game clock, which this build does not read (the step's hook)");
+            S.over = 1;
+            return;
+        }
+        hos_log("input: playback: no game clock in this build (the step's hook): Verify, the game's physics corrected");
+    }
+    if (S.follow)
+        hos_log("input: Follow: Link and the camera are held to the recording by the game clock's time, at the run's own "
+                "speed (HOS_INPUT_VERIFY=1: the game's physics, corrected)");
+    else if (realtime || timed)
         hos_log("input: the game's step follows the wall clock here (%s): a %s follows the recording by the game clock's time, "
                 "not frame for frame; the 60 cap and the Per frame game speed make it the game's own", timed ? "a cap above 60" :
                 "Game speed Real time", movie_mode == MOVIE_RECORD ? "replay of this recording" : "replay");
@@ -632,6 +697,19 @@ int hos_input_movie_cam_begin(MovieCam *c, uint32_t *block, uint32_t *inputs) {
     AcquireSRWLockExclusive(&movie_lock);
     if (!movie_on()) {
         if (!S.started) S.cams_before++;
+        /* (a run-time playback putting Link at its start: the camera at the recording's first view, and the mouse camera
+           takes its angles (put): not counted) */
+        if (movie_mode == MOVIE_PLAY && S.pose && !S.started && S.tape.nview) {
+            const MovieView *w = movie_tape_view(&S.tape, 0, 0);
+            if (!w) w = &S.tape.view[0];
+            if (inputs && w->has_in) memcpy(inputs, w->in, sizeof w->in);
+            if (w->has_w) memcpy(block, w->w, sizeof w->w);
+            else memcpy(&block[MOVIE_VIEW_YAW], &w->yaw, 4), memcpy(&block[MOVIE_VIEW_PITCH], &w->pitch, 4);
+            movie_tape_cam(&S.tape, 0, 0, c);
+            c->moved = 0, c->dyaw = c->dpitch = 0, c->put = 1;
+            ReleaseSRWLockExclusive(&movie_lock);
+            return 1;
+        }
         ReleaseSRWLockExclusive(&movie_lock);
         return -1;
     }
@@ -662,13 +740,33 @@ int hos_input_movie_cam_begin(MovieCam *c, uint32_t *block, uint32_t *inputs) {
                     if (w->has_w) memcpy(block, w->w, sizeof w->w);
                     else memcpy(&block[MOVIE_VIEW_YAW], &w->yaw, 4), memcpy(&block[MOVIE_VIEW_PITCH], &w->pitch, 4);
                 }
+                c->put = 1;
             } else if (!movie_view_inputs_same(w, inputs)) {   /* (what the camera eases to is made from: apart before the camera is) */
                 if (!S.input_drifts)
                     hos_log("input: playback's camera inputs left the recording at its update %u (frame %u)", m, fr);
                 S.input_drifts++;
                 if (put && inputs) memcpy(inputs, w->in, sizeof w->in), S.syncs_input++;
             }
-            if (!movie_view_same(w, block)) {
+            float wy, wp;
+            const double ft = S.follow && !settle ? movie_clock() - S.clock0 : -1.0;
+            if (ft >= 0 && movie_tape_view_at(&S.tape, ft, &wy, &wp)) {
+                /* (Follow: the angles the recording has at the game clock's time, put back past MOVIE_VIEW_MIN degrees;
+                   the rest of the block is the camera's own) */
+                const float yaw = movie_word_float(block[MOVIE_VIEW_YAW]), pitch = movie_word_float(block[MOVIE_VIEW_PITCH]);
+                const float dy = movie_deg_apart(wy, yaw), dp = wp - pitch;
+                if (fabsf(dy) > MOVIE_VIEW_MIN || fabsf(dp) > MOVIE_VIEW_MIN) {
+                    if (!S.view_drifts)
+                        hos_log("input: playback's camera left the recording at its update %u (frame %u, time %.2f): yaw %.4f "
+                                "pitch %.4f, the recording's %.4f %.4f", m, fr, ft, (double)yaw, (double)pitch, (double)wy,
+                                (double)wp);
+                    S.view_drifts++;
+                    if (put) {
+                        memcpy(&block[MOVIE_VIEW_YAW], &wy, 4), memcpy(&block[MOVIE_VIEW_PITCH], &wp, 4);
+                        S.syncs_view++;
+                        c->put = 1;
+                    }
+                }
+            } else if (!movie_view_same(w, block)) {
                 if (!S.view_drifts)
                     hos_log("input: playback's camera left the recording at its update %u (frame %u): yaw %.9g pitch %.9g, the "
                             "recording's %.9g %.9g", m, fr, (double)v.yaw, (double)v.pitch, (double)w->yaw,
@@ -678,6 +776,7 @@ int hos_input_movie_cam_begin(MovieCam *c, uint32_t *block, uint32_t *inputs) {
                     if (w->has_w) memcpy(block, w->w, sizeof w->w);
                     else memcpy(&block[MOVIE_VIEW_YAW], &w->yaw, 4), memcpy(&block[MOVIE_VIEW_PITCH], &w->pitch, 4);
                     S.syncs_view++;
+                    c->put = 1;
                 }
             }
         }
@@ -814,7 +913,6 @@ static void movie_anchor(int gap) {
 /* (under movie_lock, at Link's update: a playback started at run time takes Link to the recording's age and map before it
    starts, the Debug tab's age switch and then its teleport, each asked again after 12 s and given up after the third; once
    he is there and nothing loads or plays, the start is the frame after his next update, as from a save's load) */
-static char movie_why[128];   /* (why the last run-time playback was given up before its start: the menu's line) */
 static void movie_prep_step(void) {
     int event = 0, loading = 0, child = 0;
     char map[64] = "";
@@ -825,7 +923,17 @@ static void movie_prep_step(void) {
     if (step != S.prep_step) S.prep_step = step, S.prep_tries = 0;   /* (each step its own tries, asked at once) */
     const int asking = S.prep_tries && now - S.prep_at < 12000000000LL;
     if (!step) {
-        S.prep = 0, S.updates = 0, S.prep_ticket = 0;   /* (there: the start after his next update) */
+        S.prep_ticket = 0;
+        if (S.tape.nm) {   /* (there: put at the recording's first mark and view, then the start once he stands still) */
+            const MovieMark *m0 = &S.tape.m[0];
+            S.pose = 1;
+            memset(&S.pose_st, 0, sizeof S.pose_st);
+            hos_log("input: playback: Link is in %s, the recording's start: put at its first mark (%.3f %.3f %.3f%s) and the "
+                    "camera at its first view, from his next update once he stands still", map, (double)m0->pos[0],
+                    (double)m0->pos[1], (double)m0->pos[2], m0->has_face ? ", its facing" : "");
+            return;
+        }
+        S.prep = 0, S.updates = 0;   /* (there: the start after his next update) */
         hos_log("input: playback: Link is in %s, the recording's start: from his next update", map);
         return;
     }
@@ -846,24 +954,93 @@ static void movie_prep_step(void) {
     snprintf(movie_why, sizeof movie_why, "Link could not be taken to %s (%s): not played.", S.tape.map,
              step == 1 ? "the age switch did not take" : "the teleport did not take");
     hos_log("input: playback: %s", movie_why);
+    movie_last.over = 1, movie_last.clean = 0, movie_last.end = S.tape.end;
     __atomic_store_n(&movie_mode, MOVIE_OFF, __ATOMIC_RELEASE);
     movie_reset();
 }
 
-/* Link's update, his position after it: recorded as a mark, or held to the recording's; 1 (and *to) when HOS_INPUT_SYNC asks
-   for him to be put back there */
-int hos_input_movie_link(const float pos[3], float to[3]) {
+/* (under movie_lock) Follow: Link pinned at every update to where the recording has him by the game clock's time. The
+   actor's own direct set (no sweep) shows two updates on, after his own move of the update between, so he is set where the
+   recording has him MOVIE_FOLLOW_LAG updates of game time on, less one update of its velocity then, and his velocity is set
+   to that (a velocity left to his controller ran away: in the air he fell faster at every update while set back). The
+   distance before each pin is what the end reports */
+static int movie_follow(const float pos[3], double now, double prev_update, uint32_t k, uint32_t fr, float to[3],
+                        float *to_face, float to_vel[3]) {
+    float want[3];
+    const double t = now - S.clock0;
+    if (now < 0 || S.diverged || !movie_tape_pos_at(&S.tape, t, want)) return 0;
+    const float d = movie_dist(pos, want);
+    /* (pinned at every S.sync-th update, as Verify corrects: the bridge's and the menu's interval; past the settle) */
+    const int pin = S.checked < MOVIE_SETTLE || S.sync <= 1 || k % (uint32_t)S.sync == 0;
+    if (++S.checked > MOVIE_SETTLE) {
+        if (d > MOVIE_FOLLOW_APART) {
+            if (!S.drifts)
+                hos_log("input: playback left the recording at Link's update %u (frame %u, time %.2f): %.4f m apart",
+                        S.checked - 1, fr, t, (double)d);
+            S.drifts++;
+        }
+        if (pin) {
+            S.syncs_link++, S.sync_total += d;
+            if (d > S.sync_largest) S.sync_largest = d;
+        }
+        if (d > S.sync_max) {
+            char why[96];
+            snprintf(why, sizeof why, "Link %.3f m from the recording, past HOS_INPUT_SYNC_MAX (%.2f m)", (double)d,
+                     (double)S.sync_max);
+            movie_diverge(fr, why);
+            return 0;
+        }
+    }
+    if (!pin) return 0;
+    const double step = prev_update >= 0 && now > prev_update && now - prev_update < 4.0 ? now - prev_update : 1.0;
+    const double t2 = t + MOVIE_FOLLOW_LAG * step;
+    float at2[3], before[3];
+    if (!movie_tape_pos_at(&S.tape, t2, at2)) return 0;
+    const MovieMark *m = movie_tape_mark(&S.tape, t2 > 0 ? (uint32_t)t2 : 0, UINT32_MAX);
+    if (m && m->has_vel) memcpy(to_vel, m->vel, sizeof m->vel);
+    else if (movie_tape_pos_at(&S.tape, t2 - step, before))
+        for (int c = 0; c < 3; c++) to_vel[c] = (at2[c] - before[c]) * (float)(60.0 / step);
+    else memset(to_vel, 0, sizeof(float) * 3);
+    for (int c = 0; c < 3; c++) to[c] = at2[c] - to_vel[c] * (float)(step / 60.0);
+    if (m && m->has_face) *to_face = m->face;
+    return 1;
+}
+
+/* Link's update, his position (and velocity: NULL none) after it: recorded as a mark, or held to the recording's. 1 when he
+   is to be put: at *to, turned to *to_face (NaN: not turned); *exact 1 (Follow) by the actor's own direct set with his
+   velocity set to *to_vel, 0 (Verify) by his controller's move */
+int hos_input_movie_link(const float pos[3], float face, const float *vel, float to[3], float *to_face, float to_vel[3],
+                         int *exact) {
+    *to_face = NAN, *exact = 0;
     if (movie_mode_now() == MOVIE_OFF) return 0;
     int put = 0;
     AcquireSRWLockExclusive(&movie_lock);
     if (S.prep && movie_mode == MOVIE_PLAY && !S.started) {   /* (to the recording's start first: no update counted yet) */
-        movie_prep_step();
+        if (!S.pose) {
+            movie_prep_step();
+        } else {   /* (there: Link put at the first mark until he stands still in it) */
+            int event = 0, loading = 0, child = 0;
+            const int busy = !game_state(&event, &loading, &child) || event || loading;
+            const MovieMark *m0 = &S.tape.m[0];
+            const int r = movie_pose_step(&S.pose_st, m0, pos, busy, to, to_face);
+            if (r == MOVIE_POSE_PUT) put = 1;
+            else if (r == MOVIE_POSE_READY || r == MOVIE_POSE_GIVEN_UP) {
+                char faced[64] = "";
+                if (m0->has_face && isfinite(face))
+                    snprintf(faced, sizeof faced, ", facing %.4f rad from its", (double)movie_face_apart(face, m0->face));
+                hos_log("input: playback: Link %s after %u updates, %.4f m from the recording's first mark%s: from his next "
+                        "update", r == MOVIE_POSE_READY ? "stands still" : "did not stand still", S.pose_st.updates,
+                        (double)movie_dist(pos, m0->pos), faced);
+                S.pose = 0, S.prep = 0, S.updates = 0;
+            }
+        }
         ReleaseSRWLockExclusive(&movie_lock);
-        return 0;
+        return put;
     }
     const double now = movie_clock();
     if (!S.updates) S.link_clock = now;   /* (the frame he was first updated in: the start is the next) */
     const int gap = S.last_update_clock >= 0 && now >= 0 ? (int)(now - S.last_update_clock + 0.5) : 0;
+    const double prev_update = S.last_update_clock;
     S.last_update_clock = now;
     const uint32_t k = S.updates++ - S.k0;
     if (!movie_on()) {
@@ -876,13 +1053,19 @@ int hos_input_movie_link(const float pos[3], float to[3]) {
         return 0;
     }
     const uint32_t fr = movie_hook_frame(), at = movie_at_step(&S.link_at, fr);
-    if (S.rec && (!S.have_pos || memcmp(pos, S.last_pos, sizeof S.last_pos))) {
-        char line[160];
-        movie_write(line, movie_mark_line(line, sizeof line, fr, at, k, pos));
+    if (S.rec && (!S.have_pos || memcmp(pos, S.last_pos, sizeof S.last_pos) || (isfinite(face) && face != S.last_face) ||
+                  (vel && memcmp(vel, S.last_vel, sizeof S.last_vel)))) {
+        char line[256];
+        movie_write(line, movie_mark_line(line, sizeof line, fr, at, k, pos, face, vel));
         memcpy(S.last_pos, pos, sizeof S.last_pos);
+        S.last_face = face;
+        if (vel) memcpy(S.last_vel, vel, sizeof S.last_vel);
         S.have_pos = 1;
     }
-    if (movie_mode == MOVIE_PLAY) {
+    if (movie_mode == MOVIE_PLAY && S.follow) {
+        put = movie_follow(pos, now, prev_update, k, fr, to, to_face, to_vel);
+        *exact = put;
+    } else if (movie_mode == MOVIE_PLAY) {
         const MovieMark *m = movie_tape_mark(&S.tape, fr, at);
         if (m) {
             S.checked++;
@@ -891,7 +1074,9 @@ int hos_input_movie_link(const float pos[3], float to[3]) {
                game's move of his controller lands an update late, so the update after the start still finds him where he
                stood. Those are not counted: not apart, not corrections, not a divergence) */
             const int first = S.runtime && S.checked <= MOVIE_SETTLE;
-            if (first && memcmp(pos, m->pos, sizeof m->pos) && !S.diverged) {
+            /* (his facing, where the mark has it: put back with his position, or alone when only it is apart) */
+            const int face_apart = m->has_face && isfinite(face) && fabsf(movie_face_apart(face, m->face)) > 0.05f;
+            if (first && (movie_dist(pos, m->pos) > S.sync_min || face_apart) && !S.diverged) {
                 memcpy(to, m->pos, sizeof m->pos);
                 put = 1;
             } else if (memcmp(pos, m->pos, sizeof m->pos)) {
@@ -911,13 +1096,27 @@ int hos_input_movie_link(const float pos[3], float to[3]) {
                         snprintf(why, sizeof why, "Link %.3f m from the recording, past HOS_INPUT_SYNC_MAX (%.2f m)", (double)d,
                                  (double)S.sync_max);
                         movie_diverge(fr, why);
-                    } else if (S.sync && k % (uint32_t)S.sync == 0) {
+                    } else if (S.sync && k % (uint32_t)S.sync == 0 && d > S.sync_min) {
                         memcpy(to, m->pos, sizeof m->pos);
                         put = 1, S.syncs_link++, S.sync_total += d;
                         if (d > S.sync_largest) S.sync_largest = d;
                     }
                 }
             }
+            /* (his facing on its own, whether or not his position drifted: a position within HOS_INPUT_SYNC_MIN is not
+               put back, but a facing apart still is, in place where he stands: not a distance) */
+            int turned = 0;
+            if (!put && face_apart && S.sync && !S.diverged && k % (uint32_t)S.sync == 0) {
+                memcpy(to, pos, sizeof to[0] * 3);
+                put = turned = 1;
+            }
+            /* (the game's move of his controller lands an update late: he is put where the recording has him that
+               many updates on (the mark of that update, when he moved then), so the update between is not lost) */
+            if (put && !turned) {
+                const size_t ahead = (size_t)(m - S.tape.m) + 1;
+                if (ahead < S.tape.nm && S.tape.m[ahead].f <= fr + 1) memcpy(to, S.tape.m[ahead].pos, sizeof to[0] * 3);
+            }
+            if (put && m->has_face) *to_face = m->face;
         }
     }
     ReleaseSRWLockExclusive(&movie_lock);
@@ -1012,9 +1211,15 @@ int hos_input_record_start(const char *path, int route) {
         return 0;
     }
     movie_reset();
+    /* (a route session, dev.py route record --here: HOS_INPUT_ROUTE set and nothing recorded from the load. A recording
+       started in it is a route, to HOS_INPUT_HERE when no path is named: Link's pose and the camera where it starts are
+       its first mark and view, its map where he is, its save HOS_INPUT_SAVE's) */
+    const char *here = getenv("HOS_INPUT_HERE"), *route_env = getenv("HOS_INPUT_ROUTE");
+    const int session = route_env && *route_env && strcmp(route_env, "0");
     if (path && *path) snprintf(S.rec_path, sizeof S.rec_path, "%s", path);
+    else if (session && here && *here) snprintf(S.rec_path, sizeof S.rec_path, "%s", here);
     else movie_default_path(S.rec_path, sizeof S.rec_path);
-    S.rec = 1, S.route = route != 0, S.runtime = 1;
+    S.rec = 1, S.route = route != 0 || session, S.runtime = 1;
     hos_log("input: recording to %s from Link's next update%s", S.rec_path, S.route ? " (a route: no guest words)" : "");
     __atomic_store_n(&movie_mode, MOVIE_RECORD, __ATOMIC_RELEASE);
     ReleaseSRWLockExclusive(&movie_lock);
@@ -1030,10 +1235,27 @@ void hos_input_record_stop(void) {
 /* A playback of path (NULL: the last recording made) from Link's next update, put back at every sync-th update while
    within sync_max metres (sync 0: never). 1 started; 0 something recorded or played already; -1 no such file, or not a
    recording; -2 the recording starts on a map no teleport goes to */
+static int movie_play_start(const char *path, int sync, float sync_max, int want);
+
 int hos_input_play_start(const char *path, int sync, float sync_max) {
-    movie_why[0] = 0;
+    return movie_play_start(path, sync, sync_max, MOVIE_WANT_DEFAULT);
+}
+
+/* A playback of path in Follow, whatever HOS_INPUT_VERIFY says (the benchmark's route: followed the same way on every PC);
+   as hos_input_play_start otherwise. It stops at its start, said in the log, when Follow cannot be had (no game clock) */
+int hos_input_play_follow(const char *path) {
+    return movie_play_start(path, 1, 1.0f, MOVIE_WANT_FOLLOW);
+}
+
+static int movie_play_start(const char *path, int sync, float sync_max, int want) {
+    if (path && strlen(path) >= sizeof S.path) {   /* (a path the playback cannot hold whole: refused, never cut) */
+        hos_log("input: playback: a path of %zu bytes is past the %zu it can hold: not played", strlen(path), sizeof S.path - 1);
+        return -1;
+    }
     movie_mode_now();
     AcquireSRWLockExclusive(&movie_lock);
+    movie_why[0] = 0;
+    memset(&movie_last, 0, sizeof movie_last);   /* (a new play: the last one's end forgotten) */
     if (movie_mode != MOVIE_OFF) {
         ReleaseSRWLockExclusive(&movie_lock);
         return 0;
@@ -1072,12 +1294,12 @@ int hos_input_play_start(const char *path, int sync, float sync_max) {
             hos_log("input: playback: %s starts in %s, which no teleport goes to, and Link is in %s: not played", file,
                     S.tape.map, here);
             r = -2;
-        } else if (other_map || other_age) {
-            S.prep = 1;
+        } else if (other_map || other_age || S.tape.nm) {
+            S.prep = 1;   /* (taken there first, then put at the first mark: movie_prep_step) */
         }
     }
     if (r == 1) {
-        S.runtime = 1;
+        S.runtime = 1, S.want = want;
         hos_log("input: playback of %s from Link's next update", file);
         __atomic_store_n(&movie_mode, MOVIE_PLAY, __ATOMIC_RELEASE);
     } else {
@@ -1093,6 +1315,8 @@ void hos_input_play_stop(void) {
         if (S.started) movie_finish("stopped");
         else {   /* (stopped while Link is taken there: the age switch or teleport asked and not taken yet, not taken later) */
             if (S.prep_ticket) game_teleport_cancel(S.prep_ticket);
+            movie_last.over = 1, movie_last.clean = 0, movie_last.end = S.tape.end;
+            snprintf(movie_why, sizeof movie_why, "The playback was stopped before its start.");
             __atomic_store_n(&movie_mode, MOVIE_OFF, __ATOMIC_RELEASE), movie_reset();
         }
     }
@@ -1116,8 +1340,11 @@ double hos_input_movie_clock(void) {
 /* what is recorded or played now, for the menu's rows and the bridge's status */
 void hos_input_movie_status(HosInputMovieStatus *out) {
     memset(out, 0, sizeof *out);
-    const int mode = movie_mode_now();
+    movie_mode_now();   /* (decided first; read again under the lock with the fields) */
     AcquireSRWLockExclusive(&movie_lock);
+    const int mode = movie_mode;
+    out->last_over = movie_last.over, out->last_clean = movie_last.clean, out->last_diverged = movie_last.diverged;
+    out->last_frame = movie_last.frame, out->last_end = movie_last.end, out->last_syncs = movie_last.syncs;
     out->mode = mode == MOVIE_RECORD ? 1 : mode == MOVIE_PLAY ? 2 : 0;
     out->started = S.started, out->held = S.held, out->diverged = S.diverged;
     out->frame = S.frame, out->end = S.tape.end;

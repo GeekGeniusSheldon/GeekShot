@@ -322,11 +322,66 @@ pub const DESTINATIONS: &[Destination] = &[
         at("InsideGanonCastle", "Entrance", "Dm_SY_BancChangeArrive_InsideGanonCastle_01"),
         at("InsideGanonCastle", "Entrance", "Dm_SY_BancChangeArrive_InsideGanonCastle_01"),
     ),
+    // (appended, so no destination before it moved: a bridge's `teleport to=N` and a recording's action 1000 + N keep
+    // their place; the Cheats list shows it with the overworld's, [`MENU_ORDER`])
+    // (Hyrule Field as Link comes out of the Market: the drawbridge's start, the benchmark's second area)
+    both(
+        "Hyrule Field (Market side)",
+        at("HyruleField_Child", "HyruleField_FrontOfMarket", "Dm_SY_BancChangeArrive"),
+        at("HyruleField_Adult", "HyruleField_FrontOfMarket", "Dm_SY_BancChangeArrive"),
+    ),
 ];
 
 /// The destination the age switch reloads through when Link's map is none of them: the Market (the Temple of Time is
 /// in it).
 pub const MARKET: usize = 3;
+
+/// Hyrule Field as Link comes out of the Market (`HyruleField_FrontOfMarket`): the last destination, shown last of the
+/// overworld's ([`MENU_ORDER`]).
+pub const MARKET_SIDE_FIELD: usize = 31;
+
+/// The destinations as a list shows them (the Cheats tab's Teleport to): each a [`DESTINATIONS`] index, the overworld's
+/// first (the Market side of Hyrule Field last of them), then the dungeons'.
+pub const MENU_ORDER: [usize; 32] = [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    MARKET_SIDE_FIELD,
+    19,
+    20,
+    21,
+    22,
+    23,
+    24,
+    25,
+    26,
+    27,
+    28,
+    29,
+    30,
+];
+
+/// The destination of a list's place `choice` ([`MENU_ORDER`]), `None` past its last.
+#[must_use]
+pub fn menu_destination(choice: usize) -> Option<usize> {
+    MENU_ORDER.get(choice).copied()
+}
 
 /// A destination's maps for the child and the adult (`hos_game_destination`), `None` past the last.
 #[must_use]
@@ -1871,17 +1926,69 @@ mod tests {
 
     #[test]
     fn the_destinations_are_the_menus() {
-        assert_eq!(DESTINATIONS.len(), 31);
+        assert_eq!(DESTINATIONS.len(), 32);
         assert_eq!(DESTINATIONS[MARKET].name, "Market");
         assert_eq!(destination_maps(16), Some((None, Some("GerudoFortress_Adult"))), "the fortress has no child map");
         assert_eq!(destination_maps(4), Some((Some("HyruleCastle"), Some("GanonCastle"))));
-        assert_eq!(destination_maps(31), None);
+        assert_eq!(destination_maps(32), None);
+        assert_eq!(DESTINATIONS[MARKET_SIDE_FIELD].name, "Hyrule Field (Market side)");
+        // (the list shows each destination once, the Market side after Desert Colossus)
+        let mut shown = MENU_ORDER.to_vec();
+        shown.sort_unstable();
+        assert_eq!(shown, (0..DESTINATIONS.len()).collect::<Vec<_>>());
+        assert_eq!(DESTINATIONS[menu_destination(18).unwrap()].name, "Desert Colossus");
+        assert_eq!(menu_destination(19), Some(MARKET_SIDE_FIELD));
+        assert_eq!(DESTINATIONS[menu_destination(20).unwrap()].name, "Inside the Deku Tree");
+        assert_eq!(menu_destination(32), None);
         for d in DESTINATIONS {
             for a in [d.child, d.adult].into_iter().flatten() {
                 // (each string fits its 128 bytes of the request's block, its NUL included)
                 assert!(a.map.len() < 128 && a.start.len() < 128 && a.boot.len() < 128, "{}", d.name);
             }
         }
+    }
+
+    /// The destinations before the Market side of Hyrule Field was added keep their numbers: a bridge's `teleport to=N`
+    /// and a recording's action 1000 + N made before take Link where they did.
+    #[test]
+    fn old_destination_numbers_keep_their_places() {
+        let before = [
+            "Kokiri Forest",
+            "Hyrule Field",
+            "Kakariko Village",
+            "Market",
+            "Hyrule Castle",
+            "Lost Woods",
+            "Sacred Forest Meadow",
+            "Lake Hylia",
+            "Graveyard",
+            "Death Mountain Trail",
+            "Death Mountain Crater",
+            "Goron City",
+            "Zora's River",
+            "Zora's Domain",
+            "Zora's Fountain",
+            "Gerudo Valley",
+            "Gerudo Fortress",
+            "Haunted Wasteland",
+            "Desert Colossus",
+            "Inside the Deku Tree",
+            "Dodongo's Cavern",
+            "Jabu-Jabu's Belly",
+            "Forest Temple",
+            "Fire Temple",
+            "Water Temple",
+            "Shadow Temple",
+            "Spirit Temple",
+            "Bottom of the Well",
+            "Ice Cavern",
+            "Gerudo Training Ground",
+            "Ganon's Castle",
+        ];
+        for (i, name) in before.iter().enumerate() {
+            assert_eq!(DESTINATIONS[i].name, *name, "destination {i}");
+        }
+        assert_eq!(MARKET_SIDE_FIELD, before.len(), "the new one is after them");
     }
 
     #[test]

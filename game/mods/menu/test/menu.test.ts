@@ -415,6 +415,7 @@ const PLACED: Record<string, readonly string[]> = {
     "ray_tracing_preset", "> ray_tracing_settings", "anisotropic_filtering", "shadow_resolution", "shadow_steady_fit",
     "character_shadow_bias", "sun_shadow_bias", "grass_distance", "> sim_turf_settings", "> fog_settings",
     "tree_shadow_smoothing", "tree_shadow_radius", "# more", "> graphics_post", "gpu_device", "headset",
+    "# benchmark", "benchmark_preset", "run_benchmark", "last_benchmark",
   ],
   // (the Graphics tab's other sections, a page each)
   graphics_post: [

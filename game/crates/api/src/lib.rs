@@ -19,6 +19,8 @@
 //! - [`game_languages`]: the game's languages, and those the mods add (`gameLanguages`) for the run.
 //! - `themes`: the Menu themes, the built-in ones and those the mods add (`themes`) for the run.
 
+#[cfg(feature = "runtime")]
+pub mod benchmark;
 pub mod bindings;
 #[cfg(feature = "runtime")]
 pub mod call;

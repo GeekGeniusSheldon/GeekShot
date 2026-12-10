@@ -99,6 +99,7 @@ doc = """Moves an actor, as the game's own events move one: a character's contro
 params = [
   { name = "actor", type = "Actor", doc = "The actor, from the list or an event." },
   { name = "position", type = "Vec3", doc = "Where it goes, in metres." },
+  { name = "options", type = "PositionOptions", optional = true, doc = "How: `exact` sets a character there at once, with no collision; left out, its controller's move or its body's transform." },
 ]
 returns = { type = "bool", doc = "True when the write is taken (made at the actor's next update); false when it cannot be now." }
 throws = ["LimitError"]

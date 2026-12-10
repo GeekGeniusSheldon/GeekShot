@@ -1062,5 +1062,21 @@
  "Sharper: a good floor at 1440p and above.": "Чётче: хороший минимум для 1440p и выше.",
  "Lets the renderer adjust the 3D resolution automatically between the configured minimum (50% by default) and 100% (92% with DLSS, FSR 4 and XeSS, whose 100% is their Native AA) when the GPU is busy, including with frame generation.": "Позволяет рендереру автоматически менять 3D-разрешение между заданным минимумом (по умолчанию 50%) и 100% (92% с DLSS, FSR 4 и XeSS, у которых 100% — это их Native AA), когда GPU загружен, в том числе с генерацией кадров.",
  "The frame rate Dynamic resolution holds, frame generation's frames not counted, never above the Game frame rate cap. Auto: the cap (with V-Sync, no higher than the display's refresh), or the display's refresh when Uncapped.": "Частота кадров, которую держит динамическое разрешение, без кадров генерации кадров, никогда выше ограничения частоты кадров игры. Авто: ограничение (с V-Sync не выше частоты обновления экрана), а без ограничения — частота обновления экрана.",
- "Game's own goes no lower than 50%, so Dynamic resolution stops at 50% here. 33% works with the other upscalers, 42% with all but NVIDIA DLSS.": "Собственный апскейлер игры не опускается ниже 50%, поэтому динамическое разрешение здесь останавливается на 50%. 33% работает с другими апскейлерами, 42% — со всеми, кроме NVIDIA DLSS."
+ "Game's own goes no lower than 50%, so Dynamic resolution stops at 50% here. 33% works with the other upscalers, 42% with all but NVIDIA DLSS.": "Собственный апскейлер игры не опускается ниже 50%, поэтому динамическое разрешение здесь останавливается на 50%. 33% работает с другими апскейлерами, 42% — со всеми, кроме NVIDIA DLSS.",
+ "Benchmark": "Бенчмарк",
+ "Benchmark settings": "Настройки бенчмарка",
+ "Your settings": "Ваши настройки",
+ "Your own graphics settings, as they are now (V-Sync off and no frame rate cap, as for every benchmark).": "Ваши текущие настройки графики (вертикальная синхронизация выключена и без ограничения частоты кадров, как в любом бенчмарке).",
+ "The settings Run benchmark measures with: yours, or one of the presets for comparing PCs. A preset holds for the benchmark alone; every benchmark runs with V-Sync off and no frame rate cap.": "Настройки, с которыми измеряет «Запустить бенчмарк»: ваши или один из пресетов для сравнения ПК. Пресет действует только на время бенчмарка; любой бенчмарк идёт с выключенной вертикальной синхронизацией и без ограничения частоты кадров.",
+ "Run benchmark": "Запустить бенчмарк",
+ "Run": "Запустить",
+ "The game starts again into a new game of its own (your saves are not opened), runs through the Market, Hyrule Field and Zora's Domain, then starts again into your game and shows the results. About three minutes.": "Игра перезапускается в отдельную новую игру (ваши сохранения не открываются), проходит Рынок, Хайрульское поле и Владения Зора, затем перезапускается в вашу игру и показывает результаты. Около трёх минут.",
+ "The game starts again into the benchmark, then back into your game. Unsaved progress is lost. Run it?": "Игра перезапустится в бенчмарк, а затем вернётся в вашу игру. Несохранённый прогресс будет потерян. Запустить?",
+ "Last results": "Последние результаты",
+ "Show": "Показать",
+ "Shows the results of the last benchmark.": "Показывает результаты последнего бенчмарка.",
+ "1280x720, with no upscaler and no frame generation. Your own settings are not changed.": "1280x720, без апскейлера и без генерации кадров. Ваши настройки не меняются.",
+ "1920x1080, with no upscaler and no frame generation. Your own settings are not changed.": "1920x1080, без апскейлера и без генерации кадров. Ваши настройки не меняются.",
+ "2560x1440, with no upscaler and no frame generation. Your own settings are not changed.": "2560x1440, без апскейлера и без генерации кадров. Ваши настройки не меняются.",
+ "3840x2160, with no upscaler and no frame generation. Your own settings are not changed.": "3840x2160, без апскейлера и без генерации кадров. Ваши настройки не меняются."
 }

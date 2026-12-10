@@ -27,7 +27,7 @@ def line(**kw):
     return json.dumps(kw)
 
 
-HEAD = dict(format="ls-input-recording/1", fps=60, start=120, source="longshot", **{"from": "play"}, build="v1.2 (source 1a2b3c4d)",
+HEAD = dict(format="ls-input-recording/2", fps=60, start=120, source="longshot", **{"from": "play"}, build="v1.2 (source 1a2b3c4d)",
             fixed_time="1767225600", step="per frame", camera_before=3, link_before=1, clock=2183.0,
             map="KokiriForest_Child", age="child", profile="route", save="kokiri-start")
 GOOD = [line(**HEAD),
@@ -36,7 +36,7 @@ GOOD = [line(**HEAD),
         line(f=9, cmd="pad", frames=10, bits="0x101", buttons="A+L", lx=0, ly=32767, rx=0, ry=0, fl="0x10002", fc="0x0", fh=1),
         line(f=0, cmd="cam", n=0, i=0, native=1, free=1, held=0, dyaw=0.5, dpitch=-0.25),
         line(f=0, cmd="view", n=0, i=0, yaw=5.25, pitch=0),
-        line(f=0, cmd="mark", n=0, i=0, pos=[0, 2, -3]),
+        line(f=0, cmd="mark", n=0, i=0, pos=[0, 2, -3], face=-1.5, vel=[0.5, -9.75, 4.25]),
         line(f=5, cmd="motion", n=103, dt=5000000, v=[0.5] * 18),
         line(f=5, cmd="gyro", c=29, i=0, live=3, top=103, upto=3),
         line(f=12, cmd="action", a=1005),
@@ -64,6 +64,8 @@ def main():
         "a key twice": GOOD + ['{"f":1,"cmd":"view","n":1,"i":0,"yaw":"c2aa0000c2aa0000","yaw":1,"pitch":0}'],
         "a NaN": GOOD + ['{"f":1,"cmd":"view","n":1,"i":0,"yaw":NaN,"pitch":0}'],
         "an infinity": GOOD + ['{"f":1,"cmd":"mark","n":1,"i":0,"pos":[Infinity,0,0]}'],
+        "a velocity not a list": GOOD + [line(f=1, cmd="mark", n=1, i=0, pos=[0, 0, 0], vel=4.5)],
+        "a version 1 header": [line(**dict(HEAD, format="ls-input-recording/1"))] + GOOD[1:],
     }
     for what, lines in bad.items():
         check(routes.check_lines(lines, str(saves)), "a route with %s passed" % what)

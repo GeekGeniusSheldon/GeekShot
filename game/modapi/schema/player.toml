@@ -109,7 +109,10 @@ finite, is refused. A later write to him wins, in the frame or while an earlier 
 write, made with it. A move he does not take within three frames is dropped; a later write that joins it \
 starts the three frames again for the whole write, so its earlier fields wait longer too. Not a change of \
 map: that is the game's own event's."""
-params = [{ name = "position", type = "Vec3", doc = "Where he goes, in metres." }]
+params = [
+  { name = "position", type = "Vec3", doc = "Where he goes, in metres." },
+  { name = "options", type = "PositionOptions", optional = true, doc = "How: `exact` sets him there at once, with no collision; left out, his controller's move." },
+]
 returns = { type = "bool", doc = "True when the move is taken (made at his next update); false when it cannot be now." }
 
 [[function]]

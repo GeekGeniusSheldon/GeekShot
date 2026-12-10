@@ -83,8 +83,18 @@ pub const DEV_MODS_VAR: &str = "LONGSHOT_DEV_MODS";
 pub const SAFE_START_VAR: &str = "LONGSHOT_SAFE_START";
 /// The variable `play --set` sets: the mods' settings for that play alone (the game's `run_set.rs`).
 pub const SET_VAR: &str = "LONGSHOT_SET";
-/// The switches of a play's first start alone ([`Host::start`]'s `again`): `--safe-start` and `--set`.
-pub const ONE_OFF_VARS: [&str; 2] = [SAFE_START_VAR, SET_VAR];
+/// The variable that has the game run its built-in benchmark, and who asked: `cli` (`play --benchmark`: the game logs
+/// its result and quits; longshot-builder's benchmark.rs reads it) or `menu` (the menu's request file: the game shows
+/// it, then restarts into the game).
+pub const BENCHMARK_VAR: &str = "LONGSHOT_BENCHMARK";
+/// The benchmark's passes over its areas, `1` to `10`.
+pub const BENCHMARK_PASSES_VAR: &str = "LONGSHOT_BENCHMARK_PASSES";
+/// The benchmark's preset: `720p`, `1080p`, `1440p`, `4k`, or empty for the player's own settings.
+pub const BENCHMARK_PRESET_VAR: &str = "LONGSHOT_BENCHMARK_PRESET";
+/// The switches of a play's first start alone ([`Host::start`]'s `again`): `--safe-start`, `--set` and the benchmark's
+/// (a restart never runs the benchmark again).
+pub const ONE_OFF_VARS: [&str; 5] =
+    [SAFE_START_VAR, SET_VAR, BENCHMARK_VAR, BENCHMARK_PASSES_VAR, BENCHMARK_PRESET_VAR];
 /// How many times in a row the game is built and started again after it asked for a build over its channel
 /// (`restart` with `build`, [`crate::channel`]) and exited normally. A restart without a build is not counted, and
 /// starts the count again.

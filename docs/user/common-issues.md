@@ -242,7 +242,10 @@ the game found. On Linux the game raises the driver's limit itself.
    upscaler and frame rate cap the same between runs.
 5. **Keep the log from the slow run** (and from the earlier version, after an update), and say where the FPS dropped.
    Every 600 frames it writes a `vk: status:` line with the video memory in use against what the driver allows.
-6. **To find out why,** follow [Report slow performance](performance-report.md): the game measures itself while it is
+6. **Run the benchmark** (**Graphics → Benchmark → Run benchmark**, [the benchmark](graphics-and-controls.md#the-benchmark)):
+   the same places measured the same way every time, so you can compare settings, drivers and versions, and send its
+   results (its **Copy** button) with a report.
+7. **To find out why,** follow [Report slow performance](performance-report.md): the game measures itself while it is
    slow.
 
 [Search performance reports](https://git.magicbean.dev/MagicBeanDev/Longshot/issues?q=performance)

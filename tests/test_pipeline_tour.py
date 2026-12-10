@@ -103,7 +103,8 @@ def source(tour, a):
     # the live input: "!cheat <action>", the Debug tab's actions (the inventory)
     if not re.search(r'if \(!strncmp\(line, "!cheat ", 7\)\) game_live_cheat\(atoi\(line \+ 7\)\)', hid):
         fail("host/nn_hid.c's live input no longer reads \"!cheat <action>\"")
-    if "TELEPORT => TELEPORT_ACTION + index(choice(TELEPORT_TO)" not in cheats or a["teleport"] != 1000:
+    # (the menu lists the places in its own order; the action is by the destination's number, as the bridge's)
+    if "TELEPORT_ACTION + i32::try_from(game_core::travel::menu_destination(i as usize)" not in cheats or a["teleport"] != 1000:
         fail("the cheats mod's Teleport and TELEPORT_ACTION (%d) differ" % a["teleport"])
     if "SWITCH_AGE => AGE_ACTION" not in cheats or a["age"] != 999:
         fail("the cheats mod's Switch age and AGE_ACTION (%d) differ" % a["age"])
@@ -226,8 +227,13 @@ def routes(tour, a):
     if len(route.plan_stops(a, "all")) != len(route.plan_stops(a, "child")) + len(route.plan_stops(a, "adult")):
         fail("the child and adult parts are not the whole route")
     for part in ("child-dungeons", "adult-dungeons"):
-        if not route.plan_stops(a, part) or any(i < a["dungeons"] for _, i in route.plan_stops(a, part)):
+        if not route.plan_stops(a, part) or any(a["menu_place"][i] < a["dungeons"] for _, i in route.plan_stops(a, part)):
             fail("%s visits the overworld" % part)
+    # (the dungeon split is by the menu's Dungeons heading, not the destination number: Hyrule Field (Market side), the
+    #  last number, is overworld, Inside the Deku Tree a dungeon)
+    names = lambda part: {a["teleports"][i][0] for _, i in route.plan_stops(a, part)}
+    if "Hyrule Field (Market side)" not in names("child-overworld") or "Inside the Deku Tree" not in names("child-dungeons"):
+        fail("the overworld and dungeon parts are not split by the menu's Dungeons heading")
     for age in ("child", "adult"):   # (a stop the game does not teleport out of goes last in its age)
         names = [a["teleports"][i][0] for g, i in route.plan_stops(a, "all") if g == age]
         for last in route.LAST:

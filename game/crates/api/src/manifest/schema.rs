@@ -360,6 +360,10 @@ fn setting() -> J {
             ),
         ),
         (
+            "closesMenu",
+            json!({"type": "boolean", "description": "(Longshot's own area mods only; button) its press closes the Insert menu first"}),
+        ),
+        (
             "stopsAtEnds",
             json!({"type": "boolean", "description": "(Longshot's own area mods only) a choice held at its ends"}),
         ),

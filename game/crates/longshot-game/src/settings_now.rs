@@ -376,6 +376,13 @@ impl DocOptions {
         self.doc().value_text(key).map(str::to_owned)
     }
 
+    /// A key's text for this run: the run's own (`--set`, `--settings`, `LONGSHOT_SET`, a benchmark preset's) over the
+    /// file's line.
+    #[must_use]
+    pub fn run_line(&self, key: &str) -> Option<String> {
+        lock(&self.overrides).get(key).cloned().or_else(|| self.file_line(key))
+    }
+
     /// Every key with a line, in the file's order.
     #[must_use]
     pub fn keys(&self) -> Vec<String> {
@@ -1135,7 +1142,25 @@ pub fn open() -> Arc<DocOptions> {
         let schema = settings_file::Schema::native();
         let mut bad = Vec::new();
         let (files, cli, env) = (crate::modtool::run_settings().1, crate::run_set::cli(), crate::run_set::env());
-        let overrides = settings_file::overrides(&schema, &cli, &files, &env, &mut bad);
+        let mut overrides = settings_file::overrides(&schema, &cli, &files, &env, &mut bad);
+        // (a benchmark run: its own settings over every other override of the run, each one beaten said;
+        // the launch options the host reads itself said too)
+        crate::run_set::benchmark_launch_conflicts(host_sys::paths::switch);
+        let held = crate::run_set::benchmark_final();
+        if !held.is_empty() {
+            let none = std::collections::BTreeMap::new();
+            let mine = settings_file::overrides(&schema, &held, &[], &none, &mut bad);
+            for (line, text) in &mine {
+                if let Some((_, other)) = overrides.iter().find(|(l, t)| l == line && t != text) {
+                    host_sys::log::warn(&format!(
+                        "benchmark: --set, --settings or a switch sets {line} to {other}: the benchmark's {text} holds"
+                    ));
+                    api::benchmark::mark_conflict(&format!("{line}={other} (not used)"));
+                }
+            }
+            overrides.retain(|(l, _)| !mine.iter().any(|(m, _)| m == l));
+            overrides.splice(0..0, mine);
+        }
         for b in &bad {
             host_sys::log::warn(&format!("game: a setting for this run left out: {b}"));
         }

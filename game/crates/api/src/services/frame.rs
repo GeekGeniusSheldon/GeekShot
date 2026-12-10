@@ -164,6 +164,9 @@ impl ApiServices for Services {
     fn stats(&self) -> &dyn bindings::StatsApi {
         self
     }
+    fn benchmark(&self) -> &dyn bindings::BenchmarkApi {
+        self
+    }
     fn i18n(&self) -> &dyn bindings::I18nApi {
         self
     }

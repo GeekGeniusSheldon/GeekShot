@@ -38,6 +38,8 @@ static FREE_CAMERA: AtomicBool = AtomicBool::new(false);
 static SPEED_PERCENT: AtomicI32 = AtomicI32::new(100);
 /// Heart protection (`HOS_OPT_CHEAT_HEARTS`, or the test runs' switch when the menu has none). Off by default.
 static HEART_PROTECTION: AtomicBool = AtomicBool::new(false);
+/// The benchmark's heart protection ([`set_benchmark_hearts`]), over the row's. Off by default.
+static BENCHMARK_HEARTS: AtomicBool = AtomicBool::new(false);
 /// Invincible (the Cheats mod's row): Link takes no hit at all (`crate::invincible`). Off by default.
 static INVINCIBLE: AtomicBool = AtomicBool::new(false);
 /// The Debug tab's action waiting for Link's next update (`HOS_OPT_CHEAT_ACTION`'s take), 0 none.
@@ -137,10 +139,19 @@ pub fn set_heart_protection(on: bool) {
     HEART_PROTECTION.store(on, Ordering::Relaxed);
 }
 
-/// Whether heart protection is on (`hos_game_hearts_enabled`): an input movie's, while one plays and holds it, else
-/// the row's.
+/// Sets the benchmark's own heart protection (`api::benchmark`, for a whole benchmark run): Link takes no damage
+/// whatever the Cheats row says, so nothing ends a run early. Off by default.
+pub fn set_benchmark_hearts(on: bool) {
+    BENCHMARK_HEARTS.store(on, Ordering::Relaxed);
+}
+
+/// Whether heart protection is on (`hos_game_hearts_enabled`): the benchmark's, else an input movie's while one plays
+/// and holds it, else the row's.
 #[must_use]
 pub fn hearts_protected() -> bool {
+    if BENCHMARK_HEARTS.load(Ordering::Relaxed) {
+        return true;
+    }
     match movie::get(movie::Knob::Hearts) {
         Some(v) if v >= 0 => v != 0,
         _ => HEART_PROTECTION.load(Ordering::Relaxed), // (-1: the recording left it untouched)
@@ -461,8 +472,12 @@ pub fn player_update(g: &mut GuestCtx<'_>, actor: u64) {
     // read with nothing recorded or played
     if host_sys::movie::active() {
         let pos = read_vec3_f32(actor, layout::ACTOR_POS).unwrap_or([0.0; 3]);
-        if let Some(to) = host_sys::movie::link(pos)
-            && !put_link(g, components, to)
+        let face = link_facing(actor);
+        if let Some(put) = host_sys::movie::link(pos, face, crate::player::vel(actor))
+            && !match put.vel {
+                Some(vel) => pin_link(g, actor, put.to, vel),
+                None => put_link(g, actor, components, put.to, put.face),
+            }
             && !SYNC_SAID.swap(true, Ordering::Relaxed)
         {
             log::info("input: HOS_INPUT_SYNC: Link's character controller was not found: he is not put back");
@@ -772,10 +787,44 @@ fn controller_moves() -> bool {
         .is_some_and(|f| mem::read::<u64>(layout::CONTROLLER_VTABLE, layout::CONTROLLER_MOVE_SLOT) == Some(f.0))
 }
 
+/// Link's facing (`actor` his): `atan2` of his facing's x and z in radians, 0 toward +z, as the flight takes it; `None`
+/// when not read or not a number.
+fn link_facing(actor: u64) -> Option<f32> {
+    let x = layout::ACTOR_FACING_X.read(actor)?;
+    let z = layout::ACTOR_FACING_Z.read(actor)?;
+    let yaw = x.atan2(z);
+    (yaw.is_finite() && (x != 0.0 || z != 0.0)).then_some(yaw)
+}
+
+/// A replay's Follow pin: Link set at `pos` by the actor's own direct set (`SeqOneShotSetPlayerPos`'s: no sweep, shown two
+/// updates on), and his velocity set to `vel` on his controller and its body: left to the controller, a fall's speed
+/// grew at every update while he was set back.
+fn pin_link(g: &mut GuestCtx<'_>, actor: u64, pos: [f32; 3], vel: [f32; 3]) -> bool {
+    let arg = g.sp().wrapping_sub(layout::PUT_GAP);
+    if !write_position(arg, pos) || crate::call::actors::set_position_direct(g, actor, arg).is_err() {
+        return false;
+    }
+    let controller =
+        crate::actors::controller_with(actor, crate::layout::actors::CCT_SET_VELOCITY_SLOT, Location::actors_cctSetVelocity);
+    if let Some(c) = controller
+        && write_position(arg, vel)
+    {
+        let _ = crate::call::actors::cct_set_velocity(g, c, arg);
+    }
+    if let Some(body) = crate::player::cct_body(actor)
+        && write_position(arg, vel)
+    {
+        let _ = crate::call::actors::body_set_velocity(g, body, arg);
+    }
+    true
+}
+
 /// (issue 1113, `HOS_INPUT_SYNC`) Link put at `pos` through the game's own move of his character controller, as
 /// Mark and Return do, so his physics body moves with him (`game_put_link`); `false` when the controller or the move is
 /// not there.
-pub fn put_link(g: &mut GuestCtx<'_>, components: u64, pos: [f32; 3]) -> bool {
+/// With `face`, Link (`actor`) is turned to it as the flight turns him: the rotation the move gives his controller
+/// ([`flight_rotation`]) and his pose once ([`flight_pose`]) are that yaw.
+pub fn put_link(g: &mut GuestCtx<'_>, actor: u64, components: u64, pos: [f32; 3], face: Option<f32>) -> bool {
     let Some(controller) = player_controller(components) else { return false };
     if !controller_moves() {
         return false;
@@ -784,12 +833,15 @@ pub fn put_link(g: &mut GuestCtx<'_>, components: u64, pos: [f32; 3]) -> bool {
     if !write_position(arg, pos) {
         return false;
     }
+    let turn = face.filter(|f| f.is_finite() && actor != 0);
     set_hold(|h| {
-        h.pose_actor = 0;
-        h.controller = 0;
+        h.pose_actor = if turn.is_some() { actor } else { 0 };
+        h.controller = if turn.is_some() { controller } else { 0 };
+        h.yaw = turn.unwrap_or(h.yaw);
     });
     let lr = g.lr();
     let _ = calls::cct_change_position(g, controller, arg, lr);
+    set_hold(|h| h.controller = 0);
     true
 }
 
@@ -1615,3 +1667,4 @@ mod tests {
         }
     }
 }
+

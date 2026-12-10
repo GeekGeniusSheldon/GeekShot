@@ -83,14 +83,33 @@ static START: Mutex<Option<Start>> = Mutex::new(None);
 /// written; with none, the player's own saves, untouched.
 #[must_use]
 pub fn choose_saves(loader: &Loader) -> profiles::Run {
-    let mods: Vec<profiles::ProfileMod> = loader
-        .rows()
-        .iter()
-        .filter(|r| !r.system && loader.loads(&r.id))
-        .filter_map(|r| loader.manifest(&r.id))
-        .map(|m| profiles::ProfileMod::of(&m))
-        .collect();
-    let run = saves_in(&mods, paths::dir(Dir::Saves), &api::disk::OsDisk);
+    let base = paths::dir(Dir::Saves);
+    // (a benchmark run, armed here from the builder's switches: a new game in a profile of its own, emptied first,
+    // whatever the player's mods are: api::benchmark)
+    let benchmark = api::benchmark::arm(paths::switch, base.as_deref()).is_some() && {
+        log_benchmark_settings();
+        // (one that cannot be emptied stops the run: it would go on in the last run's saves; the start plays in the
+        // player's own saves as any other until the stop ends it)
+        match base.as_deref().map(|b| api::benchmark::fresh_profile(&profiles::profiles_dir(b))) {
+            Some(Err(why)) => {
+                api::benchmark::stop_at_start(&why);
+                false
+            }
+            _ => true,
+        }
+    };
+    let mods: Vec<profiles::ProfileMod> = if benchmark {
+        vec![benchmark_profile_mod(loader)]
+    } else {
+        loader
+            .rows()
+            .iter()
+            .filter(|r| !r.system && loader.loads(&r.id))
+            .filter_map(|r| loader.manifest(&r.id))
+            .map(|m| profiles::ProfileMod::of(&m))
+            .collect()
+    };
+    let run = saves_in(&mods, base, &api::disk::OsDisk);
     *CHOSEN.lock().unwrap_or_else(PoisonError::into_inner) = Some(run.clone());
     if let (Some(folder), Some(base)) = (run.profile.folder.as_deref(), run.base.as_deref()) {
         // (the store's root as the services take it: <saves>/modstore, the user folder's when the saves are there)
@@ -109,22 +128,97 @@ pub fn choose_saves(loader: &Loader) -> profiles::Run {
     run
 }
 
+/// The benchmark run's effective settings, in one log line at its start (the start's snapshot: the file's lines with
+/// the run's own over them): the preset, the pacing (cap, V-Sync), the output and render sizes, the upscaler and frame
+/// generation, and a launch option the host reads over them.
+fn log_benchmark_settings() {
+    let Some(run) = api::benchmark::run() else { return };
+    let doc = crate::settings_now::open();
+    let fps_max = paths::switch("HOS_FPS_MAX");
+    host_sys::log::info(&benchmark_settings_line(
+        run.preset.as_deref(),
+        host_sys::features::output_size(),
+        fps_max.as_deref(),
+        |key| doc.run_line(key),
+    ));
+}
+
+/// [`log_benchmark_settings`]'s line: `line`, a system/graphics key's options-file line in the run; a choice shown by
+/// its option's label.
+fn benchmark_settings_line(
+    preset: Option<&str>,
+    (w, h): (u32, u32),
+    fps_max: Option<&str>,
+    line: impl Fn(&str) -> Option<String>,
+) -> String {
+    let shown = |key: &str| line(key).map_or_else(|| "default".to_owned(), |v| graphics_choice_label(key, &v));
+    let fps_max = fps_max.map_or(String::new(), |v| format!(" (HOS_FPS_MAX={v} over it)"));
+    format!(
+        "benchmark: run settings: preset {}; frame_rate_cap={}{fps_max}, vsync={}; output {w}x{h} (output_res={}); \
+         resolution={}; upscaler (dlss)={}; window scaling filter (upscaling)={}; frame_generation={} ({}); \
+         handheld_profile={}",
+        preset.unwrap_or("none (the player's own)"),
+        shown("frame_rate_cap"),
+        shown("vsync"),
+        shown("output_res"),
+        shown("resolution"),
+        shown("dlss"),
+        shown("upscaling"),
+        shown("frame_generation"),
+        shown("frame_generation_multiplier"),
+        shown("handheld_profile"),
+    )
+}
+
+/// System/graphics's `key`'s options-file `value` as its row shows it: a choice's option label, else the value.
+fn graphics_choice_label(key: &str, value: &str) -> String {
+    use api::settings::decl::SettingKind;
+    let decl = crate::registry::NATIVE_MODS
+        .iter()
+        .filter(|m| m.manifest().id.as_ref() as &str == "system/graphics")
+        .flat_map(|m| m.manifest().settings.iter())
+        .find(|d| d.key.as_ref() as &str == key);
+    let label = decl.and_then(|d| match &d.kind {
+        SettingKind::Choice { choices, .. } => {
+            let n = value.trim().parse::<i64>().ok()?;
+            let i = usize::try_from(d.native.read(n)).ok()?;
+            choices.get(i).map(|c| (*c).to_owned())
+        }
+        _ => None,
+    });
+    label.unwrap_or_else(|| value.to_owned())
+}
+
+/// The benchmark's profile as a mod of its own would make it (`system~benchmark`, api::benchmark::PROFILE): the system
+/// mod's version when it loads.
+fn benchmark_profile_mod(loader: &Loader) -> profiles::ProfileMod {
+    const ID: &str = "system/benchmark";
+    profiles::ProfileMod {
+        id: ID.to_owned(),
+        version: loader.manifest(ID).map(|m| m.version).unwrap_or_default(),
+        separate: true,
+        save_flags: false,
+    }
+}
+
 /// The title skip (`api::title_skip`), armed at `game_init` before the game reads its title: when a loading system
 /// mod's `system.titleSkip` toggle is on for this start (the run's own value, else its options line, else its
 /// default). The launcher's slot alone arms nothing.
 pub fn arm_title_skip(loader: &Loader) {
     let options: Arc<dyn api::settings::OptionsFile> = crate::options::early_doc();
-    let on = loader.rows().iter().filter(|r| r.system && loader.loads(&r.id)).any(|r| {
-        let Some(m) = loader.manifest(&r.id) else { return false };
-        let Some(key) = m.system.as_ref().and_then(|s| s.title_skip.clone()) else { return false };
-        let text = crate::mod_tests::setting_switch(&r.id, &key)
-            .or_else(|| crate::run_set::get(&r.id, &key))
-            .or_else(|| options.line(&key));
-        match text.as_deref().map(str::trim) {
-            Some(t) => matches!(t, "1" | "true" | "on"),
-            None => m.settings.iter().any(|s| s.id == key && s.default == serde_json::Value::Bool(true)),
-        }
-    });
+    // (none in a benchmark run: it starts a new game from the title)
+    let on = api::benchmark::run().is_none()
+        && loader.rows().iter().filter(|r| r.system && loader.loads(&r.id)).any(|r| {
+            let Some(m) = loader.manifest(&r.id) else { return false };
+            let Some(key) = m.system.as_ref().and_then(|s| s.title_skip.clone()) else { return false };
+            let text = crate::mod_tests::setting_switch(&r.id, &key)
+                .or_else(|| crate::run_set::get(&r.id, &key))
+                .or_else(|| options.line(&key));
+            match text.as_deref().map(str::trim) {
+                Some(t) => matches!(t, "1" | "true" | "on"),
+                None => m.settings.iter().any(|s| s.id == key && s.default == serde_json::Value::Bool(true)),
+            }
+        });
     api::title_skip::arm(on);
 }
 
@@ -261,8 +355,9 @@ pub fn loader_config(game_dir: &Path, hosts: &Hosts) -> LoaderConfig {
         features: api::services::features::present(groups, crate::hosts::drawn()),
         system_table: api::system::table(),
         native: &crate::registry::NATIVE_MODS,
-        // (the switch, or the Mods tab's Safe start asked for this start: taken, so the next start has its mods)
-        safe_start: crate::safe_start::take(no_mods) || no_mods,
+        // (the switch, or the Mods tab's Safe start asked for this start: taken, so the next start has its mods; a
+        // benchmark preset's run too: no player mod in its numbers, their list untouched, the start after it has them)
+        safe_start: crate::safe_start::take(no_mods) || no_mods || benchmark_without_mods(paths::switch),
         switch: paths::switch,
         confined,
         held_why: crate::host::held_why,
@@ -270,6 +365,18 @@ pub fn loader_config(game_dir: &Path, hosts: &Hosts) -> LoaderConfig {
         trust_request: None,
         systems_off: systems_off(crate::settings_now::open().file_line("discord_status").as_deref()),
     }
+}
+
+/// Whether this start is a benchmark preset's run (`read`: a switch's value), which loads no player mod: the loader's
+/// safe start (system mods alone, the player's list neither read for this start nor written), said in the log.
+fn benchmark_without_mods(read: impl Fn(&str) -> Option<String>) -> bool {
+    let preset = api::benchmark::run_of(read).is_some_and(|r| r.preset.is_some());
+    if preset {
+        host_sys::log::info(
+            "benchmark: a preset's run: no player mods this start (as a safe start); the next has them",
+        );
+    }
+    preset
 }
 
 /// The built-in mods an older build's options turned off: `discord_status=0` (the Discord status, before it was the
@@ -622,6 +729,30 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn the_benchmark_settings_line_says_each_setting_by_its_label() {
+        let lines = |key: &str| {
+            match key {
+                "frame_rate_cap" => Some("6"), // (its line: index 8 Uncapped, first -2)
+                "vsync" => Some("2"),
+                "output_res" => Some("1920x1080"),
+                "resolution" => Some("1"),
+                "dlss" => Some("6"),
+                "upscaling" => Some("0"),
+                "frame_generation" => Some("0"),
+                _ => None,
+            }
+            .map(str::to_owned)
+        };
+        let got = benchmark_settings_line(Some("1080p"), (1920, 1080), Some("60"), lines);
+        assert_eq!(
+            got,
+            "benchmark: run settings: preset 1080p; frame_rate_cap=Uncapped (HOS_FPS_MAX=60 over it), vsync=Off; \
+             output 1920x1080 (output_res=1920x1080); resolution=100%; upscaler (dlss)=Off (no upscaling); \
+             window scaling filter (upscaling)=Off; frame_generation=Off (default); handheld_profile=default"
+        );
+    }
+
     /// `p` as a whole path here: as it is on Unix, under a drive on Windows, where `/u` is only rooted and the
     /// profile's folder, made whole (`std::path::absolute`), takes the current drive.
     fn whole(p: &str) -> PathBuf {
@@ -706,5 +837,25 @@ mod tests {
         assert!(!run.profile.vanilla_compatible, "a save.flags mod's profile");
         assert_eq!(save_storage_root(), Some(dir.join("modstore")));
         assert!(disk.read(&dir.join("profile.json"), 1 << 16).is_ok(), "its record, in the launcher's folder");
+    }
+}
+
+#[cfg(test)]
+mod benchmark_tests {
+    use super::benchmark_without_mods;
+
+    #[test]
+    fn a_benchmark_presets_run_loads_no_player_mods() {
+        let vars = |from: &'static str, preset: &'static str| {
+            move |k: &str| match k {
+                api::benchmark::FROM_VAR => Some(from.to_owned()),
+                api::benchmark::PRESET_VAR => Some(preset.to_owned()),
+                _ => None,
+            }
+        };
+        assert!(benchmark_without_mods(vars("menu", "1080p")));
+        assert!(benchmark_without_mods(vars("cli", "4k")));
+        assert!(!benchmark_without_mods(vars("menu", "")), "the player's own settings: their mods too");
+        assert!(!benchmark_without_mods(vars("", "1080p")), "no benchmark: the player's list");
     }
 }

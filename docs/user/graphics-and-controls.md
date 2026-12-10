@@ -123,6 +123,9 @@ preset.
 | | Post-processing | Opens the Post-processing page; the link shows the ReShade preset | — |
 | | GPU device | Auto, or each graphics card by name (after a restart) | Auto |
 | | VR Headset | Off, On: the game on a screen in an OpenXR headset (after a restart; [what it needs](advanced.md#headset)) | Off |
+| | Benchmark settings | Your settings, 720p, 1080p, 1440p, 4K: what Run benchmark measures with. A preset is that output resolution with no upscaler and no frame generation, for the benchmark alone; every benchmark runs with V-Sync off and no frame rate cap ([the benchmark](#the-benchmark)) | 1080p |
+| | Run benchmark | Starts the game again into the benchmark, then back into your game with its results ([the benchmark](#the-benchmark)) | — |
+| | Last results | Shows the last benchmark's results (only once a benchmark has run) | — |
 | | ReShade preset | Applies a built-in or imported preset to the gameplay scene before the HUD. Includes twenty Clarity looks for the game, depth effects and an HDR preset. See [ReShade FX presets](reshade-presets.md). | Off |
 | | User preset file | A ReShade INI from the profile's `reshade/presets` folder (with User selected). | No preset |
 | | Rescan ReShade presets | Refreshes the user preset list and reloads the selected file (with User selected). | — |
@@ -253,6 +256,44 @@ the cheats: flight through walls, a free camera, teleport, the time of day, the 
 also turns **Autosave** off. Cheats that mods bring are on their pages of the Mods tab. The tab's **Developer** page
 holds workarounds to try when a helper asks you to. The **FPS counter** is on the **Graphics** tab, under
 **Global**.
+
+## The benchmark
+
+**Graphics → Benchmark → Run benchmark** measures how fast the game runs on your PC, the same way every time, so you
+can compare settings, drivers or PCs. The game starts again into a new game of its own (your saves are not opened and
+nothing is kept), skips the opening, and goes to two demanding places in turn: the **Market** with its crowd, then
+**Hyrule Field** as Link comes out of the Market. In each, at noon, Link stands still for 10 seconds, runs forward for
+5, stands for 10, runs for 5 and stands for 10 while every frame is timed. Then a recorded route plays: Link is taken to
+**Zora's Domain** and walks through it while it is timed. It plays at real speed, Link and the camera held to the recording, so every PC sees the same walk. Link takes no damage. It takes about three minutes, with **Benchmark v0.1** in the top left corner and the FPS counter on **Dev**; the controller, the mouse, the
+keyboard and the menu do nothing until it ends (closing the window stops it). Keep the game's window in front: a timed
+place whose frames stop for over a second (the window behind another, with **Pause in background** on) is timed again
+from its start, and a run that cannot time it whole stops. Then the game starts again into your game and shows the
+results, or, when the run stopped, why:
+
+- **Avg FPS**: the average frame rate.
+- **1% low** and **0.1% low**: the frame rates of the slowest 1% and 0.1% of frames. Lower lows than the average mean
+  stutter.
+- **p99 ms** and **Max ms**: the frame time 99% of frames beat, and the slowest frame.
+- **Hitches**: frames over 50 ms and over three times the usual frame, the stutters you see (a shader built for the
+  first time is one).
+- **Still FPS** and **Moving FPS**: the average frame rate while Link stands, and while he runs (on the **All** row,
+  over every place).
+
+Above them it says what it ran on: the benchmark's version, Longshot's, the GPU and driver, the CPU, the size drawn and
+the upscaler, and the settings. **Copy** puts all of it on the clipboard as text, **Open logs** opens the folder of the
+game's logs (each run's log keeps its result).
+
+**Benchmark settings** chooses what it measures with: **Your settings** as they are, or a preset (**720p**, **1080p**,
+**1440p**, **4K**) that sets that output resolution with no upscaler and no frame generation, and every other row of
+the Graphics and Display tabs (filtering, grass, shadows, post-processing, HDR, the CRT filter and the rest) at its default, for the benchmark alone: use
+a preset to compare PCs. Your screen's rows (fullscreen, monitor) and the HUD's placement stay yours. Every benchmark
+runs with V-Sync off, no frame rate cap, no fast-forward, Autosave off and Skip cinematics on, so it measures the PC,
+not the cap; a setting you give it on the command line does not change these. A launch option that caps the frame rate
+or scales the picture (`HOS_FPS_MAX`, `HOS_RES_SCALE`) is named in the results' **Settings** line as a change. **Last results**, there once a benchmark has run, shows the last results again.
+
+From a terminal, `longshot-builder play --benchmark` runs it and prints the results instead (the program in your
+Longshot version's folder; `--preset 1080p` for a preset, `--passes 3` to go round three times, `--benchmark-out
+results.json` to keep them as JSON). It exits with 0 when the run finished.
 
 ## About some settings
 

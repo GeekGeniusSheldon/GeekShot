@@ -135,7 +135,19 @@ pub(crate) fn system_of(s: &LsFrameStats) -> Option<SystemInfo> {
         cpu: c_text(&s.cpu),
         gpu: c_text(&s.gpu),
         driver: c_text(&s.driver),
+        os: os_name().to_owned(),
     })
+}
+
+/// The operating system this build runs on, as people name it.
+#[must_use]
+fn os_name() -> &'static str {
+    match std::env::consts::OS {
+        "windows" => "Windows",
+        "macos" => "macOS",
+        "linux" => "Linux",
+        other => other,
+    }
 }
 
 /// A column's span, ns (`LS_STATS_COLUMNS` slots over the graph's 4 s).

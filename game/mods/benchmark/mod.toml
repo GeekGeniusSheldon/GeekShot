@@ -1,0 +1,67 @@
+#:schema https://longshot.magicbean.dev/schemas/mod.schema.json
+id = "system/benchmark"
+name = "Benchmark"
+version = "0.1.0"
+description = "The same short run through demanding areas, timed: the average frame rate, the 1% and 0.1% lows and the hitches of each, to compare settings and PCs."
+author = "Longshot"
+license = "GPL-3.0-or-later"
+api = "0.1"
+runtime = "js"
+entry = "src/main.tsx"
+# (state.write: the teleports of a run, which plays alone: never in a room of players)
+multiplayer = "host"
+# benchmark: the run's own API (its start, the clock's noon, its end); stats: the frames measured and what drew them;
+# state: the teleports and whether Link is in play; input.write: the controller taken for the run (input.pad claimed
+# while one runs); ui.window: the results; ui.hud: "Benchmark v0.1" over the run; storage: the results kept.
+permissions = ["benchmark", "stats.read", "stats.system", "state.read", "state.write", "input.read", "input.write",
+  "ui.window", "ui.hud", "storage"]
+system = { enabled = "always", required = true }
+
+[game]
+builds = ["*"]
+
+[[settings]]
+id = "benchmark_preset"
+type = "choice"
+options = ["Your settings", "720p", "1080p", "1440p", "4K"]
+hints = [
+  "Your own graphics settings, as they are now (V-Sync off and no frame rate cap, as for every benchmark).",
+  "1280x720, with no upscaler and no frame generation. Your own settings are not changed.",
+  "1920x1080, with no upscaler and no frame generation. Your own settings are not changed.",
+  "2560x1440, with no upscaler and no frame generation. Your own settings are not changed.",
+  "3840x2160, with no upscaler and no frame generation. Your own settings are not changed.",
+]
+default = 2
+label = "Benchmark settings"
+help = "The settings Run benchmark measures with: yours, or one of the presets for comparing PCs. A preset holds for the benchmark alone; every benchmark runs with V-Sync off and no frame rate cap."
+store = "options"
+place = { tab = "graphics", section = "benchmark", order = 0 }
+
+[[settings]]
+id = "run_benchmark"
+type = "button"
+label = "Run benchmark"
+help = "The game starts again into a new game of its own (your saves are not opened), runs through the Market, Hyrule Field and Zora's Domain, then starts again into your game and shows the results. About three minutes."
+verb = "Run"
+confirm = "The game starts again into the benchmark, then back into your game. Unsaved progress is lost. Run it?"
+place = { tab = "graphics", section = "benchmark", order = 10 }
+
+[[settings]]
+id = "last_benchmark"
+type = "button"
+label = "Last results"
+help = "Shows the results of the last benchmark."
+verb = "Show"
+closesMenu = true
+shownIf = "benchmark_has_results"
+place = { tab = "graphics", section = "benchmark", order = 20 }
+
+[[settings]]
+id = "benchmark_has_results"
+type = "toggle"
+label = "Has benchmark results"
+help = "Whether a benchmark has left results, set by the mod as it starts: Last results shows only then."
+default = false
+hidden = true
+store = "options"
+presetExempt = true

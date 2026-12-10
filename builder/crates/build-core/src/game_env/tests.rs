@@ -179,6 +179,22 @@ fn a_file_never_loads_code_or_names_the_sandbox_s_switches_in_another_case() {
     assert_eq!((e.get("LD_PRELOAD"), e.get("LONGSHOT_GAME_MODULE")), (None, None));
 }
 
+/// The benchmark's switches from no file, `HOS_ENV_FILE`'s or a player's: one there would start a benchmark at every
+/// start, restarts included.
+#[test]
+fn a_file_never_starts_the_benchmark() {
+    for name in BENCHMARK_NAMES {
+        for (any, windows) in [(false, false), (true, false), (true, true)] {
+            assert!(refused_on(name, "cli", any, windows).is_some(), "{name}, any {any}, Windows {windows}");
+        }
+    }
+    let text = "LONGSHOT_BENCHMARK=cli\nLONGSHOT_BENCHMARK_PASSES=2\nLONGSHOT_BENCHMARK_PRESET=4k\n";
+    for any in [false, true] {
+        let e = resolve_text(&|_| None, Some((text, any)), None);
+        assert!(BENCHMARK_NAMES.iter().all(|n| e.get(n).is_none()), "any {any}");
+    }
+}
+
 /// A real variable set, even empty, goes over the file (as the game's `getenv` saw it set).
 #[test]
 fn a_variable_set_empty_still_goes_first() {

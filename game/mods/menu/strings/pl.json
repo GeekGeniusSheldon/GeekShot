@@ -1048,5 +1048,21 @@
  "Sharper: a good floor at 1440p and above.": "Ostrzej: dobre minimum od 1440p wzwyż.",
  "Lets the renderer adjust the 3D resolution automatically between the configured minimum (50% by default) and 100% (92% with DLSS, FSR 4 and XeSS, whose 100% is their Native AA) when the GPU is busy, including with frame generation.": "Pozwala rendererowi automatycznie zmieniać rozdzielczość 3D między ustawionym minimum (domyślnie 50%) a 100% (92% z DLSS, FSR 4 i XeSS, których 100% to ich Native AA), gdy GPU jest obciążone, także z generowaniem klatek.",
  "The frame rate Dynamic resolution holds, frame generation's frames not counted, never above the Game frame rate cap. Auto: the cap (with V-Sync, no higher than the display's refresh), or the display's refresh when Uncapped.": "Liczba klatek, którą utrzymuje dynamiczna rozdzielczość, bez klatek z generowania klatek, nigdy powyżej limitu klatek gry. Auto: limit (z V-Sync nie wyżej niż odświeżanie ekranu) lub bez limitu odświeżanie ekranu.",
- "Game's own goes no lower than 50%, so Dynamic resolution stops at 50% here. 33% works with the other upscalers, 42% with all but NVIDIA DLSS.": "Własny tryb gry nie schodzi poniżej 50%, więc dynamiczna rozdzielczość zatrzymuje się tu na 50%. 33% działa z innymi upscalerami, 42% ze wszystkimi poza NVIDIA DLSS."
+ "Game's own goes no lower than 50%, so Dynamic resolution stops at 50% here. 33% works with the other upscalers, 42% with all but NVIDIA DLSS.": "Własny tryb gry nie schodzi poniżej 50%, więc dynamiczna rozdzielczość zatrzymuje się tu na 50%. 33% działa z innymi upscalerami, 42% ze wszystkimi poza NVIDIA DLSS.",
+ "Benchmark": "Benchmark",
+ "Benchmark settings": "Ustawienia benchmarku",
+ "Your settings": "Twoje ustawienia",
+ "Your own graphics settings, as they are now (V-Sync off and no frame rate cap, as for every benchmark).": "Twoje ustawienia grafiki w obecnej postaci (V-Sync wyłączony i bez limitu klatek, jak w każdym benchmarku).",
+ "The settings Run benchmark measures with: yours, or one of the presets for comparing PCs. A preset holds for the benchmark alone; every benchmark runs with V-Sync off and no frame rate cap.": "Ustawienia, z którymi mierzy Uruchom benchmark: Twoje lub jeden z presetów do porównywania komputerów. Preset obowiązuje tylko w benchmarku; każdy benchmark działa z wyłączonym V-Sync i bez limitu klatek.",
+ "Run benchmark": "Uruchom benchmark",
+ "Run": "Uruchom",
+ "The game starts again into a new game of its own (your saves are not opened), runs through the Market, Hyrule Field and Zora's Domain, then starts again into your game and shows the results. About three minutes.": "Gra uruchamia się ponownie we własnej nowej grze (Twoje zapisy nie są otwierane), przechodzi przez Rynek, Równinę Hyrule i Domenę Zora, potem wraca do Twojej gry i pokazuje wyniki. Około trzech minut.",
+ "The game starts again into the benchmark, then back into your game. Unsaved progress is lost. Run it?": "Gra uruchomi się ponownie w benchmarku, a potem wróci do Twojej gry. Niezapisany postęp zostanie utracony. Uruchomić?",
+ "Last results": "Ostatnie wyniki",
+ "Show": "Pokaż",
+ "Shows the results of the last benchmark.": "Pokazuje wyniki ostatniego benchmarku.",
+ "1280x720, with no upscaler and no frame generation. Your own settings are not changed.": "1280x720, bez upscalera i bez generowania klatek. Twoje ustawienia się nie zmieniają.",
+ "1920x1080, with no upscaler and no frame generation. Your own settings are not changed.": "1920x1080, bez upscalera i bez generowania klatek. Twoje ustawienia się nie zmieniają.",
+ "2560x1440, with no upscaler and no frame generation. Your own settings are not changed.": "2560x1440, bez upscalera i bez generowania klatek. Twoje ustawienia się nie zmieniają.",
+ "3840x2160, with no upscaler and no frame generation. Your own settings are not changed.": "3840x2160, bez upscalera i bez generowania klatek. Twoje ustawienia się nie zmieniają."
 }

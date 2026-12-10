@@ -3692,6 +3692,9 @@ builds.e0f3ccfa = { data = 0x84b45e18 }
 name = "actors.cctChangePosition" # (the character controller's position method)
 builds.e0f3ccfa = { fn = "f_806d2530" }
 [[location]]
+name = "actors.setPositionDirect" # (the actor's own position set: SeqOneShotSetPlayerPos's, flag 0 directly)
+builds.e0f3ccfa = { fn = "f_80964e70" }
+[[location]]
 name = "actors.cctChangeRotation"
 builds.e0f3ccfa = { fn = "f_806d8910" }
 [[location]]

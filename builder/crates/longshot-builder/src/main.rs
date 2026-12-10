@@ -1,7 +1,8 @@
 //! `longshot-builder`: a player's own dump to a game folder (docs/dev/reference/builder.md).
 //!
 //! ```text
-//! longshot-builder [play] [--profile <id | dir>] [--set <mod id>:<key>=<value> ...] [--] [game arguments]   (ensure_built, then the game: play.rs)
+//! longshot-builder [play] [--profile <id | dir>] [--set <mod id>:<key>=<value> ...]
+//!                  [--benchmark [--passes N] [--preset P] [--benchmark-out FILE]] [--] [game arguments]   (ensure_built, then the game: play.rs)
 //! longshot-builder build --profile <id | dir> [the profile's settings]   (the settings written, then ensure_built)
 //! longshot-builder check --game <file.nup | dump folder>
 //! longshot-builder verify (--profile <id | dir> | --out <folder>) [--repair]
@@ -46,6 +47,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 mod after;
+mod benchmark;
 mod dev;
 mod doctor;
 mod fetch_cmd;
@@ -60,10 +62,13 @@ mod single;
 
 const USAGE: &str =
     "usage: longshot-builder [play] [--profile <id | dir>] [--builds-dir <dir>] [--output ..] [--safe-start]
-                            [--set <mod id>:<key>=<value> ...] [--] [game arguments]
+                            [--set <mod id>:<key>=<value> ...]
+                            [--benchmark [--passes N] [--preset P] [--benchmark-out FILE]] [--] [game arguments]
                             (the profile's game folder built when it must be (build's routine, its events the
                             same), then the game started; by the name Longshot.exe or Longshot, or with no
-                            arguments in a version folder, it plays)
+                            arguments in a version folder, it plays; --benchmark: the game's benchmark, N passes
+                            (1 to 10, default 1), --preset 720p|1080p|1440p|4k or your settings, its results printed
+                            and, with --benchmark-out, written as JSON)
        longshot-builder build --profile <id | dir> [--builds-dir <dir>] [--game <file.nup | dump folder>] [--upscaler dlss,fsr4,xess|none]
                             [--language <code>] [--accept-licenses nvidia,amd,intel] [--prepare-shaders on|off]
                             [--streamline on|off] [--compile-shaders most|all] [--jobs N]
@@ -1241,6 +1246,10 @@ fn game_cmd(args: &[String]) -> ExitCode {
             }
         };
         let start = channel.passed.start.clone();
+        // (the menu's benchmark request, as play's starts take it: benchmark.rs)
+        if let Some(profile) = game_profile(&cmd) {
+            crate::benchmark::menu_start(&mut cmd, &profile);
+        }
         let paths = game_profile(&cmd).map(|profile| game_paths(&resolved(program), &profile));
         let (status, _) = game_start(
             &mut cmd,

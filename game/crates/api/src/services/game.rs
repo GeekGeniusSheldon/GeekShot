@@ -14,8 +14,8 @@ use game_sites::MainThread;
 
 use crate::bindings::{
     ActorInfo, Age, EventId, FilterId, FlagChange, GameApi, GameFlagsApi, GameMode, GamePaused, GameState, MagicMeter,
-    MapLoaded, MapLoading, PlayerApi, PlayerAttention, PlayerChanges, PlayerStat, PlayerState, SaveWriting, Song,
-    SongPlayed, SongSource, TextShown, Vec3,
+    MapLoaded, MapLoading, PlayerApi, PlayerAttention, PlayerChanges, PlayerStat, PlayerState, PositionOptions,
+    SaveWriting, Song, SongPlayed, SongSource, TextShown, Vec3,
 };
 use crate::call::{CallCx, ModId, Promise};
 use crate::error::{ApiError, ApiResult, ErrorClass};
@@ -612,9 +612,9 @@ impl PlayerApi for Services {
         self.player_set(cx, changes)
     }
 
-    fn set_position(&self, cx: &mut CallCx<'_>, position: &Vec3) -> ApiResult<bool> {
+    fn set_position(&self, cx: &mut CallCx<'_>, position: &Vec3, options: &PositionOptions) -> ApiResult<bool> {
         let Some(link) = game_core::player::actor() else { return Ok(false) };
-        self.actor_write_position(cx, link, position)
+        self.actor_write_position(cx, link, position, options.exact.unwrap_or(false))
     }
 
     fn kill(&self, cx: &mut CallCx<'_>) -> ApiResult<bool> {

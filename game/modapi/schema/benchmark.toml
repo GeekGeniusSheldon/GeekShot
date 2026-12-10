@@ -1,0 +1,117 @@
+# The module "longshot/benchmark": the built-in benchmark's run, for the system mod that drives it and shows its results
+# (game/mods/benchmark, TypeScript; #2501). Game side: api::benchmark (the run, armed at game_init from the builder's
+# LONGSHOT_BENCHMARK, its own save profile, Link's hearts) and api::services::benchmark; the fake game:
+# game/crates/modtool/src/testing_game/. System only: its permission, benchmark, is refused for a player's mod.
+
+[namespace]
+name = "benchmark"
+module = "longshot/benchmark"
+since = "0.1"
+doc = """The built-in benchmark: whether this start is a benchmark run, the request for one (the game starts again \
+into it), and its end (its results given to whoever asked: printed by Longshot Builder for `play --benchmark`, the \
+game started again into the player's own game after one the menu asked for). A benchmark run plays a new game in a save \
+folder of its own, emptied at its start, so the player's saves are never opened, and Link takes no damage for the whole \
+run. Needs `benchmark`, which only Longshot's own system mods may hold."""
+
+[[function]]
+name = "run"
+since = "0.1"
+permission = "benchmark"
+contexts = ["mod"]
+doc = """This start's benchmark run: who asked for it (`cli`: `longshot-builder play --benchmark`, which prints the \
+results and ends; `menu`: the game's own button, which starts the game again after it), how many passes over the \
+areas, the settings preset it was started with (null: the player's own settings), and `conflicts`: the launch options \
+and overrides that went against the run's own settings (`HOS_FPS_MAX`, a `--set` or switch a preset's setting beat), \
+each a sentence, also said in the log; empty for a clean run. Null when this start is no benchmark."""
+returns = { type = "value", doc = "`{ from, passes, preset, conflicts }`, or null." }
+ts = 'run(): { readonly from: "cli" | "menu"; readonly passes: number; readonly preset: string | null; readonly conflicts: readonly string[] } | null'
+
+[[function]]
+name = "request"
+since = "0.1"
+permission = "benchmark"
+contexts = ["mod"]
+doc = """Starts the game again into a benchmark run: the request written beside the player's saves, which Longshot \
+Builder takes (and deletes) at the next start, then the game's Restart now (everything saved first). The run starts \
+with the preset's settings for it alone (`720p`, `1080p`, `1440p` or `4k`: that output resolution with no upscaler \
+and no frame generation), or with the player's own (`""`); every run has V-Sync off and no frame rate cap. False when the request could not be written \
+(the run has no saves folder)."""
+params = [
+  { name = "passes", type = "int", doc = "Passes over the areas, 1 to 10." },
+  { name = "preset", type = "string", doc = "`720p`, `1080p`, `1440p`, `4k`, or `\"\"` for the player's own settings." },
+]
+returns = { type = "bool", doc = "True once written and the restart asked." }
+
+[[function]]
+name = "noon"
+since = "0.1"
+permission = "benchmark"
+contexts = ["mod"]
+doc = """Sets the world's clock to 12:00 at Link's next update in play, as the Cheats page's Time of day does: every \
+area of a benchmark is measured in the same light. Only in a benchmark run; false otherwise."""
+returns = { type = "bool", doc = "True once asked." }
+
+[[function]]
+name = "finish"
+since = "0.1"
+permission = "benchmark"
+contexts = ["mod"]
+doc = """Ends the benchmark run with its results: written to the game's log as one line (`benchmark: result` and the \
+results as JSON, which Longshot Builder reads after `play --benchmark`), then the game quits (`cli`) or starts again \
+into the player's own game (`menu`). Only in a benchmark run, once; false otherwise."""
+params = [{ name = "result", type = "value", doc = "The results: an object, at most 16 KB as JSON." }]
+returns = { type = "bool", doc = "True once taken." }
+
+[[function]]
+name = "stop"
+since = "0.1"
+permission = "benchmark"
+contexts = ["mod"]
+doc = """Ends the benchmark run without results: the reason written to the game's log (`benchmark: stopped:`), then \
+the game quits with exit code 3 (`cli`) or starts again into the player's own game (`menu`). Only in a benchmark run, \
+once; false otherwise."""
+params = [{ name = "why", type = "string", doc = "Why, a sentence: 1 to 200 characters." }]
+returns = { type = "bool", doc = "True once taken." }
+
+[[function]]
+name = "copy"
+since = "0.1"
+permission = "benchmark"
+contexts = ["mod"]
+doc = """Puts text on the system's clipboard: the results window's Copy (a run with no window has none)."""
+params = [{ name = "text", type = "string", doc = "The text: at most 64 KiB." }]
+returns = { type = "bool", doc = "True when it was given to the clipboard." }
+
+[[function]]
+name = "openLogs"
+since = "0.1"
+permission = "benchmark"
+contexts = ["mod"]
+doc = """Opens the game's logs folder, where each run's log keeps its result line, in the system's file browser: the \
+results window's Open logs. Longshot Builder opens it (the sandboxed game starts no program); false when the game was \
+not started by it."""
+returns = { type = "bool", doc = "True when the builder was asked to open it." }
+
+[[function]]
+name = "play"
+since = "0.1"
+permission = "benchmark"
+contexts = ["mod"]
+doc = """Plays one of the benchmark's routes (an input recording of the mod's own, `routes/<route>.jsonl`, as \
+[routes](../dev/reference/input.md#routes) are made): Link is taken to its age and map, then the recording's input \
+drives the game, held to its path at every update, until it ends (`playback`). Only in a benchmark run; false when \
+the route is not there or the game refused it."""
+params = [{ name = "route", type = "string", doc = "The route's name: 1 to 64 of a-z, 0-9 and -." }]
+returns = { type = "bool", doc = "True when it started." }
+
+[[function]]
+name = "playback"
+since = "0.1"
+permission = "benchmark"
+contexts = ["mod"]
+doc = """Where the playback `play` started is: whether it plays, has started (Link's first update reached) or waits on a \
+load, whether it went its own way (diverged), its frame and its last, the corrections it made, and why it was given up \
+before its start or did not end cleanly. Once it has ended, until the next `play`, `over` is true and `clean` says \
+whether it played to its route's end without diverging; `frame`, `end`, `diverged` and `corrections` then stay as they \
+were at its end (a poll after the end reads how it ended, not an idle player)."""
+returns = { type = "value", doc = "`{ playing, started, held, over, clean, diverged, frame, end, corrections, why }`: `over`, a playback ended (or was given up) since the last `play`; `clean`, it reached its route's end and never diverged; `why`, `\"\"` for a clean one." }

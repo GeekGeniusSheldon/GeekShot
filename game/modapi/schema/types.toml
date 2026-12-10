@@ -1342,6 +1342,15 @@ fields = [
 ]
 
 [[record]]
+name = "PositionOptions"
+since = "0.1"
+options = true
+doc = "The options of `player.setPosition` and `actors.setPosition`: each may be left out. A field this version does not have is an ArgumentError."
+fields = [
+  { name = "exact", type = "bool", doc = "True: set exactly where it is asked, by the actor's own direct set (the game's sequences' setting of the player's position), with no collision and no step of the controller's on the way, its velocity kept; shown from the second update after the call, not the next. Only for a character with a controller (Link, an NPC, an enemy): for another the call returns false. Left out or false: the controller's move, as the game's own events move one." },
+]
+
+[[record]]
 name = "PressOptions"
 since = "0.1"
 options = true
@@ -2689,6 +2698,7 @@ fields = [
   { name = "cpu", type = "string", doc = "The processor's name (\"\" not known)." },
   { name = "gpu", type = "string", doc = "The GPU's name." },
   { name = "driver", type = "string", doc = "The GPU's driver." },
+  { name = "os", type = "string", doc = "The operating system Longshot runs on: `\"Windows\"`, `\"Linux\"` or `\"macOS\"`." },
 ]
 
 [[record]]

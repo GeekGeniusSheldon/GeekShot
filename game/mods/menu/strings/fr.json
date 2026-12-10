@@ -1050,5 +1050,21 @@
  "Sharper: a good floor at 1440p and above.": "Plus net : un bon plancher à partir de 1440p.",
  "Lets the renderer adjust the 3D resolution automatically between the configured minimum (50% by default) and 100% (92% with DLSS, FSR 4 and XeSS, whose 100% is their Native AA) when the GPU is busy, including with frame generation.": "Laisse le moteur de rendu ajuster automatiquement la résolution 3D entre le minimum choisi (50% par défaut) et 100% (92% avec DLSS, FSR 4 et XeSS, dont le 100% est leur Native AA) quand le GPU est chargé, y compris avec la génération d'images.",
  "The frame rate Dynamic resolution holds, frame generation's frames not counted, never above the Game frame rate cap. Auto: the cap (with V-Sync, no higher than the display's refresh), or the display's refresh when Uncapped.": "La fréquence d'images que tient la résolution dynamique, sans compter les images de la génération d'images, jamais au-dessus de la limite d'images du jeu. Auto : la limite (avec V-Sync, pas plus que la fréquence de l'écran), ou sans limite la fréquence de l'écran.",
- "Game's own goes no lower than 50%, so Dynamic resolution stops at 50% here. 33% works with the other upscalers, 42% with all but NVIDIA DLSS.": "Celui du jeu ne descend pas sous 50%, donc la résolution dynamique s'arrête ici à 50%. 33% fonctionne avec les autres upscalers, 42% avec tous sauf NVIDIA DLSS."
+ "Game's own goes no lower than 50%, so Dynamic resolution stops at 50% here. 33% works with the other upscalers, 42% with all but NVIDIA DLSS.": "Celui du jeu ne descend pas sous 50%, donc la résolution dynamique s'arrête ici à 50%. 33% fonctionne avec les autres upscalers, 42% avec tous sauf NVIDIA DLSS.",
+ "Benchmark": "Benchmark",
+ "Benchmark settings": "Réglages du benchmark",
+ "Your settings": "Vos réglages",
+ "Your own graphics settings, as they are now (V-Sync off and no frame rate cap, as for every benchmark).": "Vos propres réglages graphiques, tels qu'ils sont (V-Sync désactivée et aucune limite d'images, comme pour tout benchmark).",
+ "The settings Run benchmark measures with: yours, or one of the presets for comparing PCs. A preset holds for the benchmark alone; every benchmark runs with V-Sync off and no frame rate cap.": "Les réglages avec lesquels Lancer le benchmark mesure : les vôtres, ou un des préréglages pour comparer des PC. Un préréglage ne vaut que pour le benchmark ; tout benchmark tourne avec la V-Sync désactivée et sans limite d'images.",
+ "Run benchmark": "Lancer le benchmark",
+ "Run": "Lancer",
+ "The game starts again into a new game of its own (your saves are not opened), runs through the Market, Hyrule Field and Zora's Domain, then starts again into your game and shows the results. About three minutes.": "Le jeu redémarre dans une nouvelle partie à part (vos sauvegardes ne sont pas ouvertes), traverse la place du marché, la plaine d'Hyrule et le Domaine Zora, puis redémarre dans votre partie et affiche les résultats. Environ trois minutes.",
+ "The game starts again into the benchmark, then back into your game. Unsaved progress is lost. Run it?": "Le jeu redémarre dans le benchmark, puis revient à votre partie. La progression non sauvegardée est perdue. Le lancer ?",
+ "Last results": "Derniers résultats",
+ "Show": "Afficher",
+ "Shows the results of the last benchmark.": "Affiche les résultats du dernier benchmark.",
+ "1280x720, with no upscaler and no frame generation. Your own settings are not changed.": "1280x720, sans upscaler ni génération d'images. Vos propres réglages ne changent pas.",
+ "1920x1080, with no upscaler and no frame generation. Your own settings are not changed.": "1920x1080, sans upscaler ni génération d'images. Vos propres réglages ne changent pas.",
+ "2560x1440, with no upscaler and no frame generation. Your own settings are not changed.": "2560x1440, sans upscaler ni génération d'images. Vos propres réglages ne changent pas.",
+ "3840x2160, with no upscaler and no frame generation. Your own settings are not changed.": "3840x2160, sans upscaler ni génération d'images. Vos propres réglages ne changent pas."
 }

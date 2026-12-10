@@ -1962,6 +1962,10 @@ impl SettingsHostApi for Services {
             // (the renderer's buttons: its RENDERER_ACTION table)
             promise.resolve(Value::Bool(true));
         } else if let Some(row) = self.service_row(key).filter(|r| r.kind == SettingKind::Button) {
+            // (a button that closes the menu: closed before the mod hears the press, so what it opens shows over the game)
+            if row.native.closes_menu {
+                let _ = link::action(link::Action::Close);
+            }
             self.settings.borrow().menu().set(&row.mod_id, &row.key, SettingValue::None);
             promise.resolve(Value::Bool(true));
         } else {

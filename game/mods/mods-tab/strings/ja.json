@@ -168,5 +168,6 @@
  "unsafe": "危険",
  "Loads last": "最後に読み込み",
  "Your mods load top to bottom, after the built-in ones. A lower mod wins a file two mods have.": "あなたのModは内蔵Modの後に、上から下の順で読み込まれます。2つのModが同じファイルを持つ場合は、下のModが優先されます。",
- "Mods marked Loads last stay at the bottom.": "「最後に読み込み」のModは一番下に置かれます。"
+ "Mods marked Loads last stay at the bottom.": "「最後に読み込み」のModは一番下に置かれます。",
+ "Can restart the game into Longshot's benchmark and end the benchmark's run": "ゲームをLongshotのベンチマークで再起動し、その実行を終了できます"
 }

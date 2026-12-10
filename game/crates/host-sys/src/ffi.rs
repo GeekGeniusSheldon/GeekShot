@@ -381,8 +381,17 @@ unsafe extern "C" {
     pub fn hos_input_movie_action(live: c_int, dropped: *mut c_int) -> c_int;
     /// The action the game took, recorded (0 none).
     pub fn hos_input_movie_action_taken(a: c_int);
-    /// Link's position after his update: 1 with `to` when he is to be put back there.
-    pub fn hos_input_movie_link(pos: *const f32, to: *mut f32) -> c_int;
+    /// Link's position and facing (radians, atan2 of his facing's x and z; NaN when not read) after his update: 1 with
+    /// `to` when he is to be put there, and `*to_face` the facing to turn him to (NaN: left as it is).
+    pub fn hos_input_movie_link(
+        pos: *const f32,
+        face: f32,
+        vel: *const f32,
+        to: *mut f32,
+        to_face: *mut f32,
+        to_vel: *mut f32,
+        exact: *mut c_int,
+    ) -> c_int;
     /// The game clock in 60ths while a recording runs, else -1 (hos.h).
     pub fn hos_input_movie_clock() -> c_double;
     /// Recording: a menu choice of the mouse's (kind 1 a focus change, `button`; 2 an item choice, `key`).

@@ -368,7 +368,7 @@ fn edit_of(snap: &TabSnapshot, op: &str, a: &J) -> ApiResult<Option<Edit>> {
 }
 
 impl Services {
-    fn mods_tab_host(&self) -> Option<Arc<dyn ModsTabHost>> {
+    pub(super) fn mods_tab_host(&self) -> Option<Arc<dyn ModsTabHost>> {
         self.hosts.borrow().mods_tab.clone()
     }
 

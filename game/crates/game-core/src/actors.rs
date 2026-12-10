@@ -106,6 +106,8 @@ impl Features {
     pub const TARGET: Self = Self(1 << 9);
     /// Behaviour: the game's query that names a verb is in this build.
     pub const BEHAVIOUR: Self = Self(1 << 10);
+    /// Exact position writes: the actor's own direct set (`SeqOneShotSetPlayerPos`'s) is in this build.
+    pub const WRITE_POS_EXACT: Self = Self(1 << 11);
 
     /// The bits, as the C numbered them.
     #[must_use]
@@ -162,6 +164,9 @@ pub fn features() -> Features {
     }
     if has(Location::actors_cctChangePosition) {
         f |= Features::WRITE_POS;
+    }
+    if has(Location::actors_setPositionDirect) {
+        f |= Features::WRITE_POS_EXACT;
     }
     if has(Location::actors_shootableState) {
         f |= Features::LIGHT;

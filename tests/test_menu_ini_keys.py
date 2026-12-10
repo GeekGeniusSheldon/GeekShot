@@ -26,6 +26,8 @@ FROZEN = {   # (a key: the value its row saves, as players' files hold them)
     "astc_as_rgba8": "&opts.astc_rgba8",
     "audio_output": "&opts.audio_output",
     "autosave:": "&opts.transition_autosave",
+    "benchmark_has_results": "game:BENCHMARK",   # (#2501: hidden, whether Last results shows)
+    "benchmark_preset": "game:BENCHMARK",   # (#2501: the Benchmark system mod's settings for Run benchmark)
     "button_prompts": "&opts.prompts",
     "camera_speed": "&opts.camera_speed",
     "colour_vision": "&opts.colour_vision",

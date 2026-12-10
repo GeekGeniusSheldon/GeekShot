@@ -29,8 +29,8 @@ def define(text, name):
 
 
 def const(text, name):
-    """A Rust `pub const NAME: i32 = N;`"""
-    m = re.search(r"pub const %s: i32 = (\d+);" % name, text)
+    """A Rust `pub const NAME: i32 = N;` (or usize)"""
+    m = re.search(r"pub const %s: (?:i32|usize) = (\d+);" % name, text)
     if not m:
         raise SystemExit("pipeline_tour: %s not found" % name)
     return int(m.group(1))
@@ -66,6 +66,17 @@ def actions(root_read=read):
     manifest, data = manifest_of(root_read, "game/mods/cheats"), json.loads(root_read("game/mods/cheats/debug.json"))
     labels = next((s.get("options", []) for s in manifest.get("settings", []) if s.get("id") == "teleport_to"), [])
     ages = bancs(travel)
+    # (the menu lists them in its own order, travel.rs MENU_ORDER; the lists here are by destination number)
+    body = travel.split("pub const MENU_ORDER: [usize;", 1)[1].split("=", 1)[1].split("];", 1)[0]
+    order = [int(w) if w.isdigit() else const(travel, w) for w in re.findall(r"\w+", body)]
+    place = list(range(len(labels)))
+    if sorted(order) == list(range(len(labels))):
+        for menu_place, number in enumerate(order):
+            place[number] = menu_place
+        by_number = [None] * len(labels)
+        for at, number in enumerate(order):
+            by_number[number] = labels[at]
+        labels = by_number
     if len(ages) != len(labels):
         raise SystemExit("pipeline_tour: %d teleport names in the cheats mod, %d destinations" % (len(labels), len(ages)))
     items = [(i[1], 1 if i[2] == "amount" else 0) for s in data["items"] for i in s["items"]]
@@ -77,6 +88,8 @@ def actions(root_read=read):
         "item": const(debug, "INVENTORY_ACTION"),
         "teleports": [(label, child is None) for label, (child, _adult) in zip(labels, ages)],
         "dungeons": dungeons,
+        # (each destination number's place in the menu: `dungeons` is a place there, the first of the Dungeons heading)
+        "menu_place": place,
         "items": {name: (i, int(kind)) for i, (name, kind) in enumerate(items)},
     }
 
@@ -219,8 +232,9 @@ def plan_stops(a, part="all", stops=None, first=None):
     first_dungeon = dungeons_from(a)
     child = [("child", i) for i in range(len(a["teleports"])) if i not in adult_only]
     adult = [("adult", i) for i in range(len(a["teleports"]))]
-    over = lambda plan: [(age, i) for age, i in plan if i < first_dungeon]
-    under = lambda plan: [(age, i) for age, i in plan if i >= first_dungeon]
+    menu_at = a.get("menu_place") or list(range(len(a["teleports"])))
+    over = lambda plan: [(age, i) for age, i in plan if menu_at[i] < first_dungeon]
+    under = lambda plan: [(age, i) for age, i in plan if menu_at[i] >= first_dungeon]
     plan = {"all": child + adult, "child": child, "adult": adult, "opening": [], "child-overworld": over(child),
             "dungeons": under(child) + under(adult), "adult-overworld": over(adult), "child-dungeons": under(child),
             "adult-dungeons": under(adult), "gameover": []}[part]

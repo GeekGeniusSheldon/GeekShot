@@ -586,21 +586,28 @@ impl WorldApi for Services {
 
     fn destinations(&self, _cx: &mut CallCx<'_>) -> ApiResult<Json> {
         let list: Vec<serde_json::Value> = (0..)
-            .map_while(game_core::travel::destination_maps)
-            .map(|(child, adult)| serde_json::json!({ "child": child, "adult": adult }))
+            .map_while(|i| {
+                Some((game_core::travel::DESTINATIONS.get(i)?.name, game_core::travel::destination_maps(i)?))
+            })
+            .map(|(name, (child, adult))| serde_json::json!({ "name": name, "child": child, "adult": adult }))
             .collect();
         Json::from_value(&serde_json::Value::Array(list))
     }
 
     fn travel(&self, cx: &mut CallCx<'_>, map: &str, promise: Promise) -> ApiResult<()> {
-        let index = (0..)
-            .map_while(|i| game_core::travel::destination_maps(i).map(|m| (i, m)))
-            .find(|(_, (c, a))| *c == Some(map) || *a == Some(map));
-        let Some((i, _)) = index else {
+        // (a destination's own name first: two share a map, Hyrule Field and its Market side)
+        let by_name = game_core::travel::DESTINATIONS.iter().position(|d| d.name == map);
+        let index = by_name.or_else(|| {
+            (0..)
+                .map_while(|i| game_core::travel::destination_maps(i).map(|m| (i, m)))
+                .find(|(_, (c, a))| *c == Some(map) || *a == Some(map))
+                .map(|(i, _)| i)
+        });
+        let Some(i) = index else {
             let shown: String = map.chars().take(80).collect();
             return Err(ApiError::new(
                 ErrorClass::UnknownName,
-                format!("{shown:?} is no destination's map (world.destinations() lists them)"),
+                format!("{shown:?} is no destination's name or map (world.destinations() lists them)"),
             ));
         };
         self.travel_queue(cx, game_core::travel::ask_teleport(i), false, promise);

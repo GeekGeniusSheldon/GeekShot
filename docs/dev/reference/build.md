@@ -15,7 +15,7 @@ is in. The tree it builds from (`host/`, `gpu/vk/`, `third_party/`, `assets/`) i
 `LONGSHOT_ROOT`, the pack it carries, the checkout above the program.
 
 ```sh
-longshot-builder [play] [--profile <id | dir>] [--safe-start] [-- game args]   # the profile's game, built first when it must be (below)
+longshot-builder [play] [--profile <id | dir>] [--safe-start] [--benchmark ...] [-- game args]   # the profile's game, built first when it must be (below)
 longshot-builder build --profile <id | dir> [--game <file.nup>] [settings]     # the settings written to the profile, its game folder made current
 longshot-builder check --game <file.nup>                         # the supported build? (exit 0: yes; 1: no)
 longshot-builder verify (--profile <id | dir> | --out <game folder>) [--repair]   # its files checked against what the build put there
@@ -416,6 +416,19 @@ API's game side reads it (no mod starts, and the Mods tab says why); this releas
 With `--set <mod id>:<key>=<value>` (before a `--`, as many as wanted), the game of that play is given **`LONGSHOT_SET`**
 (`build_driver::play::SET_VAR`), those settings joined with `,` (a comma of a value as `\,`): each holds for that play
 alone, over the player's, and is never written ([system mods](../../modding/system-mods.md#a-setting-for-one-run-longshot_set)).
+
+With `--benchmark [--passes N] [--preset 720p|1080p|1440p|4k] [--benchmark-out FILE]` (before a `--`), the game of
+that play runs the built-in benchmark (#2501, [game/mods/benchmark](../../../game/mods/benchmark/README.md)): its first
+start alone is given **`LONGSHOT_BENCHMARK=cli`**, `LONGSHOT_BENCHMARK_PASSES` (1 to 10, default 1) and
+`LONGSHOT_BENCHMARK_PRESET` (empty: the player's settings), all three `ONE_OFF_VARS`, and `LONGSHOT_SET` with Skip
+opening on, V-Sync off and no frame rate cap (every run), and the preset's settings (its `output_res`, no upscaler, no
+dynamic resolution, 100%, no frame generation) after any `--set`. Once the game ends the builder reads the run's log for the game's last
+`benchmark: result <JSON>` line and prints its table (exit 0; the JSON to `--benchmark-out` too), or its
+`benchmark: stopped: <why>` (exit 1), or says none came (exit 1). The menu's Run benchmark asks through a file instead:
+the game writes `<profile>/saves/save/.benchmark-request.json` (`{"format":1,"passes":1,"preset":"1080p"}`) and asks
+for Restart now; at every start (play's and `game`'s) the builder takes the file, deleting it first (a crash never runs
+it again), and gives that start `LONGSHOT_BENCHMARK=menu` and the rest the same way (`longshot-builder`'s
+`benchmark.rs`).
 
 ### One copy per profile
 
