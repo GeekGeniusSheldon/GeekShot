@@ -110,7 +110,9 @@ class Flags(unittest.TestCase):
         self.assertEqual(code, 0, out + err)
         mine = json.loads(out_file.read_text(encoding="utf-8"))
         os_name = "windows" if os.name == "nt" else "linux"
-        self.assertEqual(list(mine[os_name]), ["tests/test_f_two.py"])   # (2 s or more only)
+        # (every check that ran, a fast one too: CI's merge then drops a check that got fast, scripts/ci_merge_times.py)
+        self.assertEqual(sorted(mine[os_name]), ["tests/test_b_fast.py", "tests/test_f_two.py"])
+        self.assertLess(mine[os_name]["tests/test_b_fast.py"], 2)
         # (merged: a later file wins; a check gone from the tree is left out)
         sys.path.insert(0, str(self.tree / "tests"))
         try:

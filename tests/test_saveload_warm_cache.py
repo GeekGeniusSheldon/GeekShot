@@ -333,6 +333,8 @@ inline void jobs_push(std::function<void()>, bool = false, std::atomic<bool>* = 
 inline void jobs_push_late(std::function<void()>, std::atomic<bool>* = nullptr, std::function<void()> = {}) { std::abort(); }
 
 // ---- Production blocks cut from gpu/vk/vk_draw.cpp ----
+// (the RAM a play-cache start reads, vk_programs.cpp: a 16 GB PC; pipeline_cache_play.inc reads it since #3370)
+static uint32_t ram_total_mb() { return 16384; }
 #include "graphics_pipeline.inc"
 #include "pipeline_cache_play.inc"
 
@@ -360,7 +362,6 @@ inline bool marker_write_lacked(const std::string&, long long) { ++stub_lacked_w
 } // namespace load_default
 
 static std::string load_fallback_path() { return "longshot_load_start.txt"; }
-static uint32_t ram_total_mb() { return 16384; }
 static std::atomic<bool> struck_last_session{false};
 static uint64_t sampled_load_ram_mb() { return UINT64_MAX; }   // (there is no RAM sample: every long wait counts)
 static std::atomic<int64_t> wait_worst_ns{0}, wait_long_ns{0}, wait_short_ns{0}, wait_unfiltered_ns{0};

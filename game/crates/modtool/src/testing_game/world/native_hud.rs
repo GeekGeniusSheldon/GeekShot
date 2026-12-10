@@ -47,6 +47,7 @@ fn allowed(name: &str, child: bool) -> bool {
         .is_some_and(|(_, _, age)| age.is_none_or(|expected| expected == child))
 }
 
+#[cfg(test)]
 fn site(name: &str, context: &mut Ctx) -> i32 {
     game_sites::SiteId::by_name(name).map_or(0, |site| game_sites::chain::fake_hit(site, context))
 }

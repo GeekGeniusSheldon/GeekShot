@@ -117,6 +117,10 @@ pub struct Game {
     pub disk: Arc<TestDisk>,
     /// The game restarted (`game.fresh()`): the mod's runtime is stopped and its start made anew before the next step.
     pub restart_wanted: bool,
+    /// The stores have seen this session's title screen: at the mod's first start in it (a game starts there, its mods
+    /// with it, before the play a test's first steps set up). A later start (`game.turnOn()`) is a restart in the same
+    /// playthrough, which sees the game's phase as it is.
+    pub title_told: bool,
     /// A hot reload the test asked for (`game.hotReload`), at the next step.
     pub reload_wanted: Option<api::watch::Reason>,
     /// The hot reloads made (`game.reloads`).
@@ -213,6 +217,7 @@ impl Game {
         self.camera = super::camera::Camera::default();
         self.net = super::net::Net::default();
         self.restart_wanted = true;
+        self.title_told = false;
         self.log_from = self.rings.lines(&api::ModId::new(self.id.as_str()), 0).len();
     }
 }
@@ -375,6 +380,7 @@ impl Session {
             script_ns: Vec::new(),
             disk: Arc::clone(&disk),
             restart_wanted: false,
+            title_told: false,
             reload_wanted: None,
             reloads: 0,
             log_from: 0,
@@ -587,10 +593,18 @@ impl Session {
             self.game.borrow_mut().sites = sites;
         }
         self.services.mod_starting(&self.main, &id, &manifest, &grants, system);
-        // The stores see the current game phase, including when a mod is restarted in the same playthrough.
+        // (the game starts on the title screen, where its mods start: at the mod's first start of a session the stores
+        // see it there before any play, as a new game's playthrough begins after it, though the test's first steps
+        // (enterMap) ran before this start. A later start in the session (turnOn) is a restart in the same playthrough:
+        // the stores see the game's phase as it is, so a restart in play does not end the playthrough)
         {
             let s = &self.services;
-            let on_title = game_core::state::read().map(|state| state.mode == game_core::state::Mode::Title);
+            let first = !std::mem::replace(&mut self.game.borrow_mut().title_told, true);
+            let on_title = if first {
+                Some(true)
+            } else {
+                game_core::state::read().map(|state| state.mode == game_core::state::Mode::Title)
+            };
             s.storage.borrow_mut().frame(&self.main, host_sys::time::now_ns(), on_title, &mut s.journal.borrow_mut());
         }
         for (key, json) in settings {

@@ -685,14 +685,17 @@ def shard_of(names, times, count):
     return part
 
 
-def write_times(ran, path=TIMES):
-    """This OS's entry in tests/run_all_times.json, replaced by the checks of this run that took TIMES_MIN or longer"""
+def write_times(ran, path=TIMES, minimum=TIMES_MIN):
+    """This OS's entry in tests/run_all_times.json, replaced by the checks of this run that took `minimum` or longer.
+    --times-out gives 0: every check that ran is written, a fast one too, so CI's merge (scripts/ci_merge_times.py)
+    replaces a check's older time when it got fast instead of keeping it"""
     try:
         with open(path, encoding="utf-8") as f:
             data = json.load(f)
     except (OSError, ValueError):
         data = {}
-    data[OS] = {c.name: round(c.secs, 1) for c in sorted(ran, key=lambda c: c.name) if c.secs >= TIMES_MIN}
+    data[OS] = {c.name: round(c.secs, 1) for c in sorted(ran, key=lambda c: c.name)
+                if c.secs >= minimum and getattr(c, "status", None) != "skip"}
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write(json.dumps({k: data[k] for k in sorted(data)}, indent=1) + "\n")
 
@@ -976,7 +979,7 @@ def main():
     p.add_argument("--skip-alone", action="store_true", help="leave out the RUN_ALL_ALONE checks (they measure time or CPU)")
     p.add_argument("--times", action="append", metavar="FILE",
                    help="the checks' times from FILE instead of tests/run_all_times.json (again: merged, a later file wins)")
-    p.add_argument("--times-out", metavar="FILE", help="write this run's times (of 2 s or more) for this OS to FILE")
+    p.add_argument("--times-out", metavar="FILE", help="write the times of every check this run ran, for this OS, to FILE")
     p.add_argument("--write-times", action="store_true",
                    help="write this run's times to tests/run_all_times.json for this OS (a full run only)")
     p.add_argument("--list", action="store_true",
@@ -1287,7 +1290,7 @@ def main():
         write_times(to_run)
         print("times for %s written to %s" % (OS, os.path.relpath(TIMES, ROOT)))
     if a.times_out:
-        write_times(to_run, a.times_out)
+        write_times(to_run, a.times_out, minimum=0)
         print("times for %s written to %s" % (OS, a.times_out))
     return 1 if failed or late or PREP_STOPPED else 0
 

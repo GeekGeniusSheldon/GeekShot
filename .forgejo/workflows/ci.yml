@@ -9,7 +9,8 @@
 #     cargo nextest), windows-compile (the host's C and the renderer's for Windows, with llvm-mingw, compile only), the
 #     renderer built alone for Linux (compile --only renderer), and tests/run_all.py's game-free checks in parts
 #   Main (a push to main, or a run by hand that asks for it): Full, and the renderer for Windows and with AMD FSR 4 on
-#     both, the checks that declare RUN_ALL_ALONE, the builder end to end on a synthetic game, the checks' timings
+#     both, the checks that declare RUN_ALL_ALONE, the builder end to end on a synthetic game, the Rust tests again in
+#     release (rust-release), the checks' timings
 #
 # Two summary jobs, `Fast` and `Full`, are main's required checks: each fails when a job of its tier failed or was
 # cancelled. The plan job decides the tier (scripts/ci_changes.py, the base's): a WIP title runs Fast alone, and an
@@ -542,14 +543,13 @@ jobs:
           key: cargo-build-${{ needs.plan.outputs.rust }}-${{ hashFiles('Cargo.lock') }}
 
   # (the Rust workspace's checks: longshot-builder's crates, its lifter among them, and longshot-rs, as `mise run rust` runs
-  # them (rustfmt is quick's); on main, the tests again in release, and the builder end to end on a synthetic game
-  # (builder/crates/synthetic-game): a
+  # them (rustfmt is quick's); on main, the builder end to end on a synthetic game (builder/crates/synthetic-game): a
   # made-up AArch64 program packed as a game, lifted, compiled and linked by longshot-builder's stages, and run, no game
-  # data, from the tests' own build. build-compile's compile_link test compiles and links with clang and ld.lld, a64's
+  # data, from the tests' own build. The tests again in release are main's job rust-release. build-compile's compile_link test compiles and links with clang and ld.lld, a64's
   # llvm_mc test compares the decoder with llvm-mc: both fail when their tool is missing (LONGSHOT_NO_CLANG=1 skips
   # them, never here); the image has the distribution's clang, lld and llvm-mc)
   rust:
-    name: Rust (clippy, cargo nextest, end to end and release on main)
+    name: Rust (clippy, cargo nextest, end to end on main)
     needs: plan
     if: needs.plan.outputs.tier != 'fast' && needs.plan.outputs.passthrough != 'true' && needs.plan.outputs.code == 'true'
     runs-on: ci
@@ -561,7 +561,7 @@ jobs:
       LONGSHOT_CLOTH_CPU: x86-64-v3
     container:
       image: ${{ needs.plan.outputs.checks }}
-    timeout-minutes: 75   # (main's run builds and tests the workspace again, in release)
+    timeout-minutes: 60   # (main's run 65521: 34 min, its cargo cache cold and modtool's tests 13 min)
     steps:
       - name: Restore main's tree (git-base)
         uses: https://github.com/actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -641,14 +641,6 @@ jobs:
         env:
           LONGSHOT_E2E: '1'
         run: cargo nextest run --workspace --exclude modtool --locked --test end_to_end --run-ignored only --no-capture
-      # (the workspace's tests again in cargo's release build, as a player's builder is built: what only an optimized
-      # build shows (overflow checks off, the optimizer's work on the lifter). Main only: a build of its own)
-      - name: cargo nextest and the doc tests, release (main)
-        if: ${{ !cancelled() && needs.plan.outputs.tier == 'main' }}
-        run: |
-          cargo nextest run --release --workspace --exclude modtool --locked --no-fail-fast
-          cargo nextest run --release -p modtool --locked --no-fail-fast
-          cargo test --release --doc --workspace --exclude modtool --locked
       - name: The cargo cache, made smaller
         if: ${{ !cancelled() && needs.plan.outputs.save == 'true' && steps.cargo-cache.outputs.cache-hit != 'true' }}
         run: |
@@ -663,6 +655,82 @@ jobs:
             /opt/cargo/registry/cache
             target
           key: cargo-rust-${{ needs.plan.outputs.rust }}-${{ hashFiles('Cargo.lock') }}
+
+  # (Main only: the workspace's tests again in cargo's release build, as a player's builder is built: what only an
+  # optimized build shows (overflow checks off, the optimizer's work on the lifter; the system mods' script CPU
+  # ceilings, which hold in an optimized build alone). A build of its own, beside rust's: the two did not fit in one
+  # job's time (main's run 65521: the release build 27 min, modtool's 7, cold). Its cargo cache is its own)
+  rust-release:
+    name: Rust in release (cargo nextest, doc tests; main)
+    needs: plan
+    if: needs.plan.outputs.tier == 'main' && needs.plan.outputs.code == 'true'
+    runs-on: ci
+    env:
+      LLVM_MC: /usr/bin/llvm-mc   # (as rust's)
+      LONGSHOT_CLOTH_CPU: x86-64-v3
+    container:
+      image: ${{ needs.plan.outputs.checks }}
+    timeout-minutes: 90   # (about 55 min with a cold cargo cache, from run 65521's steps)
+    steps:
+      - name: Restore main's tree (git-base)
+        uses: https://github.com/actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/git-base
+          key: git-base
+      - name: Seed the checkout
+        env:
+          SEED: ${{ runner.temp }}/git-base/ci_git_base.sh
+          ORIGIN: ${{ github.server_url }}/${{ github.repository }}
+        run: if [ -f "$SEED" ]; then bash "$SEED" seed || rm -rf .git; fi
+      - name: Check out source
+        uses: https://github.com/actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The checkout's own objects
+        run: scripts/ci_git_base.sh dissociate
+      - name: The tools (no CI image for this commit yet)
+        if: needs.plan.outputs.checks_ready != 'true'
+        run: scripts/linux/ci_setup.sh --github-env --image checks
+      # (the release build's, the workspace's crates too: dated back as in quick. One entry per lock, written by a push
+      # to main when missing)
+      - name: Restore the release tests' cargo cache
+        id: cargo-cache
+        uses: https://github.com/actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            /opt/cargo/registry/index
+            /opt/cargo/registry/cache
+            target
+          key: cargo-rust-release-${{ needs.plan.outputs.rust }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-rust-release-${{ needs.plan.outputs.rust }}-
+      - name: The cached build's unchanged files dated back
+        run: python3 -I scripts/ci_source_times.py apply target
+      - name: The generated shaders
+        run: |
+          scripts/ci_shaders.sh
+          python3 -I scripts/ci_source_times.py apply target
+      # (modtool apart, as rust's: its crates on host-sys's fake host)
+      - name: cargo nextest, release
+        run: |
+          cargo nextest run --release --workspace --exclude modtool --locked --no-fail-fast
+          cargo nextest run --release -p modtool --locked --no-fail-fast
+      - name: Doc tests, release
+        if: ${{ !cancelled() }}
+        run: cargo test --release --doc --workspace --exclude modtool --locked
+      - name: The cargo cache, made smaller
+        if: ${{ !cancelled() && needs.plan.outputs.save == 'true' && steps.cargo-cache.outputs.cache-hit != 'true' }}
+        run: |
+          python3 -I scripts/ci_source_times.py record target
+          python3 -I scripts/ci_cargo_prune.py target
+      - name: Save the release tests' cargo cache
+        if: ${{ !cancelled() && needs.plan.outputs.save == 'true' && steps.cargo-cache.outputs.cache-hit != 'true' }}
+        uses: https://github.com/actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            /opt/cargo/registry/index
+            /opt/cargo/registry/cache
+            target
+          key: cargo-rust-release-${{ needs.plan.outputs.rust }}-${{ hashFiles('Cargo.lock') }}
 
   # (the host's C and the renderer's own files as a player's Windows build compiles them, with llvm-mingw's Linux build
   # of tools.lock's release: every unit of host/, game/ and gpu/ build-compile plans, with its flags, compiled
@@ -1074,8 +1142,11 @@ jobs:
         with:
           path: ${{ runner.temp }}/ccache
           key: ${{ steps.ccache.outputs.key }}
+      # (best-effort: a forge error on this upload, a 502 once, must not fail a part whose checks passed; the times job
+      # merges the parts that did arrive, and the next runs split by the older timings meanwhile)
       - name: Upload this part's timings
         if: ${{ !cancelled() && needs.plan.outputs.tier == 'main' }}
+        continue-on-error: true
         uses: https://data.forgejo.org/forgejo/upload-artifact@16871d9e8cfcf27ff31822cac382bbb5450f1e1e   # v4 (as website's)
         with:
           name: run-all-times-part-${{ steps.checks.outputs.part }}
@@ -1094,35 +1165,55 @@ jobs:
     runs-on: ci
     timeout-minutes: 10
     steps:
+      # (best effort, as the parts' uploads: a part whose upload never finished (the forge's 502) fails the download
+      # of them all, and what was fetched before it is used)
       - name: Download the parts' timings
+        continue-on-error: true
         uses: https://data.forgejo.org/forgejo/download-artifact@d8d0a99033603453ad2255e58720b460a0555e1e   # v4 (Forgejo's, as upload-artifact)
         with:
           pattern: run-all-times-part-*
           path: ${{ runner.temp }}/parts
           merge-multiple: true
-      - name: Put together
+      # (the older timings the parts' times go over: a check whose part's upload never arrived keeps its older time, so
+      # the next split and Quick's --budget still know it. The newest saved, else the committed file. Restored at the
+      # path it was saved from, as a cache is only found for the same paths, then moved aside for the merge)
+      - name: Restore the older timings
+        uses: https://github.com/actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/run-all-times
+          key: run-all-times-${{ github.run_id }}-older
+          restore-keys: run-all-times-
+      - name: The older timings, aside
         run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/run-all-times"
-          python3 -I - "$RUNNER_TEMP/parts" "$RUNNER_TEMP/run-all-times/run-all-times.json" <<'EOF'
-          import json, pathlib, sys
-          merged = {}
-          for part in sorted(pathlib.Path(sys.argv[1]).glob("*.json")):
-              for os_name, times in json.loads(part.read_text(encoding="utf-8")).items():
-                  merged.setdefault(os_name, {}).update(times)
-          pathlib.Path(sys.argv[2]).write_text(json.dumps(merged, indent=1, sort_keys=True) + "\n", encoding="utf-8")
-          print("timings of %s" % ", ".join("%d checks (%s)" % (len(t), o) for o, t in sorted(merged.items())))
-          if not merged:
-              sys.exit("no part's timings")
-          EOF
+          mkdir -p "$RUNNER_TEMP/older-times"
+          if [ -f "$RUNNER_TEMP/run-all-times/run-all-times.json" ]; then
+            mv "$RUNNER_TEMP/run-all-times/run-all-times.json" "$RUNNER_TEMP/older-times/"
+          fi
+      - name: Check out the merge script and the committed timings
+        uses: https://github.com/actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci_merge_times.py
+            tests/run_all_times.json
+          sparse-checkout-cone-mode: false
+      # (scripts/ci_merge_times.py: the parts' times over the older ones; a part missing or unreadable is left out. None
+      # at all: nothing is kept, and the job passes: a lost upload is no failure of the run)
+      - name: Put together
+        id: merge
+        run: |
+          older="$RUNNER_TEMP/older-times/run-all-times.json"
+          [ -f "$older" ] || older=tests/run_all_times.json
+          python3 -I scripts/ci_merge_times.py --older "$older" --parts "$RUNNER_TEMP/parts" \
+            --out "$RUNNER_TEMP/run-all-times/run-all-times.json" --github-output "$GITHUB_OUTPUT"
       - name: Save the timings
-        if: needs.plan.outputs.save == 'true'
+        if: needs.plan.outputs.save == 'true' && steps.merge.outputs.merged == 'true'
         uses: https://github.com/actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/run-all-times
           key: run-all-times-${{ github.run_id }}
       - name: Keep the timings (a run by hand)
-        if: needs.plan.outputs.save != 'true'
+        if: needs.plan.outputs.save != 'true' && steps.merge.outputs.merged == 'true'
         uses: https://data.forgejo.org/forgejo/upload-artifact@16871d9e8cfcf27ff31822cac382bbb5450f1e1e   # v4 (as website's)
         with:
           name: run-all-times
@@ -1170,7 +1261,7 @@ jobs:
   # and passed saves that marker: the one cache a pull request writes, its own (docs/dev/reference/ci.md, Caches))
   full:
     name: Full
-    needs: [plan, fast, build, rust, windows-compile, renderer, tests]
+    needs: [plan, fast, build, rust, rust-release, windows-compile, renderer, tests]
     if: always() && (needs.plan.result != 'success' || needs.plan.outputs.tier != 'fast')
     runs-on: ci
     timeout-minutes: 5
@@ -1184,6 +1275,7 @@ jobs:
           RESULTS: >-
             build=${{ needs.build.result }}=true tests=${{ needs.tests.result }}=true
             rust=${{ needs.rust.result }}=${{ needs.plan.outputs.code }}
+            rust-release=${{ needs.rust-release.result }}=${{ needs.plan.outputs.tier == 'main' && needs.plan.outputs.code == 'true' }}
             windows-compile=${{ needs.windows-compile.result }}=${{ needs.plan.outputs.code }}
             renderer=${{ needs.renderer.result }}=${{ needs.plan.outputs.renderer }}
         run: |
