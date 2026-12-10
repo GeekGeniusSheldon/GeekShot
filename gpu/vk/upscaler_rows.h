@@ -56,19 +56,16 @@ inline int percent(int v) { return v > 0 && v < kValues ? kPercent[v] : 0; }
 /// Performance; Auto too, since DLSS follows the game's dynamic size (vk_dlss.cpp makes its feature again when the size
 /// leaves the mode's range; FSR 4's context takes any size up to the output). DLAA, FSR 4's native AA: none (the 3D is drawn at
 /// full size)
-/// Off: the game's and 33% (no network to have one for each share: any size is stretched the same way), Auto too (the game's
-/// dynamic size, stretched as it comes)
-/// MAKO Scaler: FSR 3.1's stops (any size is scaled the same way; 100 % is its sharpening alone)
+/// Off and MAKO Scaler: FSR 3.1's stops (no network to have one for each share: any size is scaled the same way; 100 % is
+/// native size or MAKO's sharpening alone), Auto too (the game's dynamic size, stretched as it comes)
 /// FSR 3.1 and Snapdragon GSR 2 (no Native of their own, so not on the slider): Auto, 100 % (FSR 3.1's native AA: it takes any size up to the
 /// output), then the slider's stops, 92 % down to 33 % (players asked for sharper than Quality without going to full size)
 constexpr int kGameSteps[] = {0, 1, 2, 3, 4};
 constexpr int kDlssSteps[] = {0, 3, 5, 4, 6};
 constexpr int kFsr3Steps[] = {0, 1, 9, 8, 2, 3, 5, 4, 6};
-constexpr int kOffSteps[] = {0, 1, 2, 3, 4, 6};
 inline const int* steps(int upscaler, int& n) {
-    if (upscaler == FSR3 || upscaler == SGSR2 || upscaler == MAKO) return n = sizeof kFsr3Steps / sizeof kFsr3Steps[0], kFsr3Steps;
+    if (upscaler == FSR3 || upscaler == SGSR2 || upscaler == MAKO || upscaler == OFF) return n = sizeof kFsr3Steps / sizeof kFsr3Steps[0], kFsr3Steps;
     if (scales_by_mode(upscaler)) return n = sizeof kDlssSteps / sizeof kDlssSteps[0], kDlssSteps;
-    if (upscaler == OFF) return n = sizeof kOffSteps / sizeof kOffSteps[0], kOffSteps;
     return n = sizeof kGameSteps / sizeof kGameSteps[0], kGameSteps;
 }
 

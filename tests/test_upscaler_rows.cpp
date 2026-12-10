@@ -90,7 +90,7 @@ int main() {
         CHECK("the model row waits with FSR 4", ur::model_fixed(FSR4, false) && ur::model_fixed(FSR4_AA, false));
     }
     // Off (no upscaler, the game's network left out too): after FSR 4's native AA (saved values keep their meaning), on every
-    // PC (the menu's mask always has it), with its own Render resolution steps
+    // PC (the menu's mask always has it), using FSR 3.1's Render resolution steps
     {
         using ur::OFF;
         const unsigned menu_min = ur::bit(GAME) | ur::bit(OFF);   // (the menu's mask on a PC with nothing else)
@@ -110,17 +110,24 @@ int main() {
         CHECK("the row is not fixed where Off is", !ur::upscaler_fixed(menu_min));
         CHECK("Off is not an engine", !ur::is_dlss(OFF) && !ur::is_fsr4(OFF) && !ur::full_scale(OFF) && !ur::scales_by_mode(OFF));
         CHECK("the model row waits with Off", ur::model_fixed(OFF, false));
-        // its steps: Auto, 100, 75, 67, 50, 33
-        CHECK("off: Right", ur::step(OFF, 0, 1) == 1 && ur::step(OFF, 1, 1) == 2 && ur::step(OFF, 2, 1) == 3 &&
-                                ur::step(OFF, 3, 1) == 4 && ur::step(OFF, 4, 1) == 6 && ur::step(OFF, 6, 1) == 0);
+        // its steps: FSR 3.1's stops (Auto, 100, 92, 83, 75, 67, 58, 50, 33)
+        CHECK("off: Right", ur::step(OFF, 0, 1) == 1 && ur::step(OFF, 1, 1) == 9 && ur::step(OFF, 9, 1) == 8 &&
+                                ur::step(OFF, 8, 1) == 2 && ur::step(OFF, 2, 1) == 3 && ur::step(OFF, 3, 1) == 5 &&
+                                ur::step(OFF, 5, 1) == 4 && ur::step(OFF, 4, 1) == 6 && ur::step(OFF, 6, 1) == 0);
         CHECK("off: Left", ur::step(OFF, 0, -1) == 6 && ur::step(OFF, 6, -1) == 4 && ur::step(OFF, 1, -1) == 0);
-        CHECK("off from 58%", ur::step(OFF, 5, 1) == 4 && ur::step(OFF, 5, -1) == 3);
+        CHECK("off keeps 92%, 83%, 58%", ur::snap(OFF, 9) == 9 && ur::snap(OFF, 8) == 8 && ur::snap(OFF, 5) == 5);
         CHECK("snap to Off", ur::snap(OFF, 0) == 0 && ur::snap(OFF, 1) == 1 && ur::snap(OFF, 2) == 2 && ur::snap(OFF, 6) == 6 &&
-                                 ur::snap(OFF, 5) == 4 && ur::snap(OFF, 9) == 1 && ur::snap(OFF, 12) == 0);
+                                 ur::snap(OFF, 7) == 4 && ur::snap(OFF, 12) == 0);
         CHECK("DLSS's Ultra Performance kept by Off, the game's own takes 50%", ur::snap(OFF, 6) == 6 && ur::snap(GAME, 6) == 4);
         CHECK("Off's 33% to DLSS stays Ultra Performance", ur::snap(DLSS, ur::step(OFF, 4, 1)) == 6);
         CHECK("Off is its own engine, without a Native", ur::engine(OFF) == OFF && ur::native_of(OFF) < 0 && !ur::render_fixed(OFF));
-        CHECK("Off's Render resolution snaps its own way", ur::snap_render(OFF, 6) == 6 && ur::snap_render(OFF, 8) == 2);
+        CHECK("Off takes FSR 3.1's stops", ur::snap_render(OFF, 6) == 6 && ur::snap_render(OFF, 8) == 8 &&
+                                           ur::snap_render(OFF, 9) == 9 && ur::snap_render(OFF, 5) == 5);
+        for (int v = 0; v < ur::kValues; v++)
+            for (int dir : {1, -1})
+                CHECK("Off steps as FSR 3.1", ur::step(OFF, v, dir) == ur::step(ur::FSR3, v, dir) &&
+                                                  ur::snap(OFF, v) == ur::snap(ur::FSR3, v) &&
+                                                  ur::snap_render(OFF, v) == ur::snap_render(ur::FSR3, v));
     }
     // Intel XeSS and its Native AA (7, 8: after Off, so saved values keep their meaning), where Intel's library loaded
     {

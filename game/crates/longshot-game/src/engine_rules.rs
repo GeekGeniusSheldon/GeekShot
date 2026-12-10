@@ -42,10 +42,8 @@ pub const PERCENT: [i64; 10] = [0, 100, 75, 67, 50, 58, 33, 42, 83, 92];
 pub(crate) const GAME_STEPS: [i64; 5] = [0, 1, 2, 3, 4];
 /// DLSS's, FSR 4's and XeSS's modes (`kDlssSteps`).
 pub const DLSS_STEPS: [i64; 5] = [0, 3, 5, 4, 6];
-/// FSR 3.1's, Snapdragon GSR 2's and MAKO Scaler's (`kFsr3Steps`).
+/// FSR 3.1's, Snapdragon GSR 2's, MAKO Scaler's and Off's (`kFsr3Steps`).
 pub const FSR3_STEPS: [i64; 9] = [0, 1, 9, 8, 2, 3, 5, 4, 6];
-/// Off's (`kOffSteps`).
-pub const OFF_STEPS: [i64; 6] = [0, 1, 2, 3, 4, 6];
 /// The slider of the engines with a Native (`kSlider`): 92 % down to 33 %.
 pub const SLIDER: [i64; 7] = [9, 8, 2, 3, 5, 4, 6];
 
@@ -75,12 +73,10 @@ fn has_native(engine: i64) -> bool {
 }
 
 fn steps(u: i64) -> &'static [i64] {
-    if u == up::FSR3 || u == up::SGSR2 || u == up::MAKO {
+    if u == up::FSR3 || u == up::SGSR2 || u == up::MAKO || u == up::OFF {
         &FSR3_STEPS
     } else if scales_by_mode(u) {
         &DLSS_STEPS
-    } else if u == up::OFF {
-        &OFF_STEPS
     } else {
         &GAME_STEPS
     }
@@ -497,11 +493,19 @@ mod tests {
         assert_eq!(c_array(&src, "kGameSteps"), GAME_STEPS);
         assert_eq!(c_array(&src, "kDlssSteps"), DLSS_STEPS);
         assert_eq!(c_array(&src, "kFsr3Steps"), FSR3_STEPS);
-        assert_eq!(c_array(&src, "kOffSteps"), OFF_STEPS);
         assert_eq!(c_array(&src, "kSlider"), SLIDER);
         assert!(src.contains(
             "enum { GAME = 0, DLSS = 1, DLAA = 2, FSR3 = 3, FSR4 = 4, FSR4_AA = 5, OFF = 6, XESS = 7, XESS_AA = 8, SGSR2 = 9, MAKO = 10, kUpscalers = 11 };"
         ));
+    }
+
+    #[test]
+    fn off_uses_fsr3_steps() {
+        assert_eq!(steps(up::OFF), &FSR3_STEPS);
+        assert_eq!(snap_render(up::OFF, 9), 9);
+        assert_eq!(snap_render(up::OFF, 8), 8);
+        assert_eq!(snap_render(up::OFF, 5), 5);
+        assert_eq!(step(up::OFF, 1, 1), 9);
     }
 
     #[test]

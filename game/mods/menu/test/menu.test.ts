@@ -3130,8 +3130,8 @@ export default {
       {
         name: "Off",
         upscaler: UPSCALER.OFF,
-        wantLabels: ["33%", "50%", "67%", "75%", "100%"],
-        wantPercents: [33, 50, 67, 75, 100],
+        wantLabels: ["33%", "50%", "58%", "67%", "75%", "83%", "92%", "100%"],
+        wantPercents: [33, 50, 58, 67, 75, 83, 92, 100],
       },
       {
         name: "AMD FSR 3.1",
