@@ -32,9 +32,22 @@ read). The builder copies the pack of the `from` actor and makes the changes:
 
 - **a component change** patches the component's file under the new actor's name. A path may go through a reference
   (`"LifeParameters/MaxLife"`): the file it names is copied under the new name too, the change made there, and the
-  copy's reference names the copy;
+  copy's reference names the copy. Each file has its own copy (`Build::copy_name`), named the first free of `<name>`,
+  `<name>_<file's name>`, `<name>_<crc32 of its path>`. Free: no other copy has it, no line puts a file under it (each
+  component's file, each add's donor files and each tree's member are reserved before any copy is named, a copy's name
+  as soon as it is chosen), and the pack takes it as a new member (`sarc::Names`: SARC's name rules, no member of
+  that name or hash); the file itself keeps its own name only where the pack has it once. A file reached again
+  through a reference a change already set to a copy is that copy, changed again. None free: `pack.made_twice`;
 - **add**: `add-file` points a reference at a member the pack has; `add-from` copies another actor's component of that
-  reference from its pack, with the files it needs (at most 32 adds an actor);
+  reference from its pack, with the files it needs (at most 32 adds an actor). Each add is planned first, its files by
+  name and size. The changes' and the removals' files are put first, then the adds' (each read out of its donor a
+  second time, only once the pack is known to take it: 512 writes with what is put, the later adds, the trees and the
+  ActorParam; 256 MiB. At that read a planned file the donor no longer has refuses the pack, `pack.not_in_donor`, and
+  so does a walk of the donor that finds other files or sizes than the plan's, `pack.donor_changed`), then the
+  trees'. The references the lines set are set in the spec's order, whatever order
+  their files were put in. On a changed game actor (in place), of two lines setting one of its references, the later
+  one's value is the one kept; on a new actor, a second line setting the same reference refuses the pack
+  (`pack.changed_twice`);
 - **remove**: the reference set to `""` (at most 32). A removal is **refused** when the actor's own behaviour trees
   have a node whose name holds the component's word as a CamelCase word (`LiftableRef`: a node
   `QueryLiftableIsBindState`); the error names the node and its tree. The game's code may still use a component no tree

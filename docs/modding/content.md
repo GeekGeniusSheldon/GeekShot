@@ -206,8 +206,14 @@ actor({
   component's file and their values. The copy gets its own copy of the file, changed. **A path may go through a file the
   component names**: a component's value `"Work/Life/LifeParameters/X.game__life__LifeParameters.gyml"` is another
   file of the pack, and `"LifeParameters/MaxLife"` goes on inside it; that file is copied under your actor's name too,
-  and the copy names it (four files down at most: the drop above is three). A path the file lacks but its parent file
-  has is added to the copy.
+  and the copy names it (four files down at most: the drop above is three). Each file gets its own copy, under the
+  first of these names that is free: `<actor>`, `<actor>_<file>` (the file's own name added), `<actor>_<8 hex digits>`
+  (its path's hash). So when paths go through several files of one folder and type (an AttentionSender's `ClientList/0`
+  and `ClientList/1`), each takes the first of those names still free: usually `<actor>` for the first and
+  `<actor>_<file>` for the others. A name is taken by another copy, by a
+  file your actor's other changes and adds put in, or by a file your actor already has; one too long for the pack (255
+  bytes with its folder and type) or not ASCII is passed over too. With none free the pack is refused
+  (`pack.made_twice`), never merged. A path the file lacks but its parent file has is added to the copy.
 - **Relative values**: `{ $add: x }` or `{ $mul: x }` in place of a value changes the number the game's file has (an
   integer stays one, rounded): your change follows the player's game and the other mods' changes of it.
 - **`add`**: components it gets, at most 32: `{ ref, file }`, a component file the pack has

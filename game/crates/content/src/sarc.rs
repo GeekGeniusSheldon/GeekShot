@@ -131,9 +131,18 @@ fn raw<'a>(p: &'a [u8], l: &Layout, i: usize) -> Option<Raw<'a>> {
     Some(Raw { hash, flags: attr >> 24, name: Some(name), data, lo })
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The member tables read on this thread ([`members`], [`Names::of`] and the writer's read): what the pack
+    /// builder's tests count its lookups by.
+    pub(crate) static TABLES_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// The archive's named members, in its order (a member without a name is nothing the game looks up by path, and is
 /// left out). [`SarcError::Unreadable`] when it is not a SARC archive or a member lies outside it.
 pub fn members(p: &[u8]) -> Result<Vec<Member<'_>>, SarcError> {
+    #[cfg(test)]
+    TABLES_READ.with(|c| c.set(c.get() + 1));
     let l = layout(p).ok_or(SarcError::Unreadable)?;
     let mut out = Vec::with_capacity(l.count);
     for i in 0..l.count {
@@ -191,6 +200,8 @@ fn name_checked(s: &[u8], key: u32, hash: u32) -> bool {
 
 /// The archive's nodes sorted by name (one name's in their order); `None` when it is not one the merge can take.
 fn arc_read(p: &[u8]) -> Option<Arc<'_>> {
+    #[cfg(test)]
+    TABLES_READ.with(|c| c.set(c.get() + 1));
     let l = layout(p)?;
     let mut v = Vec::with_capacity(l.count);
     for i in 0..l.count {
@@ -208,6 +219,46 @@ fn arc_read(p: &[u8]) -> Option<Arc<'_>> {
     }
     v.sort_by(|x, y| x.name.cmp(y.name).then(x.at.cmp(&y.at)));
     Some(Arc { v, key: l.key, version: l.version })
+}
+
+/// An archive read once as [`put`] reads it (`None` from [`Archive::read`] where [`put`] would refuse it as
+/// unreadable): its members, its [`Names`], and [`put_read`] from it, with no read of its table again.
+pub struct Archive<'a> {
+    arc: Arc<'a>,
+    /// The archive's length in bytes.
+    len: usize,
+}
+
+impl<'a> Archive<'a> {
+    /// `p` read (`None`: not an archive [`put`] can take).
+    #[must_use]
+    pub fn read(p: &'a [u8]) -> Option<Archive<'a>> {
+        arc_read(p).map(|arc| Archive { arc, len: p.len() })
+    }
+
+    /// Its members, in the archive's order.
+    #[must_use]
+    pub fn members(&self) -> Vec<Member<'a>> {
+        let mut v: Vec<&Node<'a>> = self.arc.v.iter().collect();
+        v.sort_by_key(|n| n.at);
+        v.into_iter().map(|n| Member { name: n.name, data: n.data }).collect()
+    }
+
+    /// Its names and hashes, as [`Names::of`] reads them.
+    #[must_use]
+    pub fn names(&self) -> Names<'a> {
+        let mut names: Vec<(&'a [u8], usize)> = Vec::with_capacity(self.arc.v.len());
+        // (the nodes sorted by name already)
+        for n in &self.arc.v {
+            match names.last_mut() {
+                Some((last, k)) if *last == n.name => *k += 1,
+                _ => names.push((n.name, 1)),
+            }
+        }
+        let mut hashes: Vec<u32> = self.arc.v.iter().map(|n| n.hash).collect();
+        hashes.sort_unstable();
+        Names { key: self.arc.key, names, hashes }
+    }
 }
 
 /// The nodes of one name starting at `at`, in their archive's order.
@@ -328,6 +379,58 @@ fn name_ok(s: &str) -> bool {
     s.split('/').all(|part| !part.is_empty() && part != "." && part != "..")
 }
 
+/// An archive's names and hashes, read once: what a new member's name must not meet for [`put`] to add it.
+pub struct Names<'a> {
+    key: u32,
+    /// Each name and how many members have it, by name.
+    names: Vec<(&'a [u8], usize)>,
+    /// Every member's hash as the archive has it, sorted (a member without a name too).
+    hashes: Vec<u32>,
+}
+
+impl<'a> Names<'a> {
+    /// `None` when it is not a SARC archive or a member lies outside it.
+    #[must_use]
+    pub fn of(p: &'a [u8]) -> Option<Names<'a>> {
+        #[cfg(test)]
+        TABLES_READ.with(|c| c.set(c.get() + 1));
+        let l = layout(p)?;
+        let mut all = Vec::with_capacity(l.count);
+        let mut hashes = Vec::with_capacity(l.count);
+        for i in 0..l.count {
+            let r = raw(p, &l, i)?;
+            hashes.push(r.hash);
+            all.extend(r.name);
+        }
+        all.sort_unstable();
+        hashes.sort_unstable();
+        let mut names: Vec<(&[u8], usize)> = Vec::with_capacity(all.len());
+        for n in all {
+            match names.last_mut() {
+                Some((last, k)) if *last == n => *k += 1,
+                _ => names.push((n, 1)),
+            }
+        }
+        Some(Names { key: l.key, names, hashes })
+    }
+
+    /// How many members of `name` the archive holds ([`put`] replaces a member only when it is one).
+    #[must_use]
+    pub fn count(&self, name: &str) -> usize {
+        self.names.binary_search_by(|(n, _)| (*n).cmp(name.as_bytes())).map_or(0, |i| self.names[i].1)
+    }
+
+    /// Whether [`put`] would add `name` as a new member, with `others` (the names put with it) added too: a name of
+    /// [`put`]'s rules that the archive lacks, whose hash by the archive's key no member of it and none of `others` has.
+    pub fn new_ok<'o>(&self, name: &str, others: impl IntoIterator<Item = &'o str>) -> bool {
+        if !name_ok(name) || self.count(name) > 0 {
+            return false;
+        }
+        let h = name_hash(name.as_bytes(), self.key);
+        self.hashes.binary_search(&h).is_err() && others.into_iter().all(|o| name_hash(o.as_bytes(), self.key) != h)
+    }
+}
+
 /// The extension of a name: what follows the last '.' of its last part, the dot included ("" none).
 ///
 /// (The C's comment said its first '.', but its code took the last; the code is kept, as it decided the archives
@@ -342,9 +445,14 @@ fn ext_of(name: &[u8]) -> &[u8] {
 /// larger than `base` and the puts together (with each member's padding to its alignment, and an added member's table
 /// entry and name).
 pub fn put(base: &[u8], puts: &[Put<'_>], limit: usize) -> Result<PutOutput, SarcError> {
-    let mut b = arc_read(base).ok_or(SarcError::Unreadable)?;
+    put_read(Archive::read(base).ok_or(SarcError::Unreadable)?, puts, limit)
+}
+
+/// [`put`] into an archive read before (taken: its nodes are the new archive's, not copied).
+pub fn put_read(base: Archive<'_>, puts: &[Put<'_>], limit: usize) -> Result<PutOutput, SarcError> {
+    let Archive { arc: mut b, len } = base;
     let mut status = vec![PutStatus::Not; puts.len()];
-    let mut inputs = base.len() as u64 + puts.iter().map(|q| q.data.len() as u64).sum::<u64>();
+    let mut inputs = len as u64 + puts.iter().map(|q| q.data.len() as u64).sum::<u64>();
     let mut added: Vec<Node<'_>> = Vec::new();
     let mut changed = 0;
     for (i, q) in puts.iter().enumerate() {
@@ -386,9 +494,11 @@ pub fn put(base: &[u8], puts: &[Put<'_>], limit: usize) -> Result<PutOutput, Sar
     if changed == 0 {
         return Ok(PutOutput { archive: None, status });
     }
-    let mut out: Vec<Node<'_>> = b.v.iter().chain(&added).copied().collect();
-    inputs += out.iter().map(|n| u64::from(n.align) - 1).sum::<u64>();
     inputs += added.iter().map(|n| 16 + ((n.name.len() + 4) & !3) as u64).sum::<u64>();
+    // (the read's own nodes, the added ones after them: none copied)
+    let mut out: Vec<Node<'_>> = b.v;
+    out.extend(added);
+    inputs += out.iter().map(|n| u64::from(n.align) - 1).sum::<u64>();
     let archive = arc_write(&mut out, b.key, b.version, (limit as u64).min(inputs))?;
     Ok(PutOutput { archive: Some(archive), status })
 }
