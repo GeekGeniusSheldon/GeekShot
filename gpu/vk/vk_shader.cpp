@@ -25,6 +25,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <new>
 #include <string>
 #include <thread>
 #include <unordered_set>
@@ -826,9 +827,16 @@ struct Translation {
         for (const auto* block : program.blocks) bytes += block->Instructions().size() * sizeof(Shader::IR::Inst);
         program = {};
         if (bytes > kSparePoolBytes) return;
-        pools->flow_blocks.ReleaseContents();
-        pools->blocks.ReleaseContents();
-        pools->insts.ReleaseContents();
+        // (#2604) a pool that outgrew its first chunk is squashed into one chunk of its whole size: an allocation, here inside
+        // translate_into's NewNothrow scope, where a refused one throws std::bad_alloc at once. Out of a destructor that was
+        // std::terminate, the game's end with no crash record; refused, these pools are freed with the translation instead
+        try {
+            pools->flow_blocks.ReleaseContents();
+            pools->blocks.ReleaseContents();
+            pools->insts.ReleaseContents();
+        } catch (const std::bad_alloc&) {
+            return;
+        }
         spare_pools().push_back(std::move(pools));
     }
 };
