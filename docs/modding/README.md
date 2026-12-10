@@ -32,6 +32,16 @@ Most mods are script mods, often with some files of their own.
    library and a mod that calls it, a WebSocket client, a worker, a chest randomizer, a photo mode, a new enemy, a skin,
    and test mods that break every rule.
 
+## Share your mod
+
+- **In Longshot Mods** (the usual way): the mods repository every player has from the start. Your mod stays in your own
+  git repository; you submit a release on [longshot-mods.magicbean.dev](https://longshot-mods.magicbean.dev) or by a
+  pull request, and it is checked and published ([submitting a mod](submitting.md)).
+- **From a repository of your own**: players add its address themselves. A mod's git repository is one already; a
+  signed repo of several mods is made with `Longshot.exe mod publish` ([publishing](publishing.md)).
+- **As one file**: for a mod with a `mod.toml`, `Longshot.exe mod pack` makes an `.lsmod` ([the tools](tools.md#pack));
+  a file mod with no manifest is shared as a `.zip`. Players add either with **Add mods**.
+
 With a coding agent: [making mods with a coding agent](agents.md). The builder's `Longshot.exe mod` commands make a
 mod, check and type-check it, run its tests over the fake game, play the game with it linked in, and publish it.
 
