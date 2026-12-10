@@ -1487,9 +1487,11 @@ pub(super) const ROMFS_PATH: usize = 255;
 /// The most parts an alias's `to` has: the layers walk a mod's RomFS 24 folders deep.
 pub(super) const ROMFS_PARTS: usize = 24;
 
-/// Whether a RomFS path names a zstd frame: the RomFS reader's own rule ([`crate::merge::is_zs`]).
+/// Whether a RomFS path names a zstd frame: it ends in `.zs`, in any case, as the game's reader takes it (the RomFS
+/// reader, `merge`, uses this rule too). Here, not in `merge`: the game's build has `plan` without the `runtime` feature.
+#[must_use]
 pub fn is_zs(p: &str) -> bool {
-    crate::merge::is_zs(p)
+    p.len() >= 3 && p.as_bytes()[p.len() - 3..].eq_ignore_ascii_case(b".zs")
 }
 
 /// A path in the game's RomFS as an alias's `from` names it: relative, with `/` between its parts, none empty, `.` or

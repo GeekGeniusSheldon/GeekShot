@@ -371,11 +371,7 @@ pub struct Merged {
     pub archives: BTreeMap<String, Vec<(usize, usize)>>,
 }
 
-/// Whether a RomFS path names a zstd frame: it ends in `.zs`, in any case, as the game's reader takes it.
-#[must_use]
-pub fn is_zs(rel: &str) -> bool {
-    rel.len() >= 3 && rel.as_bytes()[rel.len() - 3..].eq_ignore_ascii_case(b".zs")
-}
+pub use crate::plan::is_zs;
 
 /// FNV-1a 64 over `bytes`, from `h`.
 fn mix(h: u64, bytes: &[u8]) -> u64 {
