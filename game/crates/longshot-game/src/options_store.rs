@@ -9,7 +9,7 @@
 //!   `key_` lines, a hand-written comment) is kept as it is. A file read and written back unchanged is the same bytes.
 //! - **Values as the renderer read them.** A number is read as C's `atoi` reads it (leading blanks, a sign, the digits
 //!   up to the first other byte; none is 0), then held to the setting's range, as `gpu/vk/settings/` `settings_init` did.
-//! - **The old files' moves** ([`migrate`]): what the renderer's `options_version` 2 to 7 changed in an older file.
+//! - **The old files' moves** ([`migrate`]): what changed in a file of a lower `options_version`.
 //!
 //! The game owns the file : `crate::settings_now` reads it at the start, keeps it as one document and
 //! writes it back; the renderer reads its lines from there and hands its own back.
@@ -427,6 +427,12 @@ pub fn migrate(doc: &OptionsDoc, values: &mut BTreeMap<String, Saved>, aspect: O
     if doc.has_options() && version.is_none_or(|v| v < 7) && doc.value_text("toggle_sprint") != Some("1") {
         values.insert("bind_sprint".to_owned(), Saved::Int(1));
     }
+    // (9: the Compact menu key is a key's name, no longer a choice's number)
+    if version.is_none_or(|v| v < 9)
+        && let Some(vk) = doc.value_text("compact_menu_key").and_then(old_compact_menu_key).and_then(key_names::vk)
+    {
+        values.insert("compact_menu_key".to_owned(), Saved::Key(vk));
+    }
     let Some(version) = version else {
         // (no options_version at all: a file from before version 2, whose Game speed was the old default)
         if doc.has_options() {
@@ -436,6 +442,16 @@ pub fn migrate(doc: &OptionsDoc, values: &mut BTreeMap<String, Saved>, aspect: O
         return;
     };
     move_old(values, version, aspect, &mut set);
+}
+
+/// The key an older file's `compact_menu_key` chose, by its name. Before 4.0 the row was a choice, 0 Right Shift and 1
+/// Right Ctrl; read as a key's name, as the line is now, they are the digit keys (#3747). The number is read as the
+/// choice was: [`atoi`], held to the two. A line that starts with none is no old choice.
+#[must_use]
+pub fn old_compact_menu_key(text: &str) -> Option<&'static str> {
+    let t = text.trim_start();
+    t.starts_with(|c: char| c.is_ascii_digit() || c == '-' || c == '+')
+        .then(|| if atoi(t) <= 0 { "RShift" } else { "RCtrl" })
 }
 
 /// The moves of an older file's controls' lines (`options_version` below 3 and 8), in the

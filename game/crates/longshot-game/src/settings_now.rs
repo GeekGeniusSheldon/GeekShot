@@ -148,10 +148,16 @@ impl DocOptions {
         overrides: &[(String, String)],
     ) -> Self {
         let schema = settings_file::Schema::native();
+        let mut repaired = false;
         let (mut doc, owners) = match settings_file::read(text, &schema) {
-            Ok(r) => {
+            Ok(mut r) => {
                 for d in &r.dropped {
                     host_sys::log::warn(&format!("game: the settings file: {d} (its default this run)"));
+                }
+                // (the number an older Longshot left: its key, written back)
+                if let Some(name) = r.old_compact_menu_key {
+                    r.doc.set("compact_menu_key", name);
+                    repaired = true;
                 }
                 (r.doc, r.owners)
             }
@@ -164,7 +170,7 @@ impl DocOptions {
         // first start)
         doc.set("options_version", &OPTIONS_VERSION.to_string());
         let fog_replaced = fog_profiles::discard_replaced(&mut doc);
-        Self::with_doc(doc, path, decls, overrides, fog_replaced, owners)
+        Self::with_doc(doc, path, decls, overrides, repaired || fog_replaced, owners)
     }
 
     fn with_doc(
@@ -1992,6 +1998,88 @@ fog_sky_scattering_percent = 150
         let d = DocOptions::open(Some(file), options_store::area_decls(), None, &[]);
         assert_eq!(d.file_line("reshade_preset").as_deref(), Some("system/reshade-presets:cool"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #3747: before 4.0 the Compact menu key was a choice, 0 Right Shift and 1 Right Ctrl. Read as a key's name, as
+    /// the line is now, they are the digit keys. A 3.x `settings.ini` gives the key that was chosen, and so does the
+    /// `settings.toml` that 4.0 and 4.1 wrote the number into.
+    #[test]
+    fn an_older_files_compact_menu_key_is_the_key_it_chose() {
+        let decls = options_store::area_decls;
+        for (old, name, vk) in [("0", "RShift", 0xA1), ("1", "RCtrl", 0xA3)] {
+            for version in ["options_version=8\n", "options_version=6\n", ""] {
+                let ini = format!("{version}compact_menu_key={old}\n");
+                let d = DocOptions::from_text(&ini, None, decls(), None, &[]);
+                assert_eq!(d.file_line("compact_menu_key").as_deref(), Some(name), "settings.ini: {ini:?}");
+                assert_eq!(d.snapshot().compact_menu_key, vk, "settings.ini: {ini:?}");
+            }
+            for table in ["\"system/interface\"", "lines"] {
+                let toml = format!("[{table}]\ncompact_menu_key = {old}\n");
+                let d = DocOptions::from_file(&toml, None, decls(), &[]);
+                assert_eq!(d.file_line("compact_menu_key").as_deref(), Some(name), "settings.toml: {toml:?}");
+                assert_eq!(d.snapshot().compact_menu_key, vk, "settings.toml: {toml:?}");
+            }
+        }
+    }
+
+    /// The repaired key is in the file after a start that changes nothing else.
+    #[test]
+    fn a_repaired_compact_menu_key_is_written_back() {
+        let dir = scratch("compact-key");
+        let file = dir.join("settings.toml");
+        std::fs::write(&file, "[\"system/interface\"]\ncompact_menu_key = 0\n").expect("written");
+        let d = DocOptions::open(Some(file.clone()), options_store::area_decls(), None, &[]);
+        assert!(d.flush());
+        let text = std::fs::read_to_string(&file).expect("read");
+        assert!(text.contains("compact_menu_key = \"RShift\""), "{text}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Of a key in two tables the last one is read (`lines` before `system/interface`): only that one is repaired.
+    #[test]
+    fn only_the_compact_menu_key_that_is_read_is_repaired() {
+        for (first, last, name) in [("0", "\"RAlt\"", "RAlt"), ("\"RAlt\"", "1", "RCtrl")] {
+            let toml =
+                format!("[lines]\ncompact_menu_key = {first}\n[\"system/interface\"]\ncompact_menu_key = {last}\n");
+            let d = DocOptions::from_file(&toml, None, options_store::area_decls(), &[]);
+            assert_eq!(d.file_line("compact_menu_key").as_deref(), Some(name), "{toml:?}");
+        }
+    }
+
+    /// A `--settings` file is no older Longshot's: its 1 is the digit key, as it was.
+    #[test]
+    fn a_run_s_settings_file_binds_the_digit_it_names() {
+        let dir = scratch("compact-key-run");
+        let file = dir.join("run.toml");
+        std::fs::write(&file, "[\"system/interface\"]\ncompact_menu_key = 1\n").expect("written");
+        let none = BTreeMap::new();
+        let files = [file.display().to_string()];
+        let mut bad = Vec::new();
+        let over = settings_file::overrides(&settings_file::Schema::native(), &none, &files, &none, &mut bad);
+        assert_eq!(over, [("compact_menu_key".to_owned(), "1".to_owned())], "{bad:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The older reader took the number the line starts with, held to its two choices.
+    #[test]
+    fn an_older_files_compact_menu_key_is_read_as_the_number_it_was() {
+        for (line, name) in [("1 ; Right Ctrl", "RCtrl"), (" 7", "RCtrl"), ("-1", "RShift"), ("RAlt", "RAlt")] {
+            let ini = format!("options_version=8\ncompact_menu_key={line}\n");
+            let d = DocOptions::from_text(&ini, None, options_store::area_decls(), None, &[]);
+            assert_eq!(d.file_line("compact_menu_key").as_deref(), Some(name), "{ini:?}");
+        }
+    }
+
+    /// The digit keys 0 and 1 can still be bound: a key is written as text, which an older file's number is not.
+    #[test]
+    fn a_digit_bound_as_the_compact_menu_key_stays_that_digit() {
+        let decls = options_store::area_decls;
+        for (digit, vk) in [("0", 0x30), ("1", 0x31)] {
+            let d = DocOptions::from_file("", None, decls(), &[]);
+            d.set_line("compact_menu_key", digit);
+            let restarted = DocOptions::from_file(&d.file_text(), None, decls(), &[]);
+            assert_eq!(restarted.snapshot().compact_menu_key, vk, "{}", d.file_text());
+        }
     }
 
     #[test]
