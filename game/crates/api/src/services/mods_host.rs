@@ -497,6 +497,11 @@ impl ModsHostApi for Services {
         self.mods_tab_json()
     }
 
+    fn startup_failed(&self, _cx: &mut CallCx<'_>) -> ApiResult<Option<i64>> {
+        // (the count alone: tab() writes every mod's page, which a long list takes past what a value holds)
+        Ok(self.mods_tab_host().and_then(|h| h.snapshot(false).startup_failed).map(i64::from))
+    }
+
     fn set_mods(&self, _cx: &mut CallCx<'_>, mods: &Json, promise: Promise) -> ApiResult<()> {
         let list = match mods.to_value()? {
             J::Array(a) if a.len() <= SET_MODS_MAX => a,

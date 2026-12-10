@@ -426,6 +426,10 @@ numbers). Pinned to `1.0.0`: `1.0.0` loads. Pinned to `3.0.0`: off, `version-not
 | `claim` | Another loading mod claims something it claims | that mod |
 | `cycle` | Its dependencies order it after itself | the next mod in the cycle |
 
+The mod's page in the Mods tab shows the reason. A player with such a mod on at the game's start, or one whose script
+fails at its start, is also told as they start playing, in one short notice that says how many
+([the Mods tab system mod](../dev/reference/settings-declarations.md#the-mods-tab-system-mod)).
+
 ## For the launcher
 
 The launcher has no resolver of its own: it asks the builder (`mod installed`, `mod resolve`), so there is one

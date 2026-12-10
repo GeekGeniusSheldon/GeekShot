@@ -550,6 +550,12 @@ pub struct Loader {
     /// A rebuild of the layers under way off the game's thread, and the edited folders that wait for it.
     rebuilding: Option<hot::Running>,
     edits_waiting: Vec<PathBuf>,
+    /// How the start went for the player's mods ([`TabSnapshot::startup_failed`]): taken once.
+    startup_failed: Option<u32>,
+    /// While it is being taken: the mods that have failed so far, and the player's mods whose own start is still to
+    /// come, by id.
+    start_failures: Vec<String>,
+    start_waiting: Vec<String>,
     /// The resource size table the start served (`None` inside: the game's own), what a rebuild holds files to.
     start_sizes: Option<Option<Vec<u8>>>,
     /// A tool's reading of the start, without the game ([`Loader::offline`]): the API features are not checked.
@@ -1204,6 +1210,9 @@ impl Loader {
             layers_host: None,
             rebuilding: None,
             edits_waiting: Vec::new(),
+            startup_failed: None,
+            start_failures: Vec::new(),
+            start_waiting: Vec::new(),
             start_sizes: None,
             offline: false,
             skipped: Vec::new(),
@@ -1956,6 +1965,11 @@ impl Loader {
         for i in pending {
             self.prepare(main, services, i);
         }
+        // (the start's count begins with what is ruled out already; the others are counted as each has its start)
+        self.start_failures =
+            (0..self.rows.len()).filter(|&i| self.start_failed(i)).map(|i| self.rows[i].id.clone()).collect();
+        self.start_waiting =
+            self.rows.iter().filter(|r| !r.system && r.state == State::Pending).map(|r| r.id.clone()).collect();
         self.publish(services);
         self.watch_begin();
     }
@@ -3225,6 +3239,10 @@ impl Loader {
             self.want_start = self.start_pending(main, services, scripts);
             self.tab_dirty = true;
         }
+        // (right after a start, before this frame's switches change any row)
+        if self.startup_failed.is_none() {
+            self.note_starts();
+        }
         game_sites::cost_step!("loader.natives", self.native_frames(main, services));
         // (dev.reloading, order 18, and the reloads, before stopping, 19: stopped here, started next frame)
         game_sites::cost_step!("loader.watch", self.watch_frame(main, services, scripts));
@@ -3268,6 +3286,47 @@ impl Loader {
         if self.tab_dirty || self.tab.wants_refresh() {
             game_sites::cost_step!("loader.publish", self.publish(services));
         }
+    }
+
+    /// Whether row `i` is a mod of the player's with a manifest that is on and did not load or start, as the row is
+    /// now. Not one the player has something to answer first (permissions, its code's warning, a build).
+    fn start_failed(&self, i: usize) -> bool {
+        let r = &self.rows[i];
+        !r.system
+            && r.enabled
+            && !r.asks
+            && !r.waits_build
+            && r.exefs.as_ref().is_none_or(|e| e.waiting == 0)
+            && matches!(r.state, State::Broken | State::NotLoaded | State::Held | State::Cannot | State::Failed)
+            && self.found_of(i).is_some()
+    }
+
+    /// Each mod of the start that has had its own start since the last look, noted when that failed. Only the start
+    /// itself counts: one a switch took out before its turn is not a failure, and neither is one a switch stops after
+    /// it (it did start). Once none is left to start, those that failed and are still on are counted, and the count is
+    /// the session's.
+    fn note_starts(&mut self) {
+        let mut waiting = std::mem::take(&mut self.start_waiting);
+        let mut failed = std::mem::take(&mut self.start_failures);
+        waiting.retain(|id| {
+            let Some(i) = self.row(id) else { return false };
+            let r = &self.rows[i];
+            if r.state == State::Pending && !r.gone {
+                return true;
+            }
+            if matches!(r.state, State::Cannot | State::Failed) && self.start_failed(i) {
+                failed.push(id.clone());
+            }
+            false
+        });
+        if waiting.is_empty() {
+            // (one the player has switched off since it failed is off, like any other)
+            let on = failed.iter().filter(|id| self.row(id).is_some_and(|i| self.rows[i].enabled)).count();
+            self.startup_failed = Some(u32::try_from(on).unwrap_or(u32::MAX));
+            self.tab_dirty = true;
+        }
+        self.start_waiting = waiting;
+        self.start_failures = failed;
     }
 
     /// The next mod that waits to start, started: one a frame, in load order (its dependencies run before its entry
@@ -4318,6 +4377,7 @@ impl Loader {
             unsaved: self.unsaved,
             restart_later: self.restart_note.due(),
             safe_start: self.cfg.safe_start,
+            startup_failed: self.startup_failed,
         });
         self.tab_dirty = false;
     }

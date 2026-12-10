@@ -183,6 +183,17 @@ returns = { type = "value", doc = "The tab (`ModsHostTab`)." }
 ts = "tab(): ModsHostTab"
 
 [[function]]
+name = "startupFailed"
+since = "0.1"
+permission = "mods.host"
+contexts = ["mod"]
+doc = """How many of the player's mods with a manifest, on at this start, did not load or start; null until every mod of \
+the start has had its start. Taken once, then the same for the session: a mod switched or added later changes nothing. \
+Not counted: one that waits for the player (permissions, its code's warning, a build), and Longshot's own."""
+returns = { type = "int?", doc = "The number; null while mods are still starting." }
+ts = "startupFailed(): number | null"
+
+[[function]]
 name = "setMods"
 since = "0.1"
 permission = "mods.host"

@@ -49,6 +49,12 @@ export function statusText(r: ModsHostMod): string {
   }
 }
 
+/** The notice's words, as play begins, for `n` of the player's mods that did not load or start. */
+export function failedLine(n: number): string {
+  return n === 1 ? t("1 mod did not load. See why in the Mods tab.")
+    : t("{n} mods did not load. See why in the Mods tab.", { n });
+}
+
 /** The most bytes of UTF-8 an input's `help` takes (the UI refuses more: `longshot/ui`'s create faults). */
 export const HELP_BYTES = 1024;
 

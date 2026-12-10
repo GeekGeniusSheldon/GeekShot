@@ -707,7 +707,8 @@ fn status_of(name: &str) -> PageStatus {
 /// note?, listNoted?, loadsLast?, folder? (the id's last part by default), warning?, asks?, build?, dependents?, cheatsFolder?, page?: { state?, status?, version?, author?, canRestart?,
 /// changes? } }` (a mod with a page by default); and `changed`, `rebuild`, `listBad`, `builder`, `safeStart`, `reload: { later
 /// }`, `cheats: [{ name, folder, note?, kind, on }]`, `keybinds: [{ modId, action, label, key?, pad?, setting? }]`,
-/// `commands: [{ modId, id, label, help? }]` (no arguments) and `hud: [{ modId, key, label }]` (at its mod's own place). A
+/// `commands: [{ modId, id, label, help? }]` (no arguments), `hud: [{ modId, key, label }]` (at its mod's own place) and
+/// `startupFailed` (what `startupFailed()` says; left out: null, the start still under way). A
 /// page's `settings` are declarations as `game.menu.declare`'s (no `page`), each at its default, `editable` unless false.
 pub fn put(a: &J) -> Result<J, String> {
     bump();
@@ -794,6 +795,7 @@ pub fn put(a: &J) -> Result<J, String> {
         rebuild: list(a, "rebuild"),
         list_bad: b(a, "listBad").unwrap_or(false),
         restart_later: b(&reload, "later").unwrap_or(false),
+        startup_failed: a.get("startupFailed").and_then(J::as_u64).and_then(|n| u32::try_from(n).ok()),
         shared: api::services::shared::SharedView {
             keybinds: a
                 .get("keybinds")

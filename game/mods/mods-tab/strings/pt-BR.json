@@ -169,5 +169,7 @@
  "Loads last": "Carrega por último",
  "Your mods load top to bottom, after the built-in ones. A lower mod wins a file two mods have.": "Seus mods carregam de cima para baixo, depois dos integrados. Se dois mods têm o mesmo arquivo, vence o de baixo.",
  "Mods marked Loads last stay at the bottom.": "Mods marcados \"Carrega por último\" ficam no fim.",
- "Can restart the game into Longshot's benchmark and end the benchmark's run": "Pode reiniciar o jogo no benchmark do Longshot e encerrar a execução"
+ "Can restart the game into Longshot's benchmark and end the benchmark's run": "Pode reiniciar o jogo no benchmark do Longshot e encerrar a execução",
+ "1 mod did not load. See why in the Mods tab.": "1 mod não foi carregado. Veja o motivo na aba Mods.",
+ "{n} mods did not load. See why in the Mods tab.": "{n} mods não foram carregados. Veja o motivo na aba Mods."
 }

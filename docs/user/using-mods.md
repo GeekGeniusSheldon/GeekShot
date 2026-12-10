@@ -75,6 +75,17 @@ in the list wins. Mods marked **Loads last** stay at the bottom.
 Each profile has its own mods. You can also switch mods and their permissions in the game, in Longshot's menu
 (<kbd>F1</kbd>) on the **Mods** tab.
 
+### When a mod doesn't load
+
+If a [Longshot mod](#longshot-mods) you have on didn't load or didn't start when the game started, the game says so
+once, in a short message at the top of the screen as you start playing: **1 mod did not load. See why in the Mods tab.**
+Open Longshot's menu (<kbd>F1</kbd>): on the **Mods** tab, that mod's line says **Not loaded**, **Failed** or
+**Cannot run**; open it to read why.
+
+The message doesn't cover [mods made for emulators](#mods-made-for-emulators), a mod whose `mod.toml` can't be read,
+a mod that waits for your approval, or one that stops later while you play. If a mod seems to do nothing and there was
+no message, look at the **Mods** tab.
+
 ## Kinds of mods
 
 ### Longshot mods

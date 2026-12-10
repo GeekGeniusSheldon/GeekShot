@@ -17,17 +17,19 @@
 // The menu's search leads here: the menu's event `goto` ({ page, focus }) shows that page with that control focused.
 // TSX, compiled by the game as it loads it.
 
-import { Box, ModPage, Text, memo, mount, styles, useFrame, useHost, useRef, useState } from "longshot/ui";
+import { Box, ModPage, Text, memo, mount, notify, styles, useFrame, useHost, useRef, useState } from "longshot/ui";
 import type { UiNode } from "longshot/ui";
 import { BuiltinTheme, Button, Checkbox, Choice, Column, Fact, Field, Keybind, Link, Note, Pages, ReorderList, Row, Section,
  Slider, SubPage, TextInput } from "longshot/ui/kit";
 import * as host from "longshot/mods-host";
 import type { ModsHostArg, ModsHostMod, ModsHostPermission, ModsHostSetting, ModsHostTab } from "longshot/mods-host";
+import dev from "longshot/dev";
+import game, { update } from "longshot/game";
 import log from "longshot/log";
 import { event } from "longshot/mods";
 import { lang as langNow, t } from "longshot/i18n";
-import { LIST, about, join, listStatus, modHelp, modName, nameOf, placeLabel, restartLine, riskMark, rowIdOf,
-  safeLine, statusText, up } from "./view.ts";
+import { LIST, about, failedLine, join, listStatus, modHelp, modName, nameOf, placeLabel, restartLine,
+  riskMark, rowIdOf, safeLine, statusText, up } from "./view.ts";
 import type { Page } from "./view.ts";
 
 /** The slot of the menu's tree the tab is drawn in (its Mods tab's body), and its owner. */
@@ -666,6 +668,27 @@ function ModsTab() {
       )} />
     </Box>
   );
+}
+
+// A mod of the player's that did not load or start would just seem to do nothing: said once a session, in one notice,
+// as play first begins (not on the title screen, which Skip title screen leaves at once). The loader counts them once
+// every mod has had its start (not tab(), which writes every mod's page: too large with many); the reason is on the
+// mod's page here. Kept through a hot reload of this mod's sources, so it is not said again.
+const start = dev.keep("startNotice", () => ({ said: false }));
+if (!start.said) {
+  const atPlay = update.on(() => {
+    if (game.state().mode !== "play")
+      return;
+    const n = host.startupFailed();
+    if (n === null)   // (a mod still to start: a later frame)
+      return;
+    atPlay.off();
+    start.said = true;
+    if (n > 0) {
+      log.info(`told the player that ${n} of their mods did not load`);
+      notify(failedLine(n), { seconds: 10 });
+    }
+  });
 }
 
 // (the menu's search chose something of the tab's: its page, the control asking for the focus; only system/menu can
