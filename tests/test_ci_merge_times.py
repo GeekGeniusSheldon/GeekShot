@@ -69,6 +69,15 @@ class Merge(unittest.TestCase):
         self.assertEqual(out, {"linux": {"tests/a.py": 5}})
         self.assertIn("part-9.json left out", said)
 
+    def test_a_time_that_is_no_number_is_left_out(self):
+        older = {"linux": {"tests/a.py": "slow", "tests/b.py": 50, "tests/c.py": True, "tests/f.py": float("inf")}}
+        out, gh, said = self.run_merge(older, [{"linux": {"tests/d.py": None, "tests/e.py": 6, "tests/g.py": float("nan"),
+                                                          "tests/h.py": -3, "tests/i.py": 10 ** 400}}])
+        self.assertEqual(out, {"linux": {"tests/b.py": 50, "tests/e.py": 6}})
+        self.assertIn("merged=true", gh)
+        for check in ("tests/a.py", "tests/c.py", "tests/d.py", "tests/f.py", "tests/g.py", "tests/h.py", "tests/i.py"):
+            self.assertIn("%s's time" % check, said)
+
 
 class Workflow(unittest.TestCase):
     def setUp(self):

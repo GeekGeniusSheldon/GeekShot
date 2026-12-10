@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""A target folder made smaller before CI saves it as a cache (.forgejo/workflows/ci.yml: the build, quick and rust
-jobs' cargo caches).
+"""A target folder made smaller before CI saves it as a cache (.forgejo/workflows/ci.yml: the quick, rust,
+build and rust-release jobs' cargo caches).
 
 What goes is what no later run reads: target/tmp (tests' scratch, CARGO_TARGET_TMPDIR) and each profile's incremental
 state (CI builds with CARGO_INCREMENTAL=0, so there is none, unless a step asked for it). The workspace's own crates are

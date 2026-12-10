@@ -650,6 +650,12 @@ def spirv_fixture_checks(tools, timeout):
     return out, missing
 
 
+def good_time(v):
+    """A check's time that can be used: a number of seconds, 0 to a year (not true, Infinity, NaN, below 0, or an integer
+    too large for a float: compared, never converted, so it raises no OverflowError)"""
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 3.2e7
+
+
 def load_times(path=TIMES, root=ROOT):
     """{check: seconds} for this OS from tests/run_all_times.json, or from several files (a list: merged, a later file's
     time for a check wins); {} when they are missing or unreadable (the order is then by name, and the parts of --shard
@@ -663,7 +669,7 @@ def load_times(path=TIMES, root=ROOT):
             continue
         mine = data.get(OS) if isinstance(data, dict) else None
         out.update({k: float(v) for k, v in (mine if isinstance(mine, dict) else {}).items()
-                    if isinstance(v, (int, float)) and not isinstance(v, bool)})
+                    if good_time(v)})
     if root:
         out = {k: v for k, v in out.items() if k == BYTE_COMPILE_ATOM or os.path.exists(os.path.join(root, k))}
     return out
@@ -733,14 +739,20 @@ def default_base():
 
 
 def changed_files(base):
-    """The files changed since base's merge base with HEAD, committed or not, and the untracked ones (git, repository paths)"""
+    """The files changed since base's merge base with HEAD, committed or not, and the untracked ones (git, repository paths;
+    a renamed file's old path too, and paths as they are, not quoted)"""
     def git(*args):
-        r = subprocess.run(["git", "-C", ROOT] + list(args), capture_output=True, text=True)
+        """git's output as bytes, untouched (no newline normalised)"""
+        r = subprocess.run(["git", "-C", ROOT, "-c", "core.quotePath=false"] + list(args), capture_output=True)
         if r.returncode:
-            raise SystemExit("--changed: git %s: %s" % (" ".join(args), r.stderr.strip()))
-        return [line.strip() for line in r.stdout.splitlines() if line.strip()]
-    mb = git("merge-base", "HEAD", base)[0]
-    return sorted(set(git("diff", "--name-only", mb)) | set(git("ls-files", "--others", "--exclude-standard")))
+            raise SystemExit("--changed: git %s: %s" % (" ".join(args), r.stderr.decode(errors="replace").strip()))
+        return r.stdout
+
+    def paths(*args):
+        """a -z listing's paths: split on NUL alone, so a path holding a newline or a line separator stays whole"""
+        return [os.fsdecode(p) for p in git(*args).split(b"\0") if p]
+    mb = git("merge-base", "HEAD", base).decode().strip()
+    return sorted(set(paths("diff", "--name-only", "--no-renames", "-z", mb)) | set(paths("ls-files", "-z", "--others", "--exclude-standard")))
 
 
 def glob_match(pattern, path):

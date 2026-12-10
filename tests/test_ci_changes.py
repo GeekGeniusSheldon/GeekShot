@@ -13,6 +13,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import sys
 import tempfile
 import unittest
@@ -495,6 +496,45 @@ class WipTests(unittest.TestCase):
         finally:
             sys.path.pop(0)
         self.assertIs(changes.is_draft.__module__, check_pr_description.is_draft.__module__)
+
+
+class WorkflowCargoCacheTests(unittest.TestCase):
+    """ci.yml's cargo caches: one entry per commit of main, written only by a push to main (the plan's save), every run
+    restoring main's newest by its prefix (the same lock, else the same Rust); the workspace's dev builds one cache,
+    written by the rust job (the job that compiles the most of them) and read by build, windows-compile and tests"""
+
+    def setUp(self):
+        self.text = (ROOT / ".forgejo" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+
+    def test_an_entry_per_commit_restored_by_prefix(self):
+        keys = re.findall(r"key: (cargo-[\w-]+?)-\$\{\{ needs\.plan\.outputs\.rust \}\}-(.*)", self.text)
+        self.assertTrue(keys)
+        for name, rest in keys:
+            self.assertEqual(rest, "${{ hashFiles('Cargo.lock') }}-${{ github.sha }}", name)
+        for name in {n for n, _ in keys}:
+            prefix = "%s-${{ needs.plan.outputs.rust }}-" % name
+            self.assertIn("restore-keys: |\n            %s${{ hashFiles('Cargo.lock') }}-\n            %s\n"
+                          % (prefix, prefix), self.text, name)
+
+    def saves(self, text):
+        """The steps of text that save a cargo cache"""
+        return [st for st in re.split(r"\n      - ", text) if "cache/save@" in st and "key: cargo-" in st]
+
+    def test_written_only_on_main(self):
+        saves = self.saves(self.text)
+        self.assertGreaterEqual(len(saves), 4)   # (clippy, release-builder, dev, rust-release)
+        for st in saves:
+            self.assertIn("needs.plan.outputs.save == 'true'", st)
+
+    def test_one_cache_of_the_workspaces_dev_builds(self):
+        self.assertNotIn("cargo-build-", self.text)
+        self.assertNotIn("cargo-rust-${{", self.text)
+        self.assertNotIn("cargo-quick-", self.text)
+        jobs = dict(re.findall(r"(?ms)^  ([\w-]+):\n(.*?)(?=^  [\w-]+:\n|\Z)", self.text))
+        for job in ("build", "rust", "windows-compile", "tests"):
+            self.assertIn("key: cargo-dev-", jobs[job], job)
+        self.assertEqual([j for j, body in jobs.items() if any("key: cargo-dev-" in st for st in self.saves(body))],
+                         ["rust"])
 
 
 if __name__ == "__main__":

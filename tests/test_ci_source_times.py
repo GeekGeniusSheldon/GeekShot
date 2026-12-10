@@ -72,6 +72,24 @@ def main():
         for rel in ["src/changed.rs", "gen/shaders/mods/fx.spv"]:
             assert not dated(rel), "%s changed but was dated back: cargo would not compile it again" % rel
 
+        # (two target folders recorded at different commits, applied together (the build job's dev target/ and its
+        # release builder's target/release): a file is dated back only when every record has it as it is now)
+        release = Path(tree, "target", "release")
+        release.mkdir()
+        run(tree, "record", str(release))        # (src/changed.rs as it is now)
+        write(tree, "src/changed.rs", "pub fn d() {}\n")
+        run(tree, "record", str(target))         # (src/changed.rs changed again)
+        write(tree, "src/changed.rs", "pub fn c() {}\n")
+        os.utime(Path(tree, "src/changed.rs"))
+        os.utime(Path(tree, "src/lib.rs"))
+        run(tree, "apply", str(target), str(release))
+        assert dated("src/lib.rs"), "src/lib.rs is the same in both records but was left new"
+        assert not dated("src/changed.rs"), "src/changed.rs differs from one record but was dated back: a stale build"
+        os.utime(Path(tree, "src/changed.rs"))
+        run(tree, "apply", str(release))
+        assert dated("src/changed.rs"), "src/changed.rs is release's recorded one, applied alone"
+        shutil.rmtree(release)
+
         # (a tree with no generated shaders: tracked files only, as before)
         shutil.rmtree(Path(tree, "gen"))
         Path(tree, "gpu/vk/shaders/blit_spv.h").unlink()

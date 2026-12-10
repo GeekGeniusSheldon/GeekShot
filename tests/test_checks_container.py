@@ -105,6 +105,16 @@ class VersionTests(unittest.TestCase):
                 self.assertIn("if: needs.plan.outputs.%s_ready != 'true'\n        run: scripts/linux/ci_setup.sh "
                               "--github-env --image %s" % (image, image), job, name)
 
+    def test_quicks_clippy_is_mises(self):
+        # (the workspace is checked once a push, by quick's clippy, with mise.toml's rust task's lines: modtool apart)
+        rust = (ROOT / "mise.toml").read_text(encoding="utf-8").split("\n[tasks.rust]\n")[1].split("\n[")[0]
+        lines = re.findall(r"^cargo clippy .*$", rust, re.M)
+        self.assertEqual(len(lines), 2)
+        quick = re.search(r"(?ms)^  quick:\n(.*?)(?=^  [\w-]+:\n)", CI).group(1)
+        for line in lines:
+            self.assertIn("\n          " + line + "\n", quick)
+        self.assertNotIn("cargo clippy", re.search(r"(?ms)^  rust:\n(.*?)(?=^  [\w-]+:\n)", CI).group(1))
+
     def test_ci_pushes_no_image(self):
         # (main's images are pushed by MagicBeanAdmin/Release; a pull request's run has no secret and no Docker)
         self.assertNotIn("secrets.", CI)

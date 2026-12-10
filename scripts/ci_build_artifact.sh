@@ -4,7 +4,8 @@
 # the programs keep their modes (the artifact action's zip does not):
 #
 #   $RUNNER_TEMP/ci-build/bin/longshot-builder          cargo's dev build          LONGSHOT_BUILDER
-#   $RUNNER_TEMP/ci-build/bin/longshot-builder-release  its release build          LONGSHOT_BUILDER_RELEASE
+#   $RUNNER_TEMP/ci-build/bin/longshot-builder-release  its release build          LONGSHOT_BUILDER_RELEASE (when
+#                                                       built: main, or a pull request whose picked checks run it)
 #   $RUNNER_TEMP/ci-build/bin/record_child              crash's example            LONGSHOT_RECORD_CHILD
 #   $RUNNER_TEMP/ci-build/libs/                         tests/run_all.py --build-libs's libraries: LONGSHOT_TEST_LIBS
 #   $RUNNER_TEMP/ci-build/run-all-times.json            the newest timings main's runs left, when there are some
@@ -24,7 +25,11 @@ case ${1:-} in
     out=${2:?a file to write}
     mkdir -p "$dir/bin" "$dir/libs"
     cp target/debug/longshot-builder "$dir/bin/longshot-builder"
-    cp target/release/longshot-builder "$dir/bin/longshot-builder-release"
+    # (the release builder only where the job built it: a pull request's Full builds it only for the checks that run
+    # it (scripts/ci_test_parts.py's RELEASE); without it, those checks build their own, which none of them is asked to)
+    if [ "${CI_BUILD_RELEASE:-true}" = true ]; then
+      cp target/release/longshot-builder "$dir/bin/longshot-builder-release"
+    fi
     cp target/debug/examples/record_child "$dir/bin/record_child"
     # (the outputs gen-shaders writes outside gen/shaders, gpu/vk/shaders/*_spv.h and the like)
     mapfile -t outs < <(sed -n 's/^out  //p' gen/shaders/STAMP | grep -v '^gen/shaders/' || true)
@@ -39,7 +44,7 @@ case ${1:-} in
     tar -xf "$dir/tree.tar"
     {
       echo "LONGSHOT_BUILDER=$dir/bin/longshot-builder"
-      echo "LONGSHOT_BUILDER_RELEASE=$dir/bin/longshot-builder-release"
+      if [ -x "$dir/bin/longshot-builder-release" ]; then echo "LONGSHOT_BUILDER_RELEASE=$dir/bin/longshot-builder-release"; fi
       echo "LONGSHOT_RECORD_CHILD=$dir/bin/record_child"
       echo "LONGSHOT_TEST_LIBS=$dir/libs"
     } >> "${GITHUB_ENV:?}"
