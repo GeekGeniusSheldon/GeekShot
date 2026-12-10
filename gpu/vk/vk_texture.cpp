@@ -8251,9 +8251,10 @@ void texture_frame(uint64_t completed) {
     uint64_t reclaim = block_free;
     bool kept_only = false;   // (the textures' pool is down to its blocks made at the start: the 97% rule, below)
     if (compact_on()) {
-        uint64_t pool_blocks = 0, pool_free = 0, pool_kept = 0;
-        if (textures_pool_usage(&pool_blocks, &pool_free, &pool_kept)) reclaim = vram_compact::reclaimable(block_free, pool_free);
-        kept_only = vram_compact::kept_only(pool_blocks, pool_kept);
+        uint64_t pool_blocks = 0, pool_free = 0, pool_reserved = 0;
+        if (textures_pool_usage(&pool_blocks, &pool_free, nullptr, &pool_reserved))
+            reclaim = vram_compact::reclaimable(block_free, pool_free);
+        kept_only = vram_compact::kept_only(pool_blocks, pool_reserved);
     }
     const uint64_t pressure = used - std::min(used, reclaim);
     static uint64_t dynamic_floor = 0;

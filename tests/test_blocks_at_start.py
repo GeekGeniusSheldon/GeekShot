@@ -54,15 +54,18 @@ def check_source(source):
     need("vk_vma.cpp: make_pool()", block(vma, "static size_t make_pool("),
          ["pi.minBlockCount = n;", "pi.minBlockCount = 0;"])
     # (and a compaction run does not start for free space VMA keeps)
-    need("vk_vma.cpp: textures_pool_usage()", block(vma, "bool textures_pool_usage("), ["*kept_bytes = texture_pool_kept;"])
+    # (with the small textures' pool, pool by pool: tests/test_textures_pool_returnable.py)
+    need("vk_vma.cpp: textures_pool_usage()", block(vma, "bool textures_pool_usage("),
+         ["uint64_t kept = texture_pool_kept;", "*kept_bytes = kept;", "*reserved_bytes = texture_pool_kept;"])
     need("vk_texture.cpp: compact_step()", block(tex, "void compact_step(uint64_t completed)"),
          ["textures_pool_usage(&block_bytes, &free_bytes, &kept)",
           "vram_compact::returnable(block_bytes, free_bytes, kept) < vram_compact::run_from(min_free, compact.pressed)"])
     # (the budget still takes the whole of the textures' pool's free space off the count: the textures fill it. And the 97%
     # rule, which goes by the driver's count alone, waits while that pool is down to the blocks VMA keeps)
     need("vk_texture.cpp: texture_frame()", block(tex, "void texture_frame(uint64_t completed)"),
-         ["if (textures_pool_usage(&pool_blocks, &pool_free, &pool_kept)) reclaim = vram_compact::reclaimable(block_free, pool_free);",
-          "kept_only = vram_compact::kept_only(pool_blocks, pool_kept);",
+         ["textures_pool_usage(&pool_blocks, &pool_free, nullptr, &pool_reserved)",
+          "reclaim = vram_compact::reclaimable(block_free, pool_free);",
+          "kept_only = vram_compact::kept_only(pool_blocks, pool_reserved);",
           "if (known && !kept_only && used > count_line && !room_in_blocks)"])
 
 
