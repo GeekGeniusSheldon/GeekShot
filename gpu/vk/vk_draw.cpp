@@ -12985,8 +12985,8 @@ bool movie_upscale(VkCommandBuffer cmd, uint32_t in_handle, uint32_t out_handle,
 std::atomic<bool> movie_networks_slow{false};
 bool gameplay_network(uint64_t key) { return key == 0xfd029a317a9a4b94ull || key == 0x9dc98871eb7fc101ull; }
 /// (longshot) The Render resolution row's fixed shares' upscale networks, 67%, 58%, 50% and 33% (the last at 2048x1152). Where
-/// vk_shader.cpp leaves the cooperative-matrix networks out (a GPU not NVIDIA's, software multiplies, no f16) or the movie
-/// networks' linear rule takes them (movie_upscale_policy.h), upscale_stub draws their output: fixed_share_upscale
+/// vk_shader.cpp leaves the cooperative-matrix networks out, upscale_stub
+/// draws their output: fixed_share_upscale
 static bool fixed_share_network(uint64_t key) {
     return key == 0x6676619641320ba7ull || key == 0xf10782f9e58b6a7cull || key == 0x72ba090c70fe2614ull ||
            key == 0x0775215f8da720e6ull;
@@ -15885,7 +15885,8 @@ void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t
     const bool slow_network = cp && !cp->failed && !cp->stages.empty() &&
                               (movie_upscale_policy::use_linear(movie_upscale_mode(),
                                   movie_networks_slow.load(std::memory_order_relaxed), movie_keep_all_networks(),
-                                  cp->stages[0].info.uses_cooperative_matrix, gameplay_network(cp->key)) ||
+                                  cp->stages[0].info.uses_cooperative_matrix,
+                                  gameplay_network(cp->key) || fixed_share_network(cp->key)) ||
                                (force_stub && cp->stages[0].info.uses_cooperative_matrix &&
                                 (force_stub >= 2 || !gameplay_network(cp->key))));
     const uint64_t stub_key = (!cp || cp->failed || slow_network) ? compute_code_key(s) : 0;
