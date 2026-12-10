@@ -160,3 +160,6 @@ run of it.
 - **glTF models** converted on the player's PC (designed, not built).
 - **New skeletons**: a model with bones of its own needs a clip for every state the copied state machine uses.
 - Skins and animations of the game's own actors: a mod's own actors only (texture packs replace the game's textures).
+  A game actor can be given another game actor's animation files with a [typed patch](files.md#typed-patches-changing-keys-not-whole-files)
+  of its Animation component, retargeted, when the skeleton they were made for is beside them
+  ([alias](content.md#a-game-file-at-another-path-alias)).
