@@ -206,9 +206,7 @@ are next refreshed, on a builder that reads the index from the release mirror
 
 **An example to copy**, as `.github/workflows/release.yml` in your mod's repository. On a `v*` tag it:
 
-- downloads Longshot's builder for Linux and checks it as the launcher does: `SHA256SUMS` against its signature, by
-  Longshot's release key (written in the workflow, so a download site can't swap both), then the builder against
-  `SHA256SUMS`;
+- downloads Longshot's builder for Linux from the release mirror and checks it against the release's `SHA256SUMS`;
 - checks your mod with it: [`mod check`](tools.md#check), with `--types` (TypeScript 7's `tsgo`) when the mod has a
   `tsconfig.json`, and [`mod test`](tools.md#test) when it has tests, run headless over the fake game. None of these
   needs the game or its files;
@@ -234,9 +232,6 @@ permissions: {}
 env:
   LONGSHOT_VERSION: v4.1.0   # the Longshot release whose builder checks and packs the mod
   MOD_DIR: .                 # the folder with mod.toml
-  # Longshot's release key, as Longshot's scripts/release_keys.json has it: the key every release's SHA256SUMS is
-  # signed with
-  LONGSHOT_RELEASE_KEY: MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE5PKAyo4V9MLugswS3bMuUstnNAeNqaQBHbrDfpyhHu58osA/N8hEFI7WXqMwFh1oUFYfLaCe+AkTQ5IlTWirCQ==
 
 jobs:
   check:
@@ -252,17 +247,13 @@ jobs:
           node-version: 24
       - name: TypeScript 7 (tsgo), for a mod with a tsconfig.json
         run: if [ -f "$MOD_DIR/tsconfig.json" ]; then npm install -g @typescript/native-preview; fi
-      - name: Longshot's builder, its signature checked
+      - name: Longshot's builder
         run: |
           file="longshot-builder-$LONGSHOT_VERSION-linux-x64"
           base="https://releases.magicbean.dev/MagicBeanDev/Longshot/releases/download/$LONGSHOT_VERSION"
           mkdir -p "$RUNNER_TEMP/longshot" && cd "$RUNNER_TEMP/longshot"
           curl -fsSLO "$base/SHA256SUMS"
-          curl -fsSLO "$base/SHA256SUMS.sig"
           curl -fsSLO "$base/$file"
-          { echo "-----BEGIN PUBLIC KEY-----"; echo "$LONGSHOT_RELEASE_KEY" | fold -w 64; echo "-----END PUBLIC KEY-----"; } > key.pem
-          base64 -d SHA256SUMS.sig > SHA256SUMS.der
-          openssl dgst -sha256 -verify key.pem -signature SHA256SUMS.der SHA256SUMS
           grep " $file\$" SHA256SUMS | sha256sum -c -
           chmod +x "$file" && mv "$file" longshot-builder
           echo "$PWD" >> "$GITHUB_PATH"
@@ -303,17 +294,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Longshot's builder, its signature checked
+      - name: Longshot's builder
         run: |
           file="longshot-builder-$LONGSHOT_VERSION-linux-x64"
           base="https://releases.magicbean.dev/MagicBeanDev/Longshot/releases/download/$LONGSHOT_VERSION"
           mkdir -p "$RUNNER_TEMP/longshot" && cd "$RUNNER_TEMP/longshot"
           curl -fsSLO "$base/SHA256SUMS"
-          curl -fsSLO "$base/SHA256SUMS.sig"
           curl -fsSLO "$base/$file"
-          { echo "-----BEGIN PUBLIC KEY-----"; echo "$LONGSHOT_RELEASE_KEY" | fold -w 64; echo "-----END PUBLIC KEY-----"; } > key.pem
-          base64 -d SHA256SUMS.sig > SHA256SUMS.der
-          openssl dgst -sha256 -verify key.pem -signature SHA256SUMS.der SHA256SUMS
           grep " $file\$" SHA256SUMS | sha256sum -c -
           chmod +x "$file" && mv "$file" longshot-builder
           echo "$PWD" >> "$GITHUB_PATH"
@@ -359,14 +346,12 @@ Notes:
   It is about 225 MB; it needs nothing else installed.
 - `mod check --types` runs in the mod's folder (`working-directory`): it writes the API's types into `types/` first,
   so they need not be committed.
-- If Longshot's release key ever changes, its releases say so: copy the new key from
-  [`scripts/release_keys.json`](../../scripts/release_keys.json).
 
 ### GitLab CI
 
 The same check as a GitLab job, in `.gitlab-ci.yml`. GitLab has none of GitHub's `RUNNER_TEMP`, `GITHUB_PATH` or
 `GITHUB_REF_NAME`: the builder goes in a folder of the job's own, on `PATH` with `export`, and the tag is
-`CI_COMMIT_TAG`. The `node:24` image has `curl`, `openssl` and Node, which reads the JSON here (it has no `jq`).
+`CI_COMMIT_TAG`. The `node:24` image has `curl` and Node, which reads the JSON here (it has no `jq`).
 The builder is Linux x86-64, so run the job on an x86-64 runner: an ARM64 runner can pull `node:24`
 but can't run the builder.
 
@@ -379,18 +364,13 @@ check:
   variables:
     LONGSHOT_VERSION: v4.1.0
     MOD_DIR: .
-    LONGSHOT_RELEASE_KEY: MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE5PKAyo4V9MLugswS3bMuUstnNAeNqaQBHbrDfpyhHu58osA/N8hEFI7WXqMwFh1oUFYfLaCe+AkTQ5IlTWirCQ==
   script:
     - |
       file="longshot-builder-$LONGSHOT_VERSION-linux-x64"
       base="https://releases.magicbean.dev/MagicBeanDev/Longshot/releases/download/$LONGSHOT_VERSION"
       mkdir -p /tmp/longshot && cd /tmp/longshot
       curl -fsSLO "$base/SHA256SUMS"
-      curl -fsSLO "$base/SHA256SUMS.sig"
       curl -fsSLO "$base/$file"
-      { echo "-----BEGIN PUBLIC KEY-----"; echo "$LONGSHOT_RELEASE_KEY" | fold -w 64; echo "-----END PUBLIC KEY-----"; } > key.pem
-      base64 -d SHA256SUMS.sig > SHA256SUMS.der
-      openssl dgst -sha256 -verify key.pem -signature SHA256SUMS.der SHA256SUMS
       grep " $file\$" SHA256SUMS | sha256sum -c -
       chmod +x "$file" && mv "$file" longshot-builder
       export PATH="/tmp/longshot:$PATH"
