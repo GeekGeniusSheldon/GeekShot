@@ -22,8 +22,11 @@ use crate::flags::{FlagKind, GameData};
 
 /// A map's name's bytes at most (a String64: 63 and its NUL).
 pub const MAP_MAX: usize = 63;
-/// Flags watched at once.
-pub const FLAGS_MAX: usize = 256;
+/// Flags watched at once, all mods and the API's `flagChanged` and `flagsChanged` together. A poll reads each once (a
+/// Bool flag one lookup in the game's hash tables, a number flag up to four, [`number_of`]) on the main thread, every
+/// frame something listens: a thousand flags are about a thousand short probes a frame. 1,024 holds a tracker's list
+/// (`flagsChanged`, some 600 flags for a tracker following a whole game) with room for other mods' flags.
+pub const FLAGS_MAX: usize = 1024;
 
 // ---- map loads ----
 
@@ -227,10 +230,9 @@ impl FlagWatch {
 
     fn set(&mut self, hashes: &[u32]) {
         let hashes = &hashes[..hashes.len().min(FLAGS_MAX)];
-        // (one kept from before keeps its last read)
-        let flags =
-            hashes.iter().map(|&h| (h, self.flags.iter().find(|(k, _)| *k == h).and_then(|&(_, last)| last))).collect();
-        self.flags = flags;
+        // (one kept from before keeps its last read; looked up by hash, not searched: a thousand flags)
+        let last: std::collections::HashMap<u32, Option<i64>> = self.flags.drain(..).collect();
+        self.flags = hashes.iter().map(|&h| (h, last.get(&h).copied().flatten())).collect();
     }
 
     fn poll(&mut self, value: impl Fn(u32) -> Option<i64>) -> Vec<FlagChange> {
@@ -365,9 +367,28 @@ mod tests {
         w.set(&[]);
         w.set(&[2]);
         assert_eq!(w.flags, [(2, None)]);
-        let many: Vec<u32> = (1..=300).collect();
+        let many: Vec<u32> = (1..=1100).collect();
         w.set(&many);
         assert_eq!(w.flags.len(), FLAGS_MAX);
+        assert_eq!(w.flags[FLAGS_MAX - 1].0, 1024, "the first that many");
+    }
+
+    #[test]
+    fn a_thousand_flags_keep_their_reads_when_the_set_changes() {
+        let mut w = FlagWatch::new();
+        let all: Vec<u32> = (1..=u32::try_from(FLAGS_MAX).unwrap()).collect();
+        w.set(&all);
+        assert!(w.poll(|h| Some(i64::from(h))).is_empty(), "the first read tells nothing");
+        // (a list given again in another order, one dropped and one new: the kept keep their reads)
+        let mut again: Vec<u32> = all.iter().rev().copied().filter(|&h| h != 7).collect();
+        again.push(5000);
+        w.set(&again[..again.len() - 1]);
+        w.set(&again);
+        assert_eq!(w.flags.len(), FLAGS_MAX);
+        assert_eq!(w.flags[0], (1024, Some(1024)));
+        assert_eq!(w.flags.last(), Some(&(5000, None)));
+        let changed = w.poll(|h| Some(if h == 3 || h == 5000 { -1 } else { i64::from(h) }));
+        assert_eq!(changed, [FlagChange { hash: 3, value: -1, previous: 3 }], "5000's first read tells nothing");
     }
 
     #[test]

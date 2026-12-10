@@ -182,6 +182,17 @@ doc = """An item reached Link's inventory, whatever gave it: a chest, a drop, a 
 `items.grant`. The game adds it on its own threads; the event is delivered at the next serial point, in the order the \
 items were added. Rupees and hearts are not items here (`player.state()` has them)."""
 
+[[event]]
+name = "checksReset"
+since = "0.1"
+permission = "items.read"
+phase = "acquire"
+order = 34
+payload = "ItemChecksReset"
+doc = """The watch took a new baseline for placement flags, such as after a save load, a bulk change, or the watch turned
+on again (a check made while it was off is not told).
+Individual placement checks are skipped in that poll. A tracker can refresh its saved placement flags here."""
+
 # Experimental usable-item adapter; content must already supply the native inventory row.
 [[function]]
 name = "setUsableCount"

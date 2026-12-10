@@ -259,9 +259,16 @@ pub fn reference(s: &Schema) -> String {
                             local_name(n, &e.name),
                             e.payload
                         );
+                        // (a list filter: each listener its own payload, made from its list)
+                        let listed =
+                            s.record(filt).is_some_and(|r| r.fields.iter().any(|f| matches!(f.ty, Type::List(_))));
+                        let gets = if listed {
+                            "a payload made for it from the list of its"
+                        } else {
+                            "only the payloads equal to each field of its"
+                        };
                         o += &format!(
-                            "A [watched event](#watchedevent){to_mod}: the listener gets only the payloads equal to each field of \
-                             its {}, which it must give. {}\n\n",
+                            "A [watched event](#watchedevent){to_mod}: the listener gets {gets} {}, which it must give. {}\n\n",
                             record_link(filt),
                             squash(&e.doc)
                         );

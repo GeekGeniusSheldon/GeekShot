@@ -1075,6 +1075,7 @@
       setGamePaused(on) { call("setGamePaused", !!on); return self(); },
       setGameHudShown(on) { call("setGameHudShown", !!on); return self(); },
       get paused() { return call("paused"); },
+      get watched() { return call("watched"); },
       get hudHidden() { return call("hudHidden"); },
       get actionPrompt() { return call("actionPrompt"); },
       allowPause(on = true) { call("allowPause", !!on); return self(); },

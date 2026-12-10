@@ -115,6 +115,19 @@ pub trait ScriptHost {
         let _ = (main, services, event, handle, payload);
     }
 
+    /// An event whose payload is made for each subscriber from the filter it gave (`payload(filter)`, `None`: nothing
+    /// for it this time), every running mod's in load order: `game.flagsChanged`, whose listener is told the changes
+    /// of its own list.
+    fn fire_each(
+        &mut self,
+        main: &MainThread,
+        services: &mut Services,
+        event: u16,
+        payload: &mut dyn FnMut(Option<&Value>) -> Option<Value>,
+    ) {
+        let _ = (main, services, event, payload);
+    }
+
     /// A filter's round over a draft: each mod's subscribers in load order, then the exclusive one; the draft as the
     /// last left it, or `None` when one cancelled.
     fn filter(&mut self, main: &MainThread, services: &mut Services, filter: u16, draft: Value) -> Option<Value> {

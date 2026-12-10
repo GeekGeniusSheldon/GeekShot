@@ -33,6 +33,7 @@ pub mod media;
 mod moddir;
 pub mod modhook;
 mod mods_state;
+mod progress_ops;
 pub use mods_state::{LoadingMod, loading_mods, trust_from};
 mod native;
 pub mod net;
@@ -137,6 +138,12 @@ pub const USAGE: &str = "usage: Longshot.exe [--profile DIR] [--output text|json
                                         (--name: the one mod's name)
     emulators                           the emulators here and their mods for this game (mod import one)
     gc [--dry-run]                      the store's versions no profile uses, removed
+    save-progress <slot> [language]     a save slot's Progress lines and what each is in that save (the lines in
+                                        full with --output json); refused while the game plays the profile
+    save-progress-mark <slot> <line> <revision>
+                                        a Progress line marked done in the slot's save, the save copied first;
+                                        refused while the game plays the profile, or when the save is no longer
+                                        the one save-progress read (its revision)
 
   folder: the mod's folder, with mod.toml (default: here).";
 
@@ -229,6 +236,8 @@ fn dispatch(command: &str, rest: &[OsString], cx: &BuilderCx<'_>, out: &mut Out)
             Ok(())
         }
         "gc" => cmd::install::run(Op::Gc, rest, cx, out),
+        "save-progress" => cmd::install::run(Op::SaveProgress, rest, cx, out),
+        "save-progress-mark" => cmd::install::run(Op::SaveProgressMark, rest, cx, out),
         other => match cmd::live::named(other) {
             Some(c) => cmd::live::run(c, rest, cx, out),
             None => Err(Error::Usage(format!("no command {other} (mod help lists them)"))),

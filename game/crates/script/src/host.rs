@@ -174,7 +174,7 @@ impl QuickJsHost {
         services: &Services,
         ei: usize,
         handle: Option<Handle>,
-        payload: &Value,
+        payload: &mut bind::Payload<'_>,
         to: Option<&ModId>,
     ) {
         let t = self.shared.tables;
@@ -581,7 +581,7 @@ impl ScriptHost for QuickJsHost {
         if to_mod && to.is_none() {
             return; // (an event of scope "mod" goes to one mod at a time)
         }
-        self.fire_one(main, services, ei, None, payload, to);
+        self.fire_one(main, services, ei, None, &mut bind::Payload::One(payload), to);
     }
 
     fn settle(&mut self, main: &MainThread, services: &mut Services) {
@@ -688,7 +688,17 @@ impl ScriptHost for QuickJsHost {
     }
 
     fn fire_handle(&mut self, main: &MainThread, services: &mut Services, event: u16, handle: Handle, payload: &Value) {
-        self.fire_one(main, services, usize::from(event), Some(handle), payload, None);
+        self.fire_one(main, services, usize::from(event), Some(handle), &mut bind::Payload::One(payload), None);
+    }
+
+    fn fire_each(
+        &mut self,
+        main: &MainThread,
+        services: &mut Services,
+        event: u16,
+        payload: &mut dyn FnMut(Option<&Value>) -> Option<Value>,
+    ) {
+        self.fire_one(main, services, usize::from(event), None, &mut bind::Payload::Each(payload), None);
     }
 
     fn filter(&mut self, main: &MainThread, services: &mut Services, filter: u16, draft: Value) -> Option<Value> {

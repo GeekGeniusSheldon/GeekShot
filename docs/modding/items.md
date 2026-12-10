@@ -28,6 +28,14 @@ another player arrives without a check. Keep them apart. What a chest itself hol
 
 Both need `items.read`, and fire after `update` at the frame's serial point, once for each check and each item, in the
 order the game made them. The game adds items on its own threads; they are told at the next frame.
+While a mod listens to `checked`, `checksReset` or `granted`, or a running mod holds `items.grant`, the game compares
+the save's whole list of places every frame: listen only while the mod needs the events.
+
+When the game takes the save's places anew (a save loaded, the list replaced, the watch on again after no mod kept it on), no `checked` is told for them:
+`checksReset` (`{ frame }`) says so, and a tracker reads its places again (`flags.placements`). Each `granted` says
+whether the item belongs to the playthrough now loaded (`currentSave`), or to a load not yet applied to the mod's save
+data (`pendingPlaythroughId`, the `playthroughId` that `storage.save.loaded` should carry; two loads in one frame announce
+only the last, so an id no `loaded` matched belongs to an older playthrough).
 
 ### Names are the game's own
 

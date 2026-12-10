@@ -651,6 +651,8 @@ pub enum ReadJob {
         param: Option<String>,
         /// Only this actor's.
         actor: Option<String>,
+        /// Every one asked for or none ([`content::read::PlacementQuery::whole`]): the Progress catalogue's ranks.
+        whole: bool,
     },
 }
 

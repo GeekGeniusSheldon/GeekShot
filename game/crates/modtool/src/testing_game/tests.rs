@@ -78,6 +78,30 @@ fn a_passing_and_a_failing_test_each_in_a_game_of_its_own() {
     assert_eq!(r.counts(), (2, 1, 0));
 }
 
+/// `game.state().savedPlace` is the save caption's place in play, and nothing on the title screen, where the game keeps
+/// the last save's flags (as `map` and `age`).
+#[test]
+fn the_saved_place_is_none_on_the_title_screen() {
+    let s = a_mod(
+        "saved-place",
+        "",
+        r#"import { state } from "longshot/game";
+export default {
+  "the caption's place in play, none on the title": async (game, assert) => {
+    game.enterMap("test-field");
+    game.setFlag("CaptionData.LocationName", "KokiriForest");
+    await game.frames(1);
+    assert.equal(state().savedPlace, "KokiriForest");
+    game.toTitle();
+    await game.frames(1);
+    assert.equal(state().savedPlace ?? null, null, "the flag still set: the last save's");
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "the caption's place in play, none on the title").status, Status::Passed, "{r:#?}");
+}
+
 /// `player.state().airPeakY` is the top of Link's jump as his life component keeps it (his y while he stands), and
 /// `player.resetAirPeak()` puts his y there after the frame's `update`, in play only.
 #[test]
@@ -678,6 +702,177 @@ update.on(() => {
     s.write("mod.toml", crate::testing::toml_of(&manifest));
     let r = run_dir(&s, None);
     assert_eq!(status_of(&r, "the mod's own flag by \":Seen\"").status, Status::Passed, "{r:#?}");
+}
+
+#[test]
+fn a_list_of_flags_is_told_its_changes_once_a_frame() {
+    let s = a_mod(
+        "flags-list",
+        r#"import { flagChanged, flagsChanged } from "longshot/game";
+import log from "longshot/log";
+const told = (e) => e.changes.map((c) => `${c.flag} ${c.previous}->${c.value}`).join(", ");
+flagsChanged.on((e) => log.info(`list ${told(e)} ${e.changes.every((c) => c.frame === e.frame)}`),
+  { flags: ["Test.B", ":Seen", "Test.A", "Test.B"] });
+flagsChanged.on((e) => log.info(`other ${told(e)}`), { flags: ["Test.C"] });
+flagChanged.on((e) => log.info(`one ${e.flag}`), { flag: "Test.C" });
+for (const bad of [[], ["Test.A", ""], ["Nope.Flag"], [3], "Test.A", undefined]) {
+  try { flagsChanged.on(() => {}, bad === undefined ? undefined : { flags: bad }); log.info("refused none"); }
+  catch (e) { log.info(`refused ${e.name}`); }
+}"#,
+        r#"// (the content flag's game name: "M", the FNV-1a of the mod's id, "." and its id, as content.flag makes it)
+let h = 0x811c9dc5;
+for (const c of "local/t") h = Math.imul(h ^ c.charCodeAt(0), 0x01000193) >>> 0;
+const SEEN = "M" + h.toString(16).padStart(8, "0") + ".Seen";
+export default {
+  "a list's changes in one call": async (game, assert) => {
+    game.enterMap("test-field").setFlag("Test.A", 0).setFlag("Test.B", 0).setFlag("Test.C", 0).setFlag(":Seen", false);
+    await game.frames(2);
+    game.setFlag("Test.A", 5).setFlag("Test.B", 1).setFlag(":Seen", true);
+    await game.frames(1);
+    game.setFlag("Test.C", 2);
+    await game.frames(1);
+    game.setFlag("Test.A", 6);
+    await game.frames(2);
+    const said = (p) => game.logs.map((l) => l.text).filter((t) => t.startsWith(p));
+    const all = game.logs.map((l) => l.text).join("\n");
+    assert.deepEqual(said("list "), [`list Test.B 0->1, ${SEEN} 0->1, Test.A 0->5 true`, "list Test.A 5->6 true"], all);
+    assert.deepEqual(said("other "), ["other Test.C 0->2"], all);
+    assert.deepEqual(said("one "), ["one Test.C"], "flagChanged beside it, for its own flag alone");
+    assert.deepEqual(said("refused "), ["refused ArgumentError", "refused ArgumentError", "refused UnknownNameError",
+      "refused ArgumentError", "refused ArgumentError", "refused ArgumentError"], all);
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "a list's changes in one call").status, Status::Passed, "{r:#?}");
+}
+
+/// `longshot/progress` on the fake game: the catalogue, its lists and its texts, the states read at a save's first call, and
+/// `changed` telling only the lines a flag or a placement moved, once a read sees it; beside it, a load's
+/// `items.checksReset` and `storage.save.loaded`'s `playthroughId`.
+#[test]
+fn the_progress_states_follow_the_save_and_tell_their_changes() {
+    let s = Scratch::new("progress-states");
+    s.write(
+        "mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/p", "name": "P", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "permissions": ["state.read", "items.read", "storage"] }"#,
+        ),
+    );
+    s.write(
+        "src/main.js",
+        r#"import { update } from "longshot/game";
+import { checksReset, granted } from "longshot/items";
+import { catalogue, changed, details, lists, states, text } from "longshot/progress";
+import { save } from "longshot/storage";
+import log from "longshot/log";
+const FALL = "heart.gerudo_valley.waterfall", POE = "chest.hyrule_field.north_poe_chest";
+const { kinds, rewards, areas, stats, needsWords } = lists();
+log.info(`kinds ${kinds.map((k) => k.key).join(",")} ${text(kinds[4].textKey, { language: "en" })} ${rewards.map((r) => r.key).join(",")} ${text(rewards[7].textKey, { language: "fr" })} ${areas[0].key} ${stats.length} ${text(needsWords.find((w) => w.key === "or").textKey, { language: "fr" })}`);
+checksReset.on(() => log.info("reset"));
+granted.on((e) => log.info(`granted ${e.item} ${e.currentSave} ${e.pendingPlaythroughId}`));
+save.loaded.on((e) => log.info(`loaded ${typeof e.playthroughId}`));
+// (asked once the test has given the fake game its maps: the first ask resolves the catalogue's placements)
+let n = 0, ids = null;
+update.on(async () => {
+  ++n;
+  if (n === 2) {
+    log.info(`before ${states()}`);
+    const lines = await catalogue(), d = await details();
+    ids = lines.map((l) => l.id);
+    log.info(`catalogue ${ids.length > 400} ${lines[ids.indexOf(FALL)].placements} ${lines[ids.indexOf(POE)].placements} ${d[ids.indexOf(POE)].test} ${text(POE, { language: "fr" }) !== text(POE, { language: "en" })} ${text("no.such.key")} ${"effects" in lines[0]}`);
+    changed.on((e) => {
+      const mine = e.lines.filter((l) => l.id === FALL || l.id === POE).map((l) => `${l.id} ${l.previous}->${l.state}`);
+      log.info(`changed ${e.lines.length === ids.length ? "all" : "some"} ${mine.join(", ")}`);
+    });
+  }
+  if (n === 6) {
+    const st = states();
+    log.info(`states ${st.length === ids.length} ${st[ids.indexOf(FALL)]} ${st[ids.indexOf(POE)]}`);
+  }
+});"#,
+    );
+    s.write(
+        "test/t.test.js",
+        r#"export default {
+  "states and their changes": async (game, assert) => {
+    // (made-up placements for the two lines' maps, as the player's game would give them: the Poe chest is the second
+    // of its actor there by id; every other map is missing, its lines never done)
+    game.contentData({ placements: {
+      GerudoValley_Adult: [{ id: "00000000000b0001", actor: "Obj_GerudoValley_Heart_Piece" }],
+      HyruleField_Adult: [{ id: "00000000000a0009", actor: "Obj_TBox_A_01" }, { id: "00000000000a0002", actor: "Obj_TBox_A_01" }],
+    } });
+    game.enterMap("test-field");
+    game.saveGame(0);
+    game.loadSlot(0);
+    await game.frames(90);
+    game.setFlag("IsGet.Weapon_Sword_Master", true);
+    game.takeItem("Item_Bomb");
+    await game.frames(90);
+    game.checkPlace("00000000000b0001");
+    game.setFlag("IsTreasureBoxOpen.655369", true);
+    await game.frames(90);
+    // (the slot loaded again: its saved values back, the items' watch told of it, the states told as a whole)
+    game.loadSlot(0);
+    await game.frames(90);
+    const said = (p) => game.logs.map((l) => l.text).filter((t) => t.startsWith(p));
+    const all = game.logs.map((l) => l.text).join("\n");
+    assert.deepEqual(said("before "), ["before null"], "nothing before the placements are resolved: " + all);
+    assert.deepEqual(said("catalogue "), ["catalogue true 00000000000b0001 00000000000a0009 bool IsTreasureBoxOpen.655369 0 true null false"], all);
+    assert.deepEqual(said("kinds "), [
+      "kinds story,quest,minigame,trade,chest,heart,fairy,bean,poe,skulltula Chests item,heart,skulltula,fairy,rupees,dungeon,upgrade,other Tout le reste KokiriForest 5 ou",
+    ], all);
+    assert.deepEqual(said("states "), ["states true available locked"], all);
+    assert.deepEqual(said("changed "), [
+      "changed all heart.gerudo_valley.waterfall null->available, chest.hyrule_field.north_poe_chest null->locked",
+      "changed some chest.hyrule_field.north_poe_chest locked->available",
+      "changed some heart.gerudo_valley.waterfall available->done, chest.hyrule_field.north_poe_chest available->done",
+      "changed all heart.gerudo_valley.waterfall null->available, chest.hyrule_field.north_poe_chest null->locked",
+    ], all);
+    assert.deepEqual(said("reset"), ["reset", "reset"], "the watch's first places, taken as it went on, and the second load's: " + all);
+    assert.deepEqual(said("granted "), ["granted Item_Bomb true null"], "of the playthrough loaded: " + all);
+    assert.ok(said("loaded ").includes("loaded string"), all);
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "states and their changes").status, Status::Passed, "{r:#?}");
+}
+
+#[test]
+fn a_listener_without_its_permission_does_not_keep_the_progress_reads_going() {
+    // (state.read taken back while changed's listener stays: the game must not read for it, else a change made
+    // meanwhile is read and told to no one, and never told once the permission is back)
+    let s = a_mod(
+        "progress-revoked",
+        r#"import { changed } from "longshot/progress";
+import log from "longshot/log";
+const POE = "chest.hyrule_field.north_poe_chest";
+changed.on((e) => {
+  const poe = e.lines.find((l) => l.id === POE);
+  log.info(`changed ${e.lines.length > 400 ? "all" : "some"}` + (poe ? ` poe ${poe.previous}->${poe.state}` : ""));
+});"#,
+        r#"export default {
+  "a change made while the permission is away is told once it is back": async (game, assert) => {
+    game.enterMap("test-field");
+    game.saveGame(0);
+    game.loadSlot(0);
+    await game.frames(120);
+    game.revoke("state.read");
+    await game.frames(10);
+    game.setFlag("IsGet.Weapon_Sword_Master", true);
+    await game.frames(150);
+    game.grant("state.read");
+    await game.frames(150);
+    const said = game.logs.map((l) => l.text).filter((t) => t.startsWith("changed "));
+    assert.deepEqual(said, ["changed all poe null->locked", "changed some poe locked->available"], game.logs.map((l) => l.text).join("\n"));
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    let t = status_of(&r, "a change made while the permission is away is told once it is back");
+    assert_eq!(t.status, Status::Passed, "{r:#?}");
 }
 
 #[test]
@@ -1541,10 +1736,12 @@ fn a_grant_with_show_puts_up_the_pickup_window_one_at_a_time() {
     );
     s.write(
         "src/main.js",
-        r#"import { grant, held } from "longshot/items";
+        r#"import { grant, granted, held } from "longshot/items";
 import log from "longshot/log";
 import settings, { changed } from "longshot/settings";
 import { save } from "longshot/storage";
+// (a listener, so items.read alone keeps the items watched once items.grant is taken back)
+granted.on(() => {});
 const give = (list) => {
   for (const item of list.split(" "))
     void grant(item.replace("!", ""), { count: 2, show: !item.endsWith("!") }).catch(() => {});

@@ -792,6 +792,11 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
             Ok(J::Null)
         }
         "paused" => Ok(json!(game_core::pause::held())),
+        // (what the game reads each frame for the running mods: their cost to its frame while they only wait)
+        "watched" => Ok(json!({
+            "flags": game_core::watch::flags_count(main.ok_or("watched: off the main thread")?),
+            "items": game_core::items::watching(),
+        })),
         "hudHidden" => Ok(json!(!g.world.hud_shown())),
         "actionPrompt" => Ok(game_core::action_prompt::shown()
             .map_or(J::Null, |(button, command)| json!({ "button": button, "command": command }))),

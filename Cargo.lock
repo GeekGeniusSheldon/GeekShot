@@ -130,6 +130,7 @@ dependencies = [
  "mods-stamp",
  "named-enum",
  "profile-mods",
+ "progress",
  "schema",
  "serde",
  "serde_json",
@@ -3585,6 +3586,7 @@ dependencies = [
  "oxc_span",
  "oxc_syntax",
  "profile-mods",
+ "progress",
  "script",
  "serde",
  "serde_json",
@@ -5158,6 +5160,14 @@ name = "profiling"
 version = "1.0.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3d595e54a326bc53c1c197b32d295e14b169e3cfeaa8dc82b529f947fba6bcf5"
+
+[[package]]
+name = "progress"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "thiserror 2.0.21",
+]
 
 [[package]]
 name = "pulldown-cmark"

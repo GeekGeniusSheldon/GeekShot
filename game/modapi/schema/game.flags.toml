@@ -122,6 +122,31 @@ one when the placement is first done or loaded, so a place never seen may have n
 params = [{ name = "id", type = "string", doc = "The placement's id, 16 hex digits, a `0x` before them or not (`content.read.placements`' and `items.checked`'s `id`); an ArgumentError otherwise." }]
 returns = { type = "bool?", doc = "Whether it is done; null when not known." }
 
+[[function]]
+name = "getMany"
+since = "0.1"
+permission = "state.read"
+contexts = ["mod"]
+doc = """Many flags' values in one call, for a mod that follows hundreds of them (a tracker): what `get` gives each, \
+null where `get` would throw (a flag this game build or its data does not have, or no game data yet). Each read is \
+one entry of the game's hash table. At most 4096 names a call; more, or a list that is not one of strings, is an \
+ArgumentError."""
+params = [{ name = "names", type = "value", doc = "The flags' names (a list of strings), as `get` takes them." }]
+returns = { type = "value", doc = "Their values, in the order of `names`: a whole number, or null." }
+ts = "getMany(names: string[]): (number | null)[]"
+
+[[function]]
+name = "placements"
+since = "0.1"
+permission = "state.read"
+contexts = ["mod"]
+doc = """Many placements' done flags in one call: what `placement` gives each, read in one pass over the game's \
+Bool64bitKey list (`placement` searches it once per id it has not seen yet). At most 4096 ids a call; more, or an id \
+that is not one, is an ArgumentError."""
+params = [{ name = "ids", type = "value", doc = "The placements' ids (a list of strings), as `placement` takes them." }]
+returns = { type = "value", doc = "Whether each is done, in the order of `ids`: true, false, or null when not known." }
+ts = "placements(ids: string[]): (boolean | null)[]"
+
 # ---- the kinds a mod may write, and their values ----
 # The game keeps a flag in one typed container (game_core::flags). Only these two are written; an Enum, UInt, Float
 # or text flag is refused with WriteRefusedError, reason kind (their meanings are not known well enough to range-check them).

@@ -105,17 +105,26 @@ pub(crate) fn run(args: &[OsString], cx: &BuilderCx<'_>, out: &mut Out) -> Resul
     Ok(())
 }
 
-/// The game's files: the version folder's romfs index, else its `romfs/`, else the game input's dump folder (`mod
-/// types --game` and `mod skeleton` read them too).
+/// The game's files: the profile's build's romfs index, else its `romfs/`, else the same at the version folder's top
+/// (a flat layout), else the game input's dump folder (`mod types --game` and `mod skeleton` read them too).
 pub(crate) fn open_romfs(cx: &BuilderCx<'_>) -> Result<Box<dyn Romfs>> {
     let failed = |e: build_core::Error| Error::Failed(format!("the game's files: {e}"));
     if let Some(v) = &cx.version_dir {
-        let idx = v.join(game_files::romfs::INDEX_FILE);
-        if idx.is_file() {
-            return Ok(Box::new(Indexed(game_files::romfs::Index::open(&idx).map_err(failed)?)));
-        }
-        if v.join("romfs").is_dir() {
-            return Ok(Box::new(Folder::new(&v.join("romfs")).map_err(failed)?));
+        // the profile's game folder first (`builds/<stamp>`, else `builds/default`), as its next start plays it
+        // (`mods_state::Places`, the builder's play's rule): a launcher's version keeps the game's files there, the
+        // index of a `.nup` in its data folder, an unpacked dump's romfs linked in it. Files left at the version
+        // folder's top are read only without them: a stale one there must not stand for the build played
+        let game = crate::mods_state::Places::of(cx, cx.profile_dir.clone()).game_dir;
+        for (idx, romfs) in [
+            (build_core::game_layout::data(&game).join(game_files::romfs::INDEX_FILE), game.join("romfs")),
+            (v.join(game_files::romfs::INDEX_FILE), v.join("romfs")),
+        ] {
+            if idx.is_file() {
+                return Ok(Box::new(Indexed(game_files::romfs::Index::open(&idx).map_err(failed)?)));
+            }
+            if romfs.is_dir() {
+                return Ok(Box::new(Folder::new(&romfs).map_err(failed)?));
+            }
         }
     }
     if let Some(input) = cx.game_input.as_deref().filter(|p| p.is_dir()) {
@@ -752,6 +761,39 @@ mod tests {
             json!({"name": "ActorInfo", "rows": 2, "file": "RSDB/ActorInfo.Product.110.rstbl.byml.zs"})
         );
         assert_eq!(l["messages"].as_array().map(Vec::len), Some(3));
+    }
+
+    /// A version the launcher manages: its game's files are not at the version folder's top but in the game folder its
+    /// builds make (`builds/default` with no code mod), a `.nup`'s index in its data folder, a dump's romfs in it.
+    #[test]
+    fn the_game_files_of_a_launchers_version_are_read_from_its_build() {
+        let v = Scratch::new("data-built");
+        let mut b = FakeBuilder::new("data-built");
+        b.version_dir = Some(v.path().to_path_buf());
+        b.output = OutputMode::Json;
+        // (an unpacked dump: its romfs in the game folder, none at the version folder's top)
+        fake_game(&v);
+        let game = v.path().join("builds").join("default");
+        std::fs::create_dir_all(&game).unwrap();
+        std::fs::rename(v.path().join("romfs"), game.join("romfs")).unwrap();
+        let (r, text) = b.run(&["data", "--json", "--language", "en-US", "--lists", "maps"]);
+        assert!(r.is_ok(), "{text}");
+        assert!(text.contains("FakeField_Adult"), "{text}");
+        // (a `.nup`'s build: its index in the organized game folder's data/, read rather than a dump's folder)
+        std::fs::remove_dir_all(game.join("romfs")).unwrap();
+        v.write("builds/default/data/image.bin", "x");
+        v.write("builds/default/data/longshot_romfs.idx", "not an index");
+        let (r, text) = b.run(&["data", "--lists", "maps"]);
+        assert!(r.is_err());
+        assert!(!text.contains("no game's files"), "the build's index is the one read: {text}");
+        // (both: a stale index left at the version folder's top, the build's own files: the build's are read)
+        std::fs::remove_dir_all(game.join("data")).unwrap();
+        fake_game(&v);
+        std::fs::rename(v.path().join("romfs"), game.join("romfs")).unwrap();
+        v.write("longshot_romfs.idx", "not an index");
+        let (r, text) = b.run(&["data", "--json", "--language", "en-US", "--lists", "maps"]);
+        assert!(r.is_ok(), "the build's files, not the stale index: {text}");
+        assert!(text.contains("FakeField_Adult"), "{text}");
     }
 
     #[test]

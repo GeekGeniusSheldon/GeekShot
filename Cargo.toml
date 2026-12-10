@@ -46,6 +46,7 @@ members = [
     "game/crates/mod-format",
     "game/crates/mod-manifest",
     "game/crates/named-enum",
+    "game/crates/progress",
     "game/crates/strict-json",
     "game/crates/mods-stamp",
     "game/crates/code-mods",
@@ -131,6 +132,7 @@ mod-format = { path = "game/crates/mod-format" }
 mod-manifest = { path = "game/crates/mod-manifest" }
 mod-archive = { path = "game/crates/mod-archive" }
 named-enum = { path = "game/crates/named-enum" }
+progress = { path = "game/crates/progress" }
 strict-json = { path = "game/crates/strict-json" }
 mods-stamp = { path = "game/crates/mods-stamp" }
 code-mods = { path = "game/crates/code-mods" }

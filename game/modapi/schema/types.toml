@@ -175,6 +175,9 @@ fields = [
   { name = "map", type = "string?", doc = "The current map's name: the game's own name of it until Longshot's name list exists; null on the title screen." },
   { name = "age", type = "Age?", doc = "Link's age; null on the title screen." },
   { name = "timeOfDay", type = "Hours?", doc = "The time of day in the game; null on the title screen.", feature = "game.state.timeOfDay" },
+  { name = "savedPlace", type = "string?", doc = """The place the game last named for the save's caption (its \
+`CaptionData.LocationName`, such as `LakeHylia` inside the map `HyruleField`): finer than `map`, but written when the \
+game saves, so it can be behind where Link is now. Null before a save is loaded.""" },
   { name = "loading", type = "bool", doc = """The game's own flag that a map loads, on the title screen too: a save's load from the file \
 select sets it while `mode` still says `title` (there is no map yet). `mode` is `loading` for a load once Link is in a map.""" },
 ]
@@ -299,6 +302,62 @@ fields = [
   { name = "flag", type = "string", doc = "The flag's name, as `flags.get` takes it, such as `PlayerStatus.Life`, or one of your mod's content flags by its id (`\":Seen\"`)." },
 ]
 
+[[record]]
+name = "FlagsChange"
+since = "0.1"
+doc = "What `flagsChanged` carries: the flags of the listener's list that changed since the frame before."
+fields = [
+  { name = "frame", type = "int", doc = "The game frame they were seen at (`Frame.frame`)." },
+  { name = "changes", type = "list<FlagChange>", doc = "Each flag of the list that changed, once, in the list's order: what `flagChanged` carries for it (its `frame` the same)." },
+]
+
+[[record]]
+name = "FlagsFilter"
+since = "0.1"
+options = true
+doc = """Which flags `flagsChanged` tells a listener of. Its one field must be given."""
+fields = [
+  { name = "flags", type = "list<string>", doc = "The flags' names, each as `flags.get` takes it (a game name, or one of your mod's content flags by its id, `\":Seen\"`): 1 to 1,024 of them; a name given twice is told once." },
+]
+
+[[enum]]
+name = "ProgressState"
+since = "0.1"
+doc = "A line of the Progress catalogue in the save being played (`longshot/progress`)."
+values = [
+  { name = "done", doc = "Done." },
+  { name = "available", doc = "Not done, and every need of one of its paths met: it can be got now." },
+  { name = "locked", doc = "Not done, and none of its paths has every need met yet." },
+]
+
+[[record]]
+name = "ProgressLineChange"
+since = "0.1"
+doc = "A line of the Progress catalogue whose state changed."
+fields = [
+  { name = "id", type = "string", doc = "The line's id (`catalogue()`'s)." },
+  { name = "state", type = "ProgressState", doc = "Its state now." },
+  { name = "previous", type = "ProgressState?", doc = "Its state before; null at the first read after a save was loaded." },
+]
+
+[[record]]
+name = "ProgressChange"
+since = "0.1"
+doc = "What `progress.changed` carries: the lines whose state changed since the read before."
+fields = [
+  { name = "frame", type = "int", doc = "The game frame the read ended in (`Frame.frame`)." },
+  { name = "lines", type = "list<ProgressLineChange>", doc = "Each line whose state changed, in the catalogue's order." },
+]
+
+[[record]]
+name = "ProgressTextOptions"
+since = "0.1"
+options = true
+doc = "The options of `progress.text`. Never null: leave a field out instead."
+fields = [
+  { name = "language", type = "string", doc = "A language of the menu (`en`, `fr`, `pt-BR`, `zh-Hant`); left out, the menu's." },
+]
+
 [[enum]]
 name = "Song"
 since = "0.1"
@@ -371,6 +430,7 @@ since = "0.1"
 doc = "What `storage.save.loaded` carries: which slot's data is current now."
 fields = [
   { name = "slot", type = "int?", doc = "The slot's number, from 0, or null: a new game not saved yet, or the title screen." },
+  { name = "playthroughId", type = "string", doc = "The current playthrough's identity for this session. A load or revert creates a new identity even in the same slot." },
 ]
 
 [[record]]
@@ -570,6 +630,14 @@ fields = [
 ]
 
 [[record]]
+name = "ItemChecksReset"
+since = "0.1"
+doc = "What `items.checksReset` carries: the placement watcher took a new baseline."
+fields = [
+  { name = "frame", type = "int", doc = "The game frame the new baseline was taken in (`Frame.frame`)." },
+]
+
+[[record]]
 name = "ItemGrantedEvent"
 since = "0.1"
 doc = "What `items.granted` carries: an item reached Link's inventory."
@@ -579,6 +647,8 @@ fields = [
   { name = "reason", type = "ItemReason", doc = "Why, as the game gave it." },
   { name = "mod", type = "string?", doc = "The mod whose `items.grant` this was; nothing when the game gave it." },
   { name = "key", type = "string?", doc = "The key that mod gave the grant, when it gave one." },
+  { name = "currentSave", type = "bool", doc = "The item belongs to the currently loaded playthrough." },
+  { name = "pendingPlaythroughId", type = "string?", doc = "When the item was observed after a load that has not been applied to storage yet, the identity to match in storage.save.loaded. Otherwise null. It may never be announced (two loads in one frame, or a load in the frame of a return to the title): an identity no storage.save.loaded matched is an older playthrough's." },
 ]
 
 # ---- handles (docs/modding/api-schema.md#handles): what a script holds by reference (an id, a generation and a type in

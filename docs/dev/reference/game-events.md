@@ -27,9 +27,12 @@ game is read.
   seen, is told as both events.
 - **A save request** is the save manager's, at the site `save.request` (past the Transition autosave's suppression):
   counted on the game's thread (`game_core::watch::note_save`) and taken at the next poll.
-- **A watched flag** (up to 256, `game_core::watch::FLAGS_MAX`) is read by its hash through `game_core::flags` once a poll and
-  compared with the last read. The game's flags have many writers on many threads, so no writer is hooked: a change and
-  its change back between two polls are not seen.
+- **A watched flag** (up to 1,024, `game_core::watch::FLAGS_MAX`, `flagChanged`'s and `flagsChanged`'s together) is
+  read by its hash through `game_core::flags` once a poll and compared with the last read. The game's flags have many
+  writers on many threads, so no writer is hooked: a change and its change back between two polls are not seen. The
+  poll costs one read per watched flag every frame (a switch one lookup in the game's hash table, a number up to four);
+  the service makes the watched list again only when the listeners change. `flagsChanged` is fired to each listener
+  with a payload of its own, the changes of its list (`ScriptHost::fire_each`).
 - **`paused`** reads the game's pause manager: the pause menu's types and the game over screen's are what its `game`
   means. Loads, warps and cutscenes pause too, and are not `paused`.
 

@@ -349,8 +349,8 @@ fn refusals_name_the_place_and_the_reason() {
     );
 
     let repo = Repo::new("refusals-field");
-    repo.edit("types.toml", "{ name = \"z\", type = \"number\"", "{ name = \"z\", type = \"list<number>\"");
-    assert_eq!(repo.refused(), "record Vec3 field z: a record field cannot be list<number> yet");
+    repo.edit("types.toml", "{ name = \"z\", type = \"number\"", "{ name = \"z\", type = \"list<bytes>\"");
+    assert_eq!(repo.refused(), "record Vec3 field z: a record field cannot be list<bytes> yet");
 
     let repo = Repo::new("refusals-order");
     repo.edit("game.toml", "[[event]]", "[[event]]\nname = \"tick\"\nsince = \"0.1\"\npermission = \"none\"\nphase = \"acquire\"\norder = 0\npayload = \"Frame\"\ndoc = \"Again.\"\n\n[[event]]");

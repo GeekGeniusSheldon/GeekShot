@@ -31,6 +31,11 @@ ALLOWED_FILES = {
     "game/mods/cheats/mod.toml": "the cheats' item and song names, as the game shows them to the player",
     "game/mods/cheats/debug.json": "the Debug tools' item and song names, as the game shows them to the player",
     "docs/user/images/guide/manifest.json": "the guide shots' sources: each file's path and hash at a past revision",
+    "game/crates/progress/data/catalogue.tsv": "the Progress catalogue's tests and effects read and write the game's "
+                                               "own flags, by the names the game gives them",
+    "game/crates/progress/strings/en.json": "the Progress lines' texts: the game's characters and items, as the game "
+                                            "shows them to the player",
+    "game/crates/progress/strings/fr.json": "the same texts in French",
     "game/modapi/flag-names.tsv": "the game's own flag names (some name the princess), and a save editor's repository "
                                   "in its credits",
 }

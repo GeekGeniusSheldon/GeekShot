@@ -964,8 +964,19 @@ pub(crate) fn load(root: &Path) -> Result<Schema, SchemaError> {
                 return fail(at, "declared twice");
             }
             let t = names.parse(&at, string(&at, "type", &f["type"])?, true)?;
+            // (a list: a result record's of scalars, enums or records, `FlagsChange.changes`; an options record's of
+            // strings, `FlagsFilter.flags`)
+            let list_ok = match &t {
+                Type::List(of) if options => **of == Type::String,
+                Type::List(of) => matches!(
+                    of.base(),
+                    Type::Bool | Type::Int | Type::Number | Type::String | Type::Enum(_) | Type::Record(_)
+                ),
+                _ => false,
+            };
             // (bytes may be a result record's field, not an options record's: an ArrayBuffer, as stats.history's)
-            if matches!(t, Type::List(_) | Type::Feature | Type::Callback | Type::Subscription)
+            if (matches!(t, Type::List(_)) && !list_ok)
+                || matches!(t, Type::Feature | Type::Callback | Type::Subscription)
                 || (options && t == Type::Bytes)
             {
                 return fail(at, format!("a record field cannot be {} yet", t.text()));
@@ -975,11 +986,12 @@ pub(crate) fn load(root: &Path) -> Result<Schema, SchemaError> {
             if options
                 && !matches!(t.base(), Type::Bool | Type::Int | Type::Number | Type::String | Type::Enum(_))
                 && !nested_options
+                && !list_ok
             {
                 return fail(
                     at,
-                    "an options record's field is a scalar, an enum, a unit or an options record (it may be left out, \
-                     never null)",
+                    "an options record's field is a scalar, an enum, a unit, an options record or a list<string> (it \
+                     may be left out, never null)",
                 );
             }
             let doc = text(&format!("{at}.doc"), &f["doc"])?.to_owned();
@@ -1006,7 +1018,12 @@ pub(crate) fn load(root: &Path) -> Result<Schema, SchemaError> {
     let record_order: Vec<&str> = records.iter().map(|r| r.name.as_str()).collect();
     for (ri, r) in records.iter().enumerate() {
         for f in &r.fields {
-            if let Some(inner) = f.ty.record() {
+            // (a list's records too: `list<FlagChange>`)
+            let inner = f.ty.record().or_else(|| match &f.ty {
+                Type::List(of) => of.record(),
+                _ => None,
+            });
+            if let Some(inner) = inner {
                 if record_order.iter().position(|x| *x == inner).unwrap_or(0) >= ri {
                     return fail(
                         format!("record {} field {}", r.name, f.name),
@@ -1362,12 +1379,19 @@ pub(crate) fn load(root: &Path) -> Result<Schema, SchemaError> {
             // payload, of the same type
             let filter = opt_string(&at, e, "filter")?;
             let mut filter_fields = Vec::new();
+            // (a list<string> field: what the service watches for the listener, which it fires to each listener with a
+            // payload of its own (`ScriptHost::fire_each`, `game.flagsChanged`): no payload field, filter_required)
+            let mut filter_list = false;
             if let Some(filt) = &filter {
                 let Some(fr) = records.iter().find(|r| &r.name == filt && r.options && !r.fields.is_empty()) else {
                     return fail(at, "filter names an options record of types.toml with fields");
                 };
                 let pr = records.iter().find(|r| r.name == payload).expect("checked above");
                 for x in &fr.fields {
+                    if matches!(&x.ty, Type::List(_)) {
+                        filter_list = true;
+                        continue;
+                    }
                     let xt = x.ty.base();
                     let pf = pr.fields.iter().find(|p| p.name == x.name);
                     let mut pt = pf.map(|p| &p.ty);
@@ -1405,6 +1429,9 @@ pub(crate) fn load(root: &Path) -> Result<Schema, SchemaError> {
                 Some(Tv::Boolean(b)) if !*b || filter.is_some() => *b,
                 Some(_) => return fail(at, "filter_required is true or false, and true only with a filter"),
             };
+            if filter_list && !filter_required {
+                return fail(at, "a filter with a list field is the service's to match: filter_required = true");
+            }
             // (filter_ids: on() takes the payload's ids it is told of first, of this TypeScript type)
             let filter_ids = match e.get("filter_ids") {
                 None => None,

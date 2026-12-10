@@ -38,8 +38,10 @@ Not pouch contents:
 A checked place (a chest opened, a heart taken) is a `Bool64bitKey` flag named by the placement's id. The game's setter
 was not found, so each poll compares the container with its copy from the last: a flag gone from 0 to 1 is a check. A
 save loaded puts the flags back as that save had them: a lasting flag going from 1 to 0, or the container replaced,
-says so, and the next poll starts again from the save's flags. Nothing is read and no site is on until a running mod
-holds `items.read` or `items.grant`.
+says so, and the next poll starts again from the save's flags. The watch runs when a mod subscribes to
+`items.checked`, `items.checksReset`, or `items.granted`, or a running mod can grant items. A mod that only calls
+`items.held` reads the inventory on demand. A tracker can read an initial placement snapshot, apply checked events
+between snapshots, and refresh after `items.checksReset`.
 
 ## Grants
 

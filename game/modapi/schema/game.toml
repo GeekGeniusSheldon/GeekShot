@@ -102,8 +102,11 @@ filter_required = true
 doc = """A flag a listener named changed since the last frame. Only the flags some running mod's listener names are \
 read, once a frame each, after `update`, so a change and its change back within one frame are not seen. The first read \
 of a flag after a listener names it tells nothing, nor do the frames the game's flags do not exist. A name the game \
-does not have is refused at `on()` once the game's flags exist (UnknownNameError); at most 256 flags are watched at \
-once, all mods together (LimitError past that)."""
+does not have is refused at `on()` once the game's flags exist (UnknownNameError); at most 1,024 flags are watched at \
+once, all mods together, `flagsChanged`'s lists with them (LimitError past that). A listener whose mod lacks \
+`state.read` holds no room; given it back, its flags count again, and past 1,024 the first in the mods' order are \
+watched (a warning in the log says so). Each watched flag costs the frame one read of the game's flags (a lookup in \
+their hash table) whether it changed or not."""
 
 [[event]]
 name = "paused"
@@ -132,6 +135,24 @@ for each try at the ocarina, whatever the song then does (a warp the player turn
 By then the game has gone on with the song: an event flow that must branch on how it was played reads a flag bound to \
 it instead (`content.flag`'s `bind`, docs/modding/game-events.md#songs). A filter keeps a listener to one song, one way \
 of playing, or both: `songPlayed.on(fn, { song: "sunsSong", source: "microphone" })`."""
+
+[[event]]
+name = "flagsChanged"
+since = "0.1"
+permission = "state.read"
+phase = "acquire"
+order = 33
+payload = "FlagsChange"
+filter = "FlagsFilter"
+filter_required = true
+doc = """Some of the flags a listener's list names changed since the last frame: one call a frame at most, with each \
+flag of its list that changed, in the list's order, for a mod that follows many flags (a tracker) and would otherwise \
+read them all again and again (`flags.getMany`). The flags are read as `flagChanged` reads its own (once a frame each, \
+after `update`; the first read tells nothing), and count with them: a list is 1 to 1,024 names (ArgumentError \
+otherwise, and for an empty or too long name), a name the game does not have is refused at `on()` \
+(UnknownNameError), and at most 1,024 flags are watched at once, all mods and both events together (LimitError past \
+that, unless every flag the list names is watched already). The watch costs the frame one read of the game's flags per flag listed, every frame: list only the flags the \
+mod needs. `flagsChanged.on(fn, { flags: ["PlayerStatus.Life", ":Seen"] })`."""
 
 [[filter]]
 name = "textShown"

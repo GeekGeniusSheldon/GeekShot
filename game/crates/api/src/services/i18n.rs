@@ -464,7 +464,7 @@ impl I18n {
 impl Services {
     /// The menu's language this frame ([`menu_lang`], read once a frame: a read asks the renderer for its status, and a
     /// tab's drawing makes many lookups).
-    fn lang_now(&self) -> String {
+    pub(crate) fn lang_now(&self) -> String {
         let frame = self.frame_no.get();
         let mut i = self.i18n.borrow_mut();
         match &i.lang {
