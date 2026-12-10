@@ -31,6 +31,11 @@
 //! added, so it does not come back, and `source add` with its URL adds it again (still with its built-in key). Only
 //! its key is special: what it offers is installed through the same review and permissions as any source's.
 //!
+//! A default repo that moved keeps its former URLs ([`repo::DefaultRepo::former`]): a source at one of them is the
+//! repo, moved to its URL when the sources are read (its key, name and place in the order kept, fetched again there),
+//! and `defaults.json` naming one names the repo, so a removed one stays removed. A mod installed from it is found at
+//! the URL it has now.
+//!
 //! Two sources may offer the same mod id: the player's source order decides which one is used, and the clash is shown
 //! ([`Offered::clash`]); releases of two sources are never mixed.
 
@@ -119,10 +124,21 @@ pub(crate) fn set_test_defaults(d: Vec<repo::DefaultRepo>) {
     TEST_DEFAULTS.with(|t| *t.borrow_mut() = d);
 }
 
-/// The key built in for a source: a default repo's.
+/// The default repo a source's URL names: its URL now, or one it had before.
+fn default_of(url: &str, path: Option<&str>) -> Option<repo::DefaultRepo> {
+    defaults().into_iter().find(|d| path.is_none() && (d.url == url || d.former.contains(&url)))
+}
+
+/// The key built in for a source: a default repo's (at its URL now or a former one).
 #[must_use]
 pub fn built_in_key(url: &str, path: Option<&str>) -> Option<String> {
-    defaults().into_iter().find(|d| path.is_none() && d.url == url).map(|d| d.key.to_owned())
+    default_of(url, path).map(|d| d.key.to_owned())
+}
+
+/// A source's URL now: a default repo's former URL moved to the one it has now, any other URL as it is.
+#[must_use]
+pub fn moved(url: &str, path: Option<&str>) -> String {
+    default_of(url, path).map_or_else(|| url.to_owned(), |d| d.url.to_owned())
 }
 
 /// `defaults.json`: the default repos added already (a removed one stays removed).
@@ -625,6 +641,21 @@ impl Place {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => SourcesFile { v: 1, sources: Vec::new() },
             Err(e) => return Err(OpError::new("failed", format!("{}: {e}", self.file().display()))),
         };
+        // (a default repo at a former URL: moved, fetched again there; the same source twice after, kept once, first)
+        for s in &mut f.sources {
+            let now = moved(&s.url, s.path.as_deref());
+            if now != s.url {
+                let old = self.dir_of(s);
+                s.url = now;
+                s.fetched = None;
+                s.error = None;
+                // (its last verified listing comes along, the same key's: it is what it offers until the new address
+                // answers, offline or if the first fetch there fails, and what `mod update` finds first)
+                self.carry_listing(&old, &self.dir_of(s));
+            }
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        f.sources.retain(|s| seen.insert((s.url.clone(), s.path.clone())));
         let added = self.defaults_added()?;
         for d in defaults() {
             if added.iter().any(|u| u == d.url) || f.sources.iter().any(|s| s.url == d.url && s.path.is_none()) {
@@ -644,8 +675,47 @@ impl Place {
         Ok(f)
     }
 
-    /// The default repos added already.
+    /// A moved source's cached files (its listing) copied to its new folder, when that has no listing yet. The
+    /// listing goes last and whole (written to a temporary name, then linked in), so an interrupted copy leaves none
+    /// there and the next read copies again, and a listing another builder wrote there meanwhile is never replaced.
+    fn carry_listing(&self, from: &Path, to: &Path) {
+        if to.join("listing.json").exists() {
+            return;
+        }
+        let Ok(listing) = std::fs::read(from.join("listing.json")) else { return };
+        let Ok(entries) = std::fs::read_dir(from) else { return };
+        if std::fs::create_dir_all(to).is_err() {
+            return;
+        }
+        for e in entries.flatten() {
+            if e.file_name() != "listing.json" && e.file_type().is_ok_and(|t| t.is_file()) {
+                let _ = std::fs::copy(e.path(), to.join(e.file_name()));
+            }
+        }
+        // (never over a listing another builder has written meanwhile, a fresher one from the new address: written
+        // under a temporary name, then linked in, which fails if one is there already)
+        let tmp = build_core::fsx::temporary(&to.join("listing.json"));
+        // (on a drive without hard links nothing is carried: the source is fetched again at its new address, as a
+        // rename could replace a listing written meanwhile)
+        if std::fs::write(&tmp, &listing).is_ok() {
+            let _ = std::fs::hard_link(&tmp, to.join("listing.json"));
+        }
+        let _ = std::fs::remove_file(&tmp);
+    }
+
+    /// The default repos added already, each by its URL now (a former URL moved), once.
     fn defaults_added(&self) -> Result<Vec<String>, OpError> {
+        let mut added = self.defaults_recorded()?;
+        for u in &mut added {
+            *u = moved(u, None);
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        added.retain(|u| seen.insert(u.clone()));
+        Ok(added)
+    }
+
+    /// `defaults.json`'s URLs as written.
+    fn defaults_recorded(&self) -> Result<Vec<String>, OpError> {
         let file = self.defaults_file();
         match std::fs::read(&file) {
             Ok(b) => {
@@ -658,20 +728,23 @@ impl Place {
         }
     }
 
-    /// The sources written whole, and every default repo remembered as added: [`Self::read`] added the ones it
-    /// lacked, so a default the player removes after stays removed.
+    /// The sources written whole, and every default repo remembered as added (by its URL now): [`Self::read`] added
+    /// the ones it lacked, so a default the player removes after stays removed.
     pub fn write(&self, f: &SourcesFile) -> Result<(), OpError> {
         let mut text = serde_json::to_vec_pretty(f).map_err(|e| OpError::new("failed", e.to_string()))?;
         text.push(b'\n');
         build_core::fsx::write_atomic(&self.file(), &text).map_err(|e| OpError::new("failed", e.to_string()))?;
-        let mut added = self.defaults_added()?;
-        let before = added.len();
+        // (as recorded, a former URL kept: a builder from before the move, run again, still finds the repo added, and
+        // a removed one stays removed for it too)
+        // (and every default repo by its URL now as well, written out, not only through a former one)
+        let recorded = self.defaults_recorded()?;
+        let mut added = recorded.clone();
         for d in defaults() {
             if !added.iter().any(|u| u == d.url) {
                 added.push(d.url.to_owned());
             }
         }
-        if added.len() == before {
+        if added == recorded {
             return Ok(());
         }
         let mut text = serde_json::to_vec_pretty(&DefaultsFile { v: 1, added })
@@ -683,10 +756,25 @@ impl Place {
     /// A source's last listing (an empty one when it has none).
     #[must_use]
     pub fn listing(&self, s: &Source) -> Listing {
-        std::fs::read(self.dir_of(s).join("listing.json"))
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default()
+        let read = |dir: PathBuf| -> Option<Listing> {
+            std::fs::read(dir.join("listing.json")).ok().and_then(|b| serde_json::from_slice(&b).ok())
+        };
+        if let Some(l) = read(self.dir_of(s)) {
+            return l;
+        }
+        // (a default repo that moved, its listing not carried to its new folder yet (a drive without hard links): the
+        // one last verified at a former URL, until its new address answers)
+        if s.path.is_none()
+            && let Some(d) = defaults().into_iter().find(|d| d.url == s.url)
+        {
+            for former in d.former {
+                let at = Source { url: (*former).to_owned(), ..s.clone() };
+                if let Some(l) = read(self.dir_of(&at)) {
+                    return l;
+                }
+            }
+        }
+        Listing::default()
     }
 
     /// A source's listing written.

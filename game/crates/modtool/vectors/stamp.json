@@ -1,0 +1,283 @@
+{
+  "source": "game/crates/modtool/src/hash.rs (the_stamp_vectors_are_current): files::ships, and hash::of_files over the files that ship; LONGSHOT_WRITE_VECTORS=1 cargo test -p modtool writes this file again",
+  "ships": [
+    {
+      "path": "mod.toml",
+      "ships": true
+    },
+    {
+      "path": "src/main.ts",
+      "ships": true
+    },
+    {
+      "path": "mod.d.ts",
+      "ships": true
+    },
+    {
+      "path": "vendor/a@1.0.0/index.js",
+      "ships": true
+    },
+    {
+      "path": "assets/x.png",
+      "ships": true
+    },
+    {
+      "path": "README.md",
+      "ships": true
+    },
+    {
+      "path": "test/a.test.ts",
+      "ships": false
+    },
+    {
+      "path": "src/a.test.ts",
+      "ships": false
+    },
+    {
+      "path": "src/env.d.ts",
+      "ships": false
+    },
+    {
+      "path": ".git/config",
+      "ships": false
+    },
+    {
+      "path": "src/.hidden",
+      "ships": false
+    },
+    {
+      "path": "node_modules/a/index.js",
+      "ships": false
+    },
+    {
+      "path": "package.json",
+      "ships": false
+    },
+    {
+      "path": "tsconfig.json",
+      "ships": false
+    },
+    {
+      "path": "tsconfig.build.json",
+      "ships": false
+    },
+    {
+      "path": "x.tsbuildinfo",
+      "ships": false
+    },
+    {
+      "path": "old.LSMOD",
+      "ships": false
+    },
+    {
+      "path": "link.skeleton.gltf",
+      "ships": false
+    },
+    {
+      "path": "effects/tone.glsl.spv",
+      "ships": false
+    },
+    {
+      "path": "types/longshot.d.ts",
+      "ships": false
+    },
+    {
+      "path": "AGENTS.md",
+      "ships": false
+    },
+    {
+      "path": "data/tsconfig.x.json",
+      "ships": true
+    },
+    {
+      "path": "src/ui/panel.test.tsx",
+      "ships": false
+    },
+    {
+      "path": "src/a.test.mjs",
+      "ships": false
+    },
+    {
+      "path": "src/a.tests.ts",
+      "ships": true
+    },
+    {
+      "path": "src/test.ts",
+      "ships": true
+    },
+    {
+      "path": "src/test/helper.ts",
+      "ships": true
+    },
+    {
+      "path": "lib/a.test.ts",
+      "ships": true
+    },
+    {
+      "path": "src/types.d.mts",
+      "ships": false
+    },
+    {
+      "path": "lib/x.d.ts",
+      "ships": true
+    },
+    {
+      "path": "tests/x.ts",
+      "ships": false
+    },
+    {
+      "path": "sub/test/x.ts",
+      "ships": true
+    },
+    {
+      "path": "tsconfig.x.json",
+      "ships": false
+    },
+    {
+      "path": "sub/tsconfig.x.json",
+      "ships": true
+    },
+    {
+      "path": "Tsconfig.json",
+      "ships": true
+    },
+    {
+      "path": "tsconfig.json5",
+      "ships": true
+    },
+    {
+      "path": "sub/x.tsbuildinfo",
+      "ships": false
+    },
+    {
+      "path": "pack.lsmod",
+      "ships": false
+    },
+    {
+      "path": "sub/Pack.LsMod",
+      "ships": false
+    },
+    {
+      "path": "shaders/x.glsl.spv",
+      "ships": false
+    },
+    {
+      "path": "shaders/x.GLSL.SPV",
+      "ships": false
+    },
+    {
+      "path": "shaders/x.glsl",
+      "ships": true
+    },
+    {
+      "path": "shaders/x.spv",
+      "ships": true
+    },
+    {
+      "path": "assets/node_modules/a.js",
+      "ships": false
+    },
+    {
+      "path": "a/b/node_modules/c/d.js",
+      "ships": false
+    },
+    {
+      "path": "node_modules",
+      "ships": false
+    },
+    {
+      "path": "assets/.DS_Store",
+      "ships": false
+    },
+    {
+      "path": ".gitignore",
+      "ships": false
+    },
+    {
+      "path": "docs/AGENTS.md",
+      "ships": true
+    },
+    {
+      "path": "sub/types/x.ts",
+      "ships": true
+    },
+    {
+      "path": "sub/package.json",
+      "ships": true
+    },
+    {
+      "path": "mise.toml",
+      "ships": false
+    },
+    {
+      "path": "longshot-lock.json",
+      "ships": false
+    },
+    {
+      "path": "mod.json",
+      "ships": true
+    }
+  ],
+  "hashes": [
+    {
+      "name": "a small mod",
+      "files": {
+        "mod.toml": "6964203d2022612f62220a76657273696f6e203d2022312e302e30220a",
+        "src/main.ts": "6578706f7274207b7d3b0a"
+      },
+      "sha256": "838990eee4bab7f33f10029c4025a909b4be2b1d8ac07fcaff77af88ec04e45c"
+    },
+    {
+      "name": "byte order: upper case before lower, '-' before '/', UTF-8 after ASCII",
+      "files": {
+        "z.txt": "7a",
+        "é.txt": "65",
+        "a/b": "31",
+        "a-b": "32",
+        "a.txt": "61",
+        "B.txt": "42",
+        "A/x": "78",
+        "mod.toml": "617069203d2022302e31220a"
+      },
+      "sha256": "e6559bacd619366412b65e572051ba0e1164b92bec287f0a5b62f5e8c6e6d546"
+    },
+    {
+      "name": "files that do not ship are left out of the hash",
+      "files": {
+        "mod.toml": "617069203d2022302e31220a",
+        "src/main.ts": "78",
+        "src/main.test.ts": "74",
+        "src/env.d.ts": "64",
+        "tsconfig.json": "7b7d",
+        "tsconfig.build.json": "7b7d",
+        "data/tsconfig.x.json": "7b7d",
+        "node_modules/a/index.js": "6e",
+        "assets/node_modules/b.js": "6e",
+        ".git/config": "67",
+        "old.lsmod": "70",
+        "effects/tone.glsl": "766f6964206d61696e2829207b7d0a",
+        "effects/tone.glsl.spv": "03022307",
+        "package.json": "7b7d",
+        "test/a.ts": "74",
+        "vendor/a@1.0.0/index.js": "76"
+      },
+      "sha256": "d97511453f98af100567fa7e3ffbb564ad9eade5f07bf5ce91055fcf2f6383ae"
+    },
+    {
+      "name": "binary and empty files",
+      "files": {
+        "mod.toml": "",
+        "assets/blob.bin": "00ff0a0d80"
+      },
+      "sha256": "7b492b0914f5b56649873834608638ba0e49249a43fa41d93ac2ac85eded13b7"
+    },
+    {
+      "name": "nothing ships",
+      "files": {
+        "package.json": "7b7d",
+        "node_modules/x.js": "78"
+      },
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  ]
+}

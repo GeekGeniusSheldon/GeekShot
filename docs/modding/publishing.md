@@ -113,17 +113,44 @@ built into the builder: it is never asked for, and no other key is accepted for 
 
 ## The default repo
 
-[MagicBeanDev/LongshotMods](https://git.magicbean.dev/MagicBeanDev/LongshotMods) is in every player's sources without
-being added: the builder's mod tools add it, so the launcher's Repositories and the game's Mods tab both have it. It is
-added once, at the end of the sources, and fetched the first time the sources or their mods are listed. Its key,
+[MagicBeanDev/LongshotMods](https://git.magicbean.dev/MagicBeanDev/LongshotMods), the Longshot mods index, is in
+every player's sources without being added: the builder's mod tools add it, so the launcher's Repositories and the
+game's Mods tab both have it. Its URL is
+`https://releases.magicbean.dev/MagicBeanDev/LongshotMods/longshot-repo.json`, on the release mirror: the index and its signature
+are published as the repository's `index-<N>` releases by its CI, and the submissions are on `main`. It is added once, at the
+end of the sources, and fetched the first time the sources or their mods are listed. Its key,
 `/2K8LBF+S7sVughrFqXczP4V4mjrL0HWrbEm++dKliU=`, is built in. Only the key is special: its mods are installed through
 the same review and permission prompts as any source's.
 
 The player may remove it like any source (`source remove`, the launcher's Remove); the builder remembers that it was
 added (`<cache>/mods/defaults.json`), so it does not come back. `source add
-https://git.magicbean.dev/MagicBeanDev/LongshotMods/raw/branch/main/longshot-repo.json --yes` adds it again, with its built-in key. A builder older
-than the default repo does not add it; one that shares a cache with a newer builder lists it as an ordinary repo whose
-key was accepted.
+https://releases.magicbean.dev/MagicBeanDev/LongshotMods/longshot-repo.json --yes` adds it again, with its
+built-in key. A builder older than the default repo does not add it; one that shares a cache with a newer builder lists
+it as an ordinary repo whose key was accepted.
+
+The index was on `main` before (`.../raw/branch/main/longshot-repo.json`). The builder knows that URL as the default
+repo's former one: a source at it is moved to the new URL when the sources are read, keeping its key and its place in
+the order, and fetched again there; a player who had removed it keeps it removed; a mod installed from it updates from
+the new URL. `source add` with the former URL adds the repo at its new one. A builder older than the move keeps the
+former URL: once `main` no longer has the index, its refresh of the default repo fails (what it listed before stays)
+until the builder is updated.
+
+## Publish to the Longshot mods index
+
+The Longshot mods index lists mods kept in their authors' own git repositories: it holds no mod's files. To list yours:
+
+1. **Host the mod in a public git repository** of your own, with `mod.toml` at its root or in a folder. GitHub or
+   GitLab are good choices; any git host served over HTTPS works.
+2. **Tag a release.** Raise `version` in `mod.toml`, commit, and push a tag named as that version (`v1.2.0` or
+   `1.2.0`). Check the mod first with `Longshot.exe mod check` ([the tools](tools.md)).
+3. **Submit each release:** on the mods website, [longshot-mods.magicbean.dev](https://longshot-mods.magicbean.dev/submit/), or with a pull request to
+   [MagicBeanDev/LongshotMods](https://git.magicbean.dev/MagicBeanDev/LongshotMods) adding `mods/<owner>/<name>.toml`,
+   where `<owner>/<name>` is the mod's `id` (a later release adds a `[[release]]` to that file). [Submitting a mod](https://git.magicbean.dev/MagicBeanDev/LongshotMods/src/branch/main/docs/submitting.md)
+   says what the file holds and what is checked.
+
+A release is in the index within 10 minutes of its pull request being merged. Most releases need no one to look at them. A reviewer approves
+a release first when it replaces game files, asks for `unsafe`, or asks for a permission of medium risk or higher that
+its last listed release did not have.
 
 ## The content hash
 
@@ -142,8 +169,8 @@ with the mod's own licence, so a player sees what code it carries.
 
 ## Set up your own repository
 
-A repository of your own, step by step: this is how
-[MagicBeanDev/LongshotMods](https://git.magicbean.dev/MagicBeanDev/LongshotMods) was made. `Longshot.exe` below is the
+A repository of your own, signed with your own key, step by step (to be listed in the Longshot mods index instead,
+see [above](#publish-to-the-longshot-mods-index)). `Longshot.exe` below is the
 builder (`Longshot.exe` on Windows, the builder's binary of the same name elsewhere; [the tools](tools.md)).
 
 1. **The folder.** One folder, kept in git: each mod's source in `mods/<name>/`, and at the root the index

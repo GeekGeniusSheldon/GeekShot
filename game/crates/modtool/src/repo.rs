@@ -52,13 +52,19 @@ pub struct DefaultRepo {
     pub name: &'static str,
     /// Its Ed25519 public key (base64): the only key accepted for it, never asked for.
     pub key: &'static str,
+    /// The URLs it had before: a source of one of them is this repo, moved to `url` when the sources are read
+    /// ([`crate::sources::Place::read`]), its key and its removal kept.
+    pub former: &'static [&'static str],
 }
 
-/// The default repos: MagicBeanDev's own, `MagicBeanDev/LongshotMods` (its private key is the maintainers').
+/// The default repos: MagicBeanDev's own, `MagicBeanDev/LongshotMods` (its private key is the maintainers'). Its index
+/// is published as the repository's `index-<N>` releases by MagicBeanAdmin/Release and read from the release mirror,
+/// releases.magicbean.dev; the mods submitted to it are on `main`, where the index was before.
 pub const DEFAULT_REPOS: &[DefaultRepo] = &[DefaultRepo {
-    url: "https://git.magicbean.dev/MagicBeanDev/LongshotMods/raw/branch/main/longshot-repo.json",
+    url: "https://releases.magicbean.dev/MagicBeanDev/LongshotMods/longshot-repo.json",
     name: "Longshot mods",
     key: "/2K8LBF+S7sVughrFqXczP4V4mjrL0HWrbEm++dKliU=",
+    former: &["https://git.magicbean.dev/MagicBeanDev/LongshotMods/raw/branch/main/longshot-repo.json"],
 }];
 
 /// A repo's index.
@@ -451,6 +457,19 @@ pub(crate) mod tests {
                 d.url
             );
             assert!(!d.name.is_empty());
+            for f in d.former {
+                assert_eq!(
+                    crate::sources::origin(f, None).unwrap(),
+                    crate::sources::Origin::RepoFile((*f).to_owned()),
+                    "{f}: a former URL is named as it was added"
+                );
+            }
         }
+        let mut urls: Vec<&str> =
+            DEFAULT_REPOS.iter().flat_map(|d| std::iter::once(d.url).chain(d.former.iter().copied())).collect();
+        let all = urls.len();
+        urls.sort_unstable();
+        urls.dedup();
+        assert_eq!(urls.len(), all, "a URL is one default repo's, once");
     }
 }

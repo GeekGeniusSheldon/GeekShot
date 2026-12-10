@@ -184,8 +184,10 @@ impl Source {
 
 /// The configured source a request names, or `refused`: a URL that is not one is never fetched.
 fn configured<'s>(list: &'s [Source], spec: &str) -> Result<&'s Source, OpError> {
+    // (a default repo's former URL, a mod installed from it before it moved, is the repo at its URL now)
+    let now = sources::moved(spec.trim_end_matches('/'), None);
     list.iter()
-        .find(|s| s.spec() == spec || (s.path.is_none() && s.url == spec.trim_end_matches('/')))
+        .find(|s| s.spec() == spec || (s.path.is_none() && s.url == now))
         .ok_or_else(|| OpError::refused(format!("{spec}: not a configured source (`mod source add` adds one)")))
 }
 
@@ -277,11 +279,17 @@ fn sources_op(a: &SourcesArgs, env: &Env<'_, '_>) -> Result<Value, OpError> {
 }
 
 fn source_add(a: &SourceAdd, env: &Env<'_, '_>) -> Result<Value, OpError> {
-    let origin = sources::origin(&a.url, a.path.as_deref())?;
+    let mut origin = sources::origin(&a.url, a.path.as_deref())?;
     let (url, path) = match &origin {
         Origin::Git { url, path } => (url.clone(), path.clone()),
         Origin::RepoFile(u) | Origin::Package(u) => (u.clone(), None),
     };
+    // (a default repo's former URL adds the repo at its URL now)
+    let now = sources::moved(&url, path.as_deref());
+    if now != url {
+        origin = sources::origin(&now, None)?;
+    }
+    let url = now;
     if let Some(k) = &a.accept_key
         && !repo::key_ok(k)
     {
@@ -877,6 +885,9 @@ fn installed(a: &InstalledArgs, env: &Env<'_, '_>) -> Result<Value, OpError> {
 fn check_updates(a: &SourcesArgs, env: &Env<'_, '_>) -> Result<Value, OpError> {
     if a.refresh {
         refresh_all(env)?;
+    } else {
+        // (a source never fetched, a default repo just moved to its new address, read first)
+        fetch_new(env)?;
     }
     let list = installed_list(env, &env.profile_dir()?)?;
     Ok(Value::Array(
@@ -1082,6 +1093,11 @@ fn install(caller: Caller, p: &Pick, env: &Env<'_, '_>, update: bool) -> Result<
     if caller == Caller::Game && (p.source.is_none() || p.version.is_none() || p.sha256.is_none()) {
         return Err(OpError::refused("the game names the mod's source, version and sha256, as the source lists them"));
     }
+    if caller != Caller::Game {
+        // (a source never fetched, a default repo just moved to its new address, read first: an install or an update
+        // may be the first command after the builder was updated)
+        fetch_new(env)?;
+    }
     let dir = env.profile_dir()?;
     // (a mod of mods/ only written down is not one installed: an install takes its place)
     let before = Profile::read(&dir)?.entry(&p.id).filter(|e| !e.copied()).map(profile::Entry::pin);
@@ -1194,6 +1210,8 @@ pub fn ensure(env: &Env<'_, '_>, id: &str, version: &str, hash: &str) -> Result<
         }
         _ => None,
     };
+    // (a source never fetched, a default repo just moved, read first: a repair may be the first thing after an update)
+    fetch_new(env)?;
     let o = find(env, id, source.as_deref())?;
     let Some(r) = o.m.releases.iter().find(|r| r.version == version && r.sha256 == hash) else {
         let newest = sources::newest(&o.m, &o.source).map_or_else(|| "none".to_owned(), |r| r.version.clone());
