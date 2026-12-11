@@ -782,6 +782,8 @@ declare module "longshot/testing" {
     readonly stopped: boolean;
     /** longshot/ui as the game runs it: UI's trees, layout and picture, and the player's side. */
     readonly ui: FakeUi;
+    /** The menus' languages and the pause menu's buttons. */
+    readonly menu: FakeMenu;
     /** The controller and the camera. */
     readonly input: FakeInput;
     readonly camera: FakeCamera;
@@ -1228,6 +1230,17 @@ declare module "longshot/testing" {
     give(item: string, count?: number): Promise<GrantResult>;
     /** Ends the test as skipped, saying why (a feature this build lacks: `if (!game.hasFeature("world.ray"))`). */
     skip(reason: string): never;
+  }
+
+  /** The fake game's menus (`game.menu`), the languages a test needs: the fake game's alone. */
+  export interface FakeMenu {
+    /** The menu's language as a code ("pt-BR"): what longshot/i18n's t looks texts up in ("en" until set). */
+    setLang(code: string): this;
+    /** The language the game runs in, one of its codes ("fr"): longshot/i18n's tGame and gameLang, and content.read's
+     *  own ("en-US" until set). A mod reads it at its start, so set it before the first frame. */
+    setGameLang(code: string): this;
+    /** The texts of the buttons the mods put on the pause menu, in the page's order. */
+    readonly pauseButtons: readonly string[];
   }
 
   /** A test with options: where it runs (`fake: true` the fake game only, `game: true` the real game only), its timeout in

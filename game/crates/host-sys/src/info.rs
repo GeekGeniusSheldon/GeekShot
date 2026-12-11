@@ -1,4 +1,5 @@
-/// The game's language as the player chose it (`"en-US"`, `"fr"` ...); `"en-US"` when the host has none.
+/// The game's language as the player chose it (`"en-US"`, `"fr"` ...); `"en-US"` when the host has none (the fake host:
+/// until `fake::set_game_language`).
 #[must_use]
 pub fn game_language() -> String {
     #[cfg(not(feature = "fake"))]
@@ -10,7 +11,7 @@ pub fn game_language() -> String {
     }
     #[cfg(feature = "fake")]
     {
-        "en-US".to_owned()
+        crate::fake::game_language().unwrap_or_else(|| "en-US".to_owned())
     }
 }
 
@@ -27,7 +28,7 @@ pub fn game_language_id() -> String {
     }
     #[cfg(feature = "fake")]
     {
-        "en-US".to_owned()
+        crate::fake::game_language_id().unwrap_or_else(game_language)
     }
 }
 

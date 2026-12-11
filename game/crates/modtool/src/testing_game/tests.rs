@@ -1459,6 +1459,17 @@ fn controller_speaker_passes_its_tests() {
     system_mod_passes_its_tests("controller-speaker");
 }
 
+/// The pause menu button (`game/mods/menu-button`): its text in the game's language (#3735).
+#[test]
+fn the_pause_menu_button_passes_its_tests() {
+    let r = run(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../mods/menu-button"), None, false, &mut |_| {})
+        .expect("a run");
+    let failed: Vec<String> =
+        r.tests.iter().filter(|t| t.status.failed()).map(|t| format!("{}: {}", t.name, t.message)).collect();
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+    assert_eq!(r.counts().0, 2, "its tests ran: {:?}", r.counts());
+}
+
 /// The test of a made-up mod (`dir`'s mod.toml and src/main.js beside its other files) run alone: it must pass.
 fn passes(s: &Scratch, dir: &str) {
     let r = run(&s.path().join(dir), None, false, &mut |_| {}).expect("a run");

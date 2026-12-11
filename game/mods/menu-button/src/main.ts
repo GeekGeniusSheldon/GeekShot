@@ -1,18 +1,14 @@
 // A button on the game's pause menu that opens the Longshot menu (the Insert menu).
 import { pauseMenu } from "longshot/game";
-import { t } from "longshot/i18n";
+import { tGame } from "longshot/i18n";
 import settings, { changed } from "longshot/settings";
-import { changed as menuChanged, open } from "longshot/settings-host";
+import { open } from "longshot/settings-host";
 
-let label = t("Longshot Options");
-const button = pauseMenu.addButton({ label });
+// (in the game's language, as the buttons around it, whatever the Menu language: the game's font draws it, and has that
+// language's letters. It changes only with a restart)
+const button = pauseMenu.addButton({ label: tGame("Longshot Options") });
 button.pressed.on(() => open());
 // (Debug's Developer page: the button hidden or shown, at once)
 const show = () => button.setVisible(settings.get("pause_menu_button") === true);
 show();
 changed.on("pause_menu_button", show);
-// (the player's change of Menu language: a setting's, which `changed` says)
-menuChanged.on(() => {
-  const now = t("Longshot Options");
-  if (now !== label) button.setLabel((label = now));
-});

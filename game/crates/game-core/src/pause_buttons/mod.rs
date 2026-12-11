@@ -161,6 +161,12 @@ pub fn relabel(key: u64, label: &str) {
     s.page.relabel = true;
 }
 
+/// Each button's text, by its slot (a test's check: the fake game draws no pause menu).
+#[must_use]
+pub fn labels() -> Vec<String> {
+    state().buttons.iter().flatten().map(|b| b.label.clone()).collect()
+}
+
 /// Puts a button of `key` (not 0) in the first free slot: false when every slot is taken.
 #[must_use]
 pub fn add(key: u64, label: &str) -> bool {
