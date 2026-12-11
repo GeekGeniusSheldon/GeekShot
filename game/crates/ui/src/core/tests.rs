@@ -4416,3 +4416,472 @@ fn the_power_button_is_red_on_a_red_fill_with_a_red_glow_and_says_exit() {
     let left = glyphs.iter().map(|q| q.rect[0]).fold(f32::INFINITY, f32::min);
     assert!(fill.is_some_and(|q| q.rect[0] < left), "the fill round the word too");
 }
+
+/// What a renderer holds of the atlas: each page's texels, as the frames it took made, changed and let go of them.
+#[derive(Default)]
+struct PageCopies {
+    pages: HashMap<u32, Vec<u8>>,
+}
+
+impl PageCopies {
+    /// Frame `f` taken: its pages made, changed and let go. Then each page it lists is as the atlas has it, and each
+    /// batch samples a page this renderer made.
+    fn take(&mut self, f: &Frame, atlas: &Atlas, at: &str) {
+        for id in &f.dropped_pages {
+            self.pages.remove(id);
+        }
+        for p in &f.pages {
+            if p.fresh {
+                self.pages.insert(p.id, vec![0; (p.width * p.height) as usize]);
+            }
+            let [x, y, w, h] = p.dirty;
+            if w == 0 {
+                continue;
+            }
+            let Some(t) = self.pages.get_mut(&p.id) else { panic!("{at}: page {} changed but never made", p.id) };
+            for r in 0..h as usize {
+                let to = (y as usize + r) * p.width as usize + x as usize;
+                t[to..to + w as usize].copy_from_slice(&p.pixels[r * w as usize..(r + 1) * w as usize]);
+            }
+        }
+        for p in &f.pages {
+            let live = atlas.page_pixels(p.id).expect("a page the frame lists is live");
+            let Some(t) = self.pages.get(&p.id) else { panic!("{at}: page {} listed but never made", p.id) };
+            let unsent = t.iter().zip(live).filter(|(a, b)| a != b).count();
+            assert_eq!(unsent, 0, "{at}: texels of page {} the renderer was never sent", p.id);
+        }
+        for b in &f.list.batches {
+            if b.texture & crate::draw::PAGE_BIT != 0 {
+                let id = b.texture & !crate::draw::PAGE_BIT;
+                assert!(self.pages.contains_key(&id), "{at}: a batch samples page {id}, never made");
+            }
+        }
+    }
+}
+
+/// Glyph quads in frame `f` (quads that sample an atlas page).
+fn glyph_quads(f: &Frame) -> u32 {
+    f.list.batches.iter().filter(|b| b.texture & crate::draw::PAGE_BIT != 0).map(|b| b.count).sum()
+}
+
+/// Menu-like text as a HUD root, in three sizes as a menu's title, rows and help (glyphs of many heights, so shelves
+/// of many heights): at each window size its glyphs are new keys (their size in quarter pixels).
+fn menu_text(u: &mut Ui) {
+    let lines = [
+        "Longshot",
+        "Skip title screen",
+        "Output resolution: Original",
+        "Game language: English (US)",
+        "Graphics Display Audio Controls Game Mods",
+        "Frame generation, sharpness and motion",
+        "Vertical sync, maximum frame rate",
+        "Window size and screen mode",
+    ];
+    let mut b = vec![
+        json!(["style", 1, {"flexDirection": "column"}]),
+        json!(["style", 2, {"fontSize": 40}]),
+        json!(["style", 3, {"fontSize": 26}]),
+        json!(["style", 4, {"fontSize": 18}]),
+        json!(["create", 1, "Box", {"style": 1}]),
+    ];
+    for (i, s) in lines.iter().enumerate() {
+        let id = 10 + i;
+        b.push(json!(["create", id, "Text", {"style": 2 + i % 3}]));
+        b.push(json!(["insert", 1, id, 0]));
+        b.push(json!(["text", id, s]));
+    }
+    b.push(json!(["mount", 1, "hud", null]));
+    u.commit(Value::Array(b));
+}
+
+/// The window's sizes as its edges are dragged back and forth: 200 sizes from 3765x1446 to 4324x1745 (as a drag
+/// logged in game, 2026-12-08), each scale a new text size unless one before had it.
+fn dragged_sizes() -> impl Iterator<Item = (u32, u32)> {
+    let mut x: u64 = 12345;
+    (0..200).map(move |_| {
+        x = x.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        #[allow(clippy::cast_possible_truncation, reason = "below 560")]
+        (3765 + ((x >> 13) % 560) as u32, 1446 + ((x >> 33) % 300) as u32)
+    })
+}
+
+#[test]
+fn every_page_a_frame_draws_from_reaches_the_renderer_while_the_window_is_resized() {
+    // (the sizes' glyphs fill the atlas's 4 pages, then the page drawn from longest ago is evicted: the frame that
+    //  evicts one hands over its new page and what its paint drew on the others)
+    let mut u = Ui::new();
+    menu_text(&mut u);
+    let mut gpu = PageCopies::default();
+    let idle = Input::default();
+    for (w, h) in dragged_sizes() {
+        if let Some(f) = u.core.tick(&idle, w, h) {
+            gpu.take(&f, &u.core.atlas, &format!("{w}x{h}"));
+        }
+    }
+    assert!(u.core.atlas.stats().evictions > 0, "the sizes filled the atlas");
+}
+
+#[test]
+fn a_window_dragged_to_many_sizes_keeps_every_letter() {
+    // (the old sizes' glyphs fill every page; the newest size's land in what room each page has left, so each page
+    //  holds a glyph of this frame and none can be evicted: a glyph needing a new shelf finds no room, every frame)
+    let mut u = Ui::new();
+    menu_text(&mut u);
+    let idle = Input::default();
+    let want = glyph_quads(&u.core.tick(&idle, 3765, 1446).expect("the first frame"));
+    assert!(want > 150, "the text has its glyphs: {want}");
+    let mut drawn = want;
+    for (w, h) in dragged_sizes() {
+        // (the resize's frame, then the next present at that size)
+        for _ in 0..2 {
+            if let Some(f) = u.core.tick(&idle, w, h) {
+                drawn = glyph_quads(&f);
+            }
+        }
+        assert_eq!(drawn, want, "at {w}x{h}, glyphs drawn ({:?})", u.core.atlas.stats());
+    }
+}
+
+#[test]
+fn the_menus_tab_titles_keep_their_page_while_other_text_fills_the_atlas() {
+    // (the hosted page's top Tabs' titles are drawn in its host's banner, a list of their own: while the page is kept,
+    //  another mod's HUD text drawn at a new size each frame fills the atlas, and the page drawn from longest ago is
+    //  evicted)
+    let mut u = Ui::new();
+    u.commit(json!([["create", 1, "Box", null],
+        ["create", 2, "Tabs", {"titles": ["Graphics", "Display", "Audio", "Controls", "Game", "Mods"]}],
+        ["create", 3, "Pressable", null], ["insert", 1, 2, 0], ["insert", 2, 3, 0], ["mount", 1, "settings", null]]));
+    let mut other = Shadow::default();
+    let mut hud = |u: &mut Ui, b: Value| {
+        let changes = other.commit(&b, ALL, &|_| Ok(())).expect("a batch the main thread keeps");
+        u.core.apply(Msg::Batch { mod_serial: 2, id: Arc::from("other"), name: Arc::from("Other"), changes });
+    };
+    hud(
+        &mut u,
+        json!([["style", 1, {"fontSize": 30}], ["create", 1, "Text", {"style": 1}],
+            ["text", 1, "Skip title screen, Original resolution"], ["mount", 1, "hud", null]]),
+    );
+    let host = Some(Host {
+        rect: [100.0, 100.0, 900.0, 700.0],
+        mod_id: "test".into(),
+        surface: 1,
+        bar: Some([0.0, 0.0, 1920.0, 80.0]),
+        fallback: None,
+        unhosted: None,
+        hint_bar: 0.0,
+        lift: false,
+        action: None,
+        density: 1.0,
+    });
+    let menu = Input { flags: flag::MENU_OPEN | flag::HOSTED, host, ..Input::default() };
+    let mut gpu = PageCopies::default();
+    let f = u.tick(&menu).expect("the first frame");
+    assert!(f.roots.iter().any(|g| g.kind == root::HOSTED_BAR && g.count > 0), "the titles in the banner");
+    gpu.take(&f, &u.core.atlas, "the first frame");
+    let paints = u.core.work.paints;
+    for i in 0..300u32 {
+        let size = 30.0 + f64::from(i) * 0.25;
+        hud(&mut u, json!([["style", 2 + i, {"fontSize": size}], ["set", 1, {"style": 2 + i}]]));
+        if let Some(f) = u.tick(&menu) {
+            gpu.take(&f, &u.core.atlas, &format!("the HUD text at {size} px"));
+        }
+    }
+    assert!(u.core.atlas.stats().evictions > 0, "the HUD's sizes filled the atlas");
+    assert!(u.core.work.paints - paints < 400, "the menu's page kept, not painted each frame");
+}
+
+#[test]
+fn a_root_whose_only_glyph_found_no_room_is_drawn_again_after_the_repack() {
+    // (another mod's root of one letter, painted after the menu in the frame that has no room: its glyph skipped, its
+    //  list samples no page, so a repack that paints again only the lists of the pages it let go leaves it blank)
+    let mut u = Ui::new();
+    menu_text(&mut u);
+    let mut other = Shadow::default();
+    let changes = other
+        .commit(
+            &json!([["style", 1, {"fontSize": 48}], ["create", 1, "Text", {"style": 1}], ["text", 1, "o"],
+                ["mount", 1, "hud", null]]),
+            ALL,
+            &|_| Ok(()),
+        )
+        .expect("a batch the main thread keeps");
+    u.core.apply(Msg::Batch { mod_serial: 2, id: Arc::from("other"), name: Arc::from("Other"), changes });
+    let idle = Input::default();
+    let want = glyph_quads(&u.core.tick(&idle, 3765, 1446).expect("the first frame"));
+    let mut drawn = want;
+    for (w, h) in dragged_sizes() {
+        for _ in 0..2 {
+            if let Some(f) = u.core.tick(&idle, w, h) {
+                drawn = glyph_quads(&f);
+            }
+        }
+        assert_eq!(drawn, want, "at {w}x{h}, glyphs drawn ({:?})", u.core.atlas.stats());
+    }
+}
+
+/// Six of these differently sized A's fit on a page at 6x (three to a shelf, two shelves), drawn in their order: the
+/// larger `i`, the smaller the A (about 326 x 359 texels), so a shelf one makes takes those after it (a shelf takes no
+/// glyph taller than itself: with the sizes growing, each new height made a shelf of its own, and four filled a page).
+fn atlas_letters(id: u32, sizes: impl IntoIterator<Item = u32>) -> Value {
+    let commands: Vec<_> = sizes
+        .into_iter()
+        .map(|i| json!(["text", 0, 0, "A", "ink", 89.0 + (18.0 - f64::from(i)) / 16.0, "start", false, null]))
+        .collect();
+    json!(["draw", id, commands])
+}
+
+fn atlas_ui(pages: usize) -> Ui {
+    let mut u = Ui::new();
+    u.core.fonts.set_system_auto(false);
+    u.core.atlas = Atlas::with_pages(pages, 1);
+    u.commit(json!([["style", 1, {"size": {"width": 100, "height": 120},
+        "exit": {"opacity": 0, "duration": 1, "easing": "linear"}}]]));
+    u
+}
+
+fn atlas_tick(u: &mut Ui, dt: f32) -> Option<Frame> {
+    u.core.tick(&at(dt), 11520, 6480)
+}
+
+#[test]
+fn idle_ticks_bring_a_repack_due_and_restore_the_missing_glyph() {
+    let mut u = atlas_ui(1);
+    u.commit(json!([["create", 1, "Canvas", {"style": 1}], ["mount", 1, "hud", null], atlas_letters(1, 0..6)]));
+    assert_eq!(glyph_quads(&atlas_tick(&mut u, 0.0).unwrap()), 6);
+
+    u.commit(json!([atlas_letters(1, std::iter::once(0).chain(6..12))]));
+    assert_eq!(glyph_quads(&atlas_tick(&mut u, 0.0).unwrap()), 1, "the old sizes hold the page");
+    assert_eq!(glyph_quads(&atlas_tick(&mut u, 0.0).unwrap()), 6, "the repack still has one glyph too many");
+    assert_eq!(u.core.atlas.stats().repacks, 1);
+
+    u.commit(json!([atlas_letters(1, [0, 11])]));
+    assert_eq!(glyph_quads(&atlas_tick(&mut u, 0.0).unwrap()), 1, "the retry is queued during cooldown");
+    for _ in 0..crate::atlas::REPACK_GAP - 2 {
+        assert!(atlas_tick(&mut u, 0.0).is_none(), "the cooldown emits no frames");
+    }
+    let recovered = atlas_tick(&mut u, 0.0).expect("the retry becomes due on an idle tick");
+    assert_eq!(glyph_quads(&recovered), 2);
+    assert_eq!(u.core.atlas.stats().repacks, 2);
+}
+
+fn full_atlas_with_two_roots() -> (Ui, PageCopies, u32) {
+    let mut u = atlas_ui(2);
+    u.commit(json!([["create", 1, "Canvas", {"style": 1}], ["mount", 1, "hud", null], atlas_letters(1, 0..6),
+        ["create", 2, "Canvas", {"style": 1}], ["mount", 2, "hud", null], atlas_letters(2, 6..12)]));
+    let first = atlas_tick(&mut u, 0.0).unwrap();
+    assert_eq!(glyph_quads(&first), 12);
+    assert_eq!(first.pages.len(), 2);
+    let held = pages_of(&u.core.roots[&(1, 1)].painted).next().unwrap();
+    let mut gpu = PageCopies::default();
+    gpu.take(&first, &u.core.atlas, "the full atlas");
+    (u, gpu, held)
+}
+
+#[test]
+fn a_partial_repack_waits_for_a_fading_roots_page_and_retries_as_it_ends() {
+    let (mut u, mut gpu, held) = full_atlas_with_two_roots();
+    u.commit(json!([["unmount", 1], ["remove", 1], atlas_letters(2, std::iter::once(6).chain(12..18))]));
+    let missed = atlas_tick(&mut u, 0.0).unwrap();
+    assert_eq!(glyph_quads(&missed), 7, "six fading glyphs and one glyph from the live root");
+    gpu.take(&missed, &u.core.atlas, "the exit starts");
+    let partial = atlas_tick(&mut u, 0.25).unwrap();
+    gpu.take(&partial, &u.core.atlas, "the partial repack");
+    assert_eq!(partial.dropped_pages.len(), 1);
+    assert!(!partial.dropped_pages.contains(&held), "the exit still samples its page");
+    assert_eq!(glyph_quads(&partial), 12, "one live glyph still has no room");
+    assert_eq!(u.core.atlas.stats().repacks, 1);
+
+    let fading = atlas_tick(&mut u, 0.25).unwrap();
+    gpu.take(&fading, &u.core.atlas, "the exit continues");
+    assert!(fading.dropped_pages.is_empty());
+    assert_eq!(glyph_quads(&fading), 12);
+    let recovered = atlas_tick(&mut u, 0.5).unwrap();
+    gpu.take(&recovered, &u.core.atlas, "the first frame after the exit");
+    assert!(recovered.dropped_pages.contains(&held));
+    assert_eq!(glyph_quads(&recovered), 7, "all the live glyphs as soon as the exit ends");
+    assert_eq!(u.core.atlas.stats().repacks, 2);
+}
+
+#[test]
+fn a_partial_repack_retries_as_the_exit_ends_though_its_held_page_has_a_glyph_no_list_draws() {
+    let (mut u, mut gpu, held) = full_atlas_with_two_roots();
+    // (root 1 lets one of its A's go: still on the page the exit will hold, drawn by no list)
+    u.commit(json!([atlas_letters(1, 0..5)]));
+    let fewer = atlas_tick(&mut u, 0.0).unwrap();
+    gpu.take(&fewer, &u.core.atlas, "root 1 draws five");
+    assert_eq!(glyph_quads(&fewer), 11);
+    u.commit(json!([["unmount", 1], ["remove", 1], atlas_letters(2, std::iter::once(6).chain(12..18))]));
+    let missed = atlas_tick(&mut u, 0.0).unwrap();
+    gpu.take(&missed, &u.core.atlas, "the exit starts");
+    assert_eq!(glyph_quads(&missed), 6, "five fading glyphs and one glyph from the live root");
+    let partial = atlas_tick(&mut u, 0.25).unwrap();
+    gpu.take(&partial, &u.core.atlas, "the partial repack");
+    assert!(!partial.dropped_pages.contains(&held), "the exit still samples its page");
+    assert_eq!(glyph_quads(&partial), 11, "one live glyph still has no room");
+
+    let fading = atlas_tick(&mut u, 0.25).unwrap();
+    gpu.take(&fading, &u.core.atlas, "the exit continues");
+    assert!(fading.dropped_pages.is_empty());
+    // (a glyph no list draws on the held page: the miss is the exit's, not text overflowing the atlas, so the retry
+    //  comes as the exit ends and not REPACK_GAP ticks later)
+    let recovered = atlas_tick(&mut u, 0.5).unwrap();
+    gpu.take(&recovered, &u.core.atlas, "the first frame after the exit");
+    assert!(recovered.dropped_pages.contains(&held));
+    assert_eq!(glyph_quads(&recovered), 7, "all the live glyphs as soon as the exit ends");
+    assert_eq!(u.core.atlas.stats().repacks, 2);
+}
+
+#[test]
+fn a_first_miss_with_every_resident_glyph_drawn_retries_when_the_exit_ends() {
+    let (mut u, mut gpu, held) = full_atlas_with_two_roots();
+    u.commit(json!([["unmount", 1], ["remove", 1], atlas_letters(2, 6..13)]));
+    let missed = atlas_tick(&mut u, 0.0).unwrap();
+    gpu.take(&missed, &u.core.atlas, "the exit starts");
+    assert_eq!(glyph_quads(&missed), 12, "every resident glyph is still drawn");
+    assert_eq!(u.core.atlas.stats().skipped, 1);
+
+    let fading = atlas_tick(&mut u, 0.5).unwrap();
+    gpu.take(&fading, &u.core.atlas, "the exit continues");
+    assert!(fading.dropped_pages.is_empty());
+    assert_eq!(glyph_quads(&fading), 12);
+    assert_eq!(u.core.atlas.stats().repacks, 0);
+
+    let recovered = atlas_tick(&mut u, 0.5).unwrap();
+    gpu.take(&recovered, &u.core.atlas, "the first frame after the exit");
+    assert!(recovered.dropped_pages.contains(&held));
+    assert_eq!(glyph_quads(&recovered), 7, "the missing live glyph returns without another edit");
+    assert_eq!(u.core.atlas.stats().repacks, 1);
+}
+
+#[test]
+fn a_capacity_miss_does_not_repack_glyphs_drawn_by_a_later_or_cached_root() {
+    let mut u = atlas_ui(1);
+    u.commit(json!([["create", 1, "Canvas", {"style": 1}], ["mount", 1, "hud", null], atlas_letters(1, [0]),
+        ["create", 2, "Canvas", {"style": 1}], ["mount", 2, "hud", null], atlas_letters(2, 1..6)]));
+    assert_eq!(glyph_quads(&atlas_tick(&mut u, 0.0).unwrap()), 6);
+    let paints = u.core.work.paints;
+
+    u.commit(json!([atlas_letters(1, [0, 6])]));
+    u.core.roots.get_mut(&(1, 2)).unwrap().repaint = true;
+    assert_eq!(glyph_quads(&atlas_tick(&mut u, 0.0).unwrap()), 6);
+    assert_eq!(u.core.work.paints, paints + 2, "the later root paints in the same frame as the miss");
+    assert_eq!(u.core.atlas.stats().skipped, 1);
+    assert!(atlas_tick(&mut u, 0.0).is_none(), "the later root used every other resident glyph");
+
+    u.commit(json!([atlas_letters(1, [0, 7])]));
+    assert_eq!(glyph_quads(&atlas_tick(&mut u, 0.0).unwrap()), 6);
+    assert_eq!(u.core.work.paints, paints + 3, "the later root kept its cached list");
+    assert_eq!(u.core.atlas.stats().skipped, 2);
+    assert!(atlas_tick(&mut u, 0.0).is_none(), "the cached list also uses every other resident glyph");
+}
+
+/// A batch of another mod's (`mod_serial`, its own `shadow`: ids are a mod's own).
+fn commit_mod(u: &mut Ui, shadow: &mut Shadow, mod_serial: u32, b: Value) {
+    let changes = shadow.commit(&b, ALL, &|_| Ok(())).expect("a batch the main thread keeps");
+    u.core.apply(Msg::Batch { mod_serial, id: Arc::from("other"), name: Arc::from("Other"), changes });
+}
+
+#[test]
+fn a_miss_with_every_resident_glyph_drawn_recovers_when_another_mods_root_goes_at_once() {
+    // (a mod that stops takes its roots at once, with no exit: the root that missed a glyph keeps its list, so no glyph
+    //  is looked up again; the miss itself has to bring the repack once the room is there)
+    let mut u = atlas_ui(1);
+    let mut other = Shadow::default();
+    u.commit(json!([["create", 1, "Canvas", {"style": 1}], ["mount", 1, "hud", null], atlas_letters(1, [0])]));
+    let five = json!([["style", 1, {"size": {"width": 100, "height": 120}}],
+        ["create", 1, "Canvas", {"style": 1}], ["mount", 1, "hud", null], atlas_letters(1, 1..6)]);
+    commit_mod(&mut u, &mut other, 2, five);
+    assert_eq!(glyph_quads(&atlas_tick(&mut u, 0.0).unwrap()), 6);
+
+    u.commit(json!([atlas_letters(1, [0, 6])]));
+    assert_eq!(glyph_quads(&atlas_tick(&mut u, 0.0).unwrap()), 6, "the other mod's list draws the rest of the page");
+    assert_eq!(u.core.atlas.stats().skipped, 1);
+    assert!(atlas_tick(&mut u, 0.0).is_none(), "every resident glyph drawn: nothing to repack while it stays");
+
+    u.core.apply(Msg::Gone(2));
+    let gone = atlas_tick(&mut u, 0.0).expect("a frame for the mod gone");
+    assert_eq!(glyph_quads(&gone), 1, "root 1's list as it was painted, one A short");
+    let recovered = atlas_tick(&mut u, 0.0).expect("the repack its room brings");
+    assert_eq!(glyph_quads(&recovered), 2, "both of root 1's A's, at the same window size");
+    assert_eq!(u.core.atlas.stats().repacks, 1);
+    assert!(atlas_tick(&mut u, 0.0).is_none(), "then idle");
+}
+
+#[test]
+fn a_list_short_of_a_glyph_repacks_nothing_while_its_own_glyphs_fill_the_page_nor_once_painted_with_room() {
+    // (the root that missed waits for room; frames that change nothing of the atlas's room repack nothing; painted
+    //  again with every glyph in, its miss is over, though old glyphs now hold room)
+    let mut u = atlas_ui(1);
+    u.commit(json!([["create", 1, "Canvas", {"style": 1}], ["mount", 1, "hud", null], atlas_letters(1, 0..7),
+        ["create", 2, "Box", null], ["mount", 2, "hud", null]]));
+    assert_eq!(glyph_quads(&atlas_tick(&mut u, 0.0).unwrap()), 6);
+    assert_eq!(u.core.atlas.stats().skipped, 1);
+    for i in 0..3 {
+        u.core.roots.get_mut(&(1, 2)).unwrap().repaint = true;
+        assert_eq!(glyph_quads(&atlas_tick(&mut u, 0.0).expect("another root's frame")), 6, "frame {i}");
+    }
+    assert!(atlas_tick(&mut u, 0.0).is_none());
+    assert_eq!(u.core.atlas.stats().repacks, 0, "its own glyphs fill the page");
+
+    u.commit(json!([atlas_letters(1, [0])]));
+    assert_eq!(glyph_quads(&atlas_tick(&mut u, 0.0).unwrap()), 1);
+    assert!(atlas_tick(&mut u, 0.0).is_none(), "nothing short: the five old A's wait for a miss");
+    assert_eq!(u.core.atlas.stats().repacks, 0);
+}
+
+#[test]
+fn text_changing_beside_a_list_the_atlas_cannot_hold_brings_no_repack_that_gives_no_list_its_glyphs() {
+    // (root 1 lacks twelve A's of room; root 2's one A takes a new size each frame, leaving its old one not drawn: room
+    //  for one A, less than the lists lack and less than an eighth of the two pages, so a repack would give neither
+    //  list its A's, every REPACK_GAP ticks while the text changes)
+    let mut u = atlas_ui(2);
+    u.commit(json!([["create", 2, "Canvas", {"style": 1}], ["mount", 2, "hud", null], atlas_letters(2, [0])]));
+    assert_eq!(glyph_quads(&atlas_tick(&mut u, 0.0).unwrap()), 1);
+    u.commit(json!([["create", 1, "Canvas", {"style": 1}], ["mount", 1, "hud", null], atlas_letters(1, 1..24)]));
+    assert_eq!(glyph_quads(&atlas_tick(&mut u, 0.0).unwrap()), 12, "eleven of root 1's 23 A's beside root 2's");
+    assert_eq!(u.core.atlas.stats().skipped, 12);
+    let gap = u32::try_from(crate::atlas::REPACK_GAP).unwrap();
+    for i in 24..24 + 3 * gap {
+        u.commit(json!([atlas_letters(2, [i])]));
+        let f = atlas_tick(&mut u, 0.0).expect("root 2's frame");
+        assert_eq!(glyph_quads(&f), 11, "root 1's eleven; root 2's A of size {i} finds no room");
+    }
+    assert_eq!(u.core.atlas.stats().repacks, 0);
+    assert!(atlas_tick(&mut u, 0.0).is_none(), "then idle");
+}
+
+#[test]
+fn a_glyph_a_list_draws_twice_and_has_no_room_for_is_lacked_once() {
+    // (root 1 keeps five of its six A's and draws a smaller one twice: the sixth, not drawn, holds room for one of it,
+    //  less than an eighth of the page; counted twice, the A lacked more room than that, and no repack came)
+    let mut u = atlas_ui(1);
+    u.commit(json!([["create", 1, "Canvas", {"style": 1}], ["mount", 1, "hud", null], atlas_letters(1, 0..6)]));
+    assert_eq!(glyph_quads(&atlas_tick(&mut u, 0.0).unwrap()), 6);
+    u.commit(json!([atlas_letters(1, (0..5).chain([6, 6]))]));
+    assert_eq!(glyph_quads(&atlas_tick(&mut u, 0.0).unwrap()), 5, "the new A has no room");
+    assert_eq!(u.core.atlas.stats().skipped, 2);
+    let recovered = atlas_tick(&mut u, 0.0).expect("the repack");
+    assert_eq!(glyph_quads(&recovered), 7, "the five A's, and the new one twice");
+    assert_eq!(u.core.atlas.stats().repacks, 1);
+    assert!(atlas_tick(&mut u, 0.0).is_none(), "then idle");
+}
+
+#[test]
+fn a_retry_queued_in_the_cooldown_is_dropped_once_no_list_lacks_room() {
+    // (the retry the cooldown holds back: root 1 then draws only an A on the page, so nothing lacks room, and the
+    //  cooldown's end brings no repack and no frame)
+    let mut u = atlas_ui(1);
+    u.commit(json!([["create", 1, "Canvas", {"style": 1}], ["mount", 1, "hud", null], atlas_letters(1, 0..6)]));
+    assert_eq!(glyph_quads(&atlas_tick(&mut u, 0.0).unwrap()), 6);
+    u.commit(json!([atlas_letters(1, std::iter::once(0).chain(6..12))]));
+    assert_eq!(glyph_quads(&atlas_tick(&mut u, 0.0).unwrap()), 1, "the old sizes hold the page");
+    assert_eq!(glyph_quads(&atlas_tick(&mut u, 0.0).unwrap()), 6, "the repack still has one glyph too many");
+    u.commit(json!([atlas_letters(1, [0, 11])]));
+    assert_eq!(glyph_quads(&atlas_tick(&mut u, 0.0).unwrap()), 1, "the retry is queued during cooldown");
+    u.commit(json!([atlas_letters(1, [0])]));
+    assert_eq!(glyph_quads(&atlas_tick(&mut u, 0.0).unwrap()), 1, "an A on the page: nothing lacks room");
+    for _ in 0..2 * crate::atlas::REPACK_GAP {
+        assert!(atlas_tick(&mut u, 0.0).is_none(), "no repack, no frame");
+    }
+    assert_eq!(u.core.atlas.stats().repacks, 1);
+}

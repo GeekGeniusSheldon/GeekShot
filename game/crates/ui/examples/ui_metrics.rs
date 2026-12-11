@@ -5,6 +5,11 @@
 //! - `menu`: a present with one text changed in it (the menu's typical frame), and one whose every style resolves
 //!   again (a theme change): their CPU time, and the draw list's size (what the GPU draws a frame);
 //! - `cjk_4k`: 2,000 distinct CJK letters in a window at 3840 x 2160: the atlas's pages and CPU bytes, and its upload;
+//! - `atlas_repack`: a four-page R8 atlas recovering from pinned pages: the recovery frame's fresh-page upload;
+//! - `short_scan`: a HUD changed a present (a text, or its background's colour) beside a CJK window at 3840 x 2160 that
+//!   fits in the atlas, and beside one that does not (a list that stays short of letters): the present's CPU time, its
+//!   most and its largest upload, the repacks, and an unchanged present's CPU time (skipped, and said so, when no
+//!   system font has the ideographs);
 //! - `nav`: the controller's Down and Right over a 20 x 10 grid of controls: a step's CPU time;
 //! - `pictures`: CJK and Arabic lines drawn by the reference renderer into `<folder>/ui_cjk_arabic.png`.
 //!
@@ -127,21 +132,25 @@ fn idle_and_menu() {
     );
 }
 
-fn cjk_4k() {
-    let mut u = Ui::new(3840, 2160);
-    // (2,000 distinct letters of the CJK Unified Ideographs, 40 a line, in a window filling the screen)
+/// `lines` lines of 40 distinct letters of the CJK Unified Ideographs each, in a window filling the screen.
+fn cjk_window(lines: u32) -> Value {
     let mut ops = vec![
         json!(["create", 1, "Window", {"title": "CJK", "width": 1800}]),
         json!(["style", 1, {"fontSize": "$text.body"}]),
     ];
-    for (id, line) in (2..).zip(0..50u32) {
+    for (id, line) in (2..).zip(0..lines) {
         let text: String = (0..40u32).filter_map(|k| char::from_u32(0x4E00 + line * 40 + k)).collect();
         ops.push(json!(["create", id, "Text", {"style": 1}]));
         ops.push(json!(["text", id, text]));
         ops.push(json!(["insert", 1, id, 0]));
     }
     ops.push(json!(["mount", 1, "window", null]));
-    u.commit(&Value::Array(ops));
+    Value::Array(ops)
+}
+
+fn cjk_4k() {
+    let mut u = Ui::new(3840, 2160);
+    u.commit(&cjk_window(50));
     let t = Instant::now();
     let f = u.tick(&Input::default()).expect("a frame");
     let us = t.elapsed().as_secs_f64() * 1e6;
@@ -152,6 +161,117 @@ fn cjk_4k() {
         json!({"measure": "cjk_4k", "first_frame_us": us, "atlas_bytes": u.core.atlas().bytes(), "pages": s.pages,
             "glyphs": s.glyphs, "skipped": s.skipped, "evictions": s.evictions, "first_upload_bytes": upload,
             "fonts": u.core.fonts().families()})
+    );
+}
+
+fn atlas_repack() {
+    let mut u = Ui::new(11520, 6480);
+    // (at 6x, six of these slightly different sizes of A fit per page, three to a shelf, when drawn tallest first: the
+    //  larger `i`, the smaller the A; a shelf takes no glyph taller than itself)
+    let draw = |sizes: Vec<u32>| {
+        let commands: Vec<_> = sizes
+            .into_iter()
+            .map(|i| json!(["text", 0, 0, "A", "ink", 89.0 + (44.0 - f64::from(i)) / 16.0, "start", false, null]))
+            .collect();
+        json!(["draw", 1, commands])
+    };
+    u.commit(&json!([["style", 1, {"size": {"width": 100, "height": 120}}],
+        ["create", 1, "Canvas", {"style": 1}], ["mount", 1, "hud", null], draw((0..24).collect())]));
+    let idle = Input::default();
+    u.tick(&idle).expect("the atlas fills");
+    // (draw one glyph from each page before asking for twenty new sizes, pinning all the old pages)
+    u.commit(&json!([draw([0, 6, 12, 18].into_iter().chain(24..44).collect())]));
+    u.tick(&idle).expect("the frame with capacity misses");
+    let before = u.core.atlas().stats();
+    let t = Instant::now();
+    let recovered = u.tick(&idle).expect("the recovery frame");
+    let us = t.elapsed().as_secs_f64() * 1e6;
+    let after = u.core.atlas().stats();
+    assert!(after.repacks > before.repacks, "the recovery frame repacked the atlas");
+    assert_eq!(after.skipped, before.skipped, "all the new sizes fit after the repack");
+    let fresh_pages = recovered.pages.iter().filter(|p| p.fresh).count();
+    assert_eq!(fresh_pages, game_ui::atlas::R8_PAGES, "the recovery frame replaced all four pages");
+    let fresh_upload: usize = recovered.pages.iter().filter(|p| p.fresh).map(|p| p.pixels.len()).sum();
+    println!(
+        "{}",
+        json!({"measure": "atlas_repack", "frame": recovered.serial, "repacks": after.repacks,
+            "recovery_frame_us": us, "fresh_pages": fresh_pages, "fresh_upload_bytes": fresh_upload})
+    );
+}
+
+/// A HUD of 40 short lines beside a CJK window of `lines` lines at 3840 x 2160, the HUD changed a present: one of its
+/// texts (`text`; the glyphs it drew before are drawn no more), else its background's colour. The present's CPU time
+/// (median and most of 300) and its largest page upload, an unchanged present's (median of 1,000), the letters skipped,
+/// the frame's quads, and the repacks in each stage.
+fn hud_beside_cjk(lines: u32, text: bool) -> Value {
+    let mut u = Ui::new(3840, 2160);
+    let mut hud = vec![
+        json!(["style", 7, {"background": "$surface"}]),
+        json!(["style", 8, {"background": "$accent"}]),
+        json!(["create", 100, "Box", {"style": 7}]),
+    ];
+    for r in 0..40u32 {
+        hud.push(json!(["create", 101 + r, "Text", null]));
+        hud.push(json!(["text", 101 + r, format!("Setting number {r}")]));
+        hud.push(json!(["insert", 100, 101 + r, 0]));
+    }
+    hud.push(json!(["mount", 100, "hud", null]));
+    u.commit(&Value::Array(hud));
+    u.tick(&Input::default()).expect("the HUD's frame");
+    u.commit(&cjk_window(lines));
+    u.tick(&Input::default()).expect("the window's frame");
+    let skipped = u.core.atlas().stats().skipped;
+    let window_repacks = u.core.atlas().stats().repacks;
+    let (mut quads, mut upload_max) = (0, 0);
+    let mut v: Vec<f64> = (1..=300u32)
+        .map(|n| {
+            let t = Instant::now();
+            if text {
+                u.commit(&json!([["text", 101, format!("Setting number {n}")]]));
+            } else {
+                u.commit(&json!([["set", 100, {"style": 7 + n % 2}]]));
+            }
+            let f = u.tick(&Input::default());
+            let us = t.elapsed().as_secs_f64() * 1e6;
+            if let Some(f) = f {
+                quads = f.list.quads.len();
+                upload_max = upload_max.max(f.pages.iter().map(|p| p.pixels.len()).sum::<usize>());
+            }
+            us
+        })
+        .collect();
+    v.sort_by(f64::total_cmp);
+    let change_repacks = u.core.atlas().stats().repacks - window_repacks;
+    let idle = time(1000, || {
+        u.tick(&Input::default());
+    });
+    let idle_repacks = u.core.atlas().stats().repacks - window_repacks - change_repacks;
+    json!({"lines": lines, "change": if text { "text" } else { "colour" }, "skipped": skipped, "quads": quads,
+        "change_present_us": v[v.len() / 2], "change_present_max_us": v[v.len() - 1], "upload_max_bytes": upload_max,
+        "idle_present_us": idle,
+        "repacks": {"window": window_repacks, "changes": change_repacks, "idle": idle_repacks}})
+}
+
+fn short_scan() {
+    // (30 lines fit in the atlas beside the HUD; 50 do not: the window's list stays short, and each frame another
+    //  change makes passes over the frame's quads)
+    let fits = hud_beside_cjk(30, true);
+    let short = hud_beside_cjk(50, true);
+    if fits["skipped"] != 0 || short["skipped"] == 0 {
+        // (no system font with the ideographs: each one the same missing-glyph shape, and 50 lines fit too)
+        println!(
+            "{}",
+            json!({"measure": "short_scan", "skipped": "the ideographs are not distinct glyphs (no CJK system font)",
+                "fits_skipped": fits["skipped"], "short_skipped": short["skipped"]})
+        );
+        return;
+    }
+    let fits_colour = hud_beside_cjk(30, false);
+    let short_colour = hud_beside_cjk(50, false);
+    println!(
+        "{}",
+        json!({"measure": "short_scan", "fits": fits, "short": short, "fits_colour": fits_colour,
+            "short_colour": short_colour})
     );
 }
 
@@ -212,5 +332,7 @@ fn main() {
     idle_and_menu();
     nav_grid();
     cjk_4k();
+    atlas_repack();
+    short_scan();
     pictures(&dir);
 }
