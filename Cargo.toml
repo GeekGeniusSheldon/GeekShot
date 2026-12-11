@@ -37,6 +37,7 @@ members = [
     "game/crates/game-core",
     "game/crates/cloth",
     "game/crates/occ-raster",
+    "game/crates/hos-sync",
     "game/crates/site-table",
     "game/crates/game-sites",
     "game/crates/schema",
@@ -120,6 +121,7 @@ host-sys = { path = "game/crates/host-sys" }
 game-core = { path = "game/crates/game-core" }
 cloth = { path = "game/crates/cloth" }
 occ-raster = { path = "game/crates/occ-raster" }
+hos-sync = { path = "game/crates/hos-sync" }
 game-sites = { path = "game/crates/game-sites" }
 schema = { path = "game/crates/schema" }
 content = { path = "game/crates/content" }

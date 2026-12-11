@@ -1,0 +1,18 @@
+[package]
+name = "hos-sync"
+description = "The nn::os mutexes, condition variables, events, semaphores and reader/writer locks on host code (HOS_NATIVE_SYNC_FAST): their objects, lookup and waits, which host/nn_os_sync.c calls"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+# (the virtual cores a wait gives up and takes back, and the scheduling trace's flag and note)
+host-sys.workspace = true
+
+[dev-dependencies]
+host-sys = { workspace = true, features = ["fake"] }
+
+[lints]
+workspace = true

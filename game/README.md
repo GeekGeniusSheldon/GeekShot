@@ -92,6 +92,7 @@ where things are.
 | `crates/game-core` | The game, typed: addresses, structs, game calls, game services, the core fixes |
 | `crates/cloth` | The Havok cloth on host kernels (`HOS_NATIVE_CLOTH`): the kernels' C++ (`kernels/`, written from [specs](../docs/dev/reference/native-cloth/README.md)) and the hooks on the `cloth.*` sites |
 | `crates/occ-raster` | The software occlusion rasterizer and Hi-Z pyramid (f_808226e0) on host code (`HOS_NATIVE_OCC_RASTER`): an AVX2 / scalar kernel that gives the game's bits, and the hook on the `occ.raster` site |
+| `crates/hos-sync` | nn::os's mutexes, condition variables, events, semaphores and reader/writer locks on host code (`HOS_NATIVE_SYNC_FAST`): their objects, the lookup by guest address and the waits, which `host/nn_os_sync.c` calls (`host/nn_os_sync_native.h`); linked by `longshot-rs`, not by the game side |
 | `crates/content` | What mods add to the game's files: RomFS layers, texts, packs, patches |
 | `crates/api` | The mod API: services, permissions, the undo journal, storage, settings, the loader |
 | `crates/script` | Script mods: QuickJS-ng, budgets, TypeScript |

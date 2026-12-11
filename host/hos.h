@@ -251,6 +251,7 @@ void hos_thread_pin(void *h, const char *name);   /* HOS_PIN: host CPU affinity 
 int hos_game_cores(void);   /* totk_cores.c: HOS_GAME_CORES, or 0 */
 const char *hos_thread_name(HosThread *t);
 void hos_thread_name_copy(HosThread *t, char *out, size_t cap);
+int hos_thread_name_live(const HosThread *t, char *out, size_t cap);   /* (longshot: t any value; 1 and its name when it is a live thread) */
 int hos_thread_serial(const HosThread *t);   /* one of the frame's serial threads (game thread, Presentation Thread) */
 int64_t hos_spin_ns(void);   /* the calling thread's spin before a wait sleeps, ns (HOS_SPIN_US, HOS_SPIN_OTHER_US) */
 void hos_thread_affinity(HosThread *t, int ideal, uint64_t mask);

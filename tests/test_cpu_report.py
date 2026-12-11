@@ -2,7 +2,9 @@
 Checks the owner and self views (a driver leaf under the renderer is charged to the renderer in the owner view), the guest
 subsystem map, blocked samples left out of CPU time (the driver's wait on a GPU fence from the CPU among them, a submit
 beside it left as CPU time), the per-thread table, unclassified symbols listed, and the categories' own rule order; with
-a broken variant: a rule set where nothing matches must leave everything unclassified.
+a broken variant: a rule set where nothing matches must leave everything unclassified. The game's module under the
+name builds give it now, longshot-game.exe, is the game's by the same rules as an older capture's longshot.exe, and
+game/crates/hos-sync's functions in it are os/sync; with a broken variant: the older name alone must fail.
 
     python -I -B tests/test_cpu_report.py
 """
@@ -26,6 +28,19 @@ EXE_MAP = """ longshot
  0001:00004000       brand_new_function         0000000140005000     host_brand_new_file.o
  0001:00005000       mystery                    0000000140006000     zz_unknown.o
 """
+# (the game's module as builds name it now: hos-sync's code is in the game's Rust library, under no host_ object)
+GAME_MAP = """ longshot-game
+
+ Preferred load address is 0000000140000000
+
+ Start         Length     Name                   Class
+ 0001:00000000 00100000H .text                   CODE
+ 0001:00000000       hos_sync_mutex_lock        0000000140001000     longshot_game_rs.o
+ 0001:00001000       _ZN8hos_sync4prim10mutex_lock17h0123456789abcdefE 0000000140002000     longshot_game_rs.o
+ 0001:00002000       f_80001000                 0000000140003000     code_hot_1.o
+"""
+GAME_SAMPLES = ["0 sead::MainThread|longshot-game.exe+1010", "2 sead::MainThread|longshot-game.exe+2010",
+                "4 sead::MainThread|longshot-game.exe+3010", "6 sead::MainThread|longshot-game.exe+3010"]
 VK_MAP = """ longshot_vk
 
  Preferred load address is 0000000180000000
@@ -75,6 +90,7 @@ def run(tmp, cats_text=None, extra=(), candidates=None, guest=True, samples=None
     maps.mkdir(exist_ok=True)
     rundir.mkdir(exist_ok=True)
     (maps / "longshot.map").write_text(EXE_MAP, encoding="utf-8")
+    (maps / "longshot-game.map").write_text(GAME_MAP, encoding="utf-8")
     (maps / "longshot_vk.map").write_text(VK_MAP, encoding="utf-8")
     (maps / "ntdll.dll.map").write_text(NTDLL_MAP, encoding="utf-8")
     (maps / "win32u.dll.map").write_text(WIN32U_MAP, encoding="utf-8")
@@ -167,6 +183,16 @@ def main():
         md2 = run(Path(t), broken)
         if not row(md2.split("## By category: who executes it")[0], "**unclassified**") or row(md2, "os/sync"):
             failures.append("CONTROL: with no rules, everything should be unclassified")
+        # (the game's module under its name now, longshot-game.exe: the ffi's function and a function of the crate's
+        # are os/sync, the lifted code the game's, nothing unclassified; broken variant: the older name alone)
+        def game_named(text):
+            view = text.split("## By category: who executes it")[0]
+            return all((" 50.0 " in (row(view, cat) or "")) for cat in ("os/sync", "game/main/core")) and not row(view, "**unclassified**")
+        if not game_named(run(Path(t), samples=GAME_SAMPLES)):
+            failures.append("longshot-game.exe's frames should be os/sync (hos_sync) and the game's, half a core each, none unclassified")
+        named = 'GAME_MODULES = r"^longshot(-game)?(\\.exe)?$"'
+        if cats.count(named) != 1 or game_named(run(Path(t), cats.replace(named, 'GAME_MODULES = r"^(longshot\\.exe|longshot)$"'), samples=GAME_SAMPLES)):
+            failures.append("CONTROL: with the game's module matched under its older name alone, longshot-game.exe's frames must be unclassified")
         # (what may be published: no guest map, so no guest address and no game subsystem; lifted code is one row)
         pub = run(Path(t), guest=False, samples=SAMPLES + ["6 Thread_8000abcd|longshot.exe+1010"])   # (an unnamed thread)
         if re.search(r"Thread_[0-9a-fA-F]{8}", pub) or "unnamed thread" not in pub:

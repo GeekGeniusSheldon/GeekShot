@@ -22,6 +22,8 @@ doctest = false
 # (the game side: game/game.h's functions, and through it every game crate's exports)
 longshot-game.workspace = true
 game-core.workspace = true
+# (nn::os's mutexes, events and the like on host code, which host/nn_os_sync.c calls: HOS_NATIVE_SYNC_FAST)
+hos-sync.workspace = true
 # (RenHDrum's C ABI, which host/rumble_renhdrum.c calls; it needs the game's libopus at the game's link)
 renhdrum.workspace = true
 

@@ -137,6 +137,19 @@ void hos_thread_name_copy(HosThread *t, char *out, size_t cap) {
     snprintf(out, cap, "%s", t->name);
     ReleaseSRWLockShared(&thread_name_lock);
 }
+/* (longshot) The name of a thread known only by a number kept from earlier (a native mutex's owner in
+   hos_sync_native_stuck: game/crates/hos-sync keeps the HosThread's address a lock gave it): 1 and its name when t is
+   one of the threads alive now; 0, and out as it was, for anything else (a thread that ended with the mutex still its
+   own and was freed, a number that never was a thread). t is compared with the live threads under their lock, which a
+   thread's end takes before it is freed (hos_thread_destroy), and is read only once it is one of them */
+int hos_thread_name_live(const HosThread *t, char *out, size_t cap) {
+    int live = 0;
+    AcquireSRWLockShared(&threads_lock);
+    for (int i = 0; i < nthreads && !live; i++) live = threads[i] == t;
+    if (live) hos_thread_name_copy((HosThread *)t, out, cap);
+    ReleaseSRWLockShared(&threads_lock);
+    return live;
+}
 uint64_t *hos_tls_slots(HosThread *t) { return t->tls_slots; }
 /* (game_host.h) The calling guest thread's nn::os TLS slot, as GetTlsValue and SetTlsValue read and write it: for the
    game side at a hook site, on the game's own thread (0, and no write, off a guest thread or past the slots) */

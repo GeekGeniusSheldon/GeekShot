@@ -2362,6 +2362,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5286b48a73829e3541cd9f533359c01150f7879e2716796eda0631ad5fe7e668"
 
 [[package]]
+name = "hos-sync"
+version = "0.1.0"
+dependencies = [
+ "host-sys",
+]
+
+[[package]]
 name = "host-sys"
 version = "0.1.0"
 dependencies = [
@@ -3352,6 +3359,7 @@ name = "longshot-rs"
 version = "0.1.0"
 dependencies = [
  "game-core",
+ "hos-sync",
  "longshot-game",
  "renhdrum",
 ]
