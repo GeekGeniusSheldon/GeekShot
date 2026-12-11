@@ -35,7 +35,8 @@ placement's SRTHash is not known: the FNV-1a 32 of its scale, rotation and posit
 `texts-<code>-<n>.json`, `place-<n>.json`, `change-<n>.json`, `rails-<n>.json`, `anchors-<n>.json`, `walk-<n>.json`,
 `schedule-<n>.json`,
 `flags.json`, `patch-<n>.json`, `pouch.json`), each new or changed actor's pack spec (`packs/`), behaviour-tree changes (`trees/`), the mod's files copied or made on the player's
-PC by a recipe (`skins/`, `romfs/`: `bntx:`, `bwav:`, `zs:`), and `plan.json` last.
+PC by a recipe (`skins/`, `romfs/`: `bntx:`, `bwav:`, `zs:`), the player's own game files an alias copies
+(`romfs/<to>` from `game:<from>`, read whole and written again, a zstd frame for a `.zs`), and `plan.json` last.
 
 **The layers.** Layer 0 is the game's own RomFS; each mod that is on is a layer above it, in the list's order, and a
 path several layers have is served the last layer's copy whole, except an archive several mods ship (a `.zs` whose

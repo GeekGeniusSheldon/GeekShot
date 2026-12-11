@@ -362,9 +362,15 @@ pub(crate) fn plan_for(cmd: &std::process::Command, settings: Option<&Path>) -> 
     }
     prepare_file(mods_list.as_deref(), "{\n  \"mods\": []\n}\n");
     prepare_file(trust.as_deref(), "{\n  \"mods\": []\n}\n");
-    prepare_file(plan::items_file(user.as_deref()).as_deref(), "");
-
     let save_dir = saves_of(&env);
+    // (the user folder's items journal, but for a profile's start of a game that keeps it with its saves: that one's
+    // own is in its saves\modstore\, which the game writes, plan::profile_items; an older game reads the user
+    // folder's in every run)
+    let items_per_save_tree =
+        crate::game_layout::has_feature(Path::new(&game), crate::game_layout::ITEMS_PER_SAVE_TREE);
+    if !(items_per_save_tree && (save_dir.is_some() || env.get("LONGSHOT_PROFILE").is_some())) {
+        prepare_file(plan::items_file(user.as_deref()).as_deref(), "");
+    }
     if save_dir.as_deref().is_some_and(|s| share_root(s) > 0) {
         return Err(
             "the profile's saves folder is on a network share, which the AppContainer cannot reach (it has no \
@@ -435,6 +441,7 @@ pub(crate) fn plan_for(cmd: &std::process::Command, settings: Option<&Path>) -> 
         program_files,
         user_dir: user.clone(),
         save_dir,
+        items_per_save_tree,
         // (the settings folder read alone: its file is the builder's to write, the channel's settings_write)
         settings_dir,
         mods_list: mods_list.filter(|p| exists(p)),

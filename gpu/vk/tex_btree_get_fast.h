@@ -505,7 +505,12 @@ template <
     auto ImagesPtr,
     auto SequencePtr>
 struct LegacyBridgeImpl {
-    friend void gwh_sync_from_bridge(GpuWriteHistoryBTree& dst, const GpuWriteHistory& src) {
+    // (the friends hand over to static members: GCC 13 refuses any local of a friend defined in a class template's
+    // body, "use of local variable with automatic storage from containing function", where clang takes it)
+    friend void gwh_sync_from_bridge(GpuWriteHistoryBTree& dst, const GpuWriteHistory& src) { from_bridge(dst, src); }
+    friend void gwh_sync_to_bridge(const GpuWriteHistoryBTree& src, GpuWriteHistory& dst) { to_bridge(src, dst); }
+
+    static void from_bridge(GpuWriteHistoryBTree& dst, const GpuWriteHistory& src) {
         dst.pending.clear();
         for (const auto& [val, rmap] : src.*PendingPtr) {
             GpuWriteHistoryBTree::PendingBatch b;
@@ -551,7 +556,7 @@ struct LegacyBridgeImpl {
         }
     }
 
-    friend void gwh_sync_to_bridge(const GpuWriteHistoryBTree& src, GpuWriteHistory& dst) {
+    static void to_bridge(const GpuWriteHistoryBTree& src, GpuWriteHistory& dst) {
         auto& dp = dst.*PendingPtr;
         dp.clear();
         for (const auto& b : src.pending) {

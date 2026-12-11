@@ -303,10 +303,15 @@ pub enum RecordError {
     /// The change would make the file too large for its readers (it is left as it is).
     #[error("the trust file would be {0} bytes, and a list must stay under {LIST_MAX}: not changed")]
     TooLarge(usize),
+    /// The game named the copy the change is for, and the builder finds another in the profile: the mod was replaced
+    /// since the game checked it, and the entry is not this change's (it is left as it is).
+    #[error("{0}: the copy the change is for is no longer the profile's: not made")]
+    Replaced(String),
 }
 
 impl RecordError {
-    /// The stable code: 1 the frame, 2 the id, 3 the value, 4 a widening, 5 the file, 6 no copy of the mod, 7 too large.
+    /// The stable code: 1 the frame, 2 the id, 3 the value, 4 a widening, 5 the file, 6 no copy of the mod, 7 too large,
+    /// 8 another copy than the one named.
     #[must_use]
     pub fn code(&self) -> u16 {
         match self {
@@ -317,6 +322,7 @@ impl RecordError {
             RecordError::NotAList(_) => 5,
             RecordError::NoCopy(_) => 6,
             RecordError::TooLarge(_) => 7,
+            RecordError::Replaced(_) => 8,
         }
     }
 }
@@ -372,10 +378,26 @@ pub fn narrows(text: Option<&[u8]>, id: &str, from: &str, key: &str, value: &str
 /// (`None` or empty: none yet): the id, the key, and the file's new text when the change only narrows what it holds
 /// (a grant taken back). The game may have been taken over, so it never accepts code or grants the unsafe tier for a
 /// later start: those the launcher writes, or a start the sandbox does not confine. `from_of` is the builder's own
-/// reading of the profile's copy of a mod (its `"from"`, `None` when it has none): never the game's word.
+/// reading of the profile's copy of a mod (its `"from"`, `None` when it has none): never the game's word. An older
+/// game's request, which names no copy ([`record_for`]'s `named` `None`).
 pub fn record(
     text: Option<&[u8]>,
     payload: &[u8],
+    from_of: &dyn Fn(&str) -> Option<String>,
+) -> Result<(String, String, String), RecordError> {
+    record_for(text, payload, None, from_of)
+}
+
+/// [`record`] for a request that names the copy it is for (`named`, the `"from"` of the copy the game loaded and
+/// checked): made only when it is the copy the builder finds itself (`from_of`, read under the profile's edit lock),
+/// else [`RecordError::Replaced`] and the file left as it is; no copy found is [`RecordError::NoCopy`], as for a
+/// request naming none (the builder may not see a copy the game loads, a development mod's: a change it cannot place
+/// is not kept, and the game says so). The game's word only refuses a change: the entry changed is always the
+/// builder's copy's.
+pub fn record_for(
+    text: Option<&[u8]>,
+    payload: &[u8],
+    named: Option<&str>,
     from_of: &dyn Fn(&str) -> Option<String>,
 ) -> Result<(String, String, String), RecordError> {
     let (id, key, value) = request_parts(payload)?;
@@ -385,7 +407,16 @@ pub fn record(
     if !value_ok(key, value) {
         return Err(RecordError::Value);
     }
-    let Some(from) = from_of(id) else { return Err(RecordError::NoCopy(id.to_owned())) };
+    if named.is_some_and(|n| !from_ok(n)) {
+        return Err(RecordError::Value);
+    }
+    let found = from_of(id);
+    if let (Some(n), Some(f)) = (named, found.as_deref())
+        && f != n
+    {
+        return Err(RecordError::Replaced(id.to_owned()));
+    }
+    let Some(from) = found else { return Err(RecordError::NoCopy(id.to_owned())) };
     if !narrows(text, id, &from, key, value) {
         return Err(RecordError::Widens { id: id.to_owned(), key: key.to_owned() });
     }
@@ -404,6 +435,30 @@ mod tests {
 
     fn from(c: char) -> String {
         format!("content:sha256:{}", c.to_string().repeat(64))
+    }
+
+    /// A request naming its copy is made only in the entry of that copy, when it is the one the builder finds: another
+    /// is `Replaced` (the file left as it is), none `NoCopy`; naming none is an older game's, bound to the builder's
+    /// copy.
+    #[test]
+    fn a_change_named_for_a_replaced_copy_is_not_made() {
+        let (old, new) = (from('1'), from('2'));
+        let file = edit(None, "mooki/x", &new, "granted", "[\"memory.read\"]").unwrap();
+        let t = Some(file.as_bytes());
+        let finds_new = |_: &str| Some(from('2'));
+        let ask = request("mooki/x", "granted", "[]");
+        assert_eq!(record_for(t, &ask, Some(&old), &finds_new).unwrap_err().code(), 8);
+        assert_eq!(record_for(t, &ask, Some(&old), &|_| None).unwrap_err().code(), 6, "no copy the builder sees");
+        assert_eq!(record_for(t, &ask, Some("content:sha256:12"), &finds_new).unwrap_err(), RecordError::Value);
+        assert_eq!(record_for(t, &ask, None, &|_| None).unwrap_err().code(), 6, "no copy, none named");
+        // (the copy named is checked after the request's own rules: a widening for it stays a widening)
+        let widen = request("mooki/x", "granted", "[\"memory.write\"]");
+        assert_eq!(record_for(t, &widen, Some(&new), &finds_new).unwrap_err().code(), 4);
+        for named in [Some(new.as_str()), None] {
+            let (_, _, out) = record_for(t, &ask, named, &finds_new).unwrap();
+            assert!(entry(&ModsList::parse(out.as_bytes()).unwrap(), "mooki/x", &new).is_some(), "{out}");
+            assert!(!out.contains("memory.read"), "{out}");
+        }
     }
 
     /// `"net"`: the network permissions the player confirmed; the game may only take one back.

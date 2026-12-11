@@ -23,7 +23,7 @@ use crate::bindings::{
     ActorDamage, ActorEvent, ActorGuard, ActorInfo, ActorLiftEvent, ActorQuery, ActorSpawn, ActorsApi, AnimPlayOptions,
     AnimRateOptions, AnimSlots, AnimationRule, AnimationSlot, AnswerFilter, AttachMode, AttachOptions, BehaviourQuery,
     BonePose, BoneState, DamageSourceKind, DamageType, DespawnOptions, DropKind, EventId, GameMode, GuardReaction,
-    HandleType, LiftState, Permission, PlayerAttention, Rotation, Vec3,
+    HandleType, LiftState, Permission, PlayerAttention, PositionOptions, Rotation, Vec3,
 };
 use crate::call::{CallCx, ModId, Promise};
 use crate::error::{ApiError, ApiResult, ErrorClass};
@@ -50,11 +50,15 @@ pub const ATTACH_PER_MOD: usize = 16;
 /// Metres from the bone an offset may be, on each axis.
 pub const OFFSET_LIMIT: f64 = 1000.0;
 /// A mod's answer hooks at once.
-pub const HOOKS_PER_MOD: usize = 8;
+pub const HOOKS_PER_MOD: usize = 16;
 /// Every mod's together.
-pub const HOOKS_MAX: usize = 64;
+pub const HOOKS_MAX: usize = 128;
 /// Actors a hook is asked about a frame.
 pub const ANSWER_ACTORS: usize = 32;
+/// Actors one query's answers hold a frame, every hook's together (the game's table,
+/// [`game_core::queries::ANSWERS_MAX`]): room for every hook answering all its actors, so none goes unasked.
+pub const ANSWERS_A_QUERY: usize = game_core::queries::ANSWERS_MAX;
+const _: () = assert!(HOOKS_MAX * ANSWER_ACTORS <= ANSWERS_A_QUERY, "the answer table holds every hook's answers");
 /// A mod's actors spawned or waiting at once.
 pub const SPAWN_PER_MOD: usize = 64;
 /// Spawns a mod asks for ...
@@ -386,8 +390,9 @@ impl Services {
         s.queued.push(Queued { owner: id.clone(), perm: "state.write", w });
     }
 
-    /// `player.setPosition`: Link moved by his character controller at his next update.
-    pub(crate) fn actor_write_position(&self, cx: &CallCx<'_>, link: u64, p: &Vec3) -> ApiResult<bool> {
+    /// `player.setPosition`: Link moved by his character controller at his next update, or set there by his own direct
+    /// set (`exact`).
+    pub(crate) fn actor_write_position(&self, cx: &CallCx<'_>, link: u64, p: &Vec3, exact: bool) -> ApiResult<bool> {
         let main = cx.main()?;
         if ![p.x, p.y, p.z].iter().all(|v| finite_within(*v, POSITION_LIMIT)) {
             return Err(ApiError::argument(format!(
@@ -396,12 +401,14 @@ impl Services {
         }
         if self.game_mode() != GameMode::Play
             || !game_core::actors::features().contains(game_core::actors::Features::WRITE_POS)
+            || (exact && !game_core::actors::features().contains(game_core::actors::Features::WRITE_POS_EXACT))
             || game_core::actors::controller(link).is_none()
         {
             return Ok(false);
         }
         let mut w = ActorWrite::new(WriteTarget::Address(link));
         w.pos = Some([p.x as f32, p.y as f32, p.z as f32]);
+        w.exact = exact;
         self.queue_write(main, cx.mod_id, "state.write", w)
     }
 
@@ -933,11 +940,16 @@ impl Services {
                         .collect::<Vec<_>>()
                 })
                 .collect();
+            let mut unasked = 0;
             for (owner, cb, f) in hooks {
                 hooked += 1;
+                if got.len() >= ANSWERS_A_QUERY {
+                    unasked += 1;
+                    continue;
+                }
                 let mut asked = 0;
                 for i in 0..n {
-                    if asked >= ANSWER_ACTORS || got.len() >= game_core::queries::ANSWERS_MAX {
+                    if asked >= ANSWER_ACTORS || got.len() >= ANSWERS_A_QUERY {
                         break;
                     }
                     let Some(a) = game_core::actors::at(main, i) else { continue };
@@ -971,6 +983,13 @@ impl Services {
             let published = game_core::queries::set(main, q, &got);
             any |= published > 0;
             let s = self.actors.get_mut();
+            if unasked > 0 && s.answer_lines < TOLD_MAX {
+                s.answer_lines += 1;
+                host_sys::log::warn(&format!(
+                    "mods: answers: {}: the {ANSWERS_A_QUERY} answers a frame are taken: {unasked} of {hooked} hook(s) were not asked",
+                    query_name(q)
+                ));
+            }
             if hooked > 0 && s.answer_lines < TOLD_MAX && !got.is_empty() {
                 s.answer_lines += 1;
                 host_sys::log::info(&format!(
@@ -1184,7 +1203,13 @@ impl ActorsApi for Services {
         self.queue_checked(cx, actor, w)
     }
 
-    fn set_position(&self, cx: &mut CallCx<'_>, actor: Handle, position: &Vec3) -> ApiResult<bool> {
+    fn set_position(
+        &self,
+        cx: &mut CallCx<'_>,
+        actor: Handle,
+        position: &Vec3,
+        options: &PositionOptions,
+    ) -> ApiResult<bool> {
         let p = [position.x, position.y, position.z];
         if !p.iter().all(|v| finite_within(*v, POSITION_LIMIT)) {
             return Err(ApiError::argument(format!(
@@ -1193,6 +1218,7 @@ impl ActorsApi for Services {
         }
         let mut w = ActorWrite::new(WriteTarget::Listed(game_handle(actor)));
         w.pos = Some(p.map(|v| v as f32));
+        w.exact = options.exact.unwrap_or(false);
         self.queue_checked(cx, actor, w)
     }
 

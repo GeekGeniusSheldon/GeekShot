@@ -134,7 +134,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="longshot-profile-caps-") as tmp:
         cpp, exe = Path(tmp) / "fixture.cpp", Path(tmp) / "fixture.exe"
         cpp.write_text(fixture, encoding="utf-8")
-        subprocess.run([args.cxx, "-std=c++20", "-I", str(VK / "eden"), "-I", str(ROOT / "gpu/third_party/suyu"),
+        subprocess.run([args.cxx, "-std=c++20", "-I", str(VK / "eden"), "-I", str(VK / "compat"),
                         str(cpp), "-o", str(exe)], check=True, timeout=60)
         env = {k: v for k, v in os.environ.items() if not k.startswith("RX_VK_")}
         # (a fresh process per device: the profiles are made once. Inputs: the float controls, 64-bit atomics and supportedStages)

@@ -18,6 +18,13 @@ game plays). A mod made for emulators keeps **their layout** (bare `romfs/`, `ex
   brings the code (switched on, accepted, the same patch files and modules byte for byte), so the patches are applied
   once. Off or not accepted, the original stays a mod of its own. A folder already named as its copy's slug shares the
   copy's id, and the copy alone is the mod.
+  Import takes a folder or a `.zip` (a 7z or RAR is extracted first: the launcher stages one into a folder). It copies
+  the files one by one (never into memory) into a folder beside the mod's, which takes its place only once complete,
+  so a large mod of the player's own disk (a randomizer of whole game files) imports as it does by hand: no byte
+  limit, at most `files::FILES_MAX` (500,000) files with its `mod.toml`, each at most `mod_store::FILE_MAX` (4 GiB),
+  refused when the disk has not room for it; a zip keeps the archive reader's checks (each entry's ratio and declared
+  size, its paths, no links). `mod add` and downloads, still read into memory, keep `sources::MOD_MAX` (512 MiB). The
+  launcher keeps the same limits (its `src/mods/pick.rs`).
 - **A patch set** (a console pack's `atmosphere/exefs_patches/<name>/`, its `.ips` and `.pchtxt` in the folder itself,
   no `exefs/`) is the exception: it brings no code until it is imported. `Longshot.exe mod import <folder>` copies its
   files into a manifest mod's `exefs/`, with the permission `exefs`; until then the game's loader takes it as a mod of

@@ -54,10 +54,11 @@ int hos_switch_set(const char *name, const char *value) {
 #include "hos_atomic_file.h"
 int hos_write_whole(const char *path, const void *data, size_t size) { return path && hos_atomic_write(path, data, size); }
 
-/* A change of the trust file asked of the builder (game/game.h game_builder_trust: its `trust`, build_driver::game_ops) */
-int hos_trust_set(const char *id, const char *key, const char *value) {
-    int game_builder_trust(const char *id, const char *key, const char *value);
-    return game_builder_trust(id, key, value);
+/* A change of the trust file asked of the builder (game/game.h game_builder_trust: its `trust`, build_driver::game_ops),
+   for the copy of the mod `from` names */
+int hos_trust_set(const char *id, const char *key, const char *value, const char *from) {
+    int game_builder_trust(const char *id, const char *key, const char *value, const char *from);
+    return game_builder_trust(id, key, value, from);
 }
 
 

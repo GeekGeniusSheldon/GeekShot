@@ -125,6 +125,14 @@ impl ModsTabHost for Game {
     fn cheat_set(&self, index: usize, on: bool) {
         sysmod_cheats::tab::ask(index, on);
     }
+
+    fn open_logs(&self) -> bool {
+        if !self.builder() {
+            return false;
+        }
+        // (the builder's open waits for its answer: never on a frame's thread)
+        std::thread::Builder::new().name("open-logs".into()).spawn(|| crate::builder_link::open("logs")).is_ok()
+    }
 }
 
 #[cfg(test)]

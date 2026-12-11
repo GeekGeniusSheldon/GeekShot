@@ -130,6 +130,7 @@ dependencies = [
  "mods-stamp",
  "named-enum",
  "profile-mods",
+ "progress",
  "schema",
  "serde",
  "serde_json",
@@ -2361,6 +2362,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5286b48a73829e3541cd9f533359c01150f7879e2716796eda0631ad5fe7e668"
 
 [[package]]
+name = "hos-sync"
+version = "0.1.0"
+dependencies = [
+ "host-sys",
+]
+
+[[package]]
 name = "host-sys"
 version = "0.1.0"
 dependencies = [
@@ -3351,6 +3359,7 @@ name = "longshot-rs"
 version = "0.1.0"
 dependencies = [
  "game-core",
+ "hos-sync",
  "longshot-game",
  "renhdrum",
 ]
@@ -3561,11 +3570,11 @@ dependencies = [
  "content",
  "ed25519-dalek",
  "effect-compiler",
+ "flate2",
  "game-core",
  "game-files",
  "game-sites",
  "game-ui",
- "getrandom 0.2.17",
  "host-sys",
  "image 0.1.0",
  "launcher-profile",
@@ -3585,11 +3594,13 @@ dependencies = [
  "oxc_span",
  "oxc_syntax",
  "profile-mods",
+ "progress",
  "script",
  "serde",
  "serde_json",
  "site-table",
  "sites",
+ "tar",
  "thiserror 2.0.21",
  "toml 1.2.2+spec-1.1.0",
 ]
@@ -5157,6 +5168,14 @@ name = "profiling"
 version = "1.0.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3d595e54a326bc53c1c197b32d295e14b169e3cfeaa8dc82b529f947fba6bcf5"
+
+[[package]]
+name = "progress"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "thiserror 2.0.21",
+]
 
 [[package]]
 name = "pulldown-cmark"

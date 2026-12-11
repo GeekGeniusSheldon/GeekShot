@@ -14,7 +14,7 @@ fn tree(root: &Path) -> Vec<PathBuf> {
     let deep_stamped = format!("gpu/vk/eden/{}/emit_spirv_folder.cpp", vec!["d".repeat(40); 3].join("/"));
     let rels = [
         "host/a.c",
-        "gpu/third_party/suyu/shader_recompiler/frontend/maxwell/indirect_branch_table_track.cpp",
+        "gpu/vk/texdecode/block_linear.cpp",
         DEEP,
         &deep_stamped,
         "gpu/vk/eden/shader_recompiler/frontend/maxwell/translate/impl/floating_point_conversion_integer.cpp",

@@ -72,7 +72,7 @@ default = { key = "F7", pad = "Minus" }
 scope = "global"
 ```
 
-At most 64 settings. Every setting has:
+At most 512 settings. Every setting has:
 
 | Field | Required | What it is |
 |---|---|---|
@@ -93,7 +93,7 @@ At most 64 settings. Every setting has:
 | `displayScale` | no | (slider, number) its row shows the value times this, with as many decimals as it has (at most 4): `0.1` with `unit = "x"` shows a multiplier kept in tenths, `10`, as `1.0x`. The value kept, read and set stays the unscaled one |
 | `renamedFrom` | no | Its old id, or a list of them (newest first), after a rename: a value saved under an old id, and none under its id, is read as this setting's, then saved under its id |
 | `legacyId` | no | (Longshot's own system mods only, until input movies name settings by key) its old option number, which an input movie recorded before holds |
-| `abi`, `needs`, `choiceNeeds`, `choicesFrom`, `codec`, `first`, `shownIn`, `verb`, `confirm`, `stopsAtEnds`, `wraps`, `commitOnRelease` | no | (Longshot's own area mods only: [The engine's settings](#the-engines-settings)) a player's mod that gives one is refused |
+| `abi`, `needs`, `choiceNeeds`, `choicesFrom`, `codec`, `first`, `shownIn`, `verb`, `confirm`, `closesMenu`, `stopsAtEnds`, `wraps`, `commitOnRelease` | no | (Longshot's own area mods only: [The engine's settings](#the-engines-settings)) a player's mod that gives one is refused |
 
 and the fields of its type (a field of another type is refused, so a typo does not go unnoticed; fields the reader does
 not know are kept for later versions):
@@ -101,7 +101,7 @@ not know are kept for later versions):
 | Type | Its value | Its fields | Default when none |
 |---|---|---|---|
 | `toggle` | `true` or `false` | | `false` |
-| `choice` | the index of an option, `0` to `options.length - 1` | `options`: 1 to 64 labels, none twice | `0` |
+| `choice` | the index of an option, `0` to `options.length - 1` | `options`: 1 to 1024 labels, none twice | `0` |
 | `slider` | a number from `min` to `max`, on a step from `min` | `min`, `max` (both required, `min` < `max`), `step` (> 0, default 1, at most 10000 steps), `unit` | `min` |
 | `number` | a number, within `min` and `max` when given, on a step from `min` (or 0) when `step` is given | `min`, `max`, `step`, `unit` (up to 16 bytes) | `min`, or `0` |
 | `text` | a string of at most `maxLength` bytes, no control character (no line break) | `maxLength` (1 to 4096, default 256), `secret` | `""` |
@@ -161,6 +161,7 @@ lines players' files hold (`tests/test_menu_ini_keys.py`'s FROZEN, `tests/test_s
 | `first` | (choice) the first option's value in the file and the snapshot (Menu size's `1`, Frame rate cap's `-1`) |
 | `shownIn` | `shownIf`'s values that show the row, when not every one but `0` (the HDR tone mapper's `[2]`) |
 | `verb`, `confirm` | (button) its prompt's word, and the question asked before it acts |
+| `closesMenu` | (button) its press closes the Insert menu first, so a window it opens shows over the game |
 | `stopsAtEnds`, `wraps`, `commitOnRelease` | how its arrows and its slider move |
 
 One type is theirs alone, `"binding"`: a control of the Controls page (`system/controls`' `bind_<name>`, one for each

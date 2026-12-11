@@ -60,9 +60,10 @@ pub trait HostHooks {
         services.claims.borrow_mut().release(main, id.as_str(), claim);
     }
     /// `on()` of a watched event (`filter_required`, by its path) with its filter: the service's own refusal, if any
-    /// (`game.flagChanged`: a name too long, one this build lacks, one flag more than the game watches). `watched`:
-    /// every running mod's live subscription to the event with its filter, the one asked for not among them. `Some`:
-    /// the filter to keep in place of the one given (`game.flagChanged`'s flag named by its id, as its game name).
+    /// (`game.flagChanged`, `game.flagsChanged`: a name too long, one this build lacks, one flag more than the game
+    /// watches). `watched`: every running mod's live subscription to a watched event with its filter, the one asked
+    /// for not among them. `Some`: the filter to keep in place of the one given (`game.flagChanged`'s flag named by its
+    /// id, as its game name; `game.flagsChanged`'s list, by game names, each once).
     fn watch_refused(
         &self,
         services: &Services,
@@ -73,6 +74,7 @@ pub trait HostHooks {
     ) -> api::ApiResult<Option<api::Value>> {
         match event {
             "game.flagChanged" => services.flag_watch_refused(id, filter, watched),
+            "game.flagsChanged" => services.flags_watch_refused(id, filter, watched),
             _ => Ok(None),
         }
     }
@@ -1642,6 +1644,60 @@ mod tests {
         assert_eq!(kept("other/mod:Seen"), Ok(Some(named(&game_name("other/mod:Seen")))));
         assert_eq!(kept("PlayerStatus.Life").ok().flatten(), None, "a game name: the filter as it is");
         assert_eq!(kept(":9Seen").map_err(|e| e.class), Err(api::ErrorClass::UnknownName));
+    }
+
+    #[test]
+    fn a_flags_list_is_checked_kept_by_game_names_and_counted_with_single_flags() {
+        host_sys::fake::reset();
+        let s = Services::for_tests(Arc::new(api::disk::MemDisk::new()));
+        let a = ModId::new("me/a");
+        let h = ServiceHooks;
+        let s_ = |n: &str| api::Value::String(n.into());
+        let list = |names: &[&str]| {
+            api::Value::Record(vec![("flags".into(), api::Value::List(names.iter().map(|n| s_(n)).collect()))])
+        };
+        let refused = |f: &api::Value, watched: &[(ModId, Option<api::Value>)]| {
+            h.watch_refused(&s, &a, "game.flagsChanged", f, watched).map_err(|e| e.class)
+        };
+        // (each name as flagChanged's: none, an empty one, one too long, one naming no content flag)
+        assert_eq!(refused(&list(&[]), &[]), Err(api::ErrorClass::Argument));
+        assert_eq!(refused(&list(&["A", ""]), &[]), Err(api::ErrorClass::Argument));
+        assert_eq!(refused(&list(&["A", &"x".repeat(257)]), &[]), Err(api::ErrorClass::Argument));
+        assert_eq!(refused(&list(&["A", ":9Seen"]), &[]), Err(api::ErrorClass::UnknownName));
+        let many: Vec<String> = (0..=api::services::game::FLAGS_LIST).map(|i| format!("F{i}")).collect();
+        let many: Vec<&str> = many.iter().map(String::as_str).collect();
+        assert_eq!(refused(&list(&many), &[]), Err(api::ErrorClass::Argument), "one more than a list holds");
+        // (kept: game names, each once, in the order given; the game's flags not made, every name taken)
+        let kept = h.watch_refused(&s, &a, "game.flagsChanged", &list(&["B", ":Seen", "A", "B"]), &[]);
+        let seen = api::services::game::flag_name(&a, ":Seen").expect("a content flag").into_owned();
+        let Ok(Some(api::Value::Record(kept))) = kept else { panic!("a filter kept: {kept:?}") };
+        let [(field, api::Value::Json(names))] = kept.as_slice() else { panic!("one field: {kept:?}") };
+        assert_eq!(field, "flags");
+        assert_eq!(names.as_tree(), Some(&serde_json::json!(["B", seen, "A"])));
+        // (both events' flags counted together, a flag named twice once)
+        let full: Vec<String> = (0..api::services::game::FLAGS_LIST).map(|i| format!("F{i}")).collect();
+        let full: Vec<&str> = full.iter().map(String::as_str).collect();
+        let watched = vec![(ModId::new("me/b"), Some(list(&full)))];
+        // (me/b's list holds no room while me/b lacks state.read: the game does not watch it then)
+        assert!(refused(&list(&["F0", "New"]), &watched).is_ok(), "a listener without state.read: no room held");
+        s.perms.borrow_mut().started("me/b", api::perms::Grants::from_names(["state.read"]));
+        assert!(refused(&list(&["F0", "F9"]), &watched).is_ok(), "already watched: adds nothing");
+        assert_eq!(refused(&list(&["F0", "New"]), &watched), Err(api::ErrorClass::Limit));
+        let one = |n: &str| api::Value::Record(vec![("flag".into(), s_(n))]);
+        assert!(h.watch_refused(&s, &a, "game.flagChanged", &one("F3"), &watched).is_ok());
+        assert_eq!(
+            h.watch_refused(&s, &a, "game.flagChanged", &one("New"), &watched).map_err(|e| e.class),
+            Err(api::ErrorClass::Limit),
+            "a list's flags count for flagChanged too"
+        );
+        let singles: Vec<(ModId, Option<api::Value>)> =
+            full[..full.len() - 1].iter().map(|n| (ModId::new("me/b"), Some(one(n)))).collect();
+        assert!(refused(&list(&["New"]), &singles).is_ok(), "one left");
+        assert_eq!(
+            refused(&list(&["New", "Newer"]), &singles),
+            Err(api::ErrorClass::Limit),
+            "flagChanged's count for a list"
+        );
     }
 
     #[test]

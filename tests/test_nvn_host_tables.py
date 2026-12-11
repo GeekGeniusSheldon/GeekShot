@@ -39,10 +39,12 @@ def main():
     block = helpers.block
     nvn = (ROOT / "host/nvn_native.c").read_text(encoding="utf-8")
     hos = (ROOT / "host/hos.h").read_text(encoding="utf-8")
-    start = nvn.index("typedef struct { uint64_t owner; uint8_t *seg, *cur, *end; } cmd_rec;")
+    start = nvn.index("typedef struct { uint64_t owner; uint8_t *seg, *cur, *end;")   # (then the binds' serials: rec_prog)
     table_decls = nvn[start:nvn.index("static cmd_rec *cmd_slot(", start)]
     live_decls_start = nvn.index("static uint64_t *live_handles;")
     live_decls = nvn[live_decls_start:nvn.index("static void live_handle_add(", live_decls_start)]
+    progs_start = nvn.index("#define PROG_SLOTS ")   # (cmd_release lets its recording's serials go: rec_progs_let_go)
+    progs_decls = nvn[progs_start:nvn.index("int nvn_program_bound(", progs_start)]
     pieces = [
         block(hos, "static inline void *hos_guest_range("),
         block(nvn, "static void *gw("),
@@ -52,6 +54,9 @@ def main():
         block(nvn, "static cmd_rec *cmd_adopt("),
         block(nvn, "static cmd_rec *cmd_host("),
         "static volatile LONG64 seg_bytes, seg_count;",
+        progs_decls,
+        block(nvn, "static void progs_count("),
+        block(nvn, "static void rec_progs_let_go(cmd_rec *r) {"),
         block(nvn, "static void cmd_release("),
         live_decls,
         block(nvn, "static void live_handle_add("),
@@ -78,6 +83,8 @@ typedef long long LONG64;
 #define SRWLOCK_INIT 0
 static void AcquireSRWLockExclusive(SRWLOCK *l) { (void)l; }
 static void ReleaseSRWLockExclusive(SRWLOCK *l) { (void)l; }
+static void AcquireSRWLockShared(SRWLOCK *l) { (void)l; }
+static void ReleaseSRWLockShared(SRWLOCK *l) { (void)l; }
 static LONG InterlockedIncrement(volatile LONG *v) { return ++*v; }
 static LONG64 InterlockedAdd64(volatile LONG64 *v, LONG64 d) { return *v += d; }
 static LONG64 InterlockedIncrement64(volatile LONG64 *v) { return ++*v; }

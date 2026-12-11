@@ -189,6 +189,95 @@ fn rows_follow_the_list_and_scripts_start_one_a_frame() {
     assert_eq!(snap.rows[0].note, "Running.");
 }
 
+/// The start's count ([`TabSnapshot::startup_failed`]): the mods on that did not load or start, given once every mod
+/// has had its start. A switch is not a failure, made while others are still starting or later.
+#[test]
+fn the_starts_failures_are_counted_once_every_mod_has_had_its_start() {
+    let disk = Arc::new(MemDisk::new());
+    for id in ["a/lib", "a/user", "a/base", "a/after", "a/bad", "a/off"] {
+        disk.put(format!("/p/mods/{id}/main.js"), "");
+    }
+    for id in ["a/lib", "a/base", "a/bad", "a/off"] {
+        disk.put(format!("/p/mods/{id}/mod.toml"), script_mod(id, ""));
+    }
+    disk.put("/p/mods/a/user/mod.toml", script_mod("a/user", "") + "dependencies = [\"a/lib\"]\n");
+    disk.put("/p/mods/a/after/mod.toml", script_mod("a/after", "") + "dependencies = [\"a/base\"]\n");
+    disk.put("/p/mods/a/needs/mod.toml", script_mod("a/needs", "") + "dependencies = [\"a/missing\"]\n");
+    disk.put("/p/mods/a/needs/main.js", "");
+    disk.put("/p/mods/a/waits/mod.toml", script_mod("a/waits", "\"storage\""));
+    disk.put("/p/mods/a/waits/main.js", "");
+    disk.put(
+        "/p/profile.json",
+        "{\"mods\":[{\"id\":\"a/lib\",\"on\":true},{\"id\":\"a/user\",\"on\":true},{\"id\":\"a/base\",\"on\":true},\
+         {\"id\":\"a/after\",\"on\":true},{\"id\":\"a/bad\",\"on\":true},{\"id\":\"a/needs\",\"on\":true},\
+         {\"id\":\"a/waits\",\"on\":true},{\"id\":\"a/off\",\"on\":false}]}",
+    );
+    let main = MainThread::for_tests();
+    let mut services = Services::for_tests(Arc::clone(&disk) as Arc<dyn Disk>);
+    prompting(&services);
+    let mut l = Loader::new(config(&disk, &[]));
+    l.start(&main, &mut services);
+    assert_eq!(l.tab().snapshot(false).startup_failed, None, "none has had its start");
+    let mut s = Scripts { fail: Some("a/bad".into()), ..Scripts::default() };
+    l.frame(&main, &mut services, &mut s);
+    l.frame(&main, &mut services, &mut s);
+    assert_eq!(s.started, ["a/lib", "a/user"]);
+    // (while others still start: a/lib off stops a/user, which had started, and a/base off before a/after's turn)
+    l.tab().edit(Edit::Switch { id: "a/lib".into(), on: false });
+    l.tab().edit(Edit::Switch { id: "a/base".into(), on: false });
+    assert_eq!(l.tab().snapshot(false).startup_failed, None, "others still to start");
+    for _ in 0..6 {
+        l.frame(&main, &mut services, &mut s);
+    }
+    let state = |l: &Loader, id: &str| l.rows()[l.row(id).unwrap()].state;
+    assert_eq!(state(&l, "a/user"), State::NotLoaded);
+    assert_eq!(state(&l, "a/after"), State::NotLoaded);
+    // (a/bad's entry threw and a/needs lacks a mod; a/waits waits for the player and a/off is off)
+    assert_eq!(l.tab().snapshot(false).startup_failed, Some(2));
+    // (nor does a switch afterwards move it)
+    l.tab().edit(Edit::Switch { id: "a/bad".into(), on: false });
+    for _ in 0..3 {
+        l.frame(&main, &mut services, &mut s);
+    }
+    assert_eq!(l.tab().snapshot(false).startup_failed, Some(2));
+}
+
+/// A mod that failed and is switched off while others still start is off, not a failure to tell of: one the start ruled
+/// out, and one whose own start failed.
+#[test]
+fn a_failed_mod_switched_off_before_the_count_is_given_is_left_out() {
+    let disk = Arc::new(MemDisk::new());
+    for id in ["a/bad", "a/one", "a/two", "a/needs", "a/kept"] {
+        disk.put(format!("/p/mods/{id}/main.js"), "");
+    }
+    for id in ["a/bad", "a/one", "a/two"] {
+        disk.put(format!("/p/mods/{id}/mod.toml"), script_mod(id, ""));
+    }
+    for id in ["a/needs", "a/kept"] {
+        disk.put(format!("/p/mods/{id}/mod.toml"), script_mod(id, "") + "dependencies = [\"a/missing\"]\n");
+    }
+    disk.put(
+        "/p/profile.json",
+        "{\"mods\":[{\"id\":\"a/bad\",\"on\":true},{\"id\":\"a/one\",\"on\":true},{\"id\":\"a/two\",\"on\":true},\
+         {\"id\":\"a/needs\",\"on\":true},{\"id\":\"a/kept\",\"on\":true}]}",
+    );
+    let main = MainThread::for_tests();
+    let mut services = Services::for_tests(Arc::clone(&disk) as Arc<dyn Disk>);
+    let mut l = Loader::new(config(&disk, &[]));
+    l.start(&main, &mut services);
+    let mut s = Scripts { fail: Some("a/bad".into()), ..Scripts::default() };
+    l.frame(&main, &mut services, &mut s);
+    assert_eq!(l.rows()[l.row("a/bad").unwrap()].state, State::Failed);
+    l.tab().edit(Edit::Switch { id: "a/bad".into(), on: false });
+    l.tab().edit(Edit::Switch { id: "a/needs".into(), on: false });
+    assert_eq!(l.tab().snapshot(false).startup_failed, None, "others still to start");
+    for _ in 0..4 {
+        l.frame(&main, &mut services, &mut s);
+    }
+    assert_eq!(s.started, ["a/one", "a/two"]);
+    assert_eq!(l.tab().snapshot(false).startup_failed, Some(1), "a/kept alone");
+}
+
 #[test]
 fn a_mod_without_its_grant_waits_and_the_prompt_asks() {
     let disk = Arc::new(MemDisk::new());
@@ -1978,7 +2067,7 @@ fn the_mods_tab_says_an_archive_is_served_as_one() {
     disk.put("/p/profile.json", "{\"mods\":[{\"id\":\"local/a\"},{\"id\":\"local/b\"}]}");
     let mut game = std::collections::BTreeMap::new();
     game.insert(pack.to_owned(), content::sarc::build(&[("a", b"A"), ("c", b"C")]).unwrap());
-    let rom = DiskRom { disk: Arc::clone(&disk), game };
+    let rom = DiskRom { disk: Arc::clone(&disk), game, ..Default::default() };
     let mut l = Loader::new(config(&disk, &[]));
     l.scan();
     let layers = content::layers::Layers::new();
@@ -2440,9 +2529,14 @@ fn shift_f8_reloads_every_watched_folder_mod_once_a_press() {
 // ---- the content stage and the merged files
 
 /// The game's files in memory, the host's on the test's disk (a `.zs` kept decoded).
+#[derive(Default)]
 struct DiskRom {
     disk: Arc<MemDisk>,
     game: std::collections::BTreeMap<String, Vec<u8>>,
+    /// The paths written as a zstd frame (`write`'s `zs`).
+    zs: std::sync::Mutex<Vec<PathBuf>>,
+    /// A path whose write fails, as on a full disk.
+    refuse: std::sync::Mutex<Option<String>>,
 }
 
 impl content::merge::Rom for DiskRom {
@@ -2470,7 +2564,13 @@ impl content::merge::Rom for DiskRom {
     fn exists(&self, path: &Path) -> bool {
         self.disk.get(path).is_some()
     }
-    fn write(&self, path: &Path, data: &[u8], _zs: bool) -> bool {
+    fn write(&self, path: &Path, data: &[u8], zs: bool) -> bool {
+        if self.refuse.lock().unwrap().as_deref().is_some_and(|r| path.to_string_lossy().ends_with(r)) {
+            return false;
+        }
+        if zs {
+            self.zs.lock().unwrap().push(path.to_path_buf());
+        }
         path.parent().is_some_and(|p| self.disk.make_dirs(p)) && self.disk.write_atomic(path, data)
     }
 }
@@ -2517,6 +2617,7 @@ impl crate::script::ContentRunner for Declares {
                 "item" => ContentApi::item(services, &mut cx, &def).map(drop),
                 "patch" => ContentApi::patch(services, &mut cx, &def),
                 "sound" => ContentApi::sound(services, &mut cx, &def).map(drop),
+                "alias" => ContentApi::alias(services, &mut cx, &def).map(drop),
                 _ => return Err(format!("no kind {kind}")),
             };
             r.map_err(|e| e.message)?;
@@ -2567,7 +2668,7 @@ fn boots_game(disk: &Arc<MemDisk>) -> DiskRom {
     let mut game = std::collections::BTreeMap::new();
     game.insert(ACTOR_INFO.to_owned(), table(&["Enemy_Octorok", "Item_Boots_Iron"]));
     game.insert("Pack/Actor/Item_Boots_Iron.pack.zs".to_owned(), actor_pack("Item_Boots_Iron"));
-    DiskRom { disk: Arc::clone(disk), game }
+    DiskRom { disk: Arc::clone(disk), game, ..Default::default() }
 }
 
 /// The bytes the layers serve at a path, `None` the game's own.
@@ -2652,6 +2753,118 @@ fn a_content_sound_is_made_the_games_stream_and_served() {
     let made = served(&layers, &disk, STREAM).expect("the stream is served the mod's");
     let s = content::assets::bwav::stream(STREAM, &made).expect("a stream's BWAV");
     assert_eq!(s, content::assets::bwav::Stream { channels: 2, loops: true }, "the game's channels and loop");
+}
+
+/// A mod whose content module declares `aliases` (each `(from, to)`), granted `content.add`.
+fn alias_mod(disk: &MemDisk, aliases: &[(&str, &str)]) {
+    let lines: Vec<String> =
+        aliases.iter().map(|(f, t)| format!("alias {{\"from\": \"{f}\", \"to\": \"{t}\"}}")).collect();
+    content_mod(disk, "mooki/alias", &lines.join("\n"), "\"content.add\"");
+    disk.put("/p/profile.json", "{\"mods\":[{\"id\":\"mooki/alias\",\"granted\":[\"content.add\"]}]}");
+}
+
+/// One start's content stage and layers: what is served at `rel` (and at `also`), and the stage's folder.
+fn alias_start(disk: &Arc<MemDisk>, rom: &DiskRom, run: &mut Declares, rel: &str) -> (Option<Vec<u8>>, PathBuf) {
+    let (made, _, out) = alias_start_two(disk, rom, run, rel, rel);
+    (made, out)
+}
+
+fn alias_start_two(
+    disk: &Arc<MemDisk>,
+    rom: &DiskRom,
+    run: &mut Declares,
+    rel: &str,
+    also: &str,
+) -> (Option<Vec<u8>>, Option<Vec<u8>>, PathBuf) {
+    let mut stage = Services::for_tests(Arc::clone(disk) as Arc<dyn Disk>);
+    let mut l = Loader::new(config(disk, &[]));
+    l.scan();
+    assert_eq!(l.content_stage(&mut stage, run, rom), 1);
+    let layers = content::layers::Layers::new();
+    l.publish_layers(&layers, Some(rom), None);
+    let out = l.rows()[l.row("mooki/alias").unwrap()].content_out.clone().unwrap();
+    (served(&layers, disk, rel), served(&layers, disk, also), out)
+}
+
+#[test]
+fn a_content_alias_serves_the_players_game_file_at_its_path_and_a_missing_one_nowhere() {
+    const FROM: &str = "Model/Hero_Demo.Skeleton.bfres.zs";
+    const TO: &str = "Model/Hero_Ride.Skeleton.bfres.zs";
+    let disk = Arc::new(MemDisk::new());
+    alias_mod(&disk, &[(FROM, TO), ("Model/None.bin.zs", "Model/Gone.bin.zs"), ("Made/Upper.ZS", "Made/Lower.zs")]);
+    let mut rom = boots_game(&disk);
+    rom.game.insert(FROM.to_owned(), b"the game's skeleton".to_vec());
+    rom.game.insert("Made/Upper.ZS".to_owned(), b"upper".to_vec());
+    let mut run = Declares { disk: Arc::clone(&disk), ran: Vec::new() };
+    let (made, gone, out) = alias_start_two(&disk, &rom, &mut run, TO, "Model/Gone.bin.zs");
+    assert_eq!(made.as_deref(), Some(&b"the game's skeleton"[..]), "the player's own game file, at the alias's path");
+    assert_eq!(gone, None, "a game file the game lacks is not served");
+    let zs = rom.zs.lock().unwrap();
+    assert!(zs.contains(&out.join("romfs").join(TO)), "a .zs is written as a zstd frame");
+    assert!(zs.contains(&out.join("romfs/Made/Lower.zs")), "in any case: .ZS is one too");
+    assert!(disk.get(out.join("romfs/Model/Gone.bin.zs")).is_none(), "a game file the game lacks is not made");
+}
+
+#[test]
+fn a_content_alias_is_made_again_when_the_game_file_changes_or_its_write_failed() {
+    const FROM: &str = "Made/Source.bin";
+    const TO: &str = "Made/Copy.bin";
+    let disk = Arc::new(MemDisk::new());
+    alias_mod(&disk, &[(FROM, TO)]);
+    let mut rom = boots_game(&disk);
+    let mut run = Declares { disk: Arc::clone(&disk), ran: Vec::new() };
+    // (missing, then empty: two keys, the empty file served)
+    let (none, out_missing) = alias_start(&disk, &rom, &mut run, TO);
+    assert_eq!(none, None);
+    rom.game.insert(FROM.to_owned(), Vec::new());
+    let (empty, out_empty) = alias_start(&disk, &rom, &mut run, TO);
+    assert_ne!(out_missing, out_empty, "a file the game lacks and an empty one are not one key");
+    assert_eq!(empty.as_deref(), Some(&b""[..]));
+    // (other bytes of the same size: made again)
+    rom.game.insert(FROM.to_owned(), b"abc".to_vec());
+    let (first, _) = alias_start(&disk, &rom, &mut run, TO);
+    rom.game.insert(FROM.to_owned(), b"xyz".to_vec());
+    let (second, _) = alias_start(&disk, &rom, &mut run, TO);
+    assert_eq!((first.as_deref(), second.as_deref()), (Some(&b"abc"[..]), Some(&b"xyz"[..])));
+    // (a write that failed: no plan, so the next start makes it)
+    rom.game.insert(FROM.to_owned(), b"new".to_vec());
+    *rom.refuse.lock().unwrap() = Some(TO.to_owned());
+    let (_, out) = alias_start(&disk, &rom, &mut run, TO);
+    assert!(disk.get(out.join("plan.json")).is_none(), "a folder with an alias not made keeps no plan");
+    *rom.refuse.lock().unwrap() = None;
+    let (again, out2) = alias_start(&disk, &rom, &mut run, TO);
+    assert_eq!(out, out2);
+    assert_eq!(again.as_deref(), Some(&b"new"[..]), "made at the next start");
+    assert!(disk.get(out2.join("plan.json")).is_some());
+}
+
+#[test]
+fn a_kept_plan_is_not_used_once_a_grant_its_declarations_need_is_taken_back() {
+    let disk = Arc::new(MemDisk::new());
+    disk.put(
+        "/p/mods/mooki/alias/mod.toml",
+        "id = \"mooki/alias\"\nname = \"a\"\nversion = \"1.0.0\"\napi = \"0.3\"\nruntime = \"js\"\nmultiplayer = \
+         \"all\"\ncontent = \"content.js\"\npermissions = [\"content.patch\"]\noptionalPermissions = [\"content.add\"]\n",
+    );
+    disk.put("/p/mods/mooki/alias/content.js", "alias {\"from\": \"Made/A.bin\", \"to\": \"Made/B.bin\"}");
+    let grant =
+        |g: &str| disk.put("/p/profile.json", format!("{{\"mods\":[{{\"id\":\"mooki/alias\",\"granted\":[{g}]}}]}}"));
+    let mut rom = boots_game(&disk);
+    rom.game.insert("Made/A.bin".to_owned(), b"a".to_vec());
+    let mut run = Declares { disk: Arc::clone(&disk), ran: Vec::new() };
+    let start = |run: &mut Declares| {
+        let mut stage = Services::for_tests(Arc::clone(&disk) as Arc<dyn Disk>);
+        let mut l = Loader::new(config(&disk, &[]));
+        l.scan();
+        l.content_stage(&mut stage, run, &rom);
+    };
+    grant("\"content.patch\", \"content.add\"");
+    start(&mut run);
+    start(&mut run);
+    assert_eq!(run.ran.len(), 1, "the kept plan is used while the grants are the same");
+    grant("\"content.patch\"");
+    start(&mut run);
+    assert_eq!(run.ran.len(), 2, "content.add taken back: the module runs again, its alias refused");
 }
 
 #[test]
@@ -2757,7 +2970,7 @@ fn a_changed_folder_rebuilds_the_layers_while_the_game_runs() {
     disk.put("/p/mods/b/romfs/UI/other.bin", "b");
     let mut l = Loader::new(config(&disk, &[]));
     l.scan();
-    let rom = DiskRom { disk: Arc::clone(&disk), game: std::collections::BTreeMap::new() };
+    let rom = DiskRom { disk: Arc::clone(&disk), ..Default::default() };
     l.publish_layers(&LAYERS, Some(&rom), None);
     l.set_layers_host(Box::new(TestLayers { layers: &LAYERS, rom }));
     assert_eq!(served(&LAYERS, &disk, "UI/x.bin").as_deref(), Some(&b"one"[..]));
@@ -2821,7 +3034,7 @@ fn running_layers(
     let mut services = Services::for_tests(Arc::clone(disk) as Arc<dyn Disk>);
     let mut l = Loader::new(config(disk, &[]));
     l.scan();
-    let rom = DiskRom { disk: Arc::clone(disk), game: std::collections::BTreeMap::new() };
+    let rom = DiskRom { disk: Arc::clone(disk), ..Default::default() };
     l.publish_layers(layers, Some(&rom), None);
     l.set_layers_host(Box::new(TestLayers { layers, rom }));
     l.start(&main, &mut services);
@@ -3013,7 +3226,7 @@ fn a_merged_file_of_a_removed_mod_leaves_the_held_layers() {
     l.scan();
     let base = content::sarc::build(&[("one.bin", b"game"), ("two.bin", b"game")]).unwrap();
     let game = std::collections::BTreeMap::from([("Pack/Made.pack.zs".to_owned(), base)]);
-    let rom = DiskRom { disk: Arc::clone(&disk), game };
+    let rom = DiskRom { disk: Arc::clone(&disk), game, ..Default::default() };
     l.publish_layers(&LAYERS, Some(&rom), None);
     l.set_layers_host(Box::new(TestLayers { layers: &LAYERS, rom }));
     let (main, mut s) = (MainThread::for_tests(), Scripts::default());
@@ -3139,7 +3352,7 @@ fn a_size_table_that_cannot_be_checked_holds_every_changed_file() {
     disk.put("/p/mods/a/romfs/UI/x.bin", "one");
     let mut l = Loader::new(config(&disk, &[]));
     l.scan();
-    let rom = DiskRom { disk: Arc::clone(&disk), game: std::collections::BTreeMap::new() };
+    let rom = DiskRom { disk: Arc::clone(&disk), ..Default::default() };
     l.publish_layers(&LAYERS, Some(&rom), None);
     l.start_sizes = Some(None);
     l.set_layers_host(Box::new(TestLayers { layers: &LAYERS, rom }));
@@ -3167,7 +3380,7 @@ fn the_mods_tab_counts_the_archive_served_not_one_held_back() {
     )]);
     let mut l = Loader::new(config(&disk, &[]));
     l.scan();
-    let rom = DiskRom { disk: Arc::clone(&disk), game };
+    let rom = DiskRom { disk: Arc::clone(&disk), game, ..Default::default() };
     l.publish_layers(&LAYERS, Some(&rom), None);
     l.set_layers_host(Box::new(TestLayers { layers: &LAYERS, rom }));
     let main = MainThread::for_tests();
@@ -5351,7 +5564,7 @@ fn a_rebuild_runs_off_the_games_thread_and_takes_what_came_meanwhile() {
     profile(&disk, &[("local/grass", false), ("local/rock", false)]);
     let (main, mut services, mut l, mut s) = running_layers(&disk, &LAYERS);
     let gate = Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
-    let rom = DiskRom { disk: Arc::clone(&disk), game: std::collections::BTreeMap::new() };
+    let rom = DiskRom { disk: Arc::clone(&disk), ..Default::default() };
     l.set_layers_host(Box::new(Threaded { inner: TestLayers { layers: &LAYERS, rom }, gate: Arc::clone(&gate) }));
 
     switch(&mut l, &main, &mut services, &mut s, "local/grass", true);
@@ -5389,7 +5602,7 @@ fn a_rebuild_off_the_thread_with_no_room_leaves_the_mod_waiting() {
     profile(&disk, &[("local/grass", false)]);
     let (main, mut services, mut l, mut s) = running_layers(&disk, &LAYERS);
     let gate = Arc::new((std::sync::Mutex::new(true), std::sync::Condvar::new()));
-    let rom = DiskRom { disk: Arc::clone(&disk), game: std::collections::BTreeMap::new() };
+    let rom = DiskRom { disk: Arc::clone(&disk), ..Default::default() };
     l.set_layers_host(Box::new(Threaded { inner: TestLayers { layers: &LAYERS, rom }, gate }));
     l.start_sizes = Some(None);
     switch(&mut l, &main, &mut services, &mut s, "local/grass", true);

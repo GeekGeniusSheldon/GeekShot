@@ -49,6 +49,12 @@ export function statusText(r: ModsHostMod): string {
   }
 }
 
+/** The notice's words, as play begins, for `n` of the player's mods that did not load or start. */
+export function failedLine(n: number): string {
+  return n === 1 ? t("1 mod did not load. See why in the Mods tab.")
+    : t("{n} mods did not load. See why in the Mods tab.", { n });
+}
+
 /** The most bytes of UTF-8 an input's `help` takes (the UI refuses more: `longshot/ui`'s create faults). */
 export const HELP_BYTES = 1024;
 
@@ -241,4 +247,75 @@ export function nameOf(tab: ModsHostTab, id: string): string {
 /** The row id of a manifest id (what an edit names). */
 export function rowIdOf(tab: ModsHostTab, id: string): string {
   return tab.mods.find((m) => m.page?.id === id)?.id ?? id;
+}
+
+/** The rows a long list of a page shows at once (a mod's settings, the Keybinds page): more are split into parts with
+ *  Previous page and Next page, so a page holds a bounded number of the UI's nodes (a mod has 2,000 at once) however
+ *  many settings a mod declares or keybinds the mods have. */
+export const ROWS_A_PART = 48;
+/** The bytes of choices' options a part holds at most (a part's first row whatever its own): a part's batch of the UI
+ *  stays well under its 1 MiB however long a mod's options (a choice's 1,024 of 128 bytes are about 134 KiB). */
+export const OPTION_BYTES_A_PART = 256 * 1024;
+
+/** A row's options' bytes, as a part counts them: its options' given (each with its quotes and comma), else a choice's
+ *  `optionCount` at their most (128 bytes each: the tab gives a count, `options()` the labels). */
+function weightOf(x: unknown): number {
+  const r = x as { readonly options?: unknown; readonly optionCount?: unknown };
+  const given = Array.isArray(r.options) ? r.options.reduce((n: number, t) => n + utf8Bytes(String(t)) + 3, 0) : 0;
+  return Math.max(given, typeof r.optionCount === "number" ? r.optionCount * 131 : 0);
+}
+
+/** Where each part of `items` starts: a new part after ROWS_A_PART rows, or before a row that would take its options'
+ *  bytes past OPTION_BYTES_A_PART. */
+export function partStarts(items: readonly unknown[]): number[] {
+  const starts = [0];
+  let rows = 0, bytes = 0;
+  items.forEach((x, i) => {
+    const w = weightOf(x);
+    if (rows > 0 && (rows === ROWS_A_PART || bytes + w > OPTION_BYTES_A_PART)) {
+      starts.push(i);
+      rows = 0;
+      bytes = 0;
+    }
+    rows++;
+    bytes += w;
+  });
+  return starts;
+}
+
+/** The part of `items` row `index` is in. */
+export function partWith(items: readonly unknown[], index: number): number {
+  const starts = partStarts(items);
+  let p = 0;
+  while (p + 1 < starts.length && starts[p + 1]! <= index)
+    p++;
+  return p;
+}
+
+/** Part `part` of `items`, kept within its parts: its rows, its first row's index, the part shown and the parts in all. */
+export function partOf<T>(items: readonly T[], part: number):
+  { rows: readonly T[]; from: number; part: number; parts: number } {
+  const starts = partStarts(items);
+  const at = Math.min(Math.max(Math.trunc(part) || 0, 0), starts.length - 1);
+  const from = starts[at]!;
+  return { rows: items.slice(from, starts[at + 1] ?? items.length), from, part: at, parts: starts.length };
+}
+
+/** What a focus key names of a setting (`@setting:<id>`, or its controller box's `<id>:pad`): the rest whole, for the
+ *  game to find (modsHost.settings: the whole id first, as an id may hold colons, then without `:pad`); null for none. */
+export function settingOfFocus(focus: string | undefined): string | null {
+  return focus?.startsWith("@setting:") ? focus.slice("@setting:".length) : null;
+}
+
+/** The part of the Keybinds page holding the control focus key `focus` (`@keybind:<i>`, its `:pad`), null for none:
+ *  where the menu's search leads (a mod's settings' parts are the game's: modsHost.settings). */
+export function partOfFocus(tab: ModsHostTab, page: Page, focus: string | undefined): number | null {
+  if (!focus)
+    return null;
+  if (page.kind === "keybinds") {
+    const m = /^@keybind:(\d+)(?::pad)?$/.exec(focus);
+    const i = m ? Number(m[1]) : -1;
+    return i >= 0 && i < tab.keybinds.length ? partWith(tab.keybinds, i) : null;
+  }
+  return null;
 }

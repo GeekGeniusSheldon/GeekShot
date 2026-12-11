@@ -14,7 +14,7 @@ a program's colour target after each of its draws (`afterDraw`), that target eve
 result (`blendHistory`), a depth bias on its draws (`overridePipeline`), one word of its uniform buffers scaled as it is \
 uploaded (`scaleConstant`), and a curve of the mod's in place of a tone map fit's, in every program of the fit's shape \
 (`patchCurve`, matched by what the program's code holds, not by key). Each is its own permission. A hook lives until it \
-is released or the mod stops; nothing is applied to a program no draw uses. A mod has at most 64 hooks, the mods 256 \
+is released or the mod stops; nothing is applied to a program no draw uses. A mod has at most 256 hooks, the mods 1,024 \
 together."""
 ts_types = """
 /** A draw's targets, for a pipeline hook by shape: each field left out matches any. */
@@ -87,8 +87,8 @@ name = "watch"
 since = "0.1"
 permission = "gfx.seen"
 contexts = ["mod"]
-doc = """Has the renderer note each present whether the program was drawn (or dispatched), for `seen`. A mod watches at \
-most 64 programs (its hooks' cap). An ArgumentError for a key that is not 16 hex digits."""
+doc = """Has the renderer note each present whether the program was drawn (or dispatched), for `seen`. A watch is one of \
+the mod's hooks: a mod has at most 256, the mods 1,024 together. An ArgumentError for a key that is not 16 hex digits."""
 params = [{ name = "program", type = "string", doc = "The program's key, 16 hex digits." }]
 returns = { type = "ProgramHook", doc = "The watch, live until it is released or the mod stops." }
 throws = ["LimitError"]

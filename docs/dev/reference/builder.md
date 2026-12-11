@@ -433,7 +433,15 @@ recompiler, sirit, ReShade's FX compiler and zbic's zstd. `cargo run -p build-co
   a build from source: `Build::of_tree`). A build from source builds the third-party code for this CPU too, the CPU's
   name (`LONGSHOT_NATIVE_CPU`) in its flags and so its keys, and takes nothing from the prebuilt set; where clang cannot
   name the CPU, both are built for the level `/proc/cpuinfo` shows (x86-64-v2 or x86-64). The release's set itself
-  (`--third-party-objects`) is always x86-64-v3; `from-source` on a CPU without v3 makes none.
+  (`--third-party-objects`) is always x86-64-v3; `from-source` on a CPU without v3 makes none. The game's Rust the
+  carried tree holds (a release's `game-rust`, `from-source`'s) is compiled at Rust's own baseline, with no
+  `-Ctarget-cpu`, but for the cloth's C++ kernels it holds: they take their level from `LONGSHOT_CLOTH_CPU`
+  (game/crates/cloth/target_cpu.rs), x86-64-v3 for a release, and for a build from source `RX_MARCH`'s level, else this
+  PC's (x86-64-v3, x86-64-v2 or x86-64: `from_source::cloth_cpu`, `toolchain::this_cpu_level`), never `native`. The
+  level is in the version folder's `source.json` (`cloth_cpu`), so a build of the same commit at another level is
+  built again (a commit from before this, whose own builder writes no `cloth_cpu`, is built again each time); the build log says it (`the game's Rust: ... the cloth's kernels at ...`), and the game's log too
+  (`cloth: the native kernels are compiled for ...`). A checkout's build gives the Rust the C's `-Ctarget-cpu`
+  (`rust.rs`'s `cc_env`), which the kernels take first.
 - **An object's key** is exactly what changes it (`key.rs`): the key scheme, the compiler's identity (its version and
   the bytes of its programs, not its path), the flags (folders that differ from PC to PC named by what they are), the
   source's content, and every header the compile read, as its depfile lists them, by content. The headers are known
@@ -575,7 +583,9 @@ work folder (or the whole cache) is always safe; the next build is a first build
 
 `rt/` is the lifter's own runtime: what the IR calls (`a64_svc`, `a64_trap`, `a64_icall_site`, `a64_ijump_site`,
 `a64_lookup`, the exclusive monitor `recomp_ldxr` ... `recomp_clrex`, `recomp_cntpct`, the setjmp calls `recomp_sj_*`,
-`a64_icall`; the data every lifted store or replace site touches it defines: `a64_dirty`, `a64_gpu_pages` (which the
+`a64_icall`; the data every lifted store or replace site touches it defines: `a64_dirty` (the page marks, a byte per 4 KB
+page, then their summary, a byte per 256 pages that a store sets after its marks: `A64_DIRTY_SUM`, which the host's walk
+of the marks reads first, `host/rx_backend.c` `collect_sum`), `a64_gpu_pages` (which the
 host sets), the thread-local `hos_site_callee` (which the host and the game's Rust read and put back through
 `hos_site_callee_get` and `_set`); `a64_poll_cur` and `lsp_register` are the host's), and what the
 host uses of it (the context, `recomp_load*`/`store*`, `A64_MARK`, `A64_POLL`, `a64_vset64`, the weak hooks it
@@ -719,11 +729,11 @@ in, `libstdc++.a` or llvm-mingw's `libc++.a` (`scripts/longshot_builder.py`); CI
 
 ```
 cargo build --release -p longshot-builder                                   # target/release/longshot-builder
-python -I tests/test_lifter.py --cargo cargo --llvm-mc llvm-mc          # (tests/run_all.py runs both where their
-python -I tests/test_lifter_semantics.py --cargo cargo --cxx clang++    #  tools are found)
+mise run rust                                                               # rustfmt, clippy, cargo test: CI's rust job
+python -I tests/test_lifter_semantics.py --cargo cargo --cxx clang++        # (tests/run_all.py runs it where its tools are)
 ```
 
-- `tests/test_lifter.py` runs rustfmt's check, clippy with warnings as errors, and `cargo test`. The workspace lints
+- `mise run rust` (CI's `rust` job) runs rustfmt's check, clippy with warnings as errors, and `cargo test`. The workspace lints
   deny `unsafe` and ask for docs on every public item. A module or function that reaches the system itself (a call
   into the system or a C library, or a raw handle or descriptor taken, a file mapped into memory) allows it
   (`#[allow(unsafe_code)]`): `build-core/src/sys.rs`'s Windows module (Win32), `vulkan.rs` (the Vulkan loader asked

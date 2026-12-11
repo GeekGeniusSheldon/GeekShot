@@ -19,7 +19,7 @@ class ToolsCheckTests(unittest.TestCase):
     def test_by_hand_on_a_check_runner(self):
         self.assertRegex(CHECK, r"(?m)^on:\n  workflow_dispatch:\n")
         self.assertNotRegex(CHECK, r"(?m)^  (push|pull_request|pull_request_target|schedule):")
-        self.assertEqual(re.findall(r"(?m)^    runs-on: (.*)$", CHECK), ["ubuntu-24.04"])
+        self.assertEqual(re.findall(r"(?m)^    runs-on: (.*)$", CHECK), ["ci"])
         for gone in ("secrets.", "enable-openid-connect", "forgejo.token", "RELEASE_TOKEN"):
             self.assertNotIn(gone, CHECK)
 

@@ -57,6 +57,30 @@ lock-on; a larva killed while locked on read null from the frame its life read 0
 returns = { type = "PlayerAttention?", doc = "What she attends to now, or null." }
 
 [[function]]
+name = "magic"
+since = "0.1"
+permission = "state.read"
+contexts = ["mod"]
+doc = "Reads Link's live magic meter in the game's own units."
+returns = { type = "MagicMeter?", doc = "The meter in gameplay, or null when the game cannot read it." }
+
+[[function]]
+name = "refillMagic"
+since = "0.1"
+permission = "state.write"
+contexts = ["mod"]
+doc = "Refills an acquired meter to capacity in gameplay through its native refill path. The game keeps its animation and may refuse while it is handling another transition. Longshot journals the refill after the meter confirms it."
+returns = { type = "bool", doc = "True when refill was accepted or the meter was already full." }
+
+[[function]]
+name = "setFullMagicHighlight"
+since = "0.1"
+permission = "state.write"
+contexts = ["mod"]
+doc = "Requests the native highlight when the magic meter is full. The game's own highlights continue normally. The request belongs to this mod until released, revoked, or the mod stops."
+params = [{ name = "enabled", type = "bool", doc = "True to request the full-meter highlight, false to release the request." }]
+
+[[function]]
 name = "set"
 since = "0.1"
 permission = "state.write"
@@ -85,7 +109,10 @@ finite, is refused. A later write to him wins, in the frame or while an earlier 
 write, made with it. A move he does not take within three frames is dropped; a later write that joins it \
 starts the three frames again for the whole write, so its earlier fields wait longer too. Not a change of \
 map: that is the game's own event's."""
-params = [{ name = "position", type = "Vec3", doc = "Where he goes, in metres." }]
+params = [
+  { name = "position", type = "Vec3", doc = "Where he goes, in metres." },
+  { name = "options", type = "PositionOptions", optional = true, doc = "How: `exact` sets him there at once, with no collision; left out, his controller's move." },
+]
 returns = { type = "bool", doc = "True when the move is taken (made at his next update); false when it cannot be now." }
 
 [[function]]

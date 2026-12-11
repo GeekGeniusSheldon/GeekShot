@@ -510,12 +510,76 @@ fn named(want: u32, have: u32) -> bool {
     have != 0 && have == want
 }
 
+/// A product of scales kept as `x` × 2^`e`, `x` brought back near 1 by exact powers of two as it goes: many rules'
+/// large and small scales (a mod's 512 life rules, 256 heal rules) never overflow to infinity or underflow to 0 on the
+/// way when their product is a number a life holds (512^114 × (1/512)^114 is 1).
+#[derive(Debug, Clone, Copy, Default)]
+struct Product {
+    x: f64,
+    e: i32,
+}
+
+impl Product {
+    /// The power of two it is brought back by (a scale is at most 1000, about 2^10: never past f64's 2^1023 between).
+    const STEP: i32 = 512;
+
+    fn of(x: f64) -> Self {
+        Self { x, e: 0 }
+    }
+
+    fn mul(&mut self, k: f64) {
+        // (the factor split first into its mantissa, in [0.5, 1), and its power of two: a tiny or huge factor never
+        // underflows or overflows the running product, whose own x stays near 1)
+        let (m, e) = split(k);
+        self.x *= m;
+        self.e = self.e.saturating_add(e);
+        let big = 2f64.powi(Self::STEP);
+        while self.x.is_finite() && self.x.abs() >= big {
+            self.x /= big;
+            self.e = self.e.saturating_add(Self::STEP);
+        }
+        while self.x != 0.0 && self.x.abs() < 1.0 / big {
+            self.x *= big;
+            self.e = self.e.saturating_sub(Self::STEP);
+        }
+    }
+
+    /// Its value (infinite or 0 only when the product truly is past f64's range).
+    fn value(self) -> f64 {
+        let (mut x, mut e) = (self.x, self.e);
+        // (whole steps of 2^512 first, then the rest at once: each an exact power of two)
+        while e >= Self::STEP && x.is_finite() && x != 0.0 {
+            x *= 2f64.powi(Self::STEP);
+            e -= Self::STEP;
+        }
+        while e <= -Self::STEP && x != 0.0 && x.is_finite() {
+            x /= 2f64.powi(Self::STEP);
+            e += Self::STEP;
+        }
+        x * 2f64.powi(e)
+    }
+}
+
+/// `k` as `m` × 2^`e`, `m` in [0.5, 1) (frexp); 0, an infinity or NaN as itself and 0.
+fn split(k: f64) -> (f64, i32) {
+    if k == 0.0 || !k.is_finite() {
+        return (k, 0);
+    }
+    // (a subnormal brought up first, so its exponent bits say its power)
+    let (k, shift) = if k.abs() < f64::MIN_POSITIVE { (k * 2f64.powi(64), -64) } else { (k, 0) };
+    let bits = k.to_bits();
+    #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
+    let raw = ((bits >> 52) & 0x7ff) as i32;
+    let m = f64::from_bits((bits & !(0x7ff << 52)) | (1022 << 52));
+    (m, raw - 1022 + shift)
+}
+
 /// What the matching rules add up to: the product of the scales, the sum of the adds, the largest min, the smallest
 /// max; `None` when none matches.
 #[derive(Default)]
 struct Sum {
     any: bool,
-    x: f64,
+    x: Product,
     add: i64,
     lo: Option<i64>,
     hi: Option<i64>,
@@ -525,7 +589,7 @@ impl Sum {
     fn take(&mut self, r: &LifeRule) {
         self.any = true;
         if r.has_scale {
-            self.x *= r.scale;
+            self.x.mul(r.scale);
         }
         if r.has_add {
             self.add += i64::from(r.add);
@@ -539,7 +603,7 @@ impl Sum {
     }
 
     fn whole(&self) -> Option<i64> {
-        self.any.then(|| whole(self.x, self.add, self.lo, self.hi))
+        self.any.then(|| whole(self.x.value(), self.add, self.lo, self.hi))
     }
 }
 
@@ -565,7 +629,7 @@ pub fn apply_hit(rules: &[LifeRule], h: &Hit) -> Option<i64> {
     if h.hit == 0 || rules.is_empty() {
         return None;
     }
-    let mut sum = Sum { x: f64::from(h.hit), ..Sum::default() };
+    let mut sum = Sum { x: Product::of(f64::from(h.hit)), ..Sum::default() };
     for r in rules.iter().filter(|r| !r.last && applies(r, h)) {
         sum.take(r);
     }
@@ -582,7 +646,7 @@ pub fn apply_last(rules: &[LifeRule], h: &Hit, hit: i64) -> Option<i64> {
         return None;
     }
     #[allow(clippy::cast_precision_loss, reason = "a hit in quarter hearts, held to RULED_MAX by whole()")]
-    let mut sum = Sum { x: hit as f64, ..Sum::default() };
+    let mut sum = Sum { x: Product::of(hit as f64), ..Sum::default() };
     for r in rules.iter().filter(|r| r.last && applies(r, h)) {
         sum.take(r);
     }
@@ -610,7 +674,7 @@ pub fn apply_life(rules: &[LifeRule], h: &Hit, old: u32, next: u32, cap: Option<
 /// 0 when unknown (a rule naming it never applies then).
 #[must_use]
 pub fn apply_spawn_max(rules: &[LifeRule], target_type: u32, map: u32, placement: u64, max: u32) -> Option<u32> {
-    let mut sum = Sum { x: f64::from(max), ..Sum::default() };
+    let mut sum = Sum { x: Product::of(f64::from(max)), ..Sum::default() };
     for r in rules {
         if r.side != Side::Spawn
             || (r.has_target && !named(r.target_hash, target_type))
@@ -633,14 +697,15 @@ pub fn apply_scale(rules: &[ScaleRule], key: u32, value: u32) -> u32 {
         return value;
     }
     let mut any = false;
-    let mut x = f64::from(value);
+    let mut p = Product::of(f64::from(value));
     for r in rules.iter().filter(|r| !r.has_key || r.key == key) {
         any = true;
-        x *= r.scale;
+        p.mul(r.scale);
     }
     if !any {
         return value;
     }
+    let mut x = p.value();
     if x.is_nan() || x < 0.0 {
         x = 0.0;
     }
@@ -1622,6 +1687,42 @@ mod tests {
         let mapped = [LifeRule { has_map: true, map_hash: 5, ..rule(Side::Spawn) }];
         assert_eq!(apply_spawn_max(&mapped, 7, 0, 0, 40), None, "no map known");
         assert_eq!(apply_spawn_max(&[rule(Side::Taken)], 7, 0, 0, 40), None, "not a spawn rule");
+    }
+
+    #[test]
+    fn tiny_factors_never_underflow_on_the_way() {
+        // (2^-500 then 2^-600 went to 0 at the second multiplication; 183 of 64 and one of 4 bring it back to 1)
+        let ks: Vec<f64> =
+            [2f64.powi(-500), 2f64.powi(-600)].into_iter().chain(std::iter::repeat_n(64.0, 183)).chain([4.0]).collect();
+        let scales: Vec<ScaleRule> = ks.iter().map(|&k| ScaleRule { scale: k, ..ScaleRule::default() }).collect();
+        assert_eq!(apply_scale(&scales, 0, 12), 12);
+        for k in [0.75, 3.0, 1e-300, 5e-324, 1000.0] {
+            let (m, e) = split(k);
+            assert!((0.5..1.0).contains(&m), "{k}: {m}");
+            assert_eq!(m * 2f64.powi(e / 2) * 2f64.powi(e - e / 2), k, "{k}");
+        }
+        assert_eq!(split(0.0), (0.0, 0));
+    }
+
+    #[test]
+    fn cancelling_scales_never_overflow_on_the_way() {
+        // (114 rules of 512 then 114 of 1/512: 512^114 is past f64's range, the product is 1)
+        let up = |n: usize, k: f64| std::iter::repeat_n(k, n);
+        let ks: Vec<f64> = up(114, 512.0).chain(up(114, 1.0 / 512.0)).collect();
+        let life: Vec<LifeRule> =
+            ks.iter().map(|&k| LifeRule { has_scale: true, scale: k, ..rule(Side::Spawn) }).collect();
+        assert_eq!(apply_spawn_max(&life, 0, 0, 0, 40), Some(40), "the product is 1: the maximum as it was");
+        let scales: Vec<ScaleRule> = ks.iter().map(|&k| ScaleRule { scale: k, ..ScaleRule::default() }).collect();
+        assert_eq!(apply_scale(&scales, 0, 12), 12);
+        // (the other way round: small first, never 0 on the way)
+        let rev: Vec<ScaleRule> = scales.iter().rev().copied().collect();
+        assert_eq!(apply_scale(&rev, 0, 12), 12);
+        // (a product truly past the range still saturates)
+        let big: Vec<ScaleRule> = up(120, 512.0).map(|k| ScaleRule { scale: k, ..ScaleRule::default() }).collect();
+        assert_eq!(apply_scale(&big, 0, 1), i32::MAX as u32);
+        let none: Vec<ScaleRule> =
+            up(120, 1.0 / 512.0).map(|k| ScaleRule { scale: k, ..ScaleRule::default() }).collect();
+        assert_eq!(apply_scale(&none, 0, 1_000_000), 0);
     }
 
     #[test]

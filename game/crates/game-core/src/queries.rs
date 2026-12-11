@@ -22,8 +22,9 @@ use crate::actors::{is_game_actor, ptr, publish_rule};
 use crate::layout::queries as layout;
 use crate::locations::Location;
 
-/// Answers a query takes at once, every mod's together.
-pub const ANSWERS_MAX: usize = 256;
+/// Answers a query takes at once, every mod's together: room for every hook the mods may have (`api`'s actors
+/// `HOOKS_MAX`, 128) answering all the actors a hook is asked about (32), so no hook goes unasked for want of room.
+pub const ANSWERS_MAX: usize = 4096;
 
 /// A query mods can answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

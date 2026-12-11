@@ -52,9 +52,9 @@ change: change it into your own.
 
 To share it, first put your own name as its id's owner if it is still `local` (`id = \"yourname/...\"`). Then push
 this folder to a git repository and tag each release with its version (`git tag v0.1.0`, then push the tag): players
-add the repository's URL as a source and install the mod from it, and each new tag is an update. `mod publish` adds a
-release to a repo of many mods, and `mod pack` makes an `.lsmod`, the mod in one file (docs/modding/getting-started.md,
-step 9).
+add the repository's URL as a source and install the mod from it, and each new tag is an update. Submit a release to
+the Longshot mods index to list it for every player, and `mod pack` makes an `.lsmod`, the mod in one file
+(docs/modding/getting-started.md, step 9; an index of your own: docs/modding/publishing.md).
 ";
 
 /// The id `--id` gives, as `owner/name`.
@@ -196,10 +196,10 @@ mod tests {
         let man = m.manifest.as_ref().expect("the game reads it");
         assert_eq!(man.id, "local/heart-log");
         assert_eq!(man.name, "Heart Log");
-        // (its README says how to share it: a git repository and its tags, a repo, or one file)
+        // (its README says how to share it: a git repository and its tags, the mods index, or one file)
         let readme = std::fs::read_to_string(dir.join("README.md")).expect("written");
         assert!(readme.starts_with("# Heart Log\n"), "{readme}");
-        for say in ["git tag v0.1.0", "as a source", "`mod publish`", "`mod pack`"] {
+        for say in ["git tag v0.1.0", "as a source", "Longshot mods index", "`mod pack`"] {
             assert!(readme.contains(say), "{say}: {readme}");
         }
         let mut report = Report::default();

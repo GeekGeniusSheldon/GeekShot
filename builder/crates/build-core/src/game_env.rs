@@ -197,12 +197,20 @@ pub fn refused(name: &str, value: &str, any: bool) -> Option<&'static str> {
     refused_on(name, value, any, cfg!(windows))
 }
 
+/// The benchmark's switches (game/crates/api/src/benchmark.rs): the builder's to give, for one start, never a file's.
+pub const BENCHMARK_NAMES: [&str; 3] = ["LONGSHOT_BENCHMARK", "LONGSHOT_BENCHMARK_PASSES", "LONGSHOT_BENCHMARK_PRESET"];
+
 fn refused_on(name: &str, value: &str, any: bool, case_blind: bool) -> Option<&'static str> {
     if case_blind && name.bytes().any(|c| c.is_ascii_lowercase()) {
         return Some("Windows' names are case-blind: a file gives them in capitals");
     }
     if name.starts_with("LD_") || name == "LONGSHOT_GAME_MODULE" {
         return Some("it loads code into the game: from the real environment only");
+    }
+    // (the benchmark's: the builder arms them for one start alone, from `play --benchmark` or the menu's request; a
+    // file's would start one at every start, restarts included)
+    if BENCHMARK_NAMES.iter().any(|n| name.eq_ignore_ascii_case(n)) {
+        return Some("the builder starts the benchmark itself (play --benchmark): never from a file");
     }
     if crate::env_own::own_on(name, case_blind) {
         return Some("the sandbox's switches come from the real environment only");

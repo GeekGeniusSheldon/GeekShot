@@ -319,7 +319,7 @@ the template (as a browser checks WebGL's shaders), and GPU time, which the rend
 renderer's log and dumps give a program (`"1a7482c0ec9991ea"`). The renderer knows a program by that key alone, and
 nothing of what it draws; knowing which key is the grass, a shadow map or a tone map is the mod's. Each kind of hook is
 its own permission, lives until it is released (`ProgramHook.release()`) or the mod stops, and applies from the next
-frame. A mod has at most 64 hooks.
+frame. A mod has at most 256 hooks.
 
 | Call | Permission | What it does |
 |---|---|---|

@@ -17,7 +17,8 @@ pub fn parse(text: &str) -> (BTreeMap<(String, String), String>, Vec<String>) {
             bad.push(format!("\"{entry}\": no '=' (id:key=value)"));
             continue;
         };
-        let Some((id, key)) = target.trim().rsplit_once(':') else {
+        // At the first ':': a mod's id has none, an options key may end in one (`autosave:`).
+        let Some((id, key)) = target.trim().split_once(':') else {
             bad.push(format!("\"{entry}\": no ':' between the mod's id and the setting's key (id:key=value)"));
             continue;
         };

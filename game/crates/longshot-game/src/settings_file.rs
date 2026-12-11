@@ -199,6 +199,10 @@ pub fn encode(d: &SettingDecl, text: &str) -> Value {
     if d.native.codec == Codec::Preset {
         return Value::String(api::reshade::canonical(text));
     }
+    // (a key's name as text, the digit keys' too: a number is an older file's choice, [`old_choice`])
+    if matches!(d.kind, SettingKind::Keybind) {
+        return Value::String(text.to_owned());
+    }
     if matches!(d.kind, SettingKind::Toggle) || d.native.codec == Codec::Binding {
         return Value::Boolean(options_store::atoi(text) != 0);
     }
@@ -292,6 +296,15 @@ fn in_range(d: &SettingDecl, n: i64) -> Result<String, String> {
             }
         }
         _ => Ok(n.to_string()),
+    }
+}
+
+/// The Compact menu key where 4.0 and 4.1 wrote an older file's choice into the profile's as the number it was (#3747):
+/// the key that choice was. A key bound in the game is written as text.
+fn old_choice(v: &Value) -> Option<&'static str> {
+    match v.as_integer() {
+        Some(n @ (0 | 1)) => options_store::old_compact_menu_key(&n.to_string()),
+        _ => None,
     }
 }
 
@@ -393,6 +406,9 @@ pub struct Read {
     pub dropped: Vec<String>,
     /// The lines filled in from the file's Quality preset, not the file's own.
     pub from_preset: Vec<String>,
+    /// The key an older file's Compact menu key chose, where this one holds its number ([`old_choice`]): for the
+    /// profile's own file to take. The lines hold the number, which in a file of the run's own is the digit key.
+    pub old_compact_menu_key: Option<&'static str>,
 }
 
 /// The file's text read. `Err`: not TOML (the reason), every setting at its default.
@@ -450,6 +466,10 @@ pub fn read(text: &str, schema: &Schema) -> Result<Read, String> {
                 continue;
             }
             lines.push_str(&format!("{key}={text}\n"));
+            // (of a key in two tables the last line is the one read: the repair is its, or none)
+            if key == "compact_menu_key" {
+                out.old_compact_menu_key = old_choice(v);
+            }
         }
     }
     out.doc = OptionsDoc::parse(&lines);

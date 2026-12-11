@@ -38,8 +38,9 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # (python -I leaves the check's own folder off the path)
 from srccut import block, between
+import check_libs  # noqa: E402
 
-RUN_ALL_ARGS = ["--cxx", "{cxx}", "--headers", "{spirv_headers}", "--spirv-val", "{spirv_val}"]
+RUN_ALL_ARGS = ["--cxx", "{cxx}", "--headers", "{spirv_headers}", "--spirv-val", "{spirv_val}", "--lib", "{lib:sirit}"]
 # (spirv-val: SPIRV-Tools comes with the Linux runner's packages, not on Windows)
 RUN_ALL_SKIP = {"windows": "needs spirv-val: checked on Linux"}
 
@@ -66,11 +67,14 @@ def compile_and_run(cxx, source, extra, folder, name, *args):
     return run.stdout
 
 
-def sirit_flags(headers):
-    """what a fixture that builds SPIR-V with Sirit and mma_software.h compiles with"""
+LIB = [None]   # (--lib: libsirit.a, as run_all.py built it)
+
+
+def sirit_flags(cxx, headers):
+    """what a fixture that builds SPIR-V with Sirit and mma_software.h compiles with (Sirit: tests/check_libs.py's)"""
     sirit = VK / "sirit"
     return ["-I" + str(sirit / "include"), "-I" + str(sirit / "src"), "-I" + str(VK / "eden"), "-I" + str(headers),
-            *map(str, sorted((sirit / "src").rglob("*.cpp")))]
+            *check_libs.inputs("sirit", cxx, headers, given=LIB[0])]
 
 
 def spirv(cxx, headers, spirv_val, folder):
@@ -102,7 +106,7 @@ int main(int argc, char** argv) {
     return 0;
 }
 """
-    compile_and_run(cxx, fixture, sirit_flags(headers), folder, "forms", folder)
+    compile_and_run(cxx, fixture, sirit_flags(cxx, headers), folder, "forms", folder)
     for form in (0, 1, 2, 3):
         for quad in ("", "q"):
             shuffled = check_form(spirv_val, folder / f"form{form}{quad}.spv", form, bool(quad), False)
@@ -330,7 +334,7 @@ def emitter(cxx, headers, spirv_val, folder):
     them, where every workgroup variable is a Block)"""
     warp = (SPIRV_DIR / "emit_spirv_warp.cpp").read_text(encoding="utf-8")
     fixture = EMITTER.replace("@@FUNCTION@@", block(warp, "void DefineSoftwareMatrixFunction("))
-    exe = compile_fixture(cxx, fixture, sirit_flags(headers), folder, "emitter")
+    exe = compile_fixture(cxx, fixture, sirit_flags(cxx, headers), folder, "emitter")
     for n, (name, form, quad, width, own, explicit, full, limit, want) in enumerate(EMITTER_CASES):
         spv = folder / f"emitter{n}.spv"
         run = subprocess.run([str(exe), str(spv), str(form), str(quad), str(width), str(own), str(explicit), str(full),
@@ -423,7 +427,7 @@ def tile_mapping(cxx, headers, folder):
             raise SystemExit(f"load_b_from_tile does not take its indices from {need.split('(')[0]}: the check below would not see them")
     if "b_runs[software_tile_run(from)], software_tile_component(from, upper)" not in header:
         raise SystemExit("DefineSoftwareMma does not take B's word from the runs by software_tile_run and software_tile_component")
-    out = compile_and_run(cxx, TILE_MAPPING, sirit_flags(headers), folder, "tile_mapping")
+    out = compile_and_run(cxx, TILE_MAPPING, sirit_flags(cxx, headers), folder, "tile_mapping")
     print(f"PASS: B through workgroup memory: every lane of 4 subgroups reads the shuffles' words ({out.split()[-1]} reads), "
           "none stored outside its tile or over another")
 
@@ -823,7 +827,9 @@ def main():
     parser.add_argument("--cxx", default="c++")
     parser.add_argument("--headers", type=Path, required=True)
     parser.add_argument("--spirv-val", default="spirv-val")
+    parser.add_argument("--lib", help="libsirit.a (tests/check_libs.py; built here when not given)")
     args = parser.parse_args()
+    LIB[0] = args.lib
     wiring()
     with tempfile.TemporaryDirectory(prefix="mma-software-") as folder:
         folder = Path(folder)

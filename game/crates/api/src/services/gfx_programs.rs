@@ -25,9 +25,9 @@ use super::host::{PipelineMatch, ProgramHook, ProgramHookKind, TargetShape};
 use super::slots::Slots;
 
 /// Hooks a mod has at once.
-pub const HOOKS_PER_MOD: usize = 64;
+pub const HOOKS_PER_MOD: usize = 256;
 /// Every mod's together.
-pub const HOOKS_MAX: usize = 256;
+pub const HOOKS_MAX: usize = 1024;
 /// A constant hook's factor, at most this far from 1 either way (`gpu/vk/program_hooks.h`'s `kFactorMax`).
 pub const FACTOR_MAX: f64 = 1024.0;
 /// `seen`'s presents, at most.

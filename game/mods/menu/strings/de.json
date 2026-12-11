@@ -1048,5 +1048,21 @@
  "Sharper: a good floor at 1440p and above.": "Schärfer: eine gute Untergrenze ab 1440p.",
  "Lets the renderer adjust the 3D resolution automatically between the configured minimum (50% by default) and 100% (92% with DLSS, FSR 4 and XeSS, whose 100% is their Native AA) when the GPU is busy, including with frame generation.": "Lässt den Renderer die 3D-Auflösung automatisch zwischen dem eingestellten Minimum (standardmäßig 50%) und 100% (92% mit DLSS, FSR 4 und XeSS, deren 100% ihr Native AA ist) anpassen, wenn die GPU ausgelastet ist, auch mit Frame Generation.",
  "The frame rate Dynamic resolution holds, frame generation's frames not counted, never above the Game frame rate cap. Auto: the cap (with V-Sync, no higher than the display's refresh), or the display's refresh when Uncapped.": "Die Bildrate, die die Dynamische Auflösung hält, ohne die Bilder der Frame Generation, nie über der Bildraten-Begrenzung des Spiels. Auto: die Begrenzung (mit V-Sync nicht über der Bildwiederholrate des Bildschirms) oder ohne Begrenzung die Bildwiederholrate des Bildschirms.",
- "Game's own goes no lower than 50%, so Dynamic resolution stops at 50% here. 33% works with the other upscalers, 42% with all but NVIDIA DLSS.": "„Spieleigenes“ geht nicht unter 50%, daher stoppt die Dynamische Auflösung hier bei 50%. 33% funktioniert mit den anderen Upscalern, 42% mit allen außer NVIDIA DLSS."
+ "Game's own goes no lower than 50%, so Dynamic resolution stops at 50% here. 33% works with the other upscalers, 42% with all but NVIDIA DLSS.": "„Spieleigenes“ geht nicht unter 50%, daher stoppt die Dynamische Auflösung hier bei 50%. 33% funktioniert mit den anderen Upscalern, 42% mit allen außer NVIDIA DLSS.",
+ "Benchmark": "Benchmark",
+ "Benchmark settings": "Benchmark-Einstellungen",
+ "Your settings": "Deine Einstellungen",
+ "Your own graphics settings, as they are now (V-Sync off and no frame rate cap, as for every benchmark).": "Deine eigenen Grafikeinstellungen, so wie sie jetzt sind (V-Sync aus und kein Bildratenlimit, wie bei jedem Benchmark).",
+ "The settings Run benchmark measures with: yours, or one of the presets for comparing PCs. A preset holds for the benchmark alone; every benchmark runs with V-Sync off and no frame rate cap.": "Die Einstellungen, mit denen Benchmark starten misst: deine oder eine der Vorgaben zum Vergleichen von PCs. Eine Vorgabe gilt nur für den Benchmark; jeder Benchmark läuft mit V-Sync aus und ohne Bildratenlimit.",
+ "Run benchmark": "Benchmark starten",
+ "Run": "Starten",
+ "The game starts again into a new game of its own (your saves are not opened), runs through the Market, Hyrule Field and Zora's Domain, then starts again into your game and shows the results. About three minutes.": "Das Spiel startet neu in ein eigenes neues Spiel (deine Spielstände werden nicht geöffnet), läuft durch den Marktplatz, die Hylianische Steppe und Zoras Reich, startet dann wieder in dein Spiel und zeigt die Ergebnisse. Etwa drei Minuten.",
+ "The game starts again into the benchmark, then back into your game. Unsaved progress is lost. Run it?": "Das Spiel startet neu in den Benchmark und danach wieder in dein Spiel. Nicht gespeicherter Fortschritt geht verloren. Starten?",
+ "Last results": "Letzte Ergebnisse",
+ "Show": "Anzeigen",
+ "Shows the results of the last benchmark.": "Zeigt die Ergebnisse des letzten Benchmarks.",
+ "1280x720, with no upscaler and no frame generation. Your own settings are not changed.": "1280x720, ohne Upscaler und ohne Frame Generation. Deine eigenen Einstellungen bleiben unverändert.",
+ "1920x1080, with no upscaler and no frame generation. Your own settings are not changed.": "1920x1080, ohne Upscaler und ohne Frame Generation. Deine eigenen Einstellungen bleiben unverändert.",
+ "2560x1440, with no upscaler and no frame generation. Your own settings are not changed.": "2560x1440, ohne Upscaler und ohne Frame Generation. Deine eigenen Einstellungen bleiben unverändert.",
+ "3840x2160, with no upscaler and no frame generation. Your own settings are not changed.": "3840x2160, ohne Upscaler und ohne Frame Generation. Deine eigenen Einstellungen bleiben unverändert."
 }

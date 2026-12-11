@@ -51,7 +51,7 @@ A switch is an environment variable the game reads ([how switches work](referenc
   file mapped into memory). There the module or function that does it allows it (`#[allow(unsafe_code)]`, as
   `switch2.rs`'s `mod os` and `sys.rs` do), and each `unsafe` block has a `// SAFETY:` comment saying why it holds
   (one may cover a short run of plain calls). Everything else is safe Rust. The workspace also asks for docs on every
-  public item; clippy runs with warnings as errors, and rustfmt checks the layout (`tests/test_lifter.py`). A new
+  public item; clippy runs with warnings as errors, and rustfmt checks the layout (`mise run rust`, CI's `rust` job). A new
   crate is named in its pull request and pinned in `Cargo.lock`. No player's build runs Python.
 - **Python runs with `-I`.** It is for the development tools and the checks. Tests use the standard library only; a
   check that needs a package (unicorn, numpy) declares it. Line endings are LF (`.gitattributes`; `*.bat` files are

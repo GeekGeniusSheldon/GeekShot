@@ -33,19 +33,19 @@ use super::slots::Slots;
 /// Life rules (damage taken, dealt, actor life), every mod's together.
 pub const RULES_MAX: usize = 1024;
 /// Life rules of one mod.
-pub const RULES_PER_MOD: usize = 64;
+pub const RULES_PER_MOD: usize = 512;
 /// The most a scale, an add, a min or a max of a life rule may be.
 pub const RULE_LIMIT: i64 = 1000;
 /// An actor type's name, at most this many bytes.
 pub const TYPE_MAX: usize = 63;
 /// Skipped events of one mod.
-pub const SKIPS_PER_MOD: usize = 64;
+pub const SKIPS_PER_MOD: usize = 256;
 /// Heal, fall and rupee rules, every mod's together.
 pub const SCALES_MAX: usize = 256;
 /// Of one mod.
-pub const SCALES_PER_MOD: usize = 64;
+pub const SCALES_PER_MOD: usize = 256;
 /// Bottle rules of one mod.
-pub const BOTTLES_PER_MOD: usize = 64;
+pub const BOTTLES_PER_MOD: usize = 256;
 
 const REWARD_CLAIM: &str = "items.rewards";
 const PRICE_CLAIM: &str = "items.prices";

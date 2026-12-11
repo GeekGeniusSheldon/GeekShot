@@ -18,15 +18,19 @@ Builds the same Eden IR/SPIR-V and Sirit sources as the renderer, with its compa
 """
 # SPDX-License-Identifier: GPL-3.0-or-later
 import argparse
-import concurrent.futures
-import os
 from pathlib import Path
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 
-RUN_ALL_ARGS = ["--cxx", "{cxx}", "--headers", "{spirv_headers}", "--spirv-val", "{spirv_val}"]
+sys.path.insert(0, str(Path(__file__).resolve().parent))   # (python -I leaves this folder off the path)
+import check_libs  # noqa: E402
+import fixture_build  # noqa: E402
+
+RUN_ALL_ARGS = ["--cxx", "{cxx}", "--headers", "{spirv_headers}", "--spirv-val", "{spirv_val}",
+                "--lib", "{lib:recompiler}"]
 # (spirv-val: SPIRV-Tools comes with the Linux runner's packages, not on Windows)
 RUN_ALL_SKIP = {"windows": "needs spirv-val: checked on Linux"}
 
@@ -49,31 +53,18 @@ DIM_BUFFER, UNIFORM_CONSTANT, DECORATION_BINDING, DECORATION_NON_UNIFORM = 5, 0,
 CASES = 28   # (12 programs, each plain and nonuniform; texbuf-1, texbuf-2, mixed-1 and mixed also with fetch bounds)
 
 
-def build_fixture(cxx, flags, sources, exe):
-    """What one compiler call with every source builds, made one object a source, as many at once as there are CPUs,
-    then linked: the same program, faster, and each object one a compiler cache can keep"""
-    (exe.parent / 'obj').mkdir()
-    objs = [exe.parent / 'obj' / ('%03d.o' % i) for i in range(len(sources))]
-    with concurrent.futures.ThreadPoolExecutor(os.cpu_count() or 2) as pool:
-        list(pool.map(lambda job: subprocess.run([cxx, *flags, '-c', str(job[0]), '-o', str(job[1])], check=True),
-                      zip(sources, objs)))
-    subprocess.run([cxx, *map(str, objs), '-o', str(exe)], check=True)
-
-
 def emit(args, tree, folder):
     """The fixture built against tree's back end and run into folder: {case: (Info's counts by kind) or 'refused: ...'}"""
     vk = tree / 'gpu/vk'
-    sources = sorted({p for directory in ('eden/shader_recompiler/backend/spirv',
-                      'eden/shader_recompiler/frontend/ir', 'eden/shader_recompiler/ir_opt', 'sirit/src')
-                      for p in (vk / directory).rglob('*.cpp')})
     flags = ['-std=c++20', '-include', str(vk / 'compat' / 'longshot_env.h'), '-O1', '-D_CRT_SECURE_NO_WARNINGS',
              '-DVK_NO_PROTOTYPES', '-DMKWVK_INCLUDES=2']
     for header in ('algorithm', 'cstdio', 'cstdlib', 'cstring', 'functional', 'string', 'vector'):
         flags += ['-include', header]
     flags += ['-I' + str(p) for p in (vk / 'compat', tree / 'gpu/compat', vk / 'eden',
-              tree / 'gpu/third_party/suyu', vk / 'sirit/include', vk / 'sirit/src', args.headers)]
+              vk / 'sirit/include', vk / 'sirit/src', args.headers)]
     exe = folder / 'fixture.exe'
-    build_fixture(args.cxx, flags, [ROOT / 'tests/image_arrays_ir.cpp', *sources], exe)
+    lib = check_libs.inputs('recompiler', args.cxx, args.headers, given=args.lib, tree=tree)
+    fixture_build.build_fixture(args.cxx, flags, [ROOT / 'tests/image_arrays_ir.cpp'], exe, libs=lib)
     modules = folder / 'modules'
     run = subprocess.run([str(exe), str(modules)], check=True, capture_output=True, text=True)
     cases = {}
@@ -181,6 +172,8 @@ def main():
     parser.add_argument('--tree', type=Path, default=ROOT, help='the checkout whose back end is tested')
     parser.add_argument('--base-tree', type=Path, help='a checkout whose single-descriptor modules must be the same')
     parser.add_argument('--keep', type=Path, help='a folder to copy the modules to')
+    parser.add_argument('--lib', help='librecompiler.a for this checkout (tests/check_libs.py; built here when not '
+                        'given, and for another --tree)')
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix='image-arrays-') as temp:
         folder = Path(temp).resolve()

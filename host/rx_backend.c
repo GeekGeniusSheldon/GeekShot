@@ -220,7 +220,8 @@ static int64_t collect_in(const uint64_t (*ranges)[2], int nranges, uint32_t **p
         vector = !(e && env_value_off(e));   /* (the switches' one rule: =0, false, off, no or empty turn it off) */
         if (__atomic_compare_exchange_n(&vector_on, &unread, vector, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED))
             hos_log("mem: the write marks' walk: %s", vector ? "256 marks a test, else 64, in " MARKS_LOADS " (HOS_COLLECT_VECTOR=0: word loads)"
-                                                             : "word loads (HOS_COLLECT_VECTOR=0)");
+                                                             : "word loads (HOS_COLLECT_VECTOR=0); where the summary walk is on "
+                                                               "(HOS_COLLECT_SUMMARY), its check of a taken group's rest in " MARKS_LOADS);
     }
 #endif
     size_t n = 0, cap = 4096;
@@ -289,15 +290,140 @@ static int64_t collect_in(const uint64_t (*ranges)[2], int nranges, uint32_t **p
     *pages = out;
     return (int64_t)n;
 }
+/* The summary walk (HOS_COLLECT_SUMMARY, on unless =0): the marks of a group of 256 pages are read only where the
+   group's summary byte is set (rt/a64.h A64_DIRTY_SUM). Every writer sets a page's mark, then its group's byte, with
+   release stores; the lifted code sets its first page's group's alone, so a group's byte answers for its window, its 256
+   pages and the next group's first page. The walk takes the byte of each group whose window meets the ranges (an acquire
+   exchange to 0, before any of its marks is read), so every mark set before the byte it took is seen, and a byte set after
+   it stays for the next walk; it walks the parts of the ranges in those windows with collect_in (in address order, the
+   pages as collect_in finds them); then for each byte it took it reads the whole window again and sets the byte back if a
+   mark is left in it (a page outside the ranges, or one marked again since it was taken), so that mark is not lost to the
+   next walk. A group the ranges share is taken once and walked for each range. What it finds: every page whose mark was
+   set before the walk, as collect_in would; a mark set while it walks may be left to the next walk where collect_in would
+   have taken it (a page not yet passed whose group was passed). Ranges out of order, or overlapping, take collect_in's
+   own walk. The byte's clearing before the read is why walks must not overlap: one walk at a time here (the renderer's
+   capture_scan and memory_collect_written already take one lock, collect_mu; this one holds the host to it whoever calls).
+   What a walk promises: a store is published to the walks once its writer has set its group's byte, and a walk finds
+   every store published before it starts. A page's mark seen alone (host_page_written) before its byte is set is a store
+   not yet published, as a store whose mark is not yet set is for collect_in: the first walk after its byte finds it. The
+   renderer's one reader of marks alone, late_read_same (gpu/vk/vk_memory.cpp), takes a set mark as a reason to wait as
+   before, and waits on no walk to report it.
+   The bytes read: one per 256 marks, about 1/256 of collect_in's, where few groups are written; on a Steam Deck the
+   marks of the GPU's ~2 GB did not stay in the 4 MB cache between walks.
+   The order is the marks' own: many writers store 1 to a group's byte as they do to a page's mark, and the take reads
+   one of those stores, as a page's exchange reads one writer's mark. What orders a writer's marks before the take that
+   read another writer's later store to the byte is the CPU's model (x86-64's TSO; on arm64 a release store is ordered
+   after the writer's own stores, and coherence orders the two stores to the byte), the same that orders a page's data
+   before the exchange of a mark two writers stored, not C11's release sequence, which a plain store from another thread
+   ends (a writer's read-modify-write of the byte would carry it, at the cost of a locked instruction in every lifted
+   store). marks_any reads the marks in the vector walk's loads, as collect_in does; it only decides whether to set the
+   byte back, and a mark it misses was stored after the read, so with its byte after it, which then stays set */
+static int collect_summary_wanted(void) {
+    static int summary_on = -1;
+    int summary = __atomic_load_n(&summary_on, __ATOMIC_RELAXED);
+    if (summary < 0) {
+        const char *e = getenv("HOS_COLLECT_SUMMARY");
+        int unread = -1;
+        summary = !(e && env_value_off(e));   /* (the switches' one rule: =0, false, off, no or empty turn it off) */
+        if (__atomic_compare_exchange_n(&summary_on, &unread, summary, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
+            /* (where this run's A/B names the switch with the other side's value, a walk may take that side: the line
+               says so, not this walk's choice; an HOS_AB the parser refused runs no A/B, and says so itself) */
+            int ab_value = 0;
+            const int in_ab = hos_ab_names("HOS_COLLECT_SUMMARY", &ab_value) && !!ab_value != summary;
+            hos_log("mem: the write marks' summary: %s%s",
+                    summary ? "a group of 256 marks read where its byte is set (HOS_COLLECT_SUMMARY=0: every mark)"
+                            : "off, every mark of the ranges read (HOS_COLLECT_SUMMARY=0)",
+                    in_ab ? "; that is its normal value: HOS_AB alternates it between walks" : "");
+        }
+    }
+    /* (exact either way, so HOS_AB may flip it between walks: host/hos_ab.c) */
+    return hos_ab_value("HOS_COLLECT_SUMMARY", summary);
+}
+/* (any mark of pages [p, p1) set? At most a window's 257. In the vector walk's loads where it is built (asm reads, which
+   race nothing in the C model: see the vector walk's comment), whether or not HOS_COLLECT_VECTOR has the walk use them;
+   elsewhere one relaxed atomic load a mark, as writers store them atomically) */
+static int marks_any(uint64_t p, uint64_t p1) {
+#if HOS_MARKS_VECTOR
+    for (; p < p1; p += 64)
+        if (marks_from(p, p1)) return 1;
+#else
+    for (; p < p1; p++)
+        if (__atomic_load_n(&A64_DIRTY[p], __ATOMIC_RELAXED)) return 1;
+#endif
+    return 0;
+}
+static int64_t collect_sum(const uint64_t (*ranges)[2], int nranges, uint32_t **pages) {
+    static char busy;
+    while (__atomic_test_and_set(&busy, __ATOMIC_ACQUIRE)) {
+    }
+    /* (under busy: the parts to walk and the groups taken, kept between walks) */
+    static uint64_t (*part)[2];
+    static uint64_t *taken;
+    static size_t part_cap, taken_cap;
+    size_t nparts = 0, ntaken = 0;
+    const uint64_t g = (uint64_t)1 << A64_DIRTY_SUM_SHIFT;
+    uint64_t last = 0, prev_hi = 0;   /* (the group last taken, once one is: taken[ntaken - 1]; the last range's end) */
+    int64_t n;
+    for (int r = 0; r < nranges; r++) {
+        if (ranges[r][0] < prev_hi || ranges[r][1] < ranges[r][0]) {   /* (out of order or overlapping: the whole walk) */
+            for (size_t i = 0; i < ntaken; i++) __atomic_store_n(&A64_DIRTY[A64_DIRTY_PAGES + taken[i]], 1, __ATOMIC_RELEASE);
+            n = collect_in(ranges, nranges, pages);
+            __atomic_clear(&busy, __ATOMIC_RELEASE);
+            return n;
+        }
+        prev_hi = ranges[r][1];
+        const uint64_t hi = ranges[r][1] < hos_guest_size() ? ranges[r][1] : hos_guest_size();
+        uint64_t p0 = ranges[r][0] >> 12, p1 = (hi + 4095) >> 12;
+        if (p1 > A64_DIRTY_PAGES) p1 = A64_DIRTY_PAGES;
+        uint64_t next = p0;   /* (the first page of the range not yet given a part) */
+        for (uint64_t c = p0 ? (p0 - 1) >> A64_DIRTY_SUM_SHIFT : 0; p0 < p1 && c << A64_DIRTY_SUM_SHIFT < p1; c++) {
+            /* (a group before the last one taken was decided for the range before, which shares a page with this one: in
+               order, the ranges meet such a group's window only at that page, which the range before walked if it was taken) */
+            if (ntaken && c < last) continue;
+            if (!ntaken || c != last) {
+                uint8_t *s = &A64_DIRTY[A64_DIRTY_PAGES + c];
+                if (!__atomic_load_n(s, __ATOMIC_RELAXED) || !__atomic_fetch_and(s, 0, __ATOMIC_ACQUIRE)) continue;
+                if (ntaken == taken_cap)
+                    taken = hos_xrealloc(taken, (taken_cap = taken_cap ? 2 * taken_cap : 1024) * sizeof *taken, "mem: the marks' summary");
+                taken[ntaken++] = last = c;
+            }
+            const uint64_t w0 = c << A64_DIRTY_SUM_SHIFT, w1 = w0 + g + 1 < A64_DIRTY_PAGES ? w0 + g + 1 : A64_DIRTY_PAGES;
+            const uint64_t a = w0 > next ? w0 : next, b = w1 < p1 ? w1 : p1;
+            if (a >= b) continue;
+            next = b;
+            if (nparts && part[nparts - 1][1] == a << 12) {   /* (the window after the last part's: one part) */
+                part[nparts - 1][1] = b << 12;
+                continue;
+            }
+            if (nparts == part_cap)
+                part = hos_xrealloc(part, (part_cap = part_cap ? 2 * part_cap : 1024) * sizeof *part, "mem: the marks' summary");
+            part[nparts][0] = a << 12, part[nparts][1] = b << 12;
+            nparts++;
+        }
+    }
+    n = collect_in((const uint64_t (*)[2])part, (int)nparts, pages);
+    /* (a mark left in a window it took: the byte back, after the read that saw it) */
+    for (size_t i = 0; i < ntaken; i++) {
+        const uint64_t w0 = taken[i] << A64_DIRTY_SUM_SHIFT, w1 = w0 + g + 1 < A64_DIRTY_PAGES ? w0 + g + 1 : A64_DIRTY_PAGES;
+        if (marks_any(w0, w1)) __atomic_store_n(&A64_DIRTY[A64_DIRTY_PAGES + taken[i]], 1, __ATOMIC_RELEASE);
+    }
+    __atomic_clear(&busy, __ATOMIC_RELEASE);
+    return n;
+}
 static int64_t host_collect(uint32_t **pages) {
     static uint64_t (*ranges)[2];
     if (!ranges) ranges = malloc(sizeof *ranges * 4096);
-    return collect_in(ranges, hos_gpu_guest_ranges(ranges, 4096), pages);
+    const int n = hos_gpu_guest_ranges(ranges, 4096);
+    return collect_summary_wanted() ? collect_sum(ranges, n, pages) : collect_in(ranges, n, pages);
 }
 /* (only within the given guest ranges: the submit-time capture of the mirrored pools, a small part of the 20 ms the
    whole collection takes) */
-static int64_t host_collect_in(const uint64_t (*ranges)[2], int n, uint32_t **pages) { return collect_in(ranges, n, pages); }
-/* (version 97) one page's mark, read and left as it is (the collection reads and clears them: collect_in) */
+static int64_t host_collect_in(const uint64_t (*ranges)[2], int n, uint32_t **pages) {
+    return collect_summary_wanted() ? collect_sum(ranges, n, pages) : collect_in(ranges, n, pages);
+}
+/* (version 97) one page's mark, read and left as it is (the collection reads and clears them: collect_in, collect_sum; a
+   mark set here may be a store whose group's byte is not set yet, which the first walk after it finds: see the summary
+   walk's comment) */
 static int host_page_written(uint64_t page) {
     if (page >= A64_DIRTY_PAGES || page >= (hos_guest_size() + 4095) >> 12) return -1;
     return __atomic_load_n(&A64_DIRTY[page], __ATOMIC_ACQUIRE) ? 1 : 0;
@@ -569,6 +695,8 @@ char *hos_clipboard_take(void) {
 }
 
 int nvn_output_preview_request(uint32_t width, uint32_t height);
+int nvn_program_bound(uint64_t serial);   /* (host/nvn_native.c) */
+int nvn_gpu_snapshot(uint64_t gpu, void *dst, uint64_t n);   /* (host/nvn_native.c) */
 #ifdef _WIN32
 static uintptr_t host_vulkan_loader_proc(void) {
     HMODULE loader = LoadLibraryExA("vulkan-1.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
@@ -675,6 +803,8 @@ static const MkwVkHost vk_host = {
     .output_picture = host_output_picture,   /* (version 96, longshot) */
     .page_written = host_page_written,   /* (version 97, longshot: one page's write mark, for a read of a page under repair) */
     .ui_hits = hos_display_ui_hits,   /* (version 100, longshot: a click over a UI window is the UI's, the same files) */
+    .nvn_program_bound = nvn_program_bound,   /* (version 103, longshot: a released program's code kept while a recording binds it) */
+    .nvn_gpu_snapshot = nvn_gpu_snapshot,   /* (version 103, longshot: and read by a copy that holds the mapping, commits nothing) */
 };
 
 static const MkwVkRenderer *vk;   /* the Vulkan back end, when it was chosen and started */

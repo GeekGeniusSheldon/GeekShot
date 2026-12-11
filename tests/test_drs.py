@@ -564,6 +564,10 @@ static void test_drs_min_scale_floors() {
         CHECK(snap_scale(u, 7, true) == 4167);
         CHECK(snap_scale(u, 7, false) == 5000);
     }
+    // Fixed stops 58% (5), 83% (8), and 92% (9) stay intact under Off, matching FSR 3.1.
+    CHECK(snap_scale(ur::OFF, 5, false) == 5833);
+    CHECK(snap_scale(ur::OFF, 8, false) == 8333);
+    CHECK(snap_scale(ur::OFF, 9, false) == 9167);
     CHECK(snap_scale(ur::DLSS, 7, false) == 5000);
     CHECK(snap_scale(ur::GAME, 7, false) == 5000);
 }

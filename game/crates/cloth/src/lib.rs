@@ -178,6 +178,8 @@ pub fn callbacks() -> Vec<(&'static str, SiteFn)> {
     if m == Mode::Off {
         return v;
     }
+    // (the CPU level build.rs compiled the kernels for: a build's log says which, #3439)
+    host_sys::log::info(&format!("cloth: the native kernels are compiled for {}", env!("CLOTH_KERNELS_CPU")));
     v.extend_from_slice(ENGINE);
     if m == Mode::Check {
         let mut missing = ENDS_MISSING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);

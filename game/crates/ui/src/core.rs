@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::anim::{Group, Look, Motion, NodeAnim, prop};
-use crate::atlas::Atlas;
+use crate::atlas::{Atlas, Miss};
 use crate::doc::{ImageRef, ModDoc};
 use crate::draw::{DrawList, Frame, ImageInfo, RootGroup, Texture, Transform, root};
 use crate::events::{Event, Kind as Ev, Payload};
@@ -232,8 +232,11 @@ struct Root {
     dirty: bool,
     /// Painted again this tick, not laid out (an animation steps).
     repaint: bool,
+    /// The glyphs that found no room in its last paint, each once: its lists lack them until it is painted again with
+    /// room ([`Atlas::finish_frame`]'s `short`).
+    short: Vec<Miss>,
     shown: bool,
-    /// A window laid out with its title bar, and with room for its pop-out box (`titleBar` and `popOut` not false), as
+    /// A window laid out with its title bar, and with room for its pop-out box (`titleBar` not false, `popOut` true), as
     /// it was last painted: what a click is tested against until its new props are laid out and painted.
     titled: bool,
     poppable: bool,
@@ -250,6 +253,7 @@ impl Default for Root {
             density: 1.0,
             dirty: false,
             repaint: false,
+            short: Vec::new(),
             shown: false,
             titled: true,
             poppable: true,
@@ -527,6 +531,22 @@ fn look_of(l: &crate::layout::Laid) -> Look {
     k.0[prop::SIZE] =
         [size.width.into_option().unwrap_or(f32::NAN), size.height.into_option().unwrap_or(f32::NAN), 0.0, 0.0];
     k
+}
+
+/// The atlas pages a painted root draws from: its list's, and its titles' drawn in the host's banner (`bar`).
+fn pages_of(p: &Painted) -> impl Iterator<Item = u32> + '_ {
+    p.list.textures.iter().chain(&p.bar.textures).filter_map(|t| match t {
+        Texture::Page(id) => Some(*id),
+        _ => None,
+    })
+}
+
+/// The atlas pages held by exits, whose lists cannot be painted again.
+fn exit_pages(ghosts: &[Ghost]) -> impl Iterator<Item = u32> + Clone + '_ {
+    ghosts.iter().flat_map(|g| &g.list.textures).filter_map(|t| match t {
+        Texture::Page(id) => Some(*id),
+        _ => None,
+    })
 }
 
 fn inside(r: [f32; 4], p: [f32; 2]) -> bool {
@@ -1133,6 +1153,7 @@ impl Core {
     fn mod_gone(&mut self, s: u32) {
         self.mods.remove(&s);
         let gone: Vec<Ghost> = self.ghosts.extract_if(.., |g| g.key.0 == s).collect();
+        self.roots_gone |= !gone.is_empty();
         for g in gone {
             self.release_images(&g.images);
         }
@@ -1370,6 +1391,7 @@ impl Core {
     /// One present: the input acted on, what changed laid out and painted; a new frame, or `None` when the last one
     /// stands.
     pub fn tick(&mut self, input: &Input, w: u32, h: u32) -> Option<Frame> {
+        self.atlas.advance_tick();
         if [w, h] != self.size {
             self.size = [w, h];
             PICTURE.store(u64::from(w) << 32 | u64::from(h), std::sync::atomic::Ordering::Relaxed);
@@ -1486,7 +1508,8 @@ impl Core {
         // (a held item moved on: its list painted again)
         self.reorder_step(input, &order);
         let hidden = self.mark_dirty(&order);
-        let any_dirty = self.roots.values().any(|r| r.dirty || r.repaint);
+        // (a repack due: its frame comes, or a glyph that found no room stays missing)
+        let any_dirty = self.roots.values().any(|r| r.dirty || r.repaint) || self.atlas.repack_due();
         // (the density easing: the same lists, moved and scaled again, and once more as it ends)
         let dense = self.dense.is_some();
         if dense && self.dense_now().is_none() {
@@ -1524,6 +1547,7 @@ impl Core {
         let (pages, dropped_pages) = self.take_pages();
         self.events_after_paint();
         let f = self.build_frame(w, h, &order, &fillers, hud_end, hosted, pages, dropped_pages);
+        self.atlas.finish_frame(&f.list, exit_pages(&self.ghosts), self.roots.values().map(|r| r.short.as_slice()));
         self.work.frames += 1;
         self.finish_output(input);
         self.last = input.clone();
@@ -1705,7 +1729,7 @@ impl Core {
         if !can {
             self.pop_want.clear();
         }
-        // (a window its mod gave `titleBar={false}` or `popOut={false}` since it popped out: back in the picture, where
+        // (a window its mod gave `titleBar={false}` or took its `popOut` away since it popped out: back in the picture, where
         //  it was, as its pop-in box brings it back; its place is kept in `pop_want` until it is put back below)
         let kept_in: Vec<Key> = self
             .pop_want
@@ -1715,7 +1739,7 @@ impl Core {
                 self.mods
                     .get(&k.0)
                     .and_then(|d| d.nodes.get(&k.1))
-                    .is_some_and(|n| n.props.no_title_bar || n.props.no_pop_out)
+                    .is_some_and(|n| n.props.no_title_bar || !n.props.pop_out)
             })
             .collect();
         for p in input.popouts.iter().filter(|p| p.close) {
@@ -1860,7 +1884,7 @@ impl Core {
                     .mods
                     .get(&w.0)
                     .and_then(|d| d.nodes.get(&w.1))
-                    .is_some_and(|n| n.props.no_pop_out || n.props.no_title_bar)
+                    .is_some_and(|n| !n.props.pop_out || n.props.no_title_bar)
                 {
                     return;
                 }
@@ -2087,23 +2111,25 @@ impl Core {
         hidden
     }
 
-    /// The atlas pages every kept list (and every exit's) draws from: this frame's too.
+    /// The atlas pages every exit's list and every kept list (its banner titles' too) draws from: this frame's too. A
+    /// repack due lets go of the pages no exit draws from (an exit's list is not painted again) first; then every kept
+    /// root is painted again in this frame, those whose glyphs all found no room too.
     fn touch_kept_pages(&mut self) {
         self.atlas.begin_frame();
-        for r in self.roots.values() {
-            if !r.dirty {
-                for t in &r.painted.list.textures {
-                    if let Texture::Page(p) = t {
-                        self.atlas.touch(*p);
-                    }
-                }
-            }
+        for p in exit_pages(&self.ghosts) {
+            self.atlas.touch(p);
         }
-        for g in &self.ghosts {
-            for t in &g.list.textures {
-                if let Texture::Page(p) = t {
-                    self.atlas.touch(*p);
-                }
+        let repacked = !self.atlas.repack().is_empty();
+        for r in self.roots.values_mut() {
+            if r.dirty {
+                continue;
+            }
+            if repacked {
+                r.repaint = true;
+                continue;
+            }
+            for p in pages_of(&r.painted) {
+                self.atlas.touch(p);
             }
         }
     }
@@ -2286,41 +2312,24 @@ impl Core {
         }
     }
 
-    /// The atlas's new and evicted pages; an evicted page a kept list still draws from: those roots painted again
-    /// (and the pages that takes added).
+    /// The atlas's pages, with what changed of them, and those let go. A page let go that a kept list still draws from:
+    /// that root painted again first (until no more go), so the one take has every page this frame made or changed.
     fn take_pages(&mut self) -> (Vec<crate::draw::PageInfo>, Vec<u32>) {
-        let (pages, dropped_pages) = self.atlas.take();
-        if !dropped_pages.is_empty() {
+        let mut seen = 0;
+        while self.atlas.dropped().len() > seen {
+            let gone = self.atlas.dropped()[seen..].to_vec();
+            seen += gone.len();
             let again: Vec<Key> = self
                 .roots
                 .iter()
-                .filter(|(_, r)| {
-                    r.painted.list.textures.iter().any(|t| matches!(t, Texture::Page(p) if dropped_pages.contains(p)))
-                })
+                .filter(|(_, r)| pages_of(&r.painted).any(|p| gone.contains(&p)))
                 .map(|(k, _)| *k)
                 .collect();
             for k in again {
                 self.repaint(k);
             }
         }
-        let (mut pages, dropped_pages) = if dropped_pages.is_empty() {
-            (pages, dropped_pages)
-        } else {
-            let (more, also) = self.atlas.take();
-            let mut p = pages;
-            for m in more {
-                if let Some(x) = p.iter_mut().find(|x| x.id == m.id) {
-                    *x = m;
-                } else {
-                    p.push(m);
-                }
-            }
-            let mut d = dropped_pages;
-            d.extend(also);
-            (p, d)
-        };
-        pages.retain(|p| !dropped_pages.contains(&p.id));
-        (pages, dropped_pages)
+        self.atlas.take()
     }
 
     /// The frame: each shown root's lists and group (the exits of HUD roots after the HUD roots, the windows' last),
@@ -2856,19 +2865,29 @@ impl Core {
             _ => self.roots.get(&k).map_or([0.0, 0.0], |r| r.at),
         };
         let chrome =
-            self.mods.get(&k.0).and_then(|d| d.nodes.get(&k.1)).map(|n| (n.props.no_title_bar, n.props.no_pop_out));
+            self.mods.get(&k.0).and_then(|d| d.nodes.get(&k.1)).map(|n| (n.props.no_title_bar, n.props.pop_out));
         let r = self.roots.entry(k).or_default();
         r.layout = lay;
         r.at = at;
         r.surface = surface;
-        (r.titled, r.poppable) = chrome.map_or((true, true), |(no_bar, no_pop)| (!no_bar, !no_bar && !no_pop));
+        (r.titled, r.poppable) = chrome.map_or((true, false), |(no_bar, pop)| (!no_bar, !no_bar && pop));
         if self.retarget(k) {
             // (laid out at the size it eases from, not at the one it eases to)
             self.relayout_avail(k, surface, cascade, avail);
         }
     }
 
+    /// Paints root `k` again ([`Self::paint_lists`]), and keeps the glyphs it found no atlas room for.
     fn repaint(&mut self, k: Key) {
+        let mark = self.atlas.miss_mark();
+        self.paint_lists(k);
+        let short = self.atlas.misses_since(mark);
+        if let Some(r) = self.roots.get_mut(&k) {
+            r.short = short;
+        }
+    }
+
+    fn paint_lists(&mut self, k: Key) {
         let bar = self.bar_of(k);
         let popout = match self.pop_box(k) {
             None => 0,

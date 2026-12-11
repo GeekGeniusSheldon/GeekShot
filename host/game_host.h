@@ -456,8 +456,10 @@ int hos_input_movie_playing(void);
 int hos_input_movie_action(int live, int *dropped);
 /* The action the game took, recorded (0 none). */
 void hos_input_movie_action_taken(int a);
-/* Link's position after his update: 1 with `to` when he is to be put back there. */
-int hos_input_movie_link(const float pos[3], float to[3]);
+/* Link's position and facing (radians, atan2 of his facing's x and z; NaN when not read) after his update: 1 with
+   `to` when he is to be put there, and `*to_face` the facing to turn him to (NaN: left as it is). */
+int hos_input_movie_link(const float pos[3], float face, const float *vel, float to[3], float *to_face, float to_vel[3],
+                         int *exact);
 /* The game clock in 60ths while a recording runs, else -1 (hos.h). */
 double hos_input_movie_clock(void);
 /* Recording: a menu choice of the mouse's (kind 1 a focus change, `button`; 2 an item choice, `key`). */
@@ -521,9 +523,10 @@ int hos_romfs_case(const char *rel, char *out, size_t cap);
 /* ---- files (host/nn_fs.c, host/game_host.c) */
 /* A file written whole or not at all (`<path>.hosnew` written, flushed and moved over `path`): 1, or 0. */
 int hos_write_whole(const char *path, const void *data, size_t size);
-/* A change of the trust file asked of the builder (a confined game cannot write it): 1 kept, 0
-   refused or failed, -1 no builder. */
-int hos_trust_set(const char *id, const char *key, const char *value);
+/* A change of the trust file asked of the builder (a confined game cannot write it), for the copy of the mod `from`
+   names (its "from"; NULL none, the builder's own): 1 kept, 0 refused or failed (also when the profile has no copy of
+   the mod), 2 not made, the builder finding another copy of the mod in the profile, -1 no builder. */
+int hos_trust_set(const char *id, const char *key, const char *value, const char *from);
 /* host/control.h: a control bridge client the builder handed over (an fd or a handle), the bridge's: 1 taken. */
 int hos_control_adopt(intptr_t h);
 /* A host path's part under the RomFS folder (a pointer into `path`), null when it is not in it. */
@@ -591,6 +594,8 @@ int hos_site_present_event_poll(Ctx *c);
 int hos_site_frame_limiter_wait(Ctx *c);
 /* `present.pollSleep`, the next sleep counted as the present poll's. */
 int hos_site_present_poll_sleep(Ctx *c);
+/* `shadow.characterSide`, a character's shadow map side rounded up to a multiple of 64 (HOS_SHADOW_SIDE). */
+int hos_site_shadow_character_side(Ctx *c);
 /* `present.queueWait`, the presentation thread's idle wait watched. */
 int hos_site_present_queue_wait(Ctx *c);
 /* `present.preAcquire`, the preview window published or swapped back. */

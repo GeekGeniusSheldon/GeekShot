@@ -200,7 +200,7 @@ fn xess_cache_sidecar_supported(game: &Path) -> bool {
 /// The renderer's cache files a runtime seeds, publishes and gives back (gpu/vk, `cache_path`'s): what a preparation or
 /// a run makes that any folder of the same [`CacheStamp`] and drivers can use. Besides them, the pipeline cache's play
 /// files (`longshot_vk_pipelines_play_<n>.bin`).
-const SHARED: [&str; 23] = [
+const SHARED: [&str; 24] = [
     "longshot_programs.bin",
     "longshot_programs.idx",
     "longshot_programs.zst.bin",
@@ -213,6 +213,7 @@ const SHARED: [&str; 23] = [
     "longshot_pipelines.bin.predicted",
     "longshot_pipelines.bin.predicted_keys",
     "longshot_pipelines.bin.built",
+    "longshot_pipelines_drawn.bin",
     "longshot_computes.bin",
     "longshot_compute_variants.bin",
     "longshot_pipeline_states.bin",
@@ -227,15 +228,17 @@ const SHARED: [&str; 23] = [
 ];
 
 /// The renderer's files in the cache folder that are the folder's own, never shared: its driver's faults (the programs
-/// that driver is not asked for there), its markers of a preparation or a load under way, the ASTC blocks' kinds its
+/// that driver is not asked for there), its markers of a preparation or a load under way and what a start before the
+/// title cost on this PC (gpu/vk/load_default.h start_cost_path), the ASTC blocks' kinds its
 /// runs learned (#3259: kept by the folder, as before it was listed here).
 #[cfg_attr(not(test), allow(dead_code))]
-const OWN: [&str; 6] = [
+const OWN: [&str; 7] = [
     "longshot_driver_faults.txt",
     "longshot_prepare_skipped",
     "longshot_driver_env.txt",
     "longshot_load_start.txt",
     "longshot_load_start.txt.waited",
+    "longshot_load_start_cost.txt",
     "longshot_astc_kinds.bin",
 ];
 

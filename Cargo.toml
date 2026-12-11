@@ -37,6 +37,7 @@ members = [
     "game/crates/game-core",
     "game/crates/cloth",
     "game/crates/occ-raster",
+    "game/crates/hos-sync",
     "game/crates/site-table",
     "game/crates/game-sites",
     "game/crates/schema",
@@ -46,6 +47,7 @@ members = [
     "game/crates/mod-format",
     "game/crates/mod-manifest",
     "game/crates/named-enum",
+    "game/crates/progress",
     "game/crates/strict-json",
     "game/crates/mods-stamp",
     "game/crates/code-mods",
@@ -119,6 +121,7 @@ host-sys = { path = "game/crates/host-sys" }
 game-core = { path = "game/crates/game-core" }
 cloth = { path = "game/crates/cloth" }
 occ-raster = { path = "game/crates/occ-raster" }
+hos-sync = { path = "game/crates/hos-sync" }
 game-sites = { path = "game/crates/game-sites" }
 schema = { path = "game/crates/schema" }
 content = { path = "game/crates/content" }
@@ -131,6 +134,7 @@ mod-format = { path = "game/crates/mod-format" }
 mod-manifest = { path = "game/crates/mod-manifest" }
 mod-archive = { path = "game/crates/mod-archive" }
 named-enum = { path = "game/crates/named-enum" }
+progress = { path = "game/crates/progress" }
 strict-json = { path = "game/crates/strict-json" }
 mods-stamp = { path = "game/crates/mods-stamp" }
 code-mods = { path = "game/crates/code-mods" }
@@ -183,8 +187,6 @@ lz4_flex = { version = "=0.14.0", default-features = false, features = ["std", "
 sha2 = "=0.10.9"
 # (modtool: a mod repo's signature, Ed25519 over longshot-repo.json, and its key in base64; verify only, no RNG)
 ed25519-dalek = { version = "=2.2.0", default-features = false, features = ["std"] }
-# (modtool: mod publish --new-key, an author's Ed25519 seed from the OS; already in the lock through rand_core)
-getrandom = "=0.2.17"
 base64 = "=0.23.1"
 # (release: the release key's ECDSA P-256 signature of SHA256SUMS checked, pure Rust)
 p256 = { version = "=0.13.2", default-features = false, features = ["ecdsa", "std"] }
@@ -196,6 +198,8 @@ jsonschema = { version = "=0.29.1", default-features = false }
 ab_glyph_rasterizer = "=0.1.10"
 crc32fast = "=1.5.5"
 flate2 = "=1.1.11"
+# (modtool: a git release fetched as its host's .tar.gz of the commit, so installing it needs no git; no xattrs)
+tar = { version = "=0.4.46", default-features = false }
 lzma-rs = "=0.3.0"
 png = "=0.18.1"
 ttf-parser = { version = "=0.25.1", default-features = false, features = ["std", "glyph-names"] }
@@ -324,7 +328,8 @@ panic = "abort"
 overflow-checks = false
 # (optimised across its crates, as one unit: the hooks call through guest, host-sys and game-sites on every hit, and
 # those small functions only inline across crates with LTO. The CPU level is the C's, given by the builder: rust.rs
-# cc_env's -Ctarget-cpu)
+# cc_env's -Ctarget-cpu; the game's Rust a release or from-source carries has none, Rust's baseline, and its cloth
+# kernels take theirs from LONGSHOT_CLOTH_CPU: game/crates/cloth/target_cpu.rs)
 # (thin, not fat: a cold build of the game's Rust here took 96 s thin against 210 s fat, and 86 s with release's own
 # settings, thin-local and 16 units)
 lto = "thin"

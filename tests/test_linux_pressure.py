@@ -11,10 +11,10 @@ nearly full and earlyoom killed the process. Checked here without a GPU or game:
   on entry and after 5 s idle, reclaims empty capture arena blocks on each pressure sample, and checks malloc_trim every 600 frames;
 - imports_give_back() acts once per sample, trims spare capture buffers to 32 MB and unpins idle unmirrored guest-pool imports
   for the shortfall less dead_import_bytes and evicted_import_bytes;
-- pipeline_cache_play() on Linux (<= 20 GB RAM or under pressure) drops ready programs' VkShaderModules whose pipelines were
-  built in the precompile, or made from the caches by the pass before the title of a start that loads at the game's create
-  calls (precompile_at_create), remade from longshot_programs.bin by program_cache_complete_graphics when play builds a new
-  pipeline variant, then runs malloc_trim(0).
+- pipeline_cache_play() on Linux (no room for the modules in the RAM, ram_budget.h, or under pressure) drops ready
+  programs' VkShaderModules whose pipelines were built in the precompile, or made from the caches by the pass before the
+  title of a start that loads at the game's create calls (precompile_at_create), remade from longshot_programs.bin by
+  program_cache_complete_graphics when play builds a new pipeline variant, then runs malloc_trim(0).
 
 python -I -B tests/test_linux_pressure.py [--cxx g++]
 """
@@ -100,8 +100,9 @@ def check_source():
     play = block(draw, "void pipeline_cache_play()")
     need("vk_draw.cpp: pipeline_cache_play()", play,
          ["#ifdef __linux__",
+          "const uint64_t total_bytes = (uint64_t)ram_total_mb() << 20;",   # (a cgroup's limit, not the host's MemTotal)
           "linux_pressure::should_drop_modules(total_bytes, over, setting_choice(s.keep_shader_modules).c_str(),\n"
-          "                                                setting_choice(s.drop_shader_modules).c_str())",
+          "                                                setting_choice(s.drop_shader_modules).c_str(), !programs_load_at_create())",
           "program_cache_drop_modules()",
           "if (dropped_modules) malloc_trim(0);"])
     if "vkDestroyPipelineCache" in play:

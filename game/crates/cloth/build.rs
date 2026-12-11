@@ -3,10 +3,11 @@
 //!
 //! C++ that needs nothing of the C++ runtime: no exceptions, no RTTI, no standard library linked (the game is linked by
 //! the C driver). No contraction of products into sums (the kernels' pragmas say so too: `-ffp-contract=fast` would
-//! override them). x86-64 at the level the rest of the game is built for ([`target_cpu`]: x86-64-v3 for a release,
-//! this CPU's for a build from source, builder/crates/build-compile/src/toolchain.rs), the kernels' SSE4.1, FMA and AVX2
-//! forms where it has them. The compiler is the one the builder hands cargo for the game's
-//! target (`CXX_<target>`, `build-compile`'s `cc_env`), else cc's default.
+//! override them). x86-64 at a level never above the rest of the game's ([`target_cpu`]: a checkout's game Rust's
+//! `-Ctarget-cpu`, the C's; else `LONGSHOT_CLOTH_CPU`, x86-64-v3 for a release and this PC's level for a build from
+//! source; else the target Rust's own features, Rust's x86-64 baseline for a plain `cargo test`), whose SSE4.1, FMA and
+//! AVX2 forms they take where it has them. The compiler is the one the builder hands cargo for the game's target
+//! (`CXX_<target>`, `build-compile`'s `cc_env`), else cc's default.
 
 const KERNELS: [&str; 13] = [
     "cloth_aabb",
@@ -37,9 +38,15 @@ fn main() {
         .warnings(false)
         // (GCC, where it is the C++ compiler: its note on the kernels' always_inline helpers)
         .flag_if_supported("-Wno-attributes");
-    if std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("x86_64") {
-        b.flag(format!("-march={}", target_cpu()));
-    }
+    // (the level the kernels are compiled for, said in the game's log by lib.rs's `callbacks`)
+    let level = if std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("x86_64") {
+        let cpu = target_cpu();
+        b.flag(format!("-march={cpu}"));
+        cpu
+    } else {
+        "the compiler's default".to_string()
+    };
+    println!("cargo:rustc-env=CLOTH_KERNELS_CPU={level}");
     for k in KERNELS {
         b.file(format!("kernels/{k}.cpp"));
     }
@@ -49,24 +56,22 @@ fn main() {
     b.compile("cloth_kernels");
 }
 
-/// The CPU level the Rust of the game is built for (its `-Ctarget-cpu`, which build-compile takes from the C's
-/// `-march`: `x86-64-v3` for a release, `native` for a build from source, `RX_MARCH`'s level), so the kernels run on
-/// every CPU the rest of the game does; `x86-64-v3` when cargo is run without one.
+mod target_cpu {
+    include!("target_cpu.rs");
+}
+
+/// The kernels' CPU level, so they run on every CPU the rest of the game does ([`target_cpu::level`]): the game
+/// Rust's `-Ctarget-cpu` (a checkout's build: the C's `-march`, from build-compile's `cc_env`), else
+/// [`target_cpu::LEVEL_VAR`]'s (a release's x86-64-v3; a build from source's `RX_MARCH` level, else its PC's), else
+/// the level of the target Rust's own features (a plain `cargo test` or `cargo build`: Rust's x86-64 baseline unless
+/// its flags say more). Nothing is probed on the PC compiling: every input is one cargo keys the build on.
 fn target_cpu() -> String {
     println!("cargo:rerun-if-env-changed=CARGO_ENCODED_RUSTFLAGS");
+    println!("cargo:rerun-if-env-changed={}", target_cpu::LEVEL_VAR);
     let flags = std::env::var("CARGO_ENCODED_RUSTFLAGS").unwrap_or_default();
-    let mut words = flags.split('\x1f');
-    let mut cpu = None;
-    while let Some(w) = words.next() {
-        if let Some(v) = w.strip_prefix("-Ctarget-cpu=") {
-            cpu = Some(v.to_string());
-        } else if w == "-C"
-            && let Some(v) = words.next().and_then(|n| n.strip_prefix("target-cpu="))
-        {
-            cpu = Some(v.to_string());
-        }
-    }
-    cpu.unwrap_or_else(|| "x86-64-v3".to_string())
+    let named = std::env::var(target_cpu::LEVEL_VAR).ok();
+    let features = std::env::var("CARGO_CFG_TARGET_FEATURE").unwrap_or_default();
+    target_cpu::level(&flags, named.as_deref(), &features)
 }
 
 /// No build for MSVC: the builder and the game are built for `x86_64-pc-windows-gnullvm` with llvm-mingw, on Windows too.

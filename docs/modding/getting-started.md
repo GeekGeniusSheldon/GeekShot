@@ -393,7 +393,14 @@ Longshot.exe mod check
 A permission your code uses but `mod.toml` doesn't declare is an error (the call would fail in the game). One declared
 but never used is a warning, since the player is still asked for it. Errors fail the check; warnings don't.
 
-**Share it from git.** First change the `local` owner in the id to your own name (`id = "yourname/first-mod"`).
+**Share it in Longshot Mods**, the mods repository every player has: change the `local` owner in the id to your
+account on git.magicbean.dev (`id = "yourname/first-mod"`), add a `LICENSE` file with your licence's text beside
+`mod.toml`, give `mod.toml` a `description` and a `sourceCode` (your repository's page), which the index shows (what
+else a submission needs: [host the mod](submitting.md#1-host-the-mod)), push the mod to a public git
+repository (GitHub or GitLab is fine), tag the release, and submit it on [longshot-mods.magicbean.dev](https://longshot-mods.magicbean.dev). Once
+it is checked and published, players find it under **Discover mods** ([submitting a mod](submitting.md)).
+
+**Or share it from git yourself.** First change the `local` owner in the id to your own name (`id = "yourname/first-mod"`).
 Then push the mod's folder to a git repository (any forge, or your own server) and tag each release with its version
 (`git tag v0.1.0`, then push the tag). That repository is the mod's **source**: a player adds its URL in the launcher,
 or with `Longshot.exe mod source add <url>`, and installs the mod from it (`Longshot.exe mod install
@@ -401,13 +408,15 @@ yourname/first-mod`); each new version tag is an update they are offered. Nothin
 tagged commit and checks its files. A mod in a sub-folder of a repository is added with `--path DIR`
 ([sources](publishing.md#the-kinds-of-source)).
 
-To offer several mods together, signed, publish them into a **repo**: `Longshot.exe mod publish` makes a release and its
-entry in the repo's index, pinning a pushed commit with `--git` ([the tools](tools.md#publish),
-[publishing](publishing.md)).
+**List it in the Longshot mods index**, which every player has without adding anything: submit the tagged release on
+[the mods website](https://longshot-mods.magicbean.dev/submit/) or by pull request ([publish to the
+index](publishing.md#publish-to-the-longshot-mods-index)). To offer several mods together under your own name and key
+(a community's collection, say), run **an index of your own**, built and signed with the official index's tools
+([running your own mod index](publishing.md#run-your-own-index)).
 
 **Or hand out one file.** `pack` makes an `.lsmod`, the mod in one file: for a player to copy into their profile's
-`mods` folder (or add with `Longshot.exe mod add <file>`), or to host at an HTTPS URL, as a source of its own or as the
-release file `mod publish` names by default:
+`mods` folder (or add with `Longshot.exe mod add <file>`), or to host at an HTTPS URL, as a source of its own or as a
+release's file in an index:
 
 ```sh
 Longshot.exe mod pack

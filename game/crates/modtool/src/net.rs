@@ -47,19 +47,6 @@ pub struct Remote {
     pub tags: Vec<(String, String)>,
 }
 
-/// A mod folder's own git checkout, as `mod publish --git` pins it.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct LocalGit {
-    /// Its `HEAD`'s full commit id.
-    pub commit: String,
-    /// Its `origin` remote's URL (empty when it has none).
-    pub url: String,
-    /// The folder's place in the repository (`None`: its root).
-    pub path: Option<String>,
-    /// Whether the work tree is clean (nothing changed, nothing untracked that is not ignored).
-    pub clean: bool,
-}
-
 /// What a fetch may stop for: the caller's cancel flag, and where its progress goes (`done`, `total` bytes, `total`
 /// 0 when not known).
 pub struct Watch<'a> {
@@ -86,8 +73,6 @@ pub trait Net {
     /// `url` and checked out into `into` (a new or empty folder; its `.git` is left there, a dot folder no mod ships).
     /// The commit's full id.
     fn git_fetch(&self, url: &str, rev: &str, into: &Path, watch: &Watch<'_>) -> Result<String, NetError>;
-    /// The git checkout the folder `dir` is in: its commit, its `origin`, the folder's place, whether it is clean.
-    fn git_local(&self, dir: &Path) -> Result<LocalGit, NetError>;
 }
 
 #[cfg(test)]
@@ -181,6 +166,12 @@ impl SystemNet {
                 "core.symlinks=false",
                 "-c",
                 "core.protectNTFS=true",
+                // (the commit's bytes as committed, whatever the player's git does with line ends: the content hash a
+                // repo publishes is over them)
+                "-c",
+                "core.autocrlf=false",
+                "-c",
+                "core.eol=lf",
             ])
             .args(["-c", "advice.detachedHead=false", "-c", "init.defaultBranch=main"])
             .env("GIT_TERMINAL_PROMPT", "0")
@@ -189,10 +180,36 @@ impl SystemNet {
         c
     }
 
+    /// The checkout of a fetched commit into `into`, as committed: [`Self::git`] without the player's own git config
+    /// either (a global filter, such as Git LFS's, or line-end setting would change the files, and their content hash
+    /// with them). Only here: fetching keeps the player's config (a proxy, a certificate authority).
+    /// The repository's own `.gitattributes` turned off for the checkout into `into` (a fresh `git init`): its
+    /// `$GIT_DIR/info/attributes`, which git reads before (and over) any in the tree, unsets every attribute that changes
+    /// a file's bytes on the way out (line ends, filters such as Git LFS's, `$Id$` expansion, re-encoding), so the files
+    /// are the committed blobs, whatever the repository asks for.
+    fn committed_bytes_only(into: &Path) -> std::io::Result<()> {
+        let info = into.join(".git").join("info");
+        std::fs::create_dir_all(&info)?;
+        std::fs::write(info.join("attributes"), "* -text -eol -crlf -filter -ident -working-tree-encoding\n")
+    }
+
+    fn checkout_command(into: &Path) -> Command {
+        let mut c = Self::git();
+        c.arg("-C")
+            .arg(into)
+            .args(["checkout", "-q", "--detach", "FETCH_HEAD"])
+            .env("GIT_CONFIG_GLOBAL", if cfg!(windows) { "NUL" } else { "/dev/null" });
+        c
+    }
+
     fn run_git(c: &mut Command, what: &str) -> Result<Vec<u8>, NetError> {
         let out = build_core::child::output(c).map_err(|e| {
             NetError::Failed(if e.kind() == std::io::ErrorKind::NotFound {
-                "git is not installed on this PC (a git source needs it: https://git-scm.com)".into()
+                concat!(
+                    "git is not installed on this PC (a git source needs it, and a mod released as a commit on a host ",
+                    "whose archive of it Longshot can't use: https://git-scm.com)"
+                )
+                .into()
             } else {
                 format!("git did not start: {e}")
             })
@@ -305,24 +322,10 @@ impl Net for SystemNet {
         if (watch.cancelled)() {
             return Err(NetError::Cancelled);
         }
-        Self::run_git(Self::git().arg("-C").arg(into).args(["checkout", "-q", "--detach", "FETCH_HEAD"]), url)?;
+        Self::committed_bytes_only(into).map_err(|e| NetError::Failed(format!("{}: {e}", into.display())))?;
+        Self::run_git(&mut Self::checkout_command(into), url)?;
         let head = Self::run_git(Self::git().arg("-C").arg(into).args(["rev-parse", "HEAD"]), url)?;
         Ok(String::from_utf8_lossy(&head).trim().to_owned())
-    }
-
-    fn git_local(&self, dir: &Path) -> Result<LocalGit, NetError> {
-        let what = dir.display().to_string();
-        let ask = |args: &[&str]| -> Result<String, NetError> {
-            let out = Self::run_git(Self::git().arg("-C").arg(dir).args(args), &what)?;
-            Ok(String::from_utf8_lossy(&out).trim().to_owned())
-        };
-        let commit = ask(&["rev-parse", "--verify", "HEAD"])?;
-        let prefix = ask(&["rev-parse", "--show-prefix"])?;
-        let clean = ask(&["status", "--porcelain", "--untracked-files=normal"])?.is_empty();
-        // (no origin: an empty URL, which the caller refuses with its own words)
-        let url = ask(&["remote", "get-url", "origin"]).unwrap_or_default();
-        let path = prefix.trim_end_matches('/');
-        Ok(LocalGit { commit, url, path: (!path.is_empty()).then(|| path.to_owned()), clean })
     }
 }
 
@@ -399,8 +402,6 @@ pub struct FakeNet {
     pub repos: Mutex<BTreeMap<String, FakeRepo>>,
     /// Every URL fetched (downloads, then git as `git <url> <rev>`), in order.
     pub log: Mutex<Vec<String>>,
-    /// Local folders and the git checkout each is in.
-    pub locals: Mutex<BTreeMap<PathBuf, LocalGit>>,
 }
 
 impl FakeNet {
@@ -412,11 +413,6 @@ impl FakeNet {
     /// A git repository served at `url`.
     pub fn serve_git(&self, url: &str, repo: FakeRepo) {
         self.repos.lock().expect("lock").insert(url.into(), repo);
-    }
-
-    /// The folder `dir` made a checkout of a git repository.
-    pub fn local_git(&self, dir: &Path, git: LocalGit) {
-        self.locals.lock().expect("lock").insert(dir.to_path_buf(), git);
     }
 
     /// Changes the repository at `url`.
@@ -488,15 +484,101 @@ impl Net for FakeNet {
         std::fs::create_dir_all(into.join(".git")).map_err(|e| NetError::Failed(e.to_string()))?;
         Ok(commit)
     }
-
-    fn git_local(&self, dir: &Path) -> Result<LocalGit, NetError> {
-        let locals = self.locals.lock().expect("lock");
-        locals.get(dir).cloned().ok_or_else(|| NetError::Failed(format!("{}: not a git checkout", dir.display())))
-    }
 }
 
 #[cfg(test)]
 mod tests {
+
+    /// A commit's files are checked out as committed, whatever the player's git config says of line ends: with
+    /// `core.autocrlf = true` in it (common on Windows) git used to turn LF into CRLF and every git mod's hash failed.
+    #[test]
+    fn a_checkout_keeps_the_committed_bytes_under_the_players_autocrlf() {
+        let tmp = crate::testing::Scratch::new("checkout-autocrlf");
+        let run = |dir: &Path, args: &[&str]| {
+            let ok = std::process::Command::new("git")
+                .arg("-C")
+                .arg(dir)
+                .args(args)
+                .env("GIT_CONFIG_GLOBAL", if cfg!(windows) { "NUL" } else { "/dev/null" })
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .output()
+                .map(|o| o.status.success());
+            ok.unwrap_or(false)
+        };
+        let src = tmp.path().join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        if !run(&src, &["init", "-q"]) {
+            return; // (no git here)
+        }
+        std::fs::write(src.join("mod.toml"), "id = \"a/b\"\nversion = \"1.0.0\"\n").unwrap();
+        assert!(run(&src, &["add", "mod.toml"]));
+        assert!(run(&src, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "x"]));
+        let into = tmp.path().join("into");
+        std::fs::create_dir_all(&into).unwrap();
+        assert!(run(&into, &["init", "-q"]));
+        assert!(run(&into, &["fetch", "-q", "--", src.to_str().unwrap(), "HEAD"]));
+        // (the player's own git config, as git finds it in their home)
+        let home = tmp.path().join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(home.join(".gitconfig"), "[core]\n\tautocrlf = true\n").unwrap();
+        // (no committed_bytes_only here: this checks the config isolation on its own)
+        let out = SystemNet::checkout_command(&into)
+            .env("HOME", &home)
+            .env("USERPROFILE", &home)
+            .env_remove("XDG_CONFIG_HOME")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(std::fs::read(into.join("mod.toml")).unwrap(), b"id = \"a/b\"\nversion = \"1.0.0\"\n");
+    }
+
+    #[test]
+    fn a_checkout_keeps_the_committed_bytes_whatever_the_repositorys_attributes_ask() {
+        let tmp = crate::testing::Scratch::new("checkout-attributes");
+        let run = |dir: &Path, args: &[&str]| {
+            std::process::Command::new("git")
+                .arg("-C")
+                .arg(dir)
+                .args(args)
+                .env("GIT_CONFIG_GLOBAL", if cfg!(windows) { "NUL" } else { "/dev/null" })
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .output()
+                .is_ok_and(|o| o.status.success())
+        };
+        let src = tmp.path().join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        if !run(&src, &["init", "-q"]) {
+            return; // (no git here)
+        }
+        // (line ends, $Id$ expansion and a re-encoding the repository asks for, all on the way out)
+        let attributes = "*.txt text eol=crlf ident\n*.utf16 working-tree-encoding=UTF-16LE\n";
+        std::fs::write(src.join(".gitattributes"), attributes).unwrap();
+        std::fs::write(src.join("a.txt"), "one\n$Id$\n").unwrap();
+        std::fs::write(src.join("b.utf16"), "plain\n").unwrap();
+        assert!(run(&src, &["add", "."]));
+        assert!(run(&src, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "x"]));
+        let committed = |path: &str| {
+            std::process::Command::new("git")
+                .arg("-C")
+                .arg(&src)
+                .args(["cat-file", "blob", &format!("HEAD:{path}")])
+                .output()
+                .unwrap()
+                .stdout
+        };
+        let into = tmp.path().join("into");
+        std::fs::create_dir_all(&into).unwrap();
+        assert!(run(&into, &["init", "-q"]));
+        assert!(run(&into, &["fetch", "-q", "--", src.to_str().unwrap(), "HEAD"]));
+        SystemNet::committed_bytes_only(&into).unwrap();
+        let out = SystemNet::checkout_command(&into).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        for path in ["a.txt", "b.utf16", ".gitattributes"] {
+            assert_eq!(std::fs::read(into.join(path)).unwrap(), committed(path), "{path}");
+        }
+        assert_eq!(std::fs::read(into.join("a.txt")).unwrap(), b"one\n$Id$\n");
+    }
+
     use super::*;
 
     #[test]

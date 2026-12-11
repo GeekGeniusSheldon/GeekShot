@@ -18,6 +18,7 @@
 #ifndef _WIN32
 #include <pthread.h>   /* (HOS_OBJ_CACHE=sets: a thread's cache freed as it ends) */
 #endif
+#include "nn_os_sync_native.h"   /* (longshot, HOS_NATIVE_SYNC_FAST: routes the functions below; after hos.h, before the first HLE) */
 #ifdef TRACY_ENABLE
 #define HT_WRAP_LOCKS   /* (LONGSHOT_TRACY: this file's locks that have to wait are zones) */
 #include "hos_tracy.h"
@@ -79,7 +80,15 @@ typedef struct Obj {
 static inline uint64_t obj_ident(uint64_t key, int kind) { return kind && !(key >> 60) ? key | (uint64_t)kind << 60 : 0; }
 /* (table_lock held) o's kind, and with it its identity word: every write of a kind comes here, after the key (release:
    the object as made is seen by a reader that sees the word) */
+#if NATIVE_SYNC_BUILT
+/* (longshot, HOS_NATIVE_SYNC_FAST) The objects alive in this table, counted where a kind is written (table_lock held):
+   hos_sync_native_drop_c reads it without the lock, and takes none while it is 0 */
+static uint32_t c_live_entries;
+#endif
 static inline void obj_kind_set(Obj *o, int kind) {
+#if NATIVE_SYNC_BUILT
+    if (!o->kind != !kind) __atomic_store_n(&c_live_entries, c_live_entries + (kind ? 1u : -1u), __ATOMIC_RELEASE);
+#endif
     __atomic_store_n(&o->kind, kind, __ATOMIC_RELEASE);
     __atomic_store_n(&o->ident, obj_ident(o->key, kind), __ATOMIC_RELEASE);
 }
@@ -624,6 +633,9 @@ static Obj *obj_lookup(uint64_t key, int kind) {
     int64_t compact_ns = -1;
     o = find_locked(key);
     if (o && o->kind != kind) { obj_kind_set(o, 0); o = NULL; }   /* memory reused for another kind of object */
+#if NATIVE_SYNC_BUILT
+    const int made = !o;   /* (longshot: not found alive, so made below, one way or another; read at the end) */
+#endif
     if (!o && (o = find_dead_locked(key))) {
         /* the same address initialized again (an object on a stack, every frame): its own tombstone, as new (the
            lock and condition variable stay as they are: nothing holds them now) */
@@ -666,6 +678,22 @@ static Obj *obj_lookup(uint64_t key, int kind) {
             __atomic_store_n(&table_log_max_hold_ns, end - hold_start, __ATOMIC_RELAXED);
     }
     ReleaseSRWLockExclusive(&table_lock);
+#if NATIVE_SYNC_BUILT
+    /* (longshot, HOS_NATIVE_SYNC_FAST) On main one table has every kind, and an address made an object of another kind
+       replaces what was there (above: "memory reused for another kind of object"). With the switch on the mutexes,
+       condition variables, events, semaphores and reader/writer locks are game/crates/hos-sync's, in a table this
+       lookup does not see: an event left signaled, its address then made a queue here, and that address used again as
+       a statically initialized event would still be signaled. So a queue, a timer, a multi-wait or a holder made here
+       (by its Initialize, or on first use) ends the native object of its address, as a Finalize does (hos_sync_drop:
+       nothing when there is none), and so does its own Finalize (drop). After table_lock is let go: the Rust's table
+       has its own lock, held across no call back here. The mode is read as it is, not through native_sync(): WaitAny's
+       scan reaches here under mw_lock, where the first read's getenv and log line have no place, and until that first
+       read (-1) there is no native object to end.
+       The other way is hos_sync_native_drop_c (nn_os_sync_native_hle.h): a native object made or finalized at an
+       address ends the one this table has there, a queue the game left without a Finalize with its buffer */
+    if (made && (kind == K_QUEUE || kind >= K_MULTIWAIT) && __atomic_load_n(&native_sync_mode, __ATOMIC_ACQUIRE) == 1)
+        hos_sync_drop(key);
+#endif
     return o;
 }
 /* (HOS_MUTEX_GUEST_ID, obj_mutex) the lookup with the mutex's guest word: mode 2, the object the word names before the
@@ -692,6 +720,9 @@ static __attribute__((noinline)) Obj *obj_by_word(uint64_t key, int kind, int mo
 }
 
 static Obj *fresh(uint64_t key, int kind) {
+#if !NATIVE_SYNC_BUILT
+    native_sync_not_built_said();   /* (longshot: a build with no native objects says so in the log, once) */
+#endif
     AcquireSRWLockExclusive(&table_lock);
     Obj *o = find_locked(key);
     if (o) obj_kind_set(o, 0);   /* re-initialized: forget the old one */
@@ -699,11 +730,122 @@ static Obj *fresh(uint64_t key, int kind) {
     return obj(key, kind);
 }
 
+#if NATIVE_SYNC_BUILT
+static SRWLOCK mw_lock;
+static _Thread_local int mw_lock_held;
+/* (longshot, HOS_NATIVE_SYNC_FAST; table_lock held) A queue or empty multi-wait ended with the native objects on: its
+   heap storage freed now. On main the tombstone keeps o->q and o->links until its address is made an object again
+   (obj_lookup) or its slot goes (bury_locked); with the switch on the address's next object may be the Rust's, which
+   this table never sees made in the tombstone, and few objects are made here to take its slot. Returns:
+     0: cleaned up (or kind has no heap storage)
+     1: K_QUEUE whose o->lk was busy -> caller releases table_lock and calls obj_storage_free_deferred(o, 1)
+     2: K_MULTIWAIT whose mw_lock was held by another thread -> caller releases table_lock and calls obj_storage_free_deferred(o, 2)
+   If this thread already holds mw_lock (inside wait_any), o->links is freed immediately. */
+static int obj_storage_free_locked(Obj *o, int old_kind) {
+    if (old_kind == K_QUEUE) {
+        if (TryAcquireSRWLockExclusive(&o->lk)) {
+            if (o->q) {
+                free(o->q);
+                o->q = NULL;
+                __atomic_store_n(&o->qcap, 0, __ATOMIC_RELEASE);
+                __atomic_store_n(&o->qlen, 0, __ATOMIC_RELEASE);
+                o->qhead = 0;
+            }
+            ReleaseSRWLockExclusive(&o->lk);
+            return 0;
+        }
+        return 1;
+    }
+    if (old_kind != K_MULTIWAIT) return 0;
+    if (mw_lock_held) {
+        if (o->links && !o->nlinks) {
+            free(o->links);
+            o->links = NULL;
+            o->caplinks = 0;
+        }
+        return 0;
+    }
+    if (TryAcquireSRWLockExclusive(&mw_lock)) {
+        if (o->links && !o->nlinks) {
+            free(o->links);
+            o->links = NULL;
+            o->caplinks = 0;
+        }
+        ReleaseSRWLockExclusive(&mw_lock);
+        return 0;
+    }
+    return 2;
+}
+/* (table_lock NOT held; for retry == 2, mw_lock NOT held on this thread) Retry tombstone storage cleanup after lock
+   contention in the safe lock order (o->lk -> table_lock for queues; mw_lock -> table_lock for multi-waits). */
+static void obj_storage_free_deferred(Obj *o, int retry) {
+    if (retry == 1) {
+        AcquireSRWLockExclusive(&o->lk);
+        AcquireSRWLockExclusive(&table_lock);
+        if (!o->kind && o->q) {
+            free(o->q);
+            o->q = NULL;
+            __atomic_store_n(&o->qcap, 0, __ATOMIC_RELEASE);
+            __atomic_store_n(&o->qlen, 0, __ATOMIC_RELEASE);
+            o->qhead = 0;
+        }
+        ReleaseSRWLockExclusive(&table_lock);
+        ReleaseSRWLockExclusive(&o->lk);
+    } else if (retry == 2) {
+        AcquireSRWLockExclusive(&mw_lock);
+        AcquireSRWLockExclusive(&table_lock);
+        if (!o->kind && o->links && !o->nlinks) {
+            free(o->links);
+            o->links = NULL;
+            o->caplinks = 0;
+        }
+        ReleaseSRWLockExclusive(&table_lock);
+        ReleaseSRWLockExclusive(&mw_lock);
+    }
+}
+/* (mw_lock held) If the last holder just left a finalized multi-wait under native sync, free its links array now
+   (lock order mw_lock -> table_lock, matching wait_any and obj_storage_free_deferred) so later native reuse of the
+   address cannot leave the tombstone's array allocated. */
+static void mw_free_dead_links_locked(Obj *mw) {
+    if (mw->nlinks || !mw->links || __atomic_load_n(&native_sync_mode, __ATOMIC_ACQUIRE) != 1) return;
+    AcquireSRWLockExclusive(&table_lock);
+    if (!mw->kind && !mw->nlinks && mw->links) {
+        free(mw->links);
+        mw->links = NULL;
+        mw->caplinks = 0;
+    }
+    ReleaseSRWLockExclusive(&table_lock);
+}
+#endif
+
 static void drop(uint64_t key) {
+#if NATIVE_SYNC_BUILT
+    /* (longshot: resolve the mode before taking table_lock so a startup FinalizeMessageQueue / FinalizeMultiWait
+       before any native sync call still knows native mode is on and frees its tombstone storage) */
+    const int nat = native_sync();
+    Obj *retry_obj = NULL;
+    int retry_kind = 0;
+#endif
     AcquireSRWLockExclusive(&table_lock);
     Obj *o = find_locked(key);
+#if NATIVE_SYNC_BUILT
+    const int old_kind = o ? o->kind : 0;
+#endif
     if (o) obj_kind_set(o, 0);   /* tombstone (see bury_locked) */
+#if NATIVE_SYNC_BUILT
+    if (o && nat) {
+        retry_kind = obj_storage_free_locked(o, old_kind);
+        if (retry_kind) retry_obj = o;
+    }
+#endif
     ReleaseSRWLockExclusive(&table_lock);
+#if NATIVE_SYNC_BUILT
+    if (retry_obj) obj_storage_free_deferred(retry_obj, retry_kind);
+    /* (longshot, HOS_NATIVE_SYNC_FAST: a Finalize ends whatever its address has, as in main's one table. With the switch
+       on only the Finalize of a queue, a timer, a multi-wait or a holder comes here, and a native object the game used
+       at that address meanwhile is ended with it: obj_lookup's end says why) */
+    if (nat) hos_sync_drop(key);
+#endif
 }
 
 /* Wait on o->cv until `deadline` (ns, 0 = forever). Returns 0 on timeout. */
@@ -1065,8 +1207,13 @@ static int mutex_release_all(Obj *m) {
 static uint64_t watch_mutex(void) {
     static int looked;
     static uint64_t addr;
-    if (!looked) { const char *e = getenv("HOS_MUTEX_WATCH"); addr = e ? strtoull(e, NULL, 16) : 0; looked = 1; }
-    return addr;
+    /* (atomic: the native switch's first read asks from any thread's first sync call, two at once; both store the same) */
+    if (!__atomic_load_n(&looked, __ATOMIC_ACQUIRE)) {
+        const char *e = getenv("HOS_MUTEX_WATCH");
+        __atomic_store_n(&addr, e ? strtoull(e, NULL, 16) : 0, __ATOMIC_RELAXED);
+        __atomic_store_n(&looked, 1, __ATOMIC_RELEASE);
+    }
+    return __atomic_load_n(&addr, __ATOMIC_RELAXED);
 }
 static volatile uint64_t watch_cvs[8];
 static void watch_log(const char *what, uint64_t m, uint64_t cv, Ctx *c, Obj *o) {
@@ -1621,9 +1768,10 @@ HLE(_ZN2nn2os24TryAcquireLightSemaphoreEPNS0_18LightSemaphoreTypeE) { RET(sema_a
 /* ---- message queues (normal and light): the guest's buffer size is the capacity ------------------------------ */
 static void queue_init(uint64_t key, int capacity) {
     Obj *q = fresh(key, K_QUEUE);
-    q->qcap = capacity > 0 ? capacity : 1;
-    q->q = (uint64_t *)calloc(q->qcap, 8);
-    if (!q->q) hos_fatal(NULL, "os: message queue of %d entries", q->qcap);   /* (longshot: was written through NULL) */
+    const int cap = capacity > 0 ? capacity : 1;
+    q->q = (uint64_t *)calloc(cap, 8);
+    if (!q->q) hos_fatal(NULL, "os: message queue of %d entries", cap);   /* (longshot: was written through NULL) */
+    __atomic_store_n(&q->qcap, cap, __ATOMIC_RELEASE);
 }
 /* (mkw-recomp) HOS_QUEUE_TRACE=1: the first 400 puts (thread, queue, value) */
 static void queue_trace(Obj *q, uint64_t v, const char *what) {
@@ -1811,14 +1959,31 @@ static void holder(Ctx *c, int what) {
 }
 /* Ready now? Consumes an auto-clear event's signal, as the kernel does when a wait is satisfied by it. */
 /* (under mw_lock: lookups without the vcore checkpoint, obj_nockpt) */
-static int holder_ready(Obj *h) {
+/* (longshot) native: HOS_NATIVE_SYNC_FAST is on (wait_any reads it once), and the events and the semaphores are
+   game/crates/hos-sync's: its poll of each, which claims an auto-clear event's signal the same way and makes no
+   checkpoint either. Timers and queues are this file's both ways */
+static int queue_ready_obj(Obj *q, int not_full) {
+    /* Shared table_lock excludes drop(), obj_storage_free_locked/deferred, and obj_lookup's slot-reuse memset;
+       qlen/qcap are loaded atomically against concurrent queue_init/queue_put/queue_get_impl. */
+    AcquireSRWLockShared(&table_lock);
+    const int live = __atomic_load_n(&q->kind, __ATOMIC_ACQUIRE) == K_QUEUE;
+    const int cap = live ? __atomic_load_n(&q->qcap, __ATOMIC_ACQUIRE) : 0;
+    const int len = live ? __atomic_load_n(&q->qlen, __ATOMIC_ACQUIRE) : 0;
+    ReleaseSRWLockShared(&table_lock);
+    return live && cap > 0 && (not_full ? len < cap : len > 0);
+}
+static int holder_ready(Obj *h, int native) {
     switch (h->sem_max) {
-    case H_EVENT: return event_peek(obj_nockpt(h->event, K_EVENT));
+    case H_EVENT: return native ? hos_sync_event_peek(h->event) : event_peek(obj_nockpt(h->event, K_EVENT));
     case H_TIMER: { Obj *t = obj_nockpt(h->event, K_TIMER); return t->due_ns && hos_now_ns() >= t->due_ns; }
     case H_THREAD: return 0;   /* thread exit is not tracked as an object yet */
-    case H_SEMA: { Obj *s = obj_nockpt(h->event, K_SEMA); return __atomic_load_n(&s->sem, __ATOMIC_ACQUIRE) > 0; }
-    case H_QUEUE_NOT_EMPTY: { Obj *q = obj_nockpt(h->event, K_QUEUE); return __atomic_load_n(&q->qlen, __ATOMIC_ACQUIRE) > 0; }
-    case H_QUEUE_NOT_FULL: { Obj *q = obj_nockpt(h->event, K_QUEUE); return __atomic_load_n(&q->qlen, __ATOMIC_ACQUIRE) < q->qcap; }
+    case H_SEMA: {
+        if (native) return hos_sync_sema_ready(h->event);
+        Obj *s = obj_nockpt(h->event, K_SEMA);
+        return __atomic_load_n(&s->sem, __ATOMIC_ACQUIRE) > 0;
+    }
+    case H_QUEUE_NOT_EMPTY: return queue_ready_obj(obj_nockpt(h->event, K_QUEUE), 0);
+    case H_QUEUE_NOT_FULL: return queue_ready_obj(obj_nockpt(h->event, K_QUEUE), 1);
     default: return 0;         /* native handles: never, without a kernel behind them */
     }
 }
@@ -1860,15 +2025,23 @@ HLE(_ZN2nn2os21UnlinkMultiWaitHolderEPNS0_19MultiWaitHolderTypeE) {
         for (int i = 0; i < mw->nlinks; i++)
             if (mw->links[i] == h) { mw->links[i] = mw->links[--mw->nlinks]; break; }
         if (holder_watch(h)) mw_watch_remove_locked(holder_watch(h));
+#if NATIVE_SYNC_BUILT
+        mw_free_dead_links_locked(mw);
+#endif
     }
     h->mw = NULL;
     ReleaseSRWLockExclusive(&mw_lock);
 }
 /* WaitAny / TimedWaitAny / TryWaitAny -> the first ready holder, or 0. timeout_ns: < 0 forever, 0 try.
-   Events signaled through event_signal poke mw_cv; everything else is re-checked every 5 ms. */
+   Events signaled through event_signal poke mw_cv; everything else is re-checked every 5 ms.
+   (longshot) The one loop for both of HOS_NATIVE_SYNC_FAST's ways: which side has the events and the semaphores is
+   read here, once, before the lock, and holder_ready polls that side. A time too long to add to the clock (the game's
+   own number: over 290 years) ends at the clock's last value, not at a sum that wrapped to the past */
 static uint64_t wait_any(uint64_t multiwait, int64_t timeout_ns) {
     Obj *mw = obj(multiwait, K_MULTIWAIT);
-    int64_t deadline = timeout_ns > 0 ? hos_now_ns() + timeout_ns : 0;
+    const int native = native_sync();
+    const int64_t start = timeout_ns > 0 ? hos_now_ns() : 0;
+    int64_t deadline = timeout_ns <= 0 ? 0 : timeout_ns > INT64_MAX - start ? INT64_MAX : start + timeout_ns;
     const int chain = timeout_ns != 0 && hos_chain_on;   /* (outside mw_lock: the scan's region calls nothing else) */
 #ifdef TRACY_ENABLE
     HT_WAIT_IF(tz, timeout_ns != 0, "WaitAny");
@@ -1876,12 +2049,15 @@ static uint64_t wait_any(uint64_t multiwait, int64_t timeout_ns) {
 #endif
     if (chain) hos_chain_note(HOS_CHAIN_WAIT, multiwait, 0);
     AcquireSRWLockExclusive(&mw_lock);
+#if NATIVE_SYNC_BUILT
+    mw_lock_held = 1;
+#endif
     InterlockedIncrement(&mw_waiting);
     uint64_t found = 0, found_watch = 0;
     for (;;) {
         int64_t wake = deadline ? deadline : INT64_MAX;
         for (int i = 0; i < mw->nlinks && !found; i++) {
-            if (holder_ready(mw->links[i])) found = mw->links[i]->key, found_watch = holder_watch(mw->links[i]);
+            if (holder_ready(mw->links[i], native)) found = mw->links[i]->key, found_watch = holder_watch(mw->links[i]);
             else if (mw->links[i]->sem_max == H_TIMER) {
                 const int64_t due = obj_nockpt(mw->links[i]->event, K_TIMER)->due_ns;
                 if (due && due < wake) wake = due;
@@ -1894,6 +2070,9 @@ static uint64_t wait_any(uint64_t multiwait, int64_t timeout_ns) {
         hos_cv_sleep(&mw_cv, &mw_lock, left < 1000000 ? 1 : left < 5000000 ? (DWORD)((left + 999999) / 1000000) : 5);
     }
     InterlockedDecrement(&mw_waiting);
+#if NATIVE_SYNC_BUILT
+    mw_lock_held = 0;
+#endif
     ReleaseSRWLockExclusive(&mw_lock);
     if (chain) hos_chain_note(HOS_CHAIN_WOKE, found_watch ? found_watch : multiwait, 0);   /* (the object that ended it) */
     return found;
@@ -1909,6 +2088,9 @@ HLE(_ZN2nn2os24UnlinkAllMultiWaitHolderEPNS0_13MultiWaitTypeE) {
         mw->links[i]->mw = NULL;
     }
     mw->nlinks = 0;
+#if NATIVE_SYNC_BUILT
+    mw_free_dead_links_locked(mw);
+#endif
     ReleaseSRWLockExclusive(&mw_lock);
 }
 HLE(_ZN2nn2os22MoveAllMultiWaitHolderEPNS0_13MultiWaitTypeES2_) {
@@ -1923,6 +2105,9 @@ HLE(_ZN2nn2os22MoveAllMultiWaitHolderEPNS0_13MultiWaitTypeES2_) {
         from->links[i]->mw = to;
     }
     from->nlinks = 0;
+#if NATIVE_SYNC_BUILT
+    mw_free_dead_links_locked(from);
+#endif
     ReleaseSRWLockExclusive(&mw_lock);
 }
 
@@ -2037,3 +2222,5 @@ HLE(_ZN2nn2os19GenerateRandomBytesEPvm) {
         p[i] = (uint8_t)((x ^ (x >> 29) ^ (x >> 47)) * 0xBF58476D1CE4E5B9ULL >> 56);
     }
 }
+
+#include "nn_os_sync_native_hle.h"   /* (longshot, HOS_NATIVE_SYNC_FAST: the routed functions' other side) */

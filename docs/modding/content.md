@@ -206,8 +206,14 @@ actor({
   component's file and their values. The copy gets its own copy of the file, changed. **A path may go through a file the
   component names**: a component's value `"Work/Life/LifeParameters/X.game__life__LifeParameters.gyml"` is another
   file of the pack, and `"LifeParameters/MaxLife"` goes on inside it; that file is copied under your actor's name too,
-  and the copy names it (four files down at most: the drop above is three). A path the file lacks but its parent file
-  has is added to the copy.
+  and the copy names it (four files down at most: the drop above is three). Each file gets its own copy, under the
+  first of these names that is free: `<actor>`, `<actor>_<file>` (the file's own name added), `<actor>_<8 hex digits>`
+  (its path's hash). So when paths go through several files of one folder and type (an AttentionSender's `ClientList/0`
+  and `ClientList/1`), each takes the first of those names still free: usually `<actor>` for the first and
+  `<actor>_<file>` for the others. A name is taken by another copy, by a
+  file your actor's other changes and adds put in, or by a file your actor already has; one too long for the pack (255
+  bytes with its folder and type) or not ASCII is passed over too. With none free the pack is refused
+  (`pack.made_twice`), never merged. A path the file lacks but its parent file has is added to the copy.
 - **Relative values**: `{ $add: x }` or `{ $mul: x }` in place of a value changes the number the game's file has (an
   integer stays one, rounded): your change follows the player's game and the other mods' changes of it.
 - **`add`**: components it gets, at most 32: `{ ref, file }`, a component file the pack has
@@ -703,6 +709,56 @@ archive, `Sound/Resource/*.bars.zs`). The game plays the first part of such a so
 the archive in memory and the rest from a stream of its own, so replacing one means rebuilding the archive, its
 metadata and its prefetch exactly; until that writer exists, a mod's own short sounds are played with
 [longshot/audio](audio.md).
+
+## A game file at another path (alias)
+
+```ts
+import { alias } from "longshot/content";
+
+alias({
+  from: "Model/Player_Adult_Demo_Animation.Skeleton.bfres.zs",   // the game's file
+  to: "Model/Player_Adult_02_H_Animation.Skeleton.bfres.zs",     // where the game finds it too
+});
+```
+
+`alias` serves one of the game's own files at a second path of its RomFS: where the game asks for `to`, it reads a copy
+of `from`. The copy is made by the content stage on the player's PC from **their own game**, once (each start reads
+`from` to see whether it changed; a game update that changes it makes the copy again), so your mod ships nothing of the
+game. It needs `content.add`, and returns `to`.
+
+It is for a file the game expects beside another and lacks. The case it was made for: an actor that plays another
+actor's animation file **retargeted** (`IsRetarget: true` in its Animation component's `AnimationResources`, as the
+game's young Epona plays the adult horse's) needs the skeleton that file was made for, `<file>.Skeleton.bfres.zs`
+beside it in `Model/`. Only some of the game's animation files have one. Name a file without one and the game waits for it
+when it loads the actor, and the load never ends. A skeleton of the same model served under the file's name is enough
+(the mod needs `content.patch` for the patch and `content.add` for the alias):
+
+```ts
+import { alias, patch } from "longshot/content";
+
+// child Link plays adult Link's riding clips, fitted to his own skeleton
+patch({
+  target: "Component/AnimationParam/Player_Child.engine__component__AnimationParam.bgyml",
+  ops: [{ op: "add", path: "AnimationResources/-",
+          value: { IsRetarget: true, RetargetModel: "Skeleton", ModelProjectName: "Player_Adult_02_H_Animation" } }],
+});
+alias({
+  from: "Model/Player_Adult_Demo_Animation.Skeleton.bfres.zs",
+  to: "Model/Player_Adult_02_H_Animation.Skeleton.bfres.zs",
+});
+```
+
+| Field | What |
+|---|---|
+| `from` | the game's file: its RomFS path, at most 255 bytes, `/` between its parts, no leading `/`, no `.` or `..` part, no `\` or `:` |
+| `to` | the path it is served at too, the same rules, and a path every system can write: at most 24 parts, each a name Windows holds too (no device name such as `CON`, no `.` or space at its end, none of `<>:"\|?*`), no folder ending in `.zs` (the layers read such a folder as an archive's members), and no part ending in `.new`; it ends in `.zs` when `from` does, and not when it does not (in any case) |
+
+A `from` the game does not have, or cannot read (over 256 MiB, or not decoded), is not served: the log says which
+(`mods: <id>: content: romfs/<to> is not made: ...`), and the copy is tried again at the next start, as it is after a
+write that failed (a full disk). A `to` the game has already is served the copy in its place, as a file of your mod's
+`romfs/` would be, and two mods' files at one path follow the list's order ([files](files.md)). A `to` one of your
+mod's own declarations makes already (a `sound`'s stream, an item's icon) is that declaration's: the alias is left
+out. One alias a path in a mod.
 
 ## Flags
 

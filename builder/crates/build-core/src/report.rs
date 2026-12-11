@@ -164,6 +164,14 @@ pub enum Event {
     GameStarting,
     /// The game process was successfully started.
     GameStarted,
+    /// `play --benchmark`'s result, once the game ended with one (its text format: a table, longshot-builder's
+    /// benchmark.rs).
+    BenchmarkResult {
+        /// The game's result, as it logged it (`format`, `areas`, `total`, what it ran on).
+        result: serde_json::Value,
+        /// Where `--benchmark-out` wrote it, when it was given.
+        file: Option<String>,
+    },
     /// What the compile will do.
     CompilePlan {
         /// The units it compiles.
@@ -910,7 +918,8 @@ fn text_line(event: &Event, shown_percent: &mut i64, shown_eta: &mut u64) -> Opt
         | Event::BuildProgress { .. }
         | Event::PlayPlan { .. }
         | Event::GameStarting
-        | Event::GameStarted => {
+        | Event::GameStarted
+        | Event::BenchmarkResult { .. } => {
             return None;
         }
         Event::Log { text, .. } => text.clone(),

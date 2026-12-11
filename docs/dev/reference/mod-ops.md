@@ -154,6 +154,27 @@ Accept"); only Accept writes it, an unsafe one into `trust.json`'s `granted`, a 
 `granted`. What it writes into `trust.json` is bound to the copy of the mod the player was shown (the entry's `"from"`,
 [the trust file](sandbox.md#the-trust-file)), checked again under the lock; another copy of the id holds none of it.
 
+### A save's progress
+
+The Progress catalogue (`game/crates/progress/data/catalogue.tsv`, read by the crate `progress`) against a save slot of
+the profile, for the launcher's Progress page: the game reads the same catalogue for the live save (`longshot/progress`,
+[its guide](../../modding/progress.md)), so the two agree. The slot's file is
+`<profile>/saves/save/<uid>/slot_NN/progress.sav` (the newest, when there are several uids). The catalogue names its
+placements by map, actor and rank, never by id: both ops read those maps' placements from the player's game files (the
+version's romfs, as `mod data` reads it) and resolve them first, so they fail (`failed`) before the game is built. A
+placement the files lack leaves its line never done and not markable (`can_mark` false).
+
+| Op | Args | Result | Game |
+|---|---|---|---|
+| `save_progress` | `slot` (0 to 99), `language` (optional, `en` by default) | `{file, revision, chapters: [text], places: {key: text}, areas: [{key, name}], kinds: [{key, name, reward_in_name}], rewards: [{key, name}], stats: [{key, value}], words: {key: [word]}, saved_area, lines: [{id, chapter, place, area, kind, reward, name, gives, needs, detail, state, can_mark, placements, test, needs_tests, effects}]}`: `revision`, which save was read (its path and bytes, hashed: a mark names it); the places' names by key (each area's, and `Story` and `SideQuests`, the lists that are no area: a line's `place` is one of these keys), the areas in story order, the kinds of lines and of rewards in the order the Progress lists show them (a line's `area`, `kind` and `reward` are their keys; `reward_in_name`: its lines say what they give by their kind or name; the last reward, `other`, takes what no other fits), the totals the game keeps with their value in that save (null when it lacks the flag), the words the needs texts use in that language (`longshot/progress`' `lists().needsWords`), the area the save was made in (its slot's `caption.sav`; null without one), every line's placements, test, needs and effects as the catalogue writes them (`catalogue()`'s and `details()`'), every line of the catalogue in its order, named by its `id` (`longshot/progress`' ids), its texts in that language (English where it has none; `gives`, `needs` and `detail` empty when the line has none) and its `state` in that save (`done`, `available` or `locked`); `not_found` when the slot has no save; read under the save lock when it is free, so the save and its caption are one record; while the game plays the profile or the launcher changes its saves (the lock held), the save is read all the same, for the launcher to follow a running game, with `saved_area` null (the caption may be another save's by then), and `failed` while a save journal waits (the save is being written); refused (`refused`) while the game, not running, has a save journal to replay | no |
+| `save_progress_mark` | `slot`, `line` (a line's `id`), `revision` (`save_progress`' of the save the player saw) | `{backup, unconfirmed}`: the line marked done as the game would have it (what the game writes for it, the catalogue's effects); the save first copied to `<profile>/saves/progress-backups/` (under its name only once whole), then replaced whole; once the save is the one read, what a mark cut short left there or beside the save removed (the mark's own temporary files only, `<name>.progress-mark.<pid>-<n>.tmp` of the save or of a backup's name; nothing else is touched). `unconfirmed`: null, or why the save's folder could not be flushed to the disk once the save was replaced (the mark stands, the slot's revision is another: read it again; a power cut could still bring back the save before, its backup). `bad_args` for an id the catalogue lacks. Refused (`refused`) when the slot's save is no longer the one read (its `revision`: another uid's slot made the newest since, a copy or an import, or the save written meanwhile), while the game plays the profile or the launcher changes its saves (its save lock, `.longshot-save-transfer.lock`, the one the builder's play and the launcher's transfers hold, is taken for the write, so neither starts meanwhile), while the game has a save journal to replay, or its `saves/save-work/` can't be read (`saves/save-work/*.journal`: it would put its own save back over the mark at its next start), for a line done already, not available yet or whose effects are not known | no |
+
+`mod save-progress <slot> [language]` and `mod save-progress-mark <slot> <line> <revision>` (a line's `id`, the read's
+`revision`) run the same ops from the
+command line. In text mode they print a summary only (`save-progress`: the lines done and the save's path;
+`save-progress-mark`: the path of the copy); the full result above is in the JSON document of `--output json`, as for
+every `mod` command.
+
 ## The game's side
 
 The game holds its channel for the whole run ([`builder_link`](../../../game/crates/longshot-game/src/builder_link.rs)):

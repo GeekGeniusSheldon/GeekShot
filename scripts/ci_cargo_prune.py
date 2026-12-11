@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
-"""The workspace's own outputs out of a target folder, before CI saves it as a cache (.forgejo/workflows/ci.yml).
+"""A target folder made smaller before CI saves it as a cache (.forgejo/workflows/ci.yml: the quick, rust,
+build and rust-release jobs' cargo caches).
 
-A checkout gives every file a new modification time, and cargo judges a path crate's sources by it: whatever a cache
-holds, a run builds every crate of the workspace again. What a run reuses is the registry crates' outputs (judged by their
-version and checksum) and the downloads, so only those are kept: the cache stays the size of the dependencies, the same
-from one push to the next, instead of growing with every version of the workspace's crates, and target/tmp (tests'
-scratch, CARGO_TARGET_TMPDIR) goes too. Removing too much only costs a rebuild, never a wrong build.
+What goes is what no later run reads: target/tmp (tests' scratch, CARGO_TARGET_TMPDIR) and each profile's incremental
+state (CI builds with CARGO_INCREMENTAL=0, so there is none, unless a step asked for it). The workspace's own crates are
+kept: CI dates a restored checkout's unchanged files back (scripts/ci_source_times.py `record` before the save, `apply`
+after the restore), so cargo takes them as built and compiles again only the crates whose files changed.
 
-  python3 -I scripts/ci_cargo_prune.py [target]      (from the workspace's root; target/ by default)
+--deps-only removes the workspace's own outputs too, keeping only the registry crates' (the cache before
+ci_source_times.py): for a cache that is saved without `record`. Removing too much only costs a rebuild, never a wrong
+build.
+
+  python3 -I scripts/ci_cargo_prune.py [--deps-only] [target]      (from the workspace's root; target/ by default)
 """
 
 from __future__ import annotations
@@ -46,7 +50,8 @@ def remove(path: Path) -> None:
 
 
 def prune_profile(profile: Path, packages: set[str], crates: set[str]) -> int:
-    """One profile's folder (target/debug, target/release, target/<triple>/debug...): what the workspace built goes."""
+    """One profile's folder (target/debug, target/release, target/<triple>/debug...): what the workspace built goes
+    (--deps-only)."""
     n = 0
     for sub in ("incremental", "examples"):
         if (profile / sub).exists():
@@ -74,24 +79,34 @@ def prune_profile(profile: Path, packages: set[str], crates: set[str]) -> int:
     return n
 
 
-def main() -> int:
-    target = Path(sys.argv[1] if len(sys.argv) > 1 else "target")
+def main(argv: list[str]) -> int:
+    deps_only = "--deps-only" in argv
+    rest = [a for a in argv if a != "--deps-only"]
+    target = Path(rest[0] if rest else "target")
     if not target.is_dir():
         print(f"ci_cargo_prune: no {target}: nothing to prune")
         return 0
-    packages, crates = workspace_names()
     if (target / "tmp").exists():
         shutil.rmtree(target / "tmp")
-    n = 0
     # (a profile's folder is any that has cargo's .fingerprint: target/<profile> or target/<triple>/<profile>)
-    for fingerprint in sorted(target.glob(".fingerprint")) + sorted(target.glob("*/.fingerprint")) + sorted(
-        target.glob("*/*/.fingerprint")
-    ):
-        n += prune_profile(fingerprint.parent, packages, crates)
+    profiles = [
+        f.parent
+        for f in sorted(target.glob(".fingerprint")) + sorted(target.glob("*/.fingerprint")) + sorted(target.glob("*/*/.fingerprint"))
+    ]
+    n = 0
+    if deps_only:
+        packages, crates = workspace_names()
+        for profile in profiles:
+            n += prune_profile(profile, packages, crates)
+    else:
+        for profile in profiles:
+            if (profile / "incremental").exists():
+                shutil.rmtree(profile / "incremental")
+                n += 1
     size = sum(f.stat().st_size for f in target.rglob("*") if f.is_file() and not f.is_symlink())
-    print(f"ci_cargo_prune: {n} of the workspace's outputs removed; {target} is {size / 1e6:.0f} MB, the dependencies'")
+    kept = "the dependencies'" if deps_only else "the dependencies' and the workspace's"
+    print(f"ci_cargo_prune: {n} outputs removed; {target} is {size / 1e6:.0f} MB, {kept}")
     return 0
 
-
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))

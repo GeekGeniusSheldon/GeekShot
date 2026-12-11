@@ -32,16 +32,39 @@ copy in yourself starts **off**: switch it on in the list.
 > **Don't install mods into the game's own files.** Longshot doesn't read a `mods` folder in the game folder, and
 > mixing files into the game can break it. Always use **Add mods**, or the `mods` folder the launcher opens.
 
-### Get mods from a repository
+### Get mods from Longshot Mods
 
-Mod authors share their mods in **repositories**. There is no central store: you choose the ones you follow.
+**Longshot Mods** is the mods repository built into the launcher (browse it at
+[longshot-mods.magicbean.dev](https://longshot-mods.magicbean.dev)). Every release in it was checked before it was
+added, and some kinds, such as a mod that replaces game files, were also looked at by a person. That doesn't mean a mod
+works or is harmless: what the launcher asks you still applies ([Mods and safety](#mods-and-safety)).
 
-1. Click **Add mods**, then **Manage repositories**.
-2. Paste the repository's address. The launcher shows what it holds and its signing key: check the key with the
-   repository's owner, then add it.
-3. Back on **Add mods**, find its mods under **Discover mods** (or **Search mods**) and click **Install**.
+It needs an up-to-date launcher and game build. The launcher's nightlies from 2026-12-10, and its next release, ask
+for your sources as below. Mods published since then show only in a game built by a builder that reads Longshot Mods
+from its new address ([#3697](https://git.magicbean.dev/MagicBeanDev/Longshot/pulls/3697), in the nightlies once it
+is merged); an older one shows a frozen list: update and build again.
+
+1. Click **Add mods**. The first time, the launcher asks which sources to use: Longshot Mods is always on, and
+   **GameBanana** is your choice (change it later in **Manage repositories**).
+2. Find a mod under **Discover mods** (or **Search mods**) and click **Install**. Most mods need nothing else on your
+   PC: the builder downloads the release's package (`.lsmod`), or, for a release made from a git commit on GitHub,
+   GitLab, Codeberg or git.magicbean.dev, the host's archive of that commit, and checks it before installing. Only a
+   git release with no package needs [Git](https://git-scm.com) on your PC, and only when the builder can't use the
+   archive: the mod's host is another, its archive can't be downloaded, or the archive's files aren't the release's
+   (files kept with Git LFS, say). The install then says Git is missing.
 
 Mods from a repository stay up to date: when a new version is out, the mod offers **Update to** that version.
+
+### Add another repository
+
+Some authors share their mods in a **repository** of their own instead. Add one only if you trust who runs it:
+
+1. Click **Add mods**, then **Manage repositories**.
+2. Paste the repository's address. A signed repository (a list of mods) shows what it holds and its signing key: check
+   the key with the repository's owner, then add it. A single mod's git address has no key: you trust its author and
+   that address. Adding a git address (one ending in `.git`, or a repository's page) needs
+   [Git](https://git-scm.com) on your PC, to read its tags; a repository's `https://.../longshot-repo.json` doesn't.
+3. Its mods appear under **Discover mods** beside Longshot Mods'.
 
 ### Switch, order and remove
 
@@ -51,6 +74,17 @@ in the list wins. Mods marked **Loads last** stay at the bottom.
 
 Each profile has its own mods. You can also switch mods and their permissions in the game, in Longshot's menu
 (<kbd>F1</kbd>) on the **Mods** tab.
+
+### When a mod doesn't load
+
+If a [Longshot mod](#longshot-mods) you have on didn't load or didn't start when the game started, the game says so
+once, in a short message at the top of the screen as you start playing: **1 mod did not load. See why in the Mods tab.**
+Open Longshot's menu (<kbd>F1</kbd>): on the **Mods** tab, that mod's line says **Not loaded**, **Failed** or
+**Cannot run**; open it to read why.
+
+The message doesn't cover [mods made for emulators](#mods-made-for-emulators), a mod whose `mod.toml` can't be read,
+a mod that waits for your approval, or one that stops later while you play. If a mod seems to do nothing and there was
+no message, look at the **Mods** tab.
 
 ## Kinds of mods
 

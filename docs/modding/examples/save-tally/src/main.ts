@@ -17,7 +17,8 @@ import { flags, state, update } from "longshot/game";
 import { global, profile, save } from "longshot/storage";
 import log from "longshot/log";
 
-// Made-up names, as in flag-tracker: a real mod takes them from Longshot's flag name list (spec 9.2).
+// Made-up names, as in flag-tracker: a real mod takes them from Longshot's flag name list (spec 9.2,
+// docs/modding/flag-names.md).
 const GOALS = ["example.first-goal", "example.second-goal", "example.third-goal"];
 const DATA_VERSION = 2;
 

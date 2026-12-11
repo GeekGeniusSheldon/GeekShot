@@ -47,6 +47,20 @@ class Sampling(unittest.TestCase):
         self.assertEqual(r["game_total"], 3000 + 5000 + 700)     # file pages are not in it
         self.assertEqual((r["memavail"], r["swapused"]), (900, 1500))
 
+    def test_the_game_behind_the_builder_is_the_one_sampled(self):
+        # (the session's pid is longshot-builder's, a few MB; the game is its child, or a grandchild behind a wrapper)
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            for pid, ppid, name in ((42, 1, "longshot-builder"), (50, 42, "bwrap"), (51, 50, "longshot-game"),
+                                    (60, 1, "longshot-game")):   # (60: another game, not this session's)
+                (root / str(pid)).mkdir()
+                (root / str(pid) / "comm").write_text(name + "\n")
+                (root / str(pid) / "stat").write_text(f"{pid} ({name}) S {ppid} 1 1 0\n")
+            self.assertEqual(mt.game_pid(42, d), 51)
+            self.assertEqual(mt.game_pid(51, d), 51)
+            (root / "51" / "comm").write_text("bwrap\n")   # (no game started yet: the session's own pid)
+            self.assertEqual(mt.game_pid(42, d), 42)
+
     def test_a_process_that_is_gone_gives_no_row(self):
         with tempfile.TemporaryDirectory() as d:
             fake_proc(Path(d))

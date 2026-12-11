@@ -131,7 +131,7 @@ class Workflow(unittest.TestCase):
         workflow = (SOURCE_ROOT / ".forgejo/workflows/vulkan-fixtures.yml").read_text(encoding="utf-8")
         self.assertIn("\n  vulkan-fixtures:\n", workflow)
         job = workflow.split("\n  vulkan-fixtures:\n", 1)[1]
-        self.assertIn("runs-on: ubuntu-24.04", job)
+        self.assertIn("runs-on: ci", job)
         self.assertIn("timeout-minutes: 10", job)
         self.assertNotIn("self-hosted", job)
         self.assertNotIn("continue-on-error", job)

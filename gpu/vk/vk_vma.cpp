@@ -237,21 +237,31 @@ VmaPool textures_pool_for(const VkImageCreateInfo& ci, ImageNeed* need) {
     }
     return large;
 }
-bool textures_pool_usage(uint64_t* block_bytes, uint64_t* free_bytes, uint64_t* kept_bytes) {
+bool textures_pool_usage(uint64_t* block_bytes, uint64_t* free_bytes, uint64_t* kept_bytes, uint64_t* reserved_bytes) {
     if (!texture_pool) return false;
     VmaStatistics st{};
     vmaGetPoolStatistics(vma, texture_pool, &st);
     uint64_t blk = st.blockBytes;
     uint64_t fre = st.blockBytes - std::min(st.blockBytes, st.allocationBytes);
+    // (kept: what a run cannot give back beyond the free space it frees: the large pool's blocks made at the start, and the
+    // small pool's textures (it keeps no block). vram_compact::returnable of the sums is then each pool's own, as
+    // image_compact_begin counts them: with the large pool's kept alone, the free space inside its kept blocks counted up to
+    // the small pool's size, and a run that could give nothing back started at every check. None kept (an integrated GPU):
+    // the sums' returnable is already each pool's, and kept stays 0, which vram_compact::kept_only reads as never down to them)
+    uint64_t kept = texture_pool_kept;
     if (texture_small_pool) {
         VmaStatistics sst{};
         vmaGetPoolStatistics(vma, texture_small_pool, &sst);
         blk += sst.blockBytes;
         fre += sst.blockBytes - std::min(sst.blockBytes, sst.allocationBytes);
+        if (kept) kept += std::min(sst.blockBytes, sst.allocationBytes);
     }
     *block_bytes = blk;
     *free_bytes = fre;
-    if (kept_bytes) *kept_bytes = texture_pool_kept;
+    if (kept_bytes) *kept_bytes = kept;
+    // (the large pool's blocks made at the start alone: the pools are down to them when the sums of blocks are no more. The small
+    // pool's textures are in `kept` for returnable, not here: its blocks go back once its textures are evicted)
+    if (reserved_bytes) *reserved_bytes = texture_pool_kept;
     return true;
 }
 
@@ -715,7 +725,7 @@ bool create_buffer(uint64_t size, VkBufferUsageFlags usage, bool host_visible, V
 /// A buffer in cached host memory, mapped: written on one thread, read back on the CPU too (the captures: the game's
 /// threads copy pages into it, the replay reads texture pages out of it and the GPU copies the rest from it)
 bool create_buffer_cached(uint64_t size, VkBufferUsageFlags usage, VkBuffer& buffer, VmaAllocation& allocation,
-                          void** mapped, bool dedicated) {
+                          void** mapped, bool dedicated, bool require_coherent_cached) {
     VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     bi.size = size;
     bi.usage = usage;
@@ -724,6 +734,10 @@ bool create_buffer_cached(uint64_t size, VkBufferUsageFlags usage, VkBuffer& buf
     ai.priority = memory_tiers().rest;
     ai.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
     if (dedicated) ai.flags |= VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;   // (its own memory object: no part of a 64 MB block left unused)
+    if (require_coherent_cached) {
+        ai.requiredFlags = VK_MEMORY_PROPERTY_HOST_CACHED_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+        if (dev.memory_budget && buffer_budget_on()) ai.flags |= VMA_ALLOCATION_CREATE_WITHIN_BUDGET_BIT;
+    }
     VmaAllocationInfo info{};
     if (vmaCreateBuffer(vma, &bi, &ai, &buffer, &allocation, &info) != VK_SUCCESS) return false;
     if (mapped && !info.pMappedData) {

@@ -12,7 +12,10 @@
 //!   member `<path>.bgyml` of the same pack (LifeParam's `"LifeParameters"`, where an enemy's MaxLife is).
 //!
 //! A component change's path may go through such a reference (`"LifeParameters/MaxLife"`): the file it names is copied
-//! under the new actor's name, the change made there, and the copy's reference names the copy.
+//! under the new actor's name, the change made there, and the copy's reference names the copy. Each file has a copy of
+//! its own: where two files of one folder and type would get one name (an AttentionSender's ClientList entries), or the
+//! pack has another member of that name (a changed game actor's own file), the copy's name adds the file's own
+//! (`<name>_<file's name>`, else `<name>_<its hash>`).
 //!
 //! **A spec.** Text, a line a fact: `longshot content pack 1` first, then `name <name>`, `from <actor>`, and lines
 //! `component <ref> <patch file>`, `add-file <ref> <member>`, `add-from <ref> <actor>`, `remove <ref>`,
@@ -33,6 +36,7 @@ use crate::bin::lossy;
 use crate::byml::{Dict, Document, Node};
 use crate::patch::{self, OpKind, Patch, PatchOp, PatchUse, Relative};
 use crate::sarc::{self, Put, PutStatus};
+use std::collections::HashMap;
 
 /// A reader of the stage's files (see the module's doc): a file's bytes by its name, `None` when there is none.
 pub type Read<'r> = dyn FnMut(&str) -> Option<Vec<u8>> + 'r;
@@ -119,6 +123,15 @@ pub enum PackError {
     /// An `add-from` of a component the donor lacks.
     #[error("{donor} has no component {reference} to copy")]
     NoDonorComponent {
+        /// The actor copied from.
+        donor: String,
+        /// The reference.
+        reference: String,
+    },
+    /// An add's donor read again to copy its files is not the pack the add was planned on: its component needs other
+    /// files, or one of another size.
+    #[error("{donor} (whose {reference} is copied) changed while the pack was made")]
+    DonorChanged {
         /// The actor copied from.
         donor: String,
         /// The reference.
@@ -308,6 +321,7 @@ impl PackError {
             PackError::NoDonorPack { .. } => "pack.no_donor_pack",
             PackError::NoDonorComponent { .. } => "pack.no_donor_component",
             PackError::NotInDonor { .. } => "pack.not_in_donor",
+            PackError::DonorChanged { .. } => "pack.donor_changed",
             PackError::ComponentNotInPack { .. } => "pack.component_not_in_pack",
             PackError::Changes { .. } => "pack.changes",
             PackError::NoType { .. } => "pack.no_type",
@@ -573,6 +587,11 @@ fn raw_member<'p>(pack: &'p [u8], name: &str) -> Option<&'p [u8]> {
     if let [one] = found[..] { Some(one) } else { None }
 }
 
+/// The member of `name` of an [`Index`] read as a BYML document.
+fn member_in(pack: &Index<'_>, name: &str) -> Option<Document> {
+    Document::read(pack.get(name)?).ok()
+}
+
 /// The member of `name` read as a BYML document.
 fn member(pack: &[u8], name: &str) -> Option<Document> {
     Document::read(raw_member(pack, name)?).ok()
@@ -613,6 +632,11 @@ fn is_work_gyml(n: Option<&Node>) -> Option<String> {
 /// member path ("" when the actor takes it away) and the name it has (`reference`, or `reference` + `"Ref"`, which a
 /// component's change may leave out). `None` when neither is found.
 fn resolve_ref(pack: &[u8], from: &str, reference: &str) -> Option<(String, String)> {
+    resolve_ref_in(&Index::of(pack), from, reference)
+}
+
+/// [`resolve_ref`] in a pack's [`Index`] (its table read once for the whole chain, both names).
+fn resolve_ref_in(pack: &Index<'_>, from: &str, reference: &str) -> Option<(String, String)> {
     for pass in 0..2 {
         if pass == 1 && reference.len() >= 3 && reference.ends_with("Ref") {
             break;
@@ -620,7 +644,7 @@ fn resolve_ref(pack: &[u8], from: &str, reference: &str) -> Option<(String, Stri
         let r = if pass == 1 { format!("{reference}Ref") } else { reference.to_owned() };
         let mut m = format!("Actor/{from}.engine__actor__ActorParam.bgyml");
         for _ in 0..CHAIN {
-            let Some(doc) = member(pack, &m) else { break };
+            let Some(doc) = pack.get(&m).and_then(|d| Document::read(d).ok()) else { break };
             let v = root_child(&doc, "Components").and_then(|c| c.get(&r));
             if let Some(Node::String(s)) = v {
                 let s = lossy(s);
@@ -651,10 +675,18 @@ fn cut(s: &str, max: usize) -> &str {
 // ---- the files put into the new pack
 
 struct Build<'a> {
-    base: &'a [u8],
+    /// The base pack's members, read once.
+    base: &'a Index<'a>,
+    /// `base`'s names and hashes, read once.
+    names: sarc::Names<'a>,
     /// The new actor's name.
     name: &'a str,
     puts: Vec<(String, Vec<u8>)>,
+    /// The files a change went through, each copied once: `(copy, source)`, named before the copy is made.
+    copies: Vec<(String, String)>,
+    /// The names the spec's lines put later (each component's file under the new name, the files each add copies from
+    /// its donor, each tree's member, the ActorParam): never a copy's.
+    reserved: Vec<String>,
 }
 
 impl Build<'_> {
@@ -675,10 +707,42 @@ impl Build<'_> {
         let bytes = doc.write().map_err(|_| PackError::FileTooLarge { name: name.to_owned() })?;
         self.put_file(name, bytes)
     }
+    /// The name of `m`'s copy: the one it was given already (`m` itself when it is a copy, reached through a
+    /// reference an earlier change set), else the first free of `m` under the new actor's name, with `m`'s own name
+    /// added, with its hash added. A name is free when no other file is copied, made or to be made under it, and the
+    /// pack can take it: `m` itself where the pack has it once (replaced), else a new member's name by SARC's rules
+    /// whose hash no member of the pack and no other file put has (so never a changed game actor's own file, which
+    /// other files may name). `None` when `m` has no type or none is free.
+    fn copy_name(&self, m: &str) -> Option<String> {
+        if let Some((copy, _)) = self.copies.iter().find(|(copy, source)| source == m || copy == m) {
+            return Some(copy.clone());
+        }
+        let folder = m.rfind('/').map_or(0, |s| s + 1);
+        let stem = &m[folder..folder + m[folder..].find('.')?];
+        let others = || {
+            let copies = self.copies.iter().map(|(c, _)| c.as_str());
+            copies.chain(self.puts.iter().map(|(n, _)| n.as_str())).chain(self.reserved.iter().map(String::as_str))
+        };
+        let free = |c: &String| {
+            if others().any(|o| o == c) {
+                return false;
+            }
+            if c == m { self.names.count(c) == 1 } else { self.names.new_ok(c, others()) }
+        };
+        [
+            renamed(m, self.name),
+            renamed(m, &format!("{}_{stem}", self.name)),
+            renamed(m, &format!("{}_{:08x}", self.name, crate::crc::crc32(m.as_bytes()))),
+        ]
+        .into_iter()
+        .flatten()
+        .find(free)
+    }
 }
 
 /// `m`'s copy under the new actor's name: its folder, the new name, its type
 /// (`"Life/LifeParameters/X.game__life__LifeParameters.bgyml"` to `"Life/LifeParameters/<name>.game__life__...bgyml"`).
+/// A file a change goes through is named by [`Build::copy_name`], which adds the file's own name where two would meet.
 fn renamed(m: &str, name: &str) -> Option<String> {
     let folder = m.rfind('/').map_or(0, |s| s + 1);
     let dot = folder + m[folder..].find('.')?;
@@ -719,10 +783,19 @@ fn walk_mut<'n>(n: Option<&'n mut Node>, parts: &[String]) -> Option<&'n mut Nod
 
 /// The parents' chain of a file in the pack, nearest first.
 fn chain_of(pack: &[u8], doc: &Document) -> Vec<Document> {
+    // (a file with no parent: no index of the pack made for it)
+    if str_of(root_child(doc, "$parent")).as_deref().and_then(work_member).is_none() {
+        return Vec::new();
+    }
+    chain_of_in(&Index::of(pack), doc)
+}
+
+/// [`chain_of`] in a pack's [`Index`].
+fn chain_of_in(pack: &Index<'_>, doc: &Document) -> Vec<Document> {
     let mut out: Vec<Document> = Vec::new();
     let mut parent = str_of(root_child(doc, "$parent"));
     while out.len() < CHAIN {
-        let Some(d) = parent.as_deref().and_then(work_member).and_then(|m| member(pack, &m)) else { break };
+        let Some(d) = parent.as_deref().and_then(work_member).and_then(|m| member_in(pack, &m)) else { break };
         parent = str_of(root_child(&d, "$parent"));
         out.push(d);
     }
@@ -818,7 +891,7 @@ fn patch_doc(b: &mut Build<'_>, doc: &mut Document, p: &Patch, what: &str, depth
     let nops = p.ops.len();
     // 0 to do, 1 done, 2 applied in a copy and its reference still to set
     let mut done = vec![0u8; nops];
-    let parents = chain_of(b.base, doc);
+    let parents = chain_of_in(b.base, doc);
     let change = |op: &PatchOp, why: String| PackError::Change { what: what.to_owned(), path: op.path.clone(), why };
     for k in 0..nops {
         if done[k] != 0 {
@@ -862,23 +935,26 @@ fn patch_doc(b: &mut Build<'_>, doc: &mut Document, p: &Patch, what: &str, depth
             return Err(PackError::TooDeep { what: what.to_owned(), path: op.path.clone() });
         }
         // every op through the same file, made one patch of that file
-        let names = work_member(&target).and_then(|m| {
-            let copy = renamed(&m, b.name)?;
-            let work = member_work(&copy)?;
-            Some((m, copy, work))
-        });
-        let Some((m, copy, work)) = names else {
+        let Some(m) = work_member(&target).filter(|m| renamed(m, b.name).is_some()) else {
             return Err(PackError::NotCopyable {
                 what: what.to_owned(),
                 path: op.path.clone(),
                 target: cut(&target, 200).to_owned(),
             });
         };
-        // (changed already, through another path)
+        // (each file its own copy: two files of one folder and type never one copy with both's changes)
+        let Some((copy, work)) = b.copy_name(&m).and_then(|c| member_work(&c).map(|w| (c, w))) else {
+            return Err(PackError::MadeTwice { name: renamed(&m, b.name).unwrap_or_default() });
+        };
+        // (its name kept from here: a file it names, copied while it is changed, never takes it too)
+        if !b.copies.iter().any(|(c, _)| *c == copy) {
+            b.copies.push((copy.clone(), m.clone()));
+        }
+        // (this same file changed already, through another path)
         let prior = b.put_index(&copy);
         let sub = match prior {
             Some(i) => Document::read(&b.puts[i].1).ok(),
-            None => member(b.base, &m),
+            None => member_in(b.base, &m),
         };
         let Some(mut sub) = sub else {
             return Err(PackError::ThroughNotInPack {
@@ -966,9 +1042,9 @@ fn word_of(reference: &str) -> &str {
     if r.len() > 5 { r.strip_suffix("Param").unwrap_or(r) } else { r }
 }
 
-/// The behaviour trees (`.ainb` members) of a pack, read; a member that is not one is passed over.
-fn trees(pack: &[u8]) -> impl Iterator<Item = (String, Ainb)> + '_ {
-    sarc::members(pack).unwrap_or_default().into_iter().filter_map(|m| {
+/// The behaviour trees (`.ainb` members) of a pack's members, read; a member that is not one is passed over.
+fn trees<'m>(members: &'m [sarc::Member<'_>]) -> impl Iterator<Item = (String, Ainb)> + 'm {
+    members.iter().filter_map(|m| {
         let name = m.name_str()?;
         if !name.ends_with(".ainb") {
             return None;
@@ -982,8 +1058,13 @@ fn trees(pack: &[u8]) -> impl Iterator<Item = (String, Ainb)> + '_ {
 /// a removal is refused by.
 #[must_use]
 pub fn tree_uses(pack: &[u8], reference: &str) -> Option<(String, String)> {
+    tree_uses_in(&sarc::members(pack).unwrap_or_default(), reference)
+}
+
+/// [`tree_uses`] of a pack's members read before.
+fn tree_uses_in(members: &[sarc::Member<'_>], reference: &str) -> Option<(String, String)> {
     let word = word_of(reference);
-    for (file, tree) in trees(pack) {
+    for (file, tree) in trees(members) {
         for i in 0..tree.node_count() {
             if let Some(node) = tree.node_name(i).filter(|n| word_in(n, word)) {
                 return Some((cut(node, 119).to_owned(), cut(&file, 199).to_owned()));
@@ -997,19 +1078,52 @@ pub fn tree_uses(pack: &[u8], reference: &str) -> Option<(String, String)> {
 /// is. What the skeleton check holds a model given to the actor to, with its animations' and components'.
 #[must_use]
 pub fn tree_bones(pack: &[u8]) -> Vec<String> {
-    trees(pack).flat_map(|(_, t)| t.bones()).collect()
+    let members = sarc::members(pack).unwrap_or_default();
+    trees(&members).flat_map(|(_, t)| t.bones()).collect()
 }
 
 // ---- the files a component copied from another actor's pack needs
 
-/// The member `m` of the donor's pack copied into the new one with its parents and the files it names, each one the
-/// new pack lacks.
-fn copy_needs(b: &mut Build<'_>, donor: &[u8], m: &str, depth: usize) -> Result<(), PackError> {
-    if b.put_index(m).is_some() || raw_member(b.base, m).is_some() {
+/// A pack's members by name, its table read once (a name the pack holds twice: none, as [`raw_member`] has it; an
+/// unreadable pack: no member).
+struct Index<'p>(HashMap<&'p [u8], Option<&'p [u8]>>);
+
+impl<'p> Index<'p> {
+    fn of(pack: &'p [u8]) -> Self {
+        Index::of_members(&sarc::members(pack).unwrap_or_default())
+    }
+
+    /// The index of a pack's members read before (its table not read again).
+    fn of_members(members: &[sarc::Member<'p>]) -> Self {
+        let mut by_name: HashMap<&[u8], Option<&[u8]>> = HashMap::with_capacity(members.len());
+        for m in members {
+            by_name.entry(m.name).and_modify(|d| *d = None).or_insert(Some(m.data));
+        }
+        Index(by_name)
+    }
+
+    /// The member of `name`, as [`raw_member`] reads it.
+    fn get(&self, name: &str) -> Option<&'p [u8]> {
+        self.0.get(name.as_bytes()).copied().flatten()
+    }
+}
+
+/// The members an add copies from the donor's pack: `m` with its parents and the files it names, each one `base` lacks
+/// and an earlier line does not put (`staged`, a file the pack gets already: not gone into either), in `out` (once
+/// each).
+fn needs_of(
+    base: &Index<'_>,
+    donor: &Index<'_>,
+    m: &str,
+    depth: usize,
+    staged: &[String],
+    out: &mut Vec<String>,
+) -> Result<(), PackError> {
+    if out.iter().chain(staged).any(|o| o == m) || base.get(m).is_some() {
         return Ok(());
     }
-    let d = raw_member(donor, m).ok_or_else(|| PackError::NotInDonor { member: m.to_owned() })?;
-    b.put_file(m, d.to_vec())?;
+    let d = donor.get(m).ok_or_else(|| PackError::NotInDonor { member: m.to_owned() })?;
+    out.push(m.to_owned());
     if depth >= 8 || d.len() < 2 || !(d.starts_with(b"YB") || d.starts_with(b"BY")) {
         return Ok(());
     }
@@ -1026,12 +1140,84 @@ fn copy_needs(b: &mut Build<'_>, donor: &[u8], m: &str, depth: usize) -> Result<
                 stack.extend(n.child(i));
             }
         } else if let Some(sub) = is_work_gyml(Some(n)).as_deref().and_then(work_member)
-            && raw_member(donor, &sub).is_some()
+            && donor.get(&sub).is_some()
         {
-            copy_needs(b, donor, &sub, depth + 1)?;
+            needs_of(base, donor, &sub, depth + 1, staged, out)?;
         }
     }
     Ok(())
+}
+
+/// What an add (`add-from`) takes from its donor, planned before any line is made: the component's member, the
+/// reference it is under and the files it copies ([`needs_of`]), each by its name and size, and how many of the
+/// staged names the walk stopped at (`staged`). No bytes are kept: the donor's pack is let go, and read again for the
+/// files when the add is put ([`take_add`]), after every other line.
+#[derive(PartialEq)]
+struct AddPlan {
+    member: String,
+    used: String,
+    files: Vec<(String, usize)>,
+    staged: usize,
+}
+
+/// The add's walk of one read of its donor (`index`, its members): what [`AddPlan`] holds, stopping at `staged`.
+/// `base`: the base pack's members.
+fn walk_add(base: &Index<'_>, index: &Index<'_>, l: &Line, staged: &[String]) -> Result<AddPlan, PackError> {
+    let (member, used) = resolve_ref_in(index, &l.arg, &l.reference)
+        .filter(|(m, _)| !m.is_empty())
+        .ok_or_else(|| PackError::NoDonorComponent { donor: l.arg.clone(), reference: l.reference.clone() })?;
+    let mut needs = Vec::new();
+    needs_of(base, index, &member, 0, staged, &mut needs)?;
+    let files: Vec<(String, usize)> = needs.into_iter().filter_map(|n| index.get(&n).map(|d| (n, d.len()))).collect();
+    Ok(AddPlan { member, used, files, staged: staged.len() })
+}
+
+/// `staged`: the files lines before it put (where the donor walk stops); `bytes`: what the adds planned so far copy,
+/// this one's added (past `PACK_MAX`, refused here).
+fn plan_add(
+    base: &Index<'_>,
+    read: &mut Read<'_>,
+    l: &Line,
+    staged: &[String],
+    bytes: &mut usize,
+) -> Result<AddPlan, PackError> {
+    let donor = read(&format!("pack:{}", l.arg))
+        .ok_or_else(|| PackError::NoDonorPack { donor: l.arg.clone(), reference: l.reference.clone() })?;
+    let plan = walk_add(base, &Index::of(&donor), l, staged)?;
+    *bytes = plan.files.iter().fold(*bytes, |b, (_, n)| b.saturating_add(*n));
+    if *bytes > PACK_MAX {
+        return Err(PackError::PackTooLarge);
+    }
+    Ok(plan)
+}
+
+/// An add's files, read out of its donor's pack again, once the pack is known to take them. `staged`: every name
+/// staged, of which the plan's walk stopped at the first `plan.staged`.
+fn take_add(
+    base: &Index<'_>,
+    read: &mut Read<'_>,
+    l: &Line,
+    plan: &AddPlan,
+    staged: &[String],
+) -> Result<Vec<(String, Vec<u8>)>, PackError> {
+    let donor = read(&format!("pack:{}", l.arg))
+        .ok_or_else(|| PackError::NoDonorPack { donor: l.arg.clone(), reference: l.reference.clone() })?;
+    let index = Index::of(&donor);
+    // (every planned file, or none: a donor that lost one since the plan read it, a mod's layer serving another pack
+    // now, is refused as at the plan, never made with a component naming a file the pack lacks)
+    if let Some((n, _)) = plan.files.iter().find(|(n, _)| index.get(n).is_none()) {
+        return Err(PackError::NotInDonor { member: n.clone() });
+    }
+    // (and the same walk: a donor replaced with the same names can name other files, or give one another size, which
+    // the counts before were not of; both checked before any of its bytes are copied)
+    if walk_add(base, &index, l, &staged[..plan.staged])? != *plan {
+        return Err(PackError::DonorChanged { donor: l.arg.clone(), reference: l.reference.clone() });
+    }
+    let files: Vec<(String, Vec<u8>)> =
+        plan.files.iter().filter_map(|(n, _)| index.get(n).map(|d| (n.clone(), d.to_vec()))).collect();
+    #[cfg(test)]
+    tests::COPIED.with(|c| c.set(c.get() + files.len()));
+    Ok(files)
 }
 
 /// A new actor's pack: `base` (the decompressed pack of the actor it copies, as the layers serve it), `spec` (its
@@ -1045,14 +1231,49 @@ pub fn make(base: &[u8], spec: &[u8], read: &mut Read<'_>) -> Result<Vec<u8>, Pa
     let s = Spec::parse(spec).ok_or(PackError::NotSpec)?;
     let from_param = format!("Actor/{}.engine__actor__ActorParam.bgyml", s.from);
     let new_param = format!("Actor/{}.engine__actor__ActorParam.bgyml", s.name);
-    let src = member(base, &from_param).ok_or_else(|| PackError::NoActorParam { param: from_param.clone() })?;
+    // (the base's table read once, as the writer reads it: every lookup in it below, and the writing, from this)
+    let arc = sarc::Archive::read(base).ok_or(PackError::PackUnreadable)?;
+    let base_members = arc.members();
+    let base_ix = Index::of_members(&base_members);
+    let src = member_in(&base_ix, &from_param).ok_or_else(|| PackError::NoActorParam { param: from_param.clone() })?;
     let in_place = s.name == s.from;
     let mut doc = Document {
         big_endian: src.big_endian,
         version: src.version,
         root: Some(if in_place { src.root.unwrap_or(Node::Null) } else { Node::Dict(Dict::new()) }),
     };
-    let mut b = Build { base, name: &s.name, puts: Vec::new() };
+    let names = arc.names();
+    // the names the lines put, kept from the copies a change makes (`staged`: those put before the next add, in the
+    // lines' order); each add planned, its error kept for its line
+    let mut reserved = vec![new_param.clone()];
+    let mut staged: Vec<String> = Vec::new();
+    let mut add_bytes = 0usize;
+    let mut adds: Vec<Option<Result<AddPlan, PackError>>> = Vec::with_capacity(s.lines.len());
+    for l in &s.lines {
+        let mut add = None;
+        match l.kind {
+            LineKind::Component => {
+                if let Some((m, _)) = resolve_ref_in(&base_ix, &s.from, &l.reference)
+                    && let Some(n) = renamed(&m, &s.name)
+                {
+                    reserved.push(n.clone());
+                    staged.push(n);
+                }
+            }
+            LineKind::AddFrom => {
+                let plan = plan_add(&base_ix, &mut *read, l, &staged, &mut add_bytes);
+                if let Ok(p) = &plan {
+                    reserved.extend(p.files.iter().map(|(n, _)| n.clone()));
+                    staged.extend(p.files.iter().map(|(n, _)| n.clone()));
+                }
+                add = Some(plan);
+            }
+            LineKind::Tree => reserved.push(l.arg2.clone()),
+            LineKind::AddFile | LineKind::Remove => {}
+        }
+        adds.push(add);
+    }
+    let mut b = Build { base: &base_ix, names, name: &s.name, puts: Vec::new(), copies: Vec::new(), reserved };
     // the Components dictionary, taken out of the document while the lines change it and put back after
     let mut had_components = false;
     let mut comps = Dict::new();
@@ -1070,20 +1291,35 @@ pub fn make(base: &[u8], spec: &[u8], read: &mut Read<'_>) -> Result<Vec<u8>, Pa
         }
         _ => return Err(PackError::ActorParamNotDict { actor: s.from.clone() }),
     }
-    for l in s.lines.iter().filter(|l| l.kind != LineKind::Tree) {
+    // every other line's files first, then the adds': what the others put (the copies their changes make too) is
+    // known before an add's files are copied out of its donor, and counted with the adds after it, the trees and the
+    // ActorParam. The references the lines set are set in the spec's order after (`sets`): a later line's wins.
+    let trees = s.lines.iter().filter(|l| l.kind == LineKind::Tree).count();
+    let mut adds_left: usize = adds.iter().flatten().flatten().map(|p| p.files.len()).sum();
+    let mut add_bytes_left: usize = adds.iter().flatten().flatten().flat_map(|p| &p.files).map(|(_, n)| n).sum();
+    let (add_lines, others): (Vec<_>, Vec<_>) = s
+        .lines
+        .iter()
+        .zip(adds)
+        .enumerate()
+        .filter(|(_, (l, _))| l.kind != LineKind::Tree)
+        .partition(|(_, (l, _))| l.kind == LineKind::AddFrom);
+    let mut sets: Vec<(usize, String, String)> = Vec::with_capacity(s.lines.len());
+    for (i, (l, add)) in others.into_iter().chain(add_lines) {
         let no_component = || PackError::NoComponent { actor: s.from.clone(), reference: l.reference.clone() };
         let (reference, value) = match l.kind {
             LineKind::Remove => {
-                let (_, used) =
-                    resolve_ref(base, &s.from, &l.reference).filter(|(m, _)| !m.is_empty()).ok_or_else(no_component)?;
-                if let Some((node, file)) = tree_uses(base, &used) {
+                let (_, used) = resolve_ref_in(&base_ix, &s.from, &l.reference)
+                    .filter(|(m, _)| !m.is_empty())
+                    .ok_or_else(no_component)?;
+                if let Some((node, file)) = tree_uses_in(&base_members, &used) {
                     return Err(PackError::RemoveUsed { actor: s.from.clone(), reference: used, file, node });
                 }
                 // (the game's own way: "" takes a parent's component away)
                 (used, String::new())
             }
             LineKind::AddFile => {
-                if raw_member(base, &l.arg).is_none() {
+                if base_ix.get(&l.arg).is_none() {
                     return Err(PackError::NoAddFile {
                         actor: s.from.clone(),
                         member: l.arg.clone(),
@@ -1093,20 +1329,31 @@ pub fn make(base: &[u8], spec: &[u8], read: &mut Read<'_>) -> Result<Vec<u8>, Pa
                 (l.reference.clone(), format!("?{}", l.arg))
             }
             LineKind::AddFrom => {
-                let donor = read(&format!("pack:{}", l.arg))
-                    .ok_or_else(|| PackError::NoDonorPack { donor: l.arg.clone(), reference: l.reference.clone() })?;
-                let (from_member, used) =
-                    resolve_ref(&donor, &l.arg, &l.reference).filter(|(m, _)| !m.is_empty()).ok_or_else(|| {
-                        PackError::NoDonorComponent { donor: l.arg.clone(), reference: l.reference.clone() }
-                    })?;
-                copy_needs(&mut b, &donor, &from_member, 0)?;
-                (used, format!("?{from_member}"))
+                let plan = add.ok_or(PackError::NotSpec)??; // (planned for every add line)
+                adds_left -= plan.files.len();
+                add_bytes_left -= plan.files.iter().map(|(_, n)| n).sum::<usize>();
+                let new = plan.files.iter().filter(|(n, _)| b.put_index(n).is_none()).count();
+                if b.puts.len() + new + adds_left + trees + 1 > PUTS {
+                    return Err(PackError::TooManyFiles);
+                }
+                let put: usize = b.puts.iter().map(|(_, d)| d.len()).sum();
+                let mine: usize = plan.files.iter().map(|(_, n)| n).sum();
+                if put.saturating_add(mine).saturating_add(add_bytes_left) > PACK_MAX {
+                    return Err(PackError::PackTooLarge);
+                }
+                for (name, data) in take_add(&base_ix, &mut *read, l, &plan, &staged)? {
+                    if b.put_index(&name).is_none() {
+                        b.put_file(&name, data)?;
+                    }
+                }
+                (plan.used, format!("?{}", plan.member))
             }
             // the copied file, changed, under the new name
             LineKind::Component | LineKind::Tree => {
-                let (from_member, used) =
-                    resolve_ref(base, &s.from, &l.reference).filter(|(m, _)| !m.is_empty()).ok_or_else(no_component)?;
-                let source = match raw_member(base, &from_member) {
+                let (from_member, used) = resolve_ref_in(&base_ix, &s.from, &l.reference)
+                    .filter(|(m, _)| !m.is_empty())
+                    .ok_or_else(no_component)?;
+                let source = match base_ix.get(&from_member) {
                     Some(bytes) => Document::read(bytes).ok(),
                     None => read(&format!("romfs:{from_member}")).and_then(|bytes| Document::read(&bytes).ok()),
                 };
@@ -1133,6 +1380,10 @@ pub fn make(base: &[u8], spec: &[u8], read: &mut Read<'_>) -> Result<Vec<u8>, Pa
                 (used, value)
             }
         };
+        sets.push((i, reference, value));
+    }
+    sets.sort_by_key(|(i, ..)| *i);
+    for (_, reference, value) in sets {
         // a changed game actor's own reference takes its new value; a new actor's is added once
         if in_place && let Some(v) = comps.get_mut(&reference) {
             *v = Node::string(&value);
@@ -1148,7 +1399,7 @@ pub fn make(base: &[u8], spec: &[u8], read: &mut Read<'_>) -> Result<Vec<u8>, Pa
         // (a tree that adds nodes: the player's game's schema, what its new nodes are checked by)
         let adds = text.windows(5).any(|w| w == b"\"add\"");
         let schema = if adds { read("schema:ainb") } else { None };
-        let made = ainb::tree(base, &text, schema.as_deref())
+        let made = ainb::tree_in(|m| base_ix.get(m), &text, schema.as_deref())
             .map_err(|e| PackError::Tree { tree: l.reference.clone(), why: e.to_string() })?;
         b.put_file(&l.arg2, made)?;
     }
@@ -1163,7 +1414,7 @@ pub fn make(base: &[u8], spec: &[u8], read: &mut Read<'_>) -> Result<Vec<u8>, Pa
         .iter()
         .map(|(name, data)| Put { name: name.as_str(), data: data.as_slice(), only_replace: false })
         .collect();
-    let out = match sarc::put(base, &puts, PACK_MAX) {
+    let out = match sarc::put_read(arc, &puts, PACK_MAX) {
         Ok(out) => out,
         Err(sarc::SarcError::TooLarge) => return Err(PackError::PackTooLarge),
         Err(_) => return Err(PackError::PackUnreadable),
@@ -1294,6 +1545,11 @@ mod tests {
 
     /// A made-up pack: Obj_A's ActorParam (parent Obj_Base's) with a Life component naming a parameter file.
     fn base_pack() -> Vec<u8> {
+        base_pack_with(&[])
+    }
+
+    /// [`base_pack`] with the members `extra` too.
+    fn base_pack_with(extra: &[(&str, &[u8])]) -> Vec<u8> {
         let param = file(dict(&[
             ("$parent", Node::string("Work/Actor/Obj_Base.engine__actor__ActorParam.gyml")),
             ("Components", dict(&[("LifeRef", Node::string(&format!("?{LIFE_A}")))])),
@@ -1308,14 +1564,15 @@ mod tests {
         ]));
         let sub = file(dict(&[("MaxLife", Node::Int(5))]));
         let model = file(dict(&[("Name", Node::string("m"))]));
-        sarc::build(&[
+        let mut members: Vec<(&str, &[u8])> = vec![
             (PARAM_A, &param),
             ("Actor/Obj_Base.engine__actor__ActorParam.bgyml", &base_param),
             (LIFE_A, &life),
             (SUB_A, &sub),
             ("Component/ModelInfo/Obj_Base.game__component__ModelInfo.bgyml", &model),
-        ])
-        .unwrap()
+        ];
+        members.extend_from_slice(extra);
+        sarc::build(&members).unwrap()
     }
 
     fn reader(files: HashMap<String, Vec<u8>>) -> impl FnMut(&str) -> Option<Vec<u8>> {
@@ -1489,5 +1746,697 @@ mod tests {
         let base = base_pack();
         assert_eq!(tree_uses(&base, "LifeRef"), None);
         assert!(tree_bones(&base).is_empty());
+    }
+
+    /// The modder's report (nightly-1227): an AttentionSender whose ClientList names three different
+    /// Attention/ClientParam files, each changed through its own path. Each must get its own copy.
+    #[test]
+    fn paths_through_several_files_of_one_type_make_a_copy_each() {
+        const SENDER: &str = "Component/AttentionSender/Npc_Donor.game__component__AttentionSender.bgyml";
+        let client = |n: &str| format!("Attention/ClientParam/{n}.game__attention__ClientParam.bgyml");
+        let work = |n: &str| format!("Work/Attention/ClientParam/{n}.game__attention__ClientParam.gyml");
+        let fan = |r: i32| dict(&[("CheckTypeAreaFan", dict(&[("AttentionFanRadius", Node::Int(r))]))]);
+        let other = |k: &str| dict(&[(k, dict(&[("X", Node::Int(1))]))]);
+        let param = file(dict(&[("Components", dict(&[("AttentionSenderRef", Node::string(&format!("?{SENDER}")))]))]));
+        let sender = file(dict(&[(
+            "ClientList",
+            Node::Array(vec![Node::string(&work("Talk")), Node::string(&work("Look")), Node::string(&work("Lock"))]),
+        )]));
+        let talk = file(dict(&[
+            ("ActionType", Node::string("Talk")),
+            ("AttentionType", Node::string("A")),
+            ("CheckList", Node::Array(vec![fan(1), other("CheckTypeLos"), fan(1)])),
+        ]));
+        let look = file(dict(&[
+            ("ActionType", Node::string("Look")),
+            ("AttentionType", Node::string("B")),
+            ("CheckList", Node::Array(vec![fan(2)])),
+        ]));
+        let lock = file(dict(&[
+            ("ActionType", Node::string("Lock")),
+            ("AttentionType", Node::string("C")),
+            ("CheckList", Node::Array(vec![other("CheckTypeDist"), other("CheckTypeAngle"), fan(3)])),
+        ]));
+        let (ct, cl, ck) = (client("Talk"), client("Look"), client("Lock"));
+        let base = sarc::build(&[
+            ("Actor/Npc_A.engine__actor__ActorParam.bgyml", &param),
+            (SENDER, &sender),
+            (ct.as_str(), &talk),
+            (cl.as_str(), &look),
+            (ck.as_str(), &lock),
+        ])
+        .unwrap();
+        let mut files = HashMap::new();
+        files.insert(
+            "p.json".to_owned(),
+            br#"{"target": "component", "ops": [
+                {"op": "set", "path": "ClientList/0/CheckList/2/CheckTypeAreaFan/AttentionFanRadius", "value": 20},
+                {"op": "set", "path": "ClientList/1/CheckList/0/CheckTypeAreaFan/AttentionFanRadius", "value": 20},
+                {"op": "set", "path": "ClientList/2/CheckList/2/CheckTypeAreaFan/AttentionFanRadius", "value": 20}]}"#
+                .to_vec(),
+        );
+        let spec = b"longshot content pack 1\nname Npc_A\nfrom Npc_A\ncomponent AttentionSender p.json\n";
+        let made = make(&base, spec, &mut reader(files)).unwrap();
+        let sent = read_member(&made, "Component/AttentionSender/Npc_A.game__component__AttentionSender.bgyml");
+        let Some(Node::Array(list)) = sent.get("ClientList") else { panic!("no ClientList") };
+        let names: Vec<&str> = list.iter().filter_map(Node::text).collect();
+        assert_eq!(names.len(), 3);
+        assert!(names[0] != names[1] && names[1] != names[2] && names[0] != names[2], "one copy each: {names:?}");
+        for (name, (action, fan_at)) in names.iter().zip([("Talk", 2), ("Look", 0), ("Lock", 2)]) {
+            let copy = read_member(&made, &work_member(name).unwrap());
+            assert_eq!(copy.get("ActionType").and_then(Node::text), Some(action), "{name} is {action}'s copy");
+            let Some(Node::Array(checks)) = copy.get("CheckList") else { panic!("{name} has no CheckList") };
+            let r = checks[fan_at].get("CheckTypeAreaFan").and_then(|f| f.get("AttentionFanRadius"));
+            assert_eq!(r, Some(&Node::Int(20)), "{name}'s own fan changed");
+        }
+    }
+
+    /// A changed game actor (`changeActor`) that has a file of its own name where a copy would go, which other files
+    /// may still name: the copy takes another name and the actor's own file is left as it was.
+    #[test]
+    fn a_copy_never_takes_the_place_of_the_actors_own_file() {
+        const OWN: &str = "Component/LifeParam/Obj_A.game__life__P.bgyml";
+        const SHARED: &str = "Component/LifeParam/Shared.game__life__P.bgyml";
+        let param = file(dict(&[("Components", dict(&[("LifeRef", Node::string(&format!("?{LIFE_A}")))]))]));
+        let life = file(dict(&[
+            ("Mine", Node::string("Work/Component/LifeParam/Obj_A.game__life__P.gyml")),
+            ("Params", Node::string("Work/Component/LifeParam/Shared.game__life__P.gyml")),
+        ]));
+        let own = file(dict(&[("MaxLife", Node::Int(5))]));
+        let shared = file(dict(&[("MaxLife", Node::Int(7))]));
+        let base = sarc::build(&[(PARAM_A, &param), (LIFE_A, &life), (OWN, &own), (SHARED, &shared)]).unwrap();
+        let mut files = HashMap::new();
+        files.insert(
+            "p.json".to_owned(),
+            br#"{"target": "component", "ops": [{"op": "set", "path": "Params/MaxLife", "value": 9}]}"#.to_vec(),
+        );
+        // (an add too: the ActorParam changed, as a written game file is, never put back the same)
+        let spec = b"longshot content pack 1\nname Obj_A\nfrom Obj_A\ncomponent Life p.json\nadd-file Extra Component/LifeParam/Obj_A.game__life__P.bgyml\n";
+        let made = make(&base, spec, &mut reader(files)).unwrap();
+        let life = read_member(&made, LIFE_A);
+        assert_eq!(life.get("Mine").and_then(Node::text), Some("Work/Component/LifeParam/Obj_A.game__life__P.gyml"));
+        assert_eq!(
+            life.get("Params").and_then(Node::text),
+            Some("Work/Component/LifeParam/Obj_A_Shared.game__life__P.gyml"),
+            "the copy is named for its source too"
+        );
+        assert_eq!(read_member(&made, OWN).get("MaxLife"), Some(&Node::Int(5)), "the actor's own file kept");
+        assert_eq!(read_member(&made, SHARED).get("MaxLife"), Some(&Node::Int(7)), "the source kept");
+        let copy = read_member(&made, "Component/LifeParam/Obj_A_Shared.game__life__P.bgyml");
+        assert_eq!(copy.get("MaxLife"), Some(&Node::Int(9)));
+    }
+
+    /// Two components whose paths go through files of one folder and type, and one file reached by both: each file
+    /// one copy, the shared one changed by both.
+    #[test]
+    fn two_components_through_files_of_one_type() {
+        const LIFE_B: &str = "Component/Life/Obj_A.game__component__LifeB.bgyml";
+        let work = |n: &str| Node::string(&format!("Work/Component/LifeParam/{n}.game__life__P.gyml"));
+        let member = |n: &str| format!("Component/LifeParam/{n}.game__life__P.bgyml");
+        let param = file(dict(&[(
+            "Components",
+            dict(&[
+                ("LifeRef", Node::string(&format!("?{LIFE_A}"))),
+                ("LifeBRef", Node::string(&format!("?{LIFE_B}"))),
+            ]),
+        )]));
+        let a = file(dict(&[("P", work("X")), ("Both", work("Z"))]));
+        let b = file(dict(&[("P", work("Y")), ("Both", work("Z"))]));
+        let p = |v: i32| file(dict(&[("MaxLife", Node::Int(v)), ("Other", Node::Int(v))]));
+        let (x, y, z) = (member("X"), member("Y"), member("Z"));
+        let base = sarc::build(&[
+            (PARAM_A, &param),
+            (LIFE_A, &a),
+            (LIFE_B, &b),
+            (x.as_str(), &p(1)),
+            (y.as_str(), &p(2)),
+            (z.as_str(), &p(3)),
+        ])
+        .unwrap();
+        let mut files = HashMap::new();
+        files.insert(
+            "a.json".to_owned(),
+            br#"{"target": "component", "ops": [{"op": "set", "path": "P/MaxLife", "value": 10},
+                {"op": "set", "path": "Both/MaxLife", "value": 30}]}"#
+                .to_vec(),
+        );
+        files.insert(
+            "b.json".to_owned(),
+            br#"{"target": "component", "ops": [{"op": "set", "path": "P/MaxLife", "value": 20},
+                {"op": "set", "path": "Both/Other", "value": 33}]}"#
+                .to_vec(),
+        );
+        let spec = b"longshot content pack 1\nname Obj_N\nfrom Obj_A\ncomponent Life a.json\ncomponent LifeB b.json\n";
+        let made = make(&base, spec, &mut reader(files)).unwrap();
+        let named = |comp: &str, key: &str| {
+            let n = read_member(&made, comp).get(key).and_then(Node::text).unwrap().to_owned();
+            read_member(&made, &work_member(&n).unwrap())
+        };
+        let (ca, cb) =
+            ("Component/Life/Obj_N.game__component__Life.bgyml", "Component/Life/Obj_N.game__component__LifeB.bgyml");
+        assert_eq!(named(ca, "P").get("MaxLife"), Some(&Node::Int(10)));
+        assert_eq!(named(cb, "P").get("MaxLife"), Some(&Node::Int(20)), "LifeB's own file, not Life's");
+        assert_eq!(named(cb, "P").get("Other"), Some(&Node::Int(2)));
+        let both = named(ca, "Both");
+        assert_eq!((both.get("MaxLife"), both.get("Other")), (Some(&Node::Int(30)), Some(&Node::Int(33))));
+        assert_eq!(read_member(&made, ca).get("Both"), read_member(&made, cb).get("Both"), "one copy of one file");
+    }
+
+    /// Two components through one file X that names Y: the second reaches Y through X's copy, whose reference the
+    /// first change set to Y's copy. Both changes go into Y's one copy.
+    #[test]
+    fn a_second_change_follows_a_reference_an_earlier_one_set() {
+        const LIFE_B: &str = "Component/Life/Obj_A.game__component__LifeB.bgyml";
+        let param = file(dict(&[(
+            "Components",
+            dict(&[
+                ("LifeRef", Node::string(&format!("?{LIFE_A}"))),
+                ("LifeBRef", Node::string(&format!("?{LIFE_B}"))),
+            ]),
+        )]));
+        let to_x = file(dict(&[("P", Node::string("Work/Component/LifeParam/X.game__life__P.gyml"))]));
+        let x = file(dict(&[("Deep", Node::string("Work/Component/Deep/Y.game__deep__D.gyml"))]));
+        let y = file(dict(&[("A", Node::Int(0)), ("B", Node::Int(0))]));
+        let base = sarc::build(&[
+            (PARAM_A, &param),
+            (LIFE_A, &to_x),
+            (LIFE_B, &to_x),
+            ("Component/LifeParam/X.game__life__P.bgyml", &x),
+            ("Component/Deep/Y.game__deep__D.bgyml", &y),
+        ])
+        .unwrap();
+        let mut files = HashMap::new();
+        files.insert(
+            "a.json".to_owned(),
+            br#"{"target": "component", "ops": [{"op": "set", "path": "P/Deep/A", "value": 1}]}"#.to_vec(),
+        );
+        files.insert(
+            "b.json".to_owned(),
+            br#"{"target": "component", "ops": [{"op": "set", "path": "P/Deep/B", "value": 2}]}"#.to_vec(),
+        );
+        let spec = b"longshot content pack 1\nname Obj_N\nfrom Obj_A\ncomponent Life a.json\ncomponent LifeB b.json\n";
+        let made = make(&base, spec, &mut reader(files)).unwrap();
+        let follow = |m: &str, key: &str| {
+            let n = read_member(&made, m).get(key).and_then(Node::text).unwrap().to_owned();
+            work_member(&n).unwrap()
+        };
+        let (xa, xb) = (
+            follow("Component/Life/Obj_N.game__component__Life.bgyml", "P"),
+            follow("Component/Life/Obj_N.game__component__LifeB.bgyml", "P"),
+        );
+        assert_eq!(xa, xb, "one copy of X");
+        let y = read_member(&made, &follow(&xa, "Deep"));
+        assert_eq!((y.get("A"), y.get("B")), (Some(&Node::Int(1)), Some(&Node::Int(2))), "both changes in Y's copy");
+    }
+
+    /// One path through X and the Y it names, both of one folder and type: each its own copy, X's naming Y's. And a
+    /// copy made by an earlier line never takes the name a later component's file is put under.
+    #[test]
+    fn a_copy_never_takes_a_name_another_file_is_given() {
+        let param = file(dict(&[("Components", dict(&[("LifeRef", Node::string(&format!("?{LIFE_A}")))]))]));
+        let life = file(dict(&[("P", Node::string("Work/Component/LifeParam/X.game__life__P.gyml"))]));
+        let x = file(dict(&[
+            ("MaxLife", Node::Int(1)),
+            ("Next", Node::string("Work/Component/LifeParam/Y.game__life__P.gyml")),
+        ]));
+        let y = file(dict(&[("MaxLife", Node::Int(2))]));
+        let base = sarc::build(&[
+            (PARAM_A, &param),
+            (LIFE_A, &life),
+            ("Component/LifeParam/X.game__life__P.bgyml", &x),
+            ("Component/LifeParam/Y.game__life__P.bgyml", &y),
+        ])
+        .unwrap();
+        let mut files = HashMap::new();
+        files.insert(
+            "p.json".to_owned(),
+            br#"{"target": "component", "ops": [{"op": "set", "path": "P/MaxLife", "value": 4},
+                {"op": "set", "path": "P/Next/MaxLife", "value": 9}]}"#
+                .to_vec(),
+        );
+        let spec = b"longshot content pack 1\nname Obj_N\nfrom Obj_A\ncomponent Life p.json\n";
+        let made = make(&base, spec, &mut reader(files.clone())).unwrap();
+        let life = read_member(&made, "Component/Life/Obj_N.game__component__Life.bgyml");
+        let xc = work_member(life.get("P").and_then(Node::text).unwrap()).unwrap();
+        let x = read_member(&made, &xc);
+        let yc = work_member(x.get("Next").and_then(Node::text).unwrap()).unwrap();
+        assert_ne!(xc, yc, "X and Y each their own copy");
+        assert_eq!(x.get("MaxLife"), Some(&Node::Int(4)));
+        assert_eq!(read_member(&made, &yc).get("MaxLife"), Some(&Node::Int(9)));
+
+        // (LifeB's path goes through a file of Life's folder and type, and comes first: its copy is not Life's name)
+        const LIFE_B: &str = "Component/Life/Obj_A.game__component__LifeB.bgyml";
+        const OTHER: &str = "Component/Life/Other.game__component__Life.bgyml";
+        let param = file(dict(&[(
+            "Components",
+            dict(&[
+                ("LifeRef", Node::string(&format!("?{LIFE_A}"))),
+                ("LifeBRef", Node::string(&format!("?{LIFE_B}"))),
+            ]),
+        )]));
+        let b = file(dict(&[("Via", Node::string("Work/Component/Life/Other.game__component__Life.gyml"))]));
+        let other = file(dict(&[("Life", Node::Int(3))]));
+        let a = file(dict(&[("Life", Node::Int(5))]));
+        let base = sarc::build(&[(PARAM_A, &param), (LIFE_A, &a), (LIFE_B, &b), (OTHER, &other)]).unwrap();
+        files.insert(
+            "b.json".to_owned(),
+            br#"{"target": "component", "ops": [{"op": "set", "path": "Via/Life", "value": 30}]}"#.to_vec(),
+        );
+        files.insert(
+            "a.json".to_owned(),
+            br#"{"target": "component", "ops": [{"op": "set", "path": "Life", "value": 50}]}"#.to_vec(),
+        );
+        let spec = b"longshot content pack 1\nname Obj_N\nfrom Obj_A\ncomponent LifeB b.json\ncomponent Life a.json\n";
+        let made = make(&base, spec, &mut reader(files)).unwrap();
+        let mine = "Component/Life/Obj_N.game__component__Life.bgyml";
+        assert_eq!(read_member(&made, mine).get("Life"), Some(&Node::Int(50)), "Life's own file under its name");
+        let via = read_member(&made, "Component/Life/Obj_N.game__component__LifeB.bgyml");
+        let vc = work_member(via.get("Via").and_then(Node::text).unwrap()).unwrap();
+        assert_ne!(vc, mine);
+        assert_eq!(read_member(&made, &vc).get("Life"), Some(&Node::Int(30)));
+    }
+
+    /// Three adds from three donors. The first brings X. The second's X names Y, but its X is not copied (the first
+    /// brought one), so its Y is not either. The third names Y itself: its own Y is the one copied.
+    #[test]
+    fn an_add_goes_no_further_than_a_file_an_earlier_add_brought() {
+        const X: &str = "Component/Shared/X.game__shared__S.bgyml";
+        const Y: &str = "Component/Shared/Y.game__shared__S.bgyml";
+        let work = |m: &str| Node::string(&member_work(m).unwrap());
+        let donor = |n: u8, refs: Node, extra: &[(&str, Vec<u8>)]| {
+            let comp = format!("Component/C{n}/Obj_D{n}.game__component__C{n}.bgyml");
+            let param =
+                file(dict(&[("Components", dict(&[(&format!("C{n}Ref"), Node::string(&format!("?{comp}")))]))]));
+            let actor = format!("Actor/Obj_D{n}.engine__actor__ActorParam.bgyml");
+            let comp_file = file(refs);
+            let mut members: Vec<(&str, &[u8])> = vec![(actor.as_str(), &param), (comp.as_str(), &comp_file)];
+            members.extend(extra.iter().map(|(m, d)| (*m, d.as_slice())));
+            sarc::build(&members).unwrap()
+        };
+        let mut files = HashMap::new();
+        files.insert(
+            "pack:Obj_D1".to_owned(),
+            donor(1, dict(&[("X", work(X))]), &[(X, file(dict(&[("V", Node::Int(1))])))]),
+        );
+        files.insert(
+            "pack:Obj_D2".to_owned(),
+            donor(
+                2,
+                dict(&[("X", work(X))]),
+                &[(X, file(dict(&[("Next", work(Y))]))), (Y, file(dict(&[("V", Node::Int(2))])))],
+            ),
+        );
+        files.insert(
+            "pack:Obj_D3".to_owned(),
+            donor(3, dict(&[("Y", work(Y))]), &[(Y, file(dict(&[("V", Node::Int(3))])))]),
+        );
+        let spec = b"longshot content pack 1\nname Obj_N\nfrom Obj_A\nadd-from C1 Obj_D1\nadd-from C2 Obj_D2\nadd-from C3 Obj_D3\n";
+        let made = make(&base_pack(), spec, &mut reader(files)).unwrap();
+        assert_eq!(read_member(&made, X).get("V"), Some(&Node::Int(1)), "the first add's X");
+        assert_eq!(read_member(&made, Y).get("V"), Some(&Node::Int(3)), "the third add's own Y");
+    }
+
+    thread_local! {
+        /// The donor files the adds planned on this thread have copied out of their donors (`plan_add`).
+        pub(super) static COPIED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    /// `make` of a new actor (Obj_N, from Obj_A) with one add (`ManyRef` from Obj_D) whose donor component names `n`
+    /// files: its result, and how many donor files it copied.
+    fn make_add_of(n: usize) -> (Result<Vec<u8>, PackError>, usize) {
+        make_add_then(n, "", &[])
+    }
+
+    /// As [`make_add_of`], with the spec's `later` lines after the add and the `patches` they read.
+    fn make_add_then(n: usize, later: &str, patches: &[(&str, &str)]) -> (Result<Vec<u8>, PackError>, usize) {
+        const COMP: &str = "Component/Many/Obj_D.game__component__Many.bgyml";
+        let names: Vec<String> = (0..n).map(|i| format!("Component/Many/F{i}.game__many__M.bgyml")).collect();
+        let list = Node::Array(names.iter().map(|m| Node::string(&member_work(m).unwrap())).collect());
+        let param = file(dict(&[("Components", dict(&[("ManyRef", Node::string(&format!("?{COMP}")))]))]));
+        let comp = file(dict(&[("Files", list)]));
+        let mut members: Vec<(&str, &[u8])> =
+            vec![("Actor/Obj_D.engine__actor__ActorParam.bgyml", &param), (COMP, &comp)];
+        members.extend(names.iter().map(|m| (m.as_str(), &b"x"[..])));
+        let mut files = HashMap::new();
+        files.insert("pack:Obj_D".to_owned(), sarc::build(&members).unwrap());
+        files.extend(patches.iter().map(|(f, p)| ((*f).to_owned(), p.as_bytes().to_vec())));
+        let spec = format!("longshot content pack 1\nname Obj_N\nfrom Obj_A\nadd-from Many Obj_D\n{later}");
+        COPIED.with(|c| c.set(0));
+        let made = make(&base_pack(), spec.as_bytes(), &mut reader(files));
+        (made, COPIED.with(std::cell::Cell::get))
+    }
+
+    /// An add whose donor pack loses a file between the add's planning and its copy (a mod's layer serving another
+    /// pack at the second read): refused as the file not in the donor, never made with the component naming a file
+    /// the pack lacks.
+    #[test]
+    fn an_add_whose_donor_loses_a_planned_file_before_its_copy_is_refused() {
+        const COMP: &str = "Component/Many/Obj_D.game__component__Many.bgyml";
+        let names: Vec<String> = (0..2).map(|i| format!("Component/Many/F{i}.game__many__M.bgyml")).collect();
+        let list = Node::Array(names.iter().map(|m| Node::string(&member_work(m).unwrap())).collect());
+        let param = file(dict(&[("Components", dict(&[("ManyRef", Node::string(&format!("?{COMP}")))]))]));
+        let comp = file(dict(&[("Files", list)]));
+        let whole = sarc::build(&[
+            ("Actor/Obj_D.engine__actor__ActorParam.bgyml", &param),
+            (COMP, &comp),
+            (&names[0], b"x"),
+            (&names[1], b"y"),
+        ])
+        .unwrap();
+        let lost =
+            sarc::build(&[("Actor/Obj_D.engine__actor__ActorParam.bgyml", &param), (COMP, &comp), (&names[0], b"x")])
+                .unwrap();
+        let mut reads = 0;
+        let mut read = |rel: &str| {
+            (rel == "pack:Obj_D").then(|| {
+                reads += 1;
+                if reads == 1 { whole.clone() } else { lost.clone() }
+            })
+        };
+        let spec = b"longshot content pack 1\nname Obj_N\nfrom Obj_A\nadd-from Many Obj_D\n";
+        let made = make(&base_pack(), spec, &mut read);
+        assert_eq!(made.map(|_| ()), Err(PackError::NotInDonor { member: names[1].clone() }));
+    }
+
+    /// A donor pack of Obj_D whose component (ManyRef) lists the files `listed` of `files` (by index), and has `files`.
+    fn donor_of(files: &[(&str, &[u8])], listed: &[usize]) -> Vec<u8> {
+        const COMP: &str = "Component/Many/Obj_D.game__component__Many.bgyml";
+        let list = Node::Array(listed.iter().map(|&i| Node::string(&member_work(files[i].0).unwrap())).collect());
+        let param = file(dict(&[("Components", dict(&[("ManyRef", Node::string(&format!("?{COMP}")))]))]));
+        let comp = file(dict(&[("Files", list)]));
+        let mut members: Vec<(&str, &[u8])> =
+            vec![("Actor/Obj_D.engine__actor__ActorParam.bgyml", &param), (COMP, &comp)];
+        members.extend_from_slice(files);
+        sarc::build(&members).unwrap()
+    }
+
+    /// A new actor with an add of ManyRef from Obj_D, its donor served as `first` at the first read and `second` after:
+    /// the result (its error's code), and how many donor files were copied out.
+    fn make_with_donor_reads(first: Vec<u8>, second: Vec<u8>) -> (Result<(), &'static str>, usize) {
+        let mut reads = 0;
+        let mut read = |rel: &str| {
+            (rel == "pack:Obj_D").then(|| {
+                reads += 1;
+                if reads == 1 { first.clone() } else { second.clone() }
+            })
+        };
+        let spec = b"longshot content pack 1\nname Obj_N\nfrom Obj_A\nadd-from Many Obj_D\n";
+        COPIED.with(|c| c.set(0));
+        let made = make(&base_pack(), spec, &mut read).map(|_| ()).map_err(|e| e.code());
+        (made, COPIED.with(std::cell::Cell::get))
+    }
+
+    const F0: &str = "Component/Many/F0.game__many__M.bgyml";
+    const F1: &str = "Component/Many/F1.game__many__M.bgyml";
+    const F2: &str = "Component/Many/F2.game__many__M.bgyml";
+
+    /// An add whose donor, replaced between the plan and the copy, has the same files with one of another size: the
+    /// bytes counted are not those copied, so it is refused as a donor changed, before any file is copied out.
+    #[test]
+    fn an_add_whose_donor_file_changes_size_before_its_copy_is_refused() {
+        let first = donor_of(&[(F0, b"x"), (F1, b"y")], &[0, 1]);
+        let second = donor_of(&[(F0, b"x"), (F1, b"yyyyyyyy")], &[0, 1]);
+        assert_eq!(make_with_donor_reads(first, second), (Err("pack.donor_changed"), 0));
+    }
+
+    /// An add whose donor, replaced between the plan and the copy, keeps every planned file but its component now
+    /// names another (F2 for F1): copying the planned files would leave the component naming a file the pack lacks,
+    /// so it is refused as a donor changed, before any file is copied out.
+    #[test]
+    fn an_add_whose_donor_changes_what_its_component_needs_before_its_copy_is_refused() {
+        let first = donor_of(&[(F0, b"x"), (F1, b"y")], &[0, 1]);
+        let second = donor_of(&[(F0, b"x"), (F1, b"y"), (F2, b"z")], &[0, 2]);
+        assert_eq!(make_with_donor_reads(first, second), (Err("pack.donor_changed"), 0));
+        // (the same donor at both reads: made, its two files copied)
+        let same = donor_of(&[(F0, b"x"), (F1, b"y")], &[0, 1]);
+        assert_eq!(make_with_donor_reads(same.clone(), same), (Ok(()), 3));
+    }
+
+    /// A donor pack of `name` whose `<reference>Ref` its ActorParam takes from its `$parent` (`<name>Base`), the
+    /// component naming one file.
+    fn inherited_donor(name: &str, reference: &str) -> Vec<u8> {
+        let comp = format!("Component/{reference}/{name}.game__component__{reference}.bgyml");
+        let f = format!("Component/{reference}/{name}F.game__many__M.bgyml");
+        let parent_work = format!("Work/Actor/{name}Base.engine__actor__ActorParam.gyml");
+        let param = file(dict(&[("$parent", Node::string(&parent_work))]));
+        let refs = dict(&[(&*format!("{reference}Ref"), Node::string(&format!("?{comp}")))]);
+        let parent = file(dict(&[("Components", refs)]));
+        let c = file(dict(&[("Files", Node::Array(vec![Node::string(&member_work(&f).unwrap())]))]));
+        let (pm, bm) = (
+            format!("Actor/{name}.engine__actor__ActorParam.bgyml"),
+            format!("Actor/{name}Base.engine__actor__ActorParam.bgyml"),
+        );
+        sarc::build(&[(&pm, &param), (&bm, &parent), (&comp, &c), (&f, b"x")]).unwrap()
+    }
+
+    /// The member tables read by `make` of a new actor (Obj_N, from Obj_A) with an add of each `(donor, reference)`.
+    fn tables_read_with_adds(adds: &[(&str, &str)]) -> usize {
+        let mut files = HashMap::new();
+        let mut spec = String::from("longshot content pack 1\nname Obj_N\nfrom Obj_A\n");
+        for (donor, reference) in adds {
+            files.insert(format!("pack:{donor}"), inherited_donor(donor, reference));
+            spec += &format!("add-from {reference} {donor}\n");
+        }
+        sarc::TABLES_READ.with(|c| c.set(0));
+        let made = make(&base_pack(), spec.as_bytes(), &mut reader(files));
+        assert!(made.is_ok(), "{made:?}");
+        sarc::TABLES_READ.with(std::cell::Cell::get)
+    }
+
+    /// The member tables read by `make` of a new actor (Obj_N, from Obj_A) of the spec's `lines`, with `files`.
+    fn tables_read_by(lines: &str, files: &[(&str, &str)]) -> usize {
+        tables_read_in(&base_pack(), lines, files)
+    }
+
+    /// [`tables_read_by`] with the base pack `base`.
+    fn tables_read_in(base: &[u8], lines: &str, files: &[(&str, &str)]) -> usize {
+        let files = files.iter().map(|(f, t)| ((*f).to_owned(), t.as_bytes().to_vec())).collect();
+        let spec = format!("longshot content pack 1\nname Obj_N\nfrom Obj_A\n{lines}");
+        sarc::TABLES_READ.with(|c| c.set(0));
+        let made = make(base, spec.as_bytes(), &mut reader(files));
+        assert!(made.is_ok(), "{made:?}");
+        sarc::TABLES_READ.with(std::cell::Cell::get)
+    }
+
+    /// `make` reads the base pack's member table once, whatever its lines: the ActorParam, a component changed
+    /// through a file of its own (the component, the file and the copies' names), a removal (the trees it is checked
+    /// against), a behaviour tree's copy (the tree it is of) and the writing of the pack all look the base up in that
+    /// one read.
+    #[test]
+    fn make_reads_the_base_packs_table_once() {
+        let life = r#"{"target": "component", "ops": [{"op": "set", "path": "Params/MaxLife", "value": 9}]}"#;
+        let tree = r#"{"tree": 1, "name": "New", "from": "AI/x.ainb",
+            "patch": [{"op": "param", "node": "Seq", "name": "Count", "value": 5}]}"#;
+        let with_tree = base_pack_with(&[("AI/x.ainb", &crate::ainb::tests::sample())]);
+        assert_eq!(
+            (
+                tables_read_by("", &[]),
+                tables_read_by("component LifeRef life.json\n", &[("life.json", life)]),
+                tables_read_by("remove LifeRef\n", &[]),
+                tables_read_in(&with_tree, "tree t t.json AI/New.ainb\n", &[("t.json", tree)]),
+            ),
+            (1, 1, 1, 1)
+        );
+    }
+
+    /// A file with no `$parent` has no chain, and no table of its pack is read for one.
+    #[test]
+    fn a_file_with_no_parent_reads_no_table_for_its_chain() {
+        let pack = base_pack();
+        let doc = member(&pack, LIFE_A).unwrap();
+        sarc::TABLES_READ.with(|c| c.set(0));
+        assert!(chain_of(&pack, &doc).is_empty());
+        assert_eq!(sarc::TABLES_READ.with(std::cell::Cell::get), 0);
+    }
+
+    /// An add whose component its donor's ActorParam takes from its parent: each of the two reads of the donor reads
+    /// its member table once (its reference followed through the parent, its files walked and copied by one index),
+    /// and the base pack's is read once for all the adds, not again for each.
+    #[test]
+    fn each_read_of_an_adds_donor_reads_its_table_once() {
+        let none = tables_read_with_adds(&[]);
+        let one = tables_read_with_adds(&[("Obj_D", "Many")]);
+        let two = tables_read_with_adds(&[("Obj_D", "Many"), ("Obj_E", "Other")]);
+        assert_eq!((one - none, two - none), (2, 4));
+    }
+
+    /// An add whose donor component names more files than a pack takes (the component and its 512 files: 513 writes,
+    /// 514 with the new ActorParam): refused as too many files before any is copied out of the donor.
+    #[test]
+    fn an_add_past_the_packs_file_limit_is_refused() {
+        assert_eq!(make_add_of(PUTS), (Err(PackError::TooManyFiles), 0));
+    }
+
+    /// An add that only the new ActorParam takes past the limit (the component and its 511 files: 512 writes, 513
+    /// with the ActorParam): refused before any donor file is copied, as one past it by itself.
+    #[test]
+    fn an_add_that_the_actor_param_takes_past_the_limit_copies_nothing() {
+        assert_eq!(make_add_of(PUTS - 1), (Err(PackError::TooManyFiles), 0));
+    }
+
+    /// A model change written after the add (the ModelInfo component's line, as the plan writes it after the adds)
+    /// that takes the pack past the limit: the component and its 510 files, the ModelInfo copy and the ActorParam,
+    /// 513 writes. Refused before any donor file is copied.
+    #[test]
+    fn an_add_that_a_later_model_change_takes_past_the_limit_copies_nothing() {
+        let mi = r#"{"target": "component", "ops": [{"op": "set", "path": "Name", "value": "n"}]}"#;
+        let later = "component ModelInfoRef mi.json\n";
+        assert_eq!(make_add_then(PUTS - 2, later, &[("mi.json", mi)]), (Err(PackError::TooManyFiles), 0));
+        // (one file fewer: 512 writes, made)
+        let (made, copied) = make_add_then(PUTS - 3, later, &[("mi.json", mi)]);
+        assert!(made.is_ok(), "{made:?}");
+        assert_eq!(copied, PUTS - 2);
+    }
+
+    /// A later change that goes through a file (Life's Params: the Life copy and the Params file's copy) that takes the
+    /// pack past the limit: the component and its 509 files, two copies and the ActorParam, 513 writes. Refused
+    /// before any donor file is copied.
+    #[test]
+    fn an_add_that_a_later_change_through_a_file_takes_past_the_limit_copies_nothing() {
+        let life = r#"{"target": "component", "ops": [{"op": "set", "path": "Params/MaxLife", "value": 9}]}"#;
+        let later = "component LifeRef life.json\n";
+        assert_eq!(make_add_then(PUTS - 3, later, &[("life.json", life)]), (Err(PackError::TooManyFiles), 0));
+        let (made, copied) = make_add_then(PUTS - 4, later, &[("life.json", life)]);
+        assert!(made.is_ok(), "{made:?}");
+        assert_eq!(copied, PUTS - 3);
+    }
+
+    /// An add that just fits (the component and its 510 files, with the new ActorParam: 512 writes) is made, its
+    /// files copied: the limit counts the ActorParam once, and nothing else.
+    #[test]
+    fn an_add_that_just_fits_the_packs_file_limit_is_made() {
+        let (made, copied) = make_add_of(PUTS - 2);
+        assert!(made.is_ok(), "{made:?}");
+        assert_eq!(copied, PUTS - 1);
+    }
+
+    /// A changed game actor (Obj_A, ModelInfoRef in its own ActorParam) with an add of ModelInfoRef from another actor
+    /// and then its model's change of ModelInfo (the plan writes the model's line after the adds): the lines set the
+    /// reference in the spec's order, so the model's change is the one the actor has.
+    #[test]
+    fn a_model_change_after_an_add_of_its_reference_is_the_one_kept() {
+        const MI_A: &str = "Component/ModelInfo/Obj_A.game__component__ModelInfo.bgyml";
+        const MI_D: &str = "Component/ModelInfo/Obj_D.game__component__ModelInfo.bgyml";
+        let param = file(dict(&[("Components", dict(&[("ModelInfoRef", Node::string(&format!("?{MI_A}")))]))]));
+        let model = file(dict(&[("Name", Node::string("a"))]));
+        let base = sarc::build(&[(PARAM_A, &param), (MI_A, &model)]).unwrap();
+        let donor_param = file(dict(&[("Components", dict(&[("ModelInfoRef", Node::string(&format!("?{MI_D}")))]))]));
+        let donor_model = file(dict(&[("Name", Node::string("d"))]));
+        let mut files = HashMap::new();
+        files.insert(
+            "pack:Obj_D".to_owned(),
+            sarc::build(&[("Actor/Obj_D.engine__actor__ActorParam.bgyml", &donor_param), (MI_D, &donor_model)])
+                .unwrap(),
+        );
+        files.insert(
+            "mi.json".to_owned(),
+            br#"{"target": "component", "ops": [{"op": "set", "path": "Name", "value": "mine"}]}"#.to_vec(),
+        );
+        // (and an add of another reference: the ActorParam changed whichever line wins, as a written game file is)
+        let spec = b"longshot content pack 1\nname Obj_A\nfrom Obj_A\nadd-from ModelInfoRef Obj_D\n\
+                     component ModelInfoRef mi.json\nadd-file Extra Component/ModelInfo/Obj_A.game__component__ModelInfo.bgyml\n";
+        let made = make(&base, spec, &mut reader(files)).unwrap();
+        let comps = read_member(&made, PARAM_A).get("Components").cloned().unwrap();
+        assert_eq!(comps.get("ModelInfoRef").and_then(Node::text), Some(format!("?{MI_A}").as_str()));
+        assert_eq!(read_member(&made, MI_A).get("Name").and_then(Node::text), Some("mine"));
+    }
+
+    /// A changed game actor (Obj_A, its own LifeParam file in the pack) whose path through Shared would make
+    /// `Obj_A_Shared`, with an add whose donor file names a file of that same name: the add's file is the donor's,
+    /// the copy takes another name.
+    #[test]
+    fn a_copy_never_takes_the_name_of_a_file_an_add_brings() {
+        const SHARED_COPY: &str = "Component/LifeParam/Obj_A_Shared.game__life__P.bgyml";
+        const EXTRA_D: &str = "Component/Extra/Obj_D.game__component__Extra.bgyml";
+        let (param, life, own, shared) = in_place_parts();
+        let base = sarc::build(&[(PARAM_A, &param), (LIFE_A, &life), (OWN, &own), (SHARED, &shared)]).unwrap();
+        let d_param = file(dict(&[("Components", dict(&[("ExtraRef", Node::string(&format!("?{EXTRA_D}")))]))]));
+        let extra = file(dict(&[("Life", Node::string("Work/Component/LifeParam/Obj_A_Shared.game__life__P.gyml"))]));
+        let donors = file(dict(&[("MaxLife", Node::Int(77))]));
+        let donor = sarc::build(&[
+            ("Actor/Obj_D.engine__actor__ActorParam.bgyml", &d_param),
+            (EXTRA_D, &extra),
+            (SHARED_COPY, &donors),
+        ])
+        .unwrap();
+        let mut files = shared_patch();
+        files.insert("pack:Obj_D".to_owned(), donor);
+        let spec = b"longshot content pack 1\nname Obj_A\nfrom Obj_A\ncomponent Life p.json\nadd-from Extra Obj_D\n";
+        let made = make(&base, spec, &mut reader(files)).unwrap();
+        assert_eq!(read_member(&made, SHARED_COPY).get("MaxLife"), Some(&Node::Int(77)), "the donor's file");
+        let copy = params_copy(&made);
+        assert_ne!(copy, SHARED_COPY);
+        assert_eq!(read_member(&made, &copy).get("MaxLife"), Some(&Node::Int(9)), "the change in its own copy");
+    }
+
+    /// A name SARC cannot take for a new member: past 255 bytes, or not ASCII. The copy falls back to its hash name.
+    #[test]
+    fn a_name_the_pack_cannot_take_falls_back_to_the_hash() {
+        for stem in ["s".repeat(212), "Sh\u{e9}red".to_owned()] {
+            let src = format!("Component/LifeParam/{stem}.game__life__P.bgyml");
+            let (param, _, own, shared) = in_place_parts();
+            let life = file(dict(&[("Params", Node::string(&member_work(&src).unwrap()))]));
+            let base = sarc::build(&[
+                (PARAM_A, &param),
+                (LIFE_A, &life),
+                (OWN, &own),
+                (SHARED, &own),
+                (src.as_str(), &shared),
+            ])
+            .unwrap();
+            let made = make(&base, IN_PLACE_SPEC, &mut reader(shared_patch())).unwrap();
+            let copy = params_copy(&made);
+            let crc =
+                format!("Component/LifeParam/Obj_A_{:08x}.game__life__P.bgyml", crate::crc::crc32(src.as_bytes()));
+            assert_eq!(copy, crc, "{stem}: the hash name");
+            assert_eq!(read_member(&made, &copy).get("MaxLife"), Some(&Node::Int(9)));
+        }
+    }
+
+    /// A name the pack holds twice (neither is replaced), and a name whose hash another member has: neither is a
+    /// copy's.
+    #[test]
+    fn a_name_held_twice_or_of_a_taken_hash_is_passed_over() {
+        let (param, life, own, shared) = in_place_parts();
+        let twice =
+            sarc::build(&[(PARAM_A, &param), (LIFE_A, &life), (OWN, &own), (OWN, &own), (SHARED, &shared)]).unwrap();
+        let made = make(&twice, IN_PLACE_SPEC, &mut reader(shared_patch())).unwrap();
+        assert_eq!(params_copy(&made), "Component/LifeParam/Obj_A_Shared.game__life__P.bgyml", "held twice");
+
+        // (a member whose name is not ASCII, its hash as the archive has it: OWN's)
+        const ODD: &str = "Component/Odd\u{e9}.bin";
+        let mut clash = sarc::build(&[(PARAM_A, &param), (LIFE_A, &life), (ODD, b"x"), (SHARED, &shared)]).unwrap();
+        let (odd, want) = (sarc::name_hash(ODD.as_bytes(), 0x65), sarc::name_hash(OWN.as_bytes(), 0x65));
+        let at = (0..4).map(|i| 0x20 + i * 16).find(|&e| clash[e..e + 4] == odd.to_le_bytes()).unwrap();
+        clash[at..at + 4].copy_from_slice(&want.to_le_bytes());
+        let made = make(&clash, IN_PLACE_SPEC, &mut reader(shared_patch())).unwrap();
+        assert_eq!(params_copy(&made), "Component/LifeParam/Obj_A_Shared.game__life__P.bgyml", "a taken hash");
+    }
+
+    const OWN: &str = "Component/LifeParam/Obj_A.game__life__P.bgyml";
+    const SHARED: &str = "Component/LifeParam/Shared.game__life__P.bgyml";
+    // (an add too: the ActorParam changed, as a written game file is, never put back the same)
+    const IN_PLACE_SPEC: &[u8] = b"longshot content pack 1\nname Obj_A\nfrom Obj_A\ncomponent Life p.json\nadd-file Extra Component/LifeParam/Shared.game__life__P.bgyml\n";
+
+    /// Obj_A changed in place: its ActorParam, its Life naming Shared, its own LifeParam file and Shared.
+    fn in_place_parts() -> (Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>) {
+        let param = file(dict(&[("Components", dict(&[("LifeRef", Node::string(&format!("?{LIFE_A}")))]))]));
+        let life = file(dict(&[("Params", Node::string("Work/Component/LifeParam/Shared.game__life__P.gyml"))]));
+        (param, life, file(dict(&[("MaxLife", Node::Int(5))])), file(dict(&[("MaxLife", Node::Int(7))])))
+    }
+
+    /// The change through Life's Params.
+    fn shared_patch() -> HashMap<String, Vec<u8>> {
+        let mut files = HashMap::new();
+        files.insert(
+            "p.json".to_owned(),
+            br#"{"target": "component", "ops": [{"op": "set", "path": "Params/MaxLife", "value": 9}]}"#.to_vec(),
+        );
+        files
+    }
+
+    /// The member Life's Params names in a made pack.
+    fn params_copy(made: &[u8]) -> String {
+        work_member(read_member(made, LIFE_A).get("Params").and_then(Node::text).unwrap()).unwrap()
     }
 }

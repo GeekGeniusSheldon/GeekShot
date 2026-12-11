@@ -412,7 +412,13 @@ and are one grammar ([below](#handles)):
   place of `SubscribeOptions`. Each of its fields must be a field of the payload of the same type (bool, int, string or
   enum); a listener is called only with the payloads equal to every field it gave. The filter is checked at `on()` as
   an argument is (the generated `EventFilter`'s `parse`), kept with the subscription, and compared at each fire, field
-  by field of the same name, before the payload is made into a script object.
+  by field of the same name, before the payload is made into a script object. A filter field that is a
+  `list<string>` (`FlagsFilter.flags`) names what the service watches for the listener instead: no payload field
+  matches it, the event is `filter_required`, and the service fires it with a payload made for each listener from its
+  filter (`ScriptHost::fire_each`: `game.flagsChanged`, the changes of the listener's own list).
+- **Lists in records.** A result record's field may be a `list<T>` of scalars, enums or records declared before it
+  (`FlagsChange.changes`), and an options record's a `list<string>`; the adapter hands an array inside a record over
+  as `Value::List`, at most 4,096 items.
 
 ### Interfaces
 
@@ -667,7 +673,8 @@ In the game's test mode, a mod's test runner starts or ends next ([testing.md](t
 9. Input settles to the mods: the actions' `pressed` and `released` and a pointer capture's `moved` (15 to 17), then the
    pad's filters, and what the game reads until the next frame.
 10. The game's moments ([game-events.md](game-events.md)): `game.mapLoading` and `game.mapLoaded` (20, 21),
-    `game.saveWriting` (22), `game.flagChanged` (23) and `game.paused` (24).
+    `game.saveWriting` (22), `game.flagChanged` (23), `game.paused` (24), `game.songPlayed` (29) and
+    `game.flagsChanged` (33); then `items.checksReset` (34) and `progress.changed` (35).
 11. Mods together (`Services::together_step`): the network's events, the workers' messages, calls between mods and
     their answers, mods' events and registries.
 12. The frame's writes (`api::services::writes`), the memory writes, the writes to actors, then a turned-off mod's

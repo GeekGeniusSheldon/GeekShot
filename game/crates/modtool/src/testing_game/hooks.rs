@@ -792,6 +792,11 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
             Ok(J::Null)
         }
         "paused" => Ok(json!(game_core::pause::held())),
+        // (what the game reads each frame for the running mods: their cost to its frame while they only wait)
+        "watched" => Ok(json!({
+            "flags": game_core::watch::flags_count(main.ok_or("watched: off the main thread")?),
+            "items": game_core::items::watching(),
+        })),
         "hudHidden" => Ok(json!(!g.world.hud_shown())),
         "actionPrompt" => Ok(game_core::action_prompt::shown()
             .map_or(J::Null, |(button, command)| json!({ "button": button, "command": command }))),
@@ -848,6 +853,14 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
             Ok(J::Null)
         }
         "menuSetLang" => super::menu::set_lang(a),
+        "menuSetGameLang" => {
+            let code = str_of(a, "setGameLang(code): the code")?;
+            // (one game language: content.read's own and longshot/i18n's)
+            g.reader.set(&json!({ "language": code }));
+            host_sys::fake::set_game_language(code, code);
+            Ok(J::Null)
+        }
+        "menuPauseButtons" => Ok(J::from(game_core::pause_buttons::labels())),
         "menuPreview" => super::menu::preview(a),
         "menuCaps" => super::menu::caps(a),
         "frameStats" => super::menu::stats(a),
@@ -1019,6 +1032,9 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
                 return Err("contentData(data): an object".into());
             }
             g.reader.set(a);
+            if let Some(code) = a.get("language").and_then(J::as_str) {
+                host_sys::fake::set_game_language(code, code);
+            }
             Ok(J::Null)
         }
         "romfsActors" => {

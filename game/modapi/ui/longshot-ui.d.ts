@@ -434,7 +434,8 @@ declare module "longshot/ui" {
      *  and closes it with Back (Esc, B) or its closeOn key while it has the focus (with passInput neither reaches it:
      *  give it a Close control of its own). Place it with x, y or dock. */
     titleBar?: boolean;
-    /** false: no pop-out box in its title bar, so it stays in the game's picture (one popped out comes back). */
+    /** true: a pop-out box in its title bar, where the host can show it in a system window of its own. Left out or
+     *  false: it stays in the game's picture (one popped out comes back). */
     popOut?: boolean;
     /** true: popped out, its window asks to stay above ordinary windows, other programs' too (Windows: topmost;
      *  Linux on X11: always on top; native Wayland has no such request). Over the game in full screen the system

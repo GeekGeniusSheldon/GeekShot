@@ -24,7 +24,7 @@ export interface LauncherVersions { bestChannel: Channel | null; channels: Recor
 
 const isChannel = (value: unknown): value is Channel => CHANNELS.includes(value as Channel);
 const isKind = (value: unknown): value is Kind => KINDS.includes(value as Kind);
-const FILE_HOSTS = [new URL(FORGE).hostname, new URL(FORGE).hostname.replace(/^git\./, 'git-cdn.')];
+const FILE_HOSTS = [new URL(FORGE).hostname, ...['git-cdn.', 'releases.'].map(h => new URL(FORGE).hostname.replace(/^git\./, h))];
 
 /** value (versions.json, or the copy the Worker leaves in the page) as LauncherVersions; throws on anything else, so a
  * version is never shown beside links that aren't its own */

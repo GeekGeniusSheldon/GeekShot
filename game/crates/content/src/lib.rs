@@ -58,3 +58,32 @@ pub mod text;
 #[cfg(feature = "runtime")]
 pub mod texts;
 pub mod textures;
+
+/// A part of a path inside a mod, or of a file the content stage writes: what every system can hold as a name, and
+/// nothing that leaves the folder or names a device (`CON`, `NUL`, `COM1`, ..., with any extension, and with a
+/// superscript digit). `api`'s `disk::part_ok` is this.
+#[must_use]
+pub fn portable_part_ok(p: &str) -> bool {
+    const DEVICES: [&str; 6] = ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"];
+    if p.is_empty() || p == "." || p == ".." || p.ends_with(['.', ' ']) {
+        return false;
+    }
+    if p.bytes().any(|c| c < 0x20 || c == 0x7f || b"<>:\"|?*\\".contains(&c)) {
+        return false;
+    }
+    let stem = p.split('.').next().unwrap_or("");
+    if DEVICES.iter().any(|d| stem.eq_ignore_ascii_case(d)) {
+        return false;
+    }
+    let up = stem.to_ascii_uppercase();
+    if up.starts_with("COM") || up.starts_with("LPT") {
+        let tail = &stem[3..];
+        if tail.len() == 1 && tail.as_bytes()[0].is_ascii_digit() {
+            return false;
+        }
+        if ["\u{b9}", "\u{b2}", "\u{b3}"].contains(&tail) {
+            return false;
+        }
+    }
+    true
+}

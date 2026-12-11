@@ -457,7 +457,7 @@ core's site through its manifest's `sites`, and the shared game access stays in 
 | `camera.lens` | the camera API (Field of view, TypeScript, is its `setFovScale`) | The core's engine callback there is the camera API's lens (`game_core::camera::lens`): it applies every mod's field-of-view factor, tells a mod's camera the angle and puts an override's in place. No mod has a handler there |
 | `player.lifeHit`, `player.lifeWrite` | heart protection (the Cheats mod's Debug row, input movies, the test runs' switch); the mods' last damage rules (Damage taken, TypeScript, is one) | The core's engine callbacks there are heart protection, and at `player.lifeWrite` Link's last rules (`rules.damageTaken`'s `last`). `rules.lifeHit`, the mods' damage rules at the same instruction, is the core's too. No mod has a handler there |
 
-A built-in mod may declare as many settings as it has (a player's mod at most 64). A built-in mod's settings are any mod's ([settings](settings.md)): `store` (`"options"`: kept in the player's `settings.toml`
+A built-in mod may declare as many settings as it has (a player's mod at most 512). A built-in mod's settings are any mod's ([settings](settings.md)): `store` (`"options"`: kept in the player's `settings.toml`
 under its id, which never changes; `"run"`: never kept), `place`, `presetExempt`, `shownIf`, `lockedBy`, `defaultText` and `hints`
 are fields every mod's setting may have, and a script mod's and a Rust mod's are read and kept by the same code. What a
 built-in mod's alone may have is a `"button"`, `hidden = true` (no row anywhere, neither in the Insert menu nor on the

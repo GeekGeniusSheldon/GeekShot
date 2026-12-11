@@ -1,5 +1,5 @@
 {
-  "teleportSections": [{"name": "Overworld", "first": 0}, {"name": "Dungeons", "first": 19}],
+  "teleportSections": [{"name": "Overworld", "first": 0}, {"name": "Dungeons", "first": 20}],
   "rows": {
     "inv_kokiri_sword": ["Weapon_Sword_Kokiri"],
     "inv_master_sword": ["Weapon_Sword_Master"],

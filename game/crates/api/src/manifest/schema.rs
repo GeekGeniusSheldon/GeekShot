@@ -211,7 +211,7 @@ fn setting() -> J {
             "options",
             json!({"type": "array", "minItems": 1, "maxItems": OPTIONS_MAX, "uniqueItems": true,
                    "items": bounded(LABEL_MAX, "An option's label"),
-                   "description": "(choice) 1 to 64 labels, none twice; the value is an option's index"}),
+                   "description": format!("(choice) 1 to {OPTIONS_MAX} labels, none twice; the value is an option's index")}),
         ),
         ("min", number("(slider, number) Its lowest; a slider's is required, and less than max")),
         ("max", number("(slider, number) Its highest; a slider's is required")),
@@ -358,6 +358,10 @@ fn setting() -> J {
                 HELP_MAX,
                 "(Longshot's own area mods only; button, choice with a press, or toggle) the question asked before it acts (a toggle: before it turns on)",
             ),
+        ),
+        (
+            "closesMenu",
+            json!({"type": "boolean", "description": "(Longshot's own area mods only; button) its press closes the Insert menu first"}),
         ),
         (
             "stopsAtEnds",
@@ -679,9 +683,9 @@ fn properties() -> J {
             json!({"type": "array", "uniqueItems": true, "maxItems": EXPORTS_MAX,
                    "items": {"type": "string", "maxLength": 64, "pattern": "^[A-Za-z_$][A-Za-z0-9_$]*$",
                              "not": {"const": "default"}},
-                   "description": "The names of the entry module's functions other mods may call: JavaScript names \
-                                   (letters, digits, _, $, not starting with a digit), not default, at most 256. \
-                                   Only with runtime"}),
+                   "description": format!("The names of the entry module's functions other mods may call: JavaScript \
+                                   names (letters, digits, _, $, not starting with a digit), not default, at most \
+                                   {EXPORTS_MAX}. Only with runtime")}),
         ),
         (
             "net",
@@ -738,7 +742,8 @@ fn properties() -> J {
         (
             "settings",
             json!({"type": "array", "items": setting(), "description":
-                "Declared settings, at most 64, each checked as the settings guide says"}),
+                format!("Declared settings, at most {SETTINGS_MAX} (a system mod's not counted), each checked as the settings \
+                        guide says")}),
         ),
         (
             "saveFlags",

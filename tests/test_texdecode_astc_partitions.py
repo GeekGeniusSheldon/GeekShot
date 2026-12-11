@@ -2,7 +2,7 @@
 endpoint sequence ends in a partial trit or quint group with nonzero spare bits, and on three controls. Blocks are hand-picked
 random numbers (never game data), each with astcenc 6.0.0's 8-bit RGBA answer.
 
-What the decoder this one replaced (suyu's, gpu/third_party/suyu/video_core/textures/astc.cpp, still in the tree but no longer built)
+What the decoder this one replaced (suyu's video_core/textures/astc.cpp, no longer built since #2307 and gone from the tree since)
 did with these blocks: some texels came out far from astcenc's, up to 117 of 255 in one channel, not just
 one step off. Cause, checked against astcenc on every legal LDR block in tests/texdecode_astc_vectors.vec and on 267k more random
 legal blocks: the colour endpoints are an integer sequence (the specification's "Integer Sequence Encoding") of N values, in groups
@@ -14,11 +14,10 @@ group can unquantise to other values, which moves one partition's endpoints. Onl
 affected, so mostly 2 to 4 partitions. (Separately, suyu rounded the 8-bit result where astcenc and this decoder truncate it: one
 step off in some texel of nearly every block, which is the second verdict below, "exact".)
 
-python -I -B tests/test_texdecode_astc_partitions.py [--cxx c++] [--decoder texdecode|suyu]
+python -I -B tests/test_texdecode_astc_partitions.py [--cxx c++]
 
---decoder suyu (not run by run_all.py: RUN_ALL_ARGS has no such option, and it fails by design) shows the fault: it builds suyu's astc.cpp
-alone, as the project builds it (NDEBUG, without -Werror) and has renderer_cpu_astc_decode call its DecompressSerial. Expect "FAIL", 8 of
-the 11 blocks more than one step from astcenc's (largest difference 117), the 3 controls at most one step off.
+On suyu's decoder (built alone, NDEBUG, as the project built it) this check failed: 8 of the 11 blocks more than one step from
+astcenc's (largest difference 117), the 3 controls at most one step off.
 
 renderer_cpu_astc_decode in tests/texdecode_astc_partitions_test.cpp is the one function that names the decoder: the call
 vk_texture.cpp makes for a level (astc_decode, linear mode), here for a level of one block.
@@ -126,7 +125,6 @@ def describe(block):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--cxx", default=os.environ.get("CXX", "c++"))
-    parser.add_argument("--decoder", choices=("texdecode", "suyu"), default="texdecode")
     args = parser.parse_args()
     cxx = shutil.which(args.cxx)
     if not cxx:
@@ -143,27 +141,18 @@ def main():
         (folder / "blocks.txt").write_text("\n".join(lines) + "\n")
         exe = folder / "t"
         harness = [str(ROOT / "tests" / "texdecode_astc_partitions_test.cpp"), "-o", str(exe)]
-        if args.decoder == "suyu":
-            suyu = gpu / "third_party" / "suyu"
-            obj = folder / "suyu_astc.o"
-            r = subprocess.run(flags + ["-DNDEBUG", "-include", "cstdint", "-I", str(gpu / "compat"), "-isystem", str(suyu), "-c",
-                                        str(suyu / "video_core/textures/astc.cpp"), "-o", str(obj)], capture_output=True, text=True, timeout=300)
-            if r.returncode:
-                raise SystemExit("FAIL: suyu's astc.cpp does not compile\n" + r.stdout + r.stderr)
-            cmd = flags + ["-Wall", "-Wextra", "-Werror", "-DDECODER_SUYU", "-isystem", str(suyu)] + harness + [str(obj), "-lpthread"]
-        else:
-            cmd = flags + ["-Wall", "-Wextra", "-Werror", "-I", str(gpu / "vk")] + harness + [str(gpu / "vk" / "texdecode" / "astc.cpp")]
+        cmd = flags + ["-Wall", "-Wextra", "-Werror", "-I", str(gpu / "vk")] + harness + [str(gpu / "vk" / "texdecode" / "astc.cpp")]
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
         if r.returncode:
             raise SystemExit("FAIL: texdecode_astc_partitions_test.cpp does not compile\n" + r.stdout + r.stderr)
         r = subprocess.run([str(exe), str(folder / "blocks.txt")], capture_output=True, text=True, timeout=300)
         print(r.stdout, end="")
         if r.returncode == 1:
-            raise SystemExit("FAIL: the %s decoder is not astcenc's on these blocks (see above: more than one step is the multi-partition fault, "
-                             "exact is the rounding)" % args.decoder)
+            raise SystemExit("FAIL: the texdecode decoder is not astcenc's on these blocks (see above: more than one step is the multi-partition "
+                             "fault, exact is the rounding)")
         if r.returncode:
             raise SystemExit("FAIL: texdecode_astc_partitions_test failed to run\n" + r.stderr)
-        print("ok: the %s decoder equals astcenc on %d blocks" % (args.decoder, len(BLOCKS)))
+        print("ok: the texdecode decoder equals astcenc on %d blocks" % len(BLOCKS))
 
 
 if __name__ == "__main__":

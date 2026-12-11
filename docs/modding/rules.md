@@ -26,7 +26,8 @@ settings.
 | `rules.damageDealt` | every other actor's: an enemy, a boss, a character with health | the same place, for that actor |
 
 Each has one function, `add(rule)`, which returns a `Rule`. A `Rule` is a handle: `remove()` takes it out (it returns
-false when it was already removed), and so does the end of a `using` block. A mod has at most 64 rules at once.
+false when it was already removed), and so does the end of a `using` block. Both sides and `rules.actorLife` share one pool: a mod has at most 512
+of these rules at once, the mods together 1,024.
 
 ## A rule
 
@@ -151,7 +152,7 @@ rewards.add({ where: { location: "KokiriForest/00a1b2c3d4e5f607" }, give: { item
 | What changes | the placement's drop: the item actor the game makes for it (its model, and what reaches the pouch), as if the map had named that item. One of it: the count is the item's own (a bundle item gives several; `give.count` is for an event's give, below) |
 | When | where the game sets up the drop, as the placement's actor is created: a reward reaches the game at the frame's serial point, and applies to the drops set up after that. A chest already there keeps its item until its map is loaded again, so a mod adds its rewards at its start, before Link enters the map |
 | Who | one mod at a time: the first reward takes the claim `items.rewards` (another mod's call is refused with ClaimError naming the holder), the last one removed gives it back, and the claim goes with the mod. A manifest that lists `items.rewards` in its `claims` is kept from loading beside another that does |
-| Limits | `state.write`; at most 4,096 rewards a mod; a later reward for the same place wins; a place the save does not keep by id (a drop nothing remembers) is never matched |
+| Limits | `state.write`; at most 4,096 rewards a mod, the mods together 4,096; a later reward for the same place wins; a place the save does not keep by id (a drop nothing remembers) is never matched |
 
 **What an event gives** (an NPC's gift, a minigame's prize, a song taught, a shop's or a business scrub's sale) is a
 reward too, by the item the game would give instead of a place:
@@ -225,8 +226,8 @@ rupees.add({ scale: 3, where: { reason: "pickedUp" } });     // rupees picked up
 | `rules.rupees` | the rupees a gain adds to the wallet; `where.reason` (an `ItemReason`, as `items.granted` names it) keeps it to gains of that reason. Spending is never changed | 0 to 10 |
 
 The scales of every running mod's matching rules multiply together, and the amount is rounded to the nearest whole one
-(a half up), at least 0. Each `add` returns a `Rule`, removed as the others are; a mod has at most 64 of these rules at
-once, and they need `state.write`. All three are **Preview**: read from the game's code, not confirmed by a run yet
+(a half up), at least 0. Each `add` returns a `Rule`, removed as the others are; heals, falls and rupees share one pool:
+a mod has at most 256 of these rules at once, the mods together 256, and they need `state.write`. All three are **Preview**: read from the game's code, not confirmed by a run yet
 (whether a heart's heal and a jar's are the same place, whether the wallet's size still holds a scaled gain). In the
 fake game, `game.scaleFor(kind, value, { reason })` is what the rules make of an amount (`kind` `"heals"`, `"falls"` or
 `"rupees"`). Where the game works each out: [docs/dev/reference/actors.md](../dev/reference/actors.md#heals-and-falls)
@@ -245,7 +246,7 @@ bottles.add({ where: { gives: "Item_Bottle_Milk" }, give: { item: "Item_Bottle_R
 
 Both are contents by their names. The game's own pouch turns each name into its number when the rules reach it (at a
 frame's serial point, once a save is loaded): a name it does not know leaves the rule out, and the log says so. A later
-rule for the same content wins, across mods too; at most 64 a mod; `state.write`. **Preview**: read from the game's code,
+rule for the same content wins, across mods too; at most 256 a mod, the mods together 256; `state.write`. **Preview**: read from the game's code,
 not confirmed by a run yet. In the fake game, `game.bottleFor(content)` is what a bottle the game would fill with
 `content` is filled with now. Where the game fills one: [docs/dev/reference/items.md](../dev/reference/items.md#what-a-bottle-is-filled-with).
 
@@ -264,7 +265,7 @@ skips.add({ event: "Opening_Introduction" });
 |---|---|
 | What changes | while the latest event a sequence asked for is one a mod skips, none of its timelines start and the event's script is told it was skipped: it takes its own branch for a skip (what the player's skip would set, where it would leave Link) |
 | When | from the frame after `add` (the skips reach the game at the frame's serial point); an event is armed by its request, and the arm goes at the next request of another name or once no event plays |
-| Who | any mod with `state.write`; several mods' skips add up; at most 64 a mod |
+| Who | any mod with `state.write`; several mods' skips add up; at most 256 a mod, the mods together 256 |
 | Not safe for | an event with no branch for a skip: the game may wait for a timeline that never starts. Skip only events a run has shown to end cleanly, and log the names: the game's log says each time an event a mod skips is asked for |
 
 In the fake game, `game.requestEvent(name)` answers `"skipped"` or `"played"` by the skips of the last frame's table,
@@ -307,3 +308,17 @@ in full: [hooks.md](../dev/reference/hooks.md#rules).
 
 - The time of day's speed, Link's speed and the magic a use costs: their places are not found yet.
 - Rules for other things come as their places are found, each as a value the game applies.
+
+## Limits
+
+Each pool is shared by the kinds in its row: the rules of one mod, and of every mod together. Past either, `add` is a
+LimitError.
+
+| Pool | Kinds | A mod | The mods together |
+|---|---|---|---|
+| Life | `damageTaken`, `damageDealt`, `actorLife` | 512 | 1,024 |
+| Scales | `heals`, `falls`, `rupees` | 256 | 256 |
+| Skips | `skips` | 256 | 256 |
+| Bottles | `bottles` | 256 | 256 |
+| Rewards | `rewards` | 4,096 | 4,096 |
+| Prices | `prices` | 4,096 | 4,096 |

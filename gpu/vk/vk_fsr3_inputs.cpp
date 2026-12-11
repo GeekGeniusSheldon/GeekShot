@@ -26,6 +26,7 @@
 #include "vk_fsr3fi.h"
 #include "settings/options.h"
 #include "vk_temporal.h"   // (temporal_camera_cut)
+#include "jitter_tie_bias.h"   // (scene_key: the jittered scene depth for vk_draw.cpp tie_bias_wanted)
 #include "vk_texture.h"
 
 #include "vk_builtin_spv.h"   // (RX_VK_SHADER_DIR)
@@ -62,6 +63,8 @@ struct Camera {
 struct State {
     std::mutex mu;
     Camera cam;               // (this frame's, since the last prepare)
+    uint64_t cam_takes = 0, tie_seen = 0;   // (cameras taken; the take the tie key was last published for)
+    std::atomic<uint64_t> jittered_scene{0};   // (jitter_tie::scene_key of this frame's jittered scene depth, 0 none: read without mu)
     Image color, depth, motion;
     VkDescriptorSetLayout set = VK_NULL_HANDLE;
     VkPipelineLayout layout = VK_NULL_HANDLE;
@@ -258,6 +261,23 @@ void note_scene_draw(const Texture* color0, uint32_t width, uint32_t height, Tex
     k.jitter[0] = -c[0x78 / 4], k.jitter[1] = -c[0x88 / 4];
     k.width = width, k.height = height, k.depth = depth, k.depth_gen = texture_destroy_generation(), k.frame = now;
     k.valid = true;
+    s.cam_takes++;   // (longshot: the tie bias's publish asks whether this draw took it, note_tie_scene)
+}
+
+void note_tie_scene(const Texture* depth, uint32_t level, uint32_t layer, float wide) {
+    const MkwVkJitter j = jitter_sample();   // (its own lock, not mu)
+    State& s = st();
+    std::lock_guard lk(s.mu);
+    if (s.cam_takes == s.tie_seen) return;   // (this draw did not take the scene camera: the key stays as the draw that did left it)
+    s.tie_seen = s.cam_takes;
+    const uint64_t now = texture_frame_no();
+    const bool ours = depth && s.cam.valid && s.cam.depth == depth && s.cam.frame == now && level == 0 && layer == 0 &&
+                      jitter_tie::engine_jitter(s.cam.projection, s.cam.jitter, wide, j.width, j.height, j.phases);
+    s.jittered_scene.store(ours ? jitter_tie::scene_key(now, depth->id) : 0, std::memory_order_release);
+}
+
+bool scene_depth_jittered(const Texture* depth) {
+    return depth && st().jittered_scene.load(std::memory_order_acquire) == jitter_tie::scene_key(texture_frame_no(), depth->id);
 }
 
 bool is_scene(const Texture* in) {

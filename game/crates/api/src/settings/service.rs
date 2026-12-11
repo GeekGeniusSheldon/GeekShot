@@ -76,7 +76,8 @@ pub fn options_line(key: &str) -> Option<String> {
     OPTIONS_NOW.read().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref()?.line(key)
 }
 
-/// Changes waiting at once; more are dropped (logged): a mod hears of them as its next change.
+/// Changes told in one frame, at most; more wait for the next frames (none is dropped: a setting waits once, so the
+/// queue is never longer than the settings declared).
 pub const CHANGES: usize = 256;
 /// The Sound volume row's key.
 pub const SOUND_VOLUME: &str = "$soundVolume";
@@ -761,7 +762,6 @@ pub struct Settings {
     setting_switch: SettingSwitch,
     native: BTreeMap<String, Native>,
     changes: Vec<(String, String, Source)>,
-    dropped: usize,
     native_changes: BTreeMap<String, Vec<String>>,
     save_seen: u32,
     published: BTreeMap<(String, String), Vec<Publisher>>,
@@ -820,7 +820,6 @@ impl Settings {
             setting_switch,
             native: BTreeMap::new(),
             changes: Vec::new(),
-            dropped: 0,
             native_changes: BTreeMap::new(),
             save_seen: 0,
             published: BTreeMap::new(),
@@ -896,10 +895,8 @@ impl Settings {
     fn queue(&mut self, id: &str, key: &str, by: Source) {
         if let Some(c) = self.changes.iter_mut().find(|c| c.0 == id && c.1 == key) {
             c.2 = by; // (once a frame: the last who changed it)
-        } else if self.changes.len() < CHANGES {
-            self.changes.push((id.to_owned(), key.to_owned(), by));
         } else {
-            self.dropped += 1;
+            self.changes.push((id.to_owned(), key.to_owned(), by));
         }
     }
 
@@ -1502,15 +1499,11 @@ impl Settings {
                 self.queue(&id, &key, Source::Save);
             }
         }
-        if self.dropped > 0 {
-            host_sys::log::warn(&format!(
-                "script runtime: {} settings changes were not told (more than {CHANGES} in a frame)",
-                self.dropped
-            ));
-            self.dropped = 0;
-        }
+        // (at most CHANGES told a frame, oldest first: the rest wait for the next frames, never dropped)
+        let rest = self.changes.split_off(self.changes.len().min(CHANGES));
+        let now = std::mem::replace(&mut self.changes, rest);
         let mut out = Vec::new();
-        for (id, key, by) in std::mem::take(&mut self.changes) {
+        for (id, key, by) in now {
             // (the mods whose "reads" list it are told by settings.readChanged, with its value now: null while its mod
             // does not run, as settings.get("<mod>:<id>") reads it)
             let read = format!("{id}:{key}");
@@ -1758,6 +1751,41 @@ mod tests {
         });
         assert!(asked.get(), "a change: the list is made");
         assert_eq!(told.len(), 1);
+    }
+
+    #[test]
+    fn more_changes_than_a_frame_tells_wait_for_the_next_frames() {
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let mut st = storage();
+        let mut s = Settings::new(Arc::new(MemOptions::with(&[])), Box::new(|_, _| None));
+        let n = CHANGES + 44;
+        let decls: Vec<String> = (0..n).map(|i| format!(r#"{{"id":"s{i}","type":"toggle","label":"S{i}"}}"#)).collect();
+        let text = format!(
+            r#"{{"id":"mooki/a","name":"A","version":"1.0.0","api":"0.3","runtime":"js","entry":"main.js","settings":[{}]}}"#,
+            decls.join(",")
+        );
+        let m = Arc::new(parse(text.as_bytes(), Reader::Player).unwrap());
+        s.attach(&main, &mut st, "mooki/a", &m);
+        for i in 0..n {
+            s.set(&main, &mut st, "mooki/a", &m, &format!("s{i}"), &J::from(true)).unwrap();
+        }
+        let running = [("mooki/a".to_owned(), Arc::clone(&m))];
+        let ids = |told: &[(String, &'static str, Value)]| -> Vec<String> {
+            told.iter()
+                .filter_map(|(_, _, p)| match p.field("id") {
+                    Some(Value::String(id)) => Some(id.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+        let first = ids(&s.fire(&main, &mut st, &running));
+        assert_eq!(first.len(), CHANGES, "a frame tells at most CHANGES");
+        let second = ids(&s.fire(&main, &mut st, &running));
+        assert_eq!(second.len(), 44, "the rest told the next frame, none dropped");
+        let all: BTreeSet<String> = first.into_iter().chain(second).collect();
+        assert_eq!(all.len(), n, "each setting told once");
+        assert!(s.fire(&main, &mut st, &running).is_empty(), "then nothing waits");
     }
 
     #[test]

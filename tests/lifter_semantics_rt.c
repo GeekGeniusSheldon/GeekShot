@@ -9,7 +9,8 @@
 
 #define HOST_BASE 0x100000000000ULL
 
-uint8_t a64_dirty[1u << 27];   /* (llvm::Options::default's dirty_pages: untouched pages cost nothing) */
+uint8_t a64_dirty[(1u << 27) + (1u << 19)];   /* (llvm::Options::default's dirty_pages, then their summary, a byte per 256
+                                                 pages (rt/a64.h A64_DIRTY_BYTES): untouched pages cost nothing) */
 int trapped;
 uint64_t lifter_fast_checks, lifter_slow_checks, lifter_mid_checks;   /* (longshot-builder dev words --count-checks: the float fast paths' runs, slow ones, middle paths) */
 

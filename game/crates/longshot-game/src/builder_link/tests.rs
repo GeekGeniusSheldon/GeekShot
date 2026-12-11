@@ -77,6 +77,94 @@ fn the_games_own_rules_refuse_before_anything_is_sent() {
     assert!(check("search", &json!({"source": "Longshot's repo"}), &none).is_ok());
 }
 
+/// A change of the trust file names the copy of the mod it is for (`from`), so the builder can leave a replacement's
+/// entry as it is, and the deadline to start its write (`until`, Unix ms); a request naming neither stays an older
+/// game's, and anything else beside them is refused.
+#[test]
+fn the_trust_request_names_its_copy() {
+    let none = HashSet::new();
+    let from = format!("content:sha256:{}", "1".repeat(64));
+    let ask = json!({"id": "mooki/x", "key": "granted", "value": "[]", "from": from});
+    assert!(check("trust", &ask, &none).is_ok(), "{:?}", check("trust", &ask, &none).err().map(|r| r.text));
+    let timed = json!({"id": "mooki/x", "key": "granted", "value": "[]", "from": from, "until": 1_765_000_000_000_u64});
+    assert!(check("trust", &timed, &none).is_ok(), "{:?}", check("trust", &timed, &none).err().map(|r| r.text));
+    assert!(check("trust", &json!({"id": "mooki/x", "key": "granted", "value": "[]"}), &none).is_ok());
+    for bad in [
+        json!({"id": "mooki/x", "key": "granted", "value": "[]", "from": 1}),
+        json!({"id": "mooki/x", "key": "granted", "value": "[]", "from": from, "more": "x"}),
+        json!({"id": "mooki/x", "key": "granted", "from": from}),
+        json!({"id": "mooki/x", "key": "granted", "value": "[]", "from": from, "until": "soon"}),
+        json!({"id": "mooki/x", "key": "granted", "value": "[]", "from": from, "until": -1}),
+    ] {
+        assert_eq!(check("trust", &bad, &none).unwrap_err().code, "refused", "{bad}");
+    }
+}
+
+/// `game_builder_trust` sends the copy it is for, and gives the C what the builder said: kept 1, `stale` (another copy
+/// of the mod in the profile now) 2, anything else 0; with no copy named, the request is an older game's.
+#[test]
+fn a_trust_change_asks_for_its_copy_and_says_what_came_of_it() {
+    let (link, mut b) = linked(&all_ops());
+    let from = format!("content:sha256:{}", "1".repeat(64));
+    let builder = std::thread::spawn({
+        let from = from.clone();
+        move || {
+            let stale = "mooki/x: the copy the change is for is no longer the profile's";
+            for (answer, named) in [
+                (json!({"ok": true, "result": {}}), true),
+                (json!({"ok": false, "code": "stale", "text": stale}), true),
+                (json!({"ok": false, "code": "refused", "text": "a widening"}), true),
+                (json!({"ok": true, "result": {}}), false),
+            ] {
+                let mut call = b.next();
+                assert_eq!(call["op"], "trust");
+                // (the deadline to start the write: 4 s from now, the last second of the 5 s wait left for the write
+                // to end and the reply to arrive)
+                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis();
+                let until = u128::from(call["args"]["until"].as_u64().expect("the request says until when"));
+                assert!(until > now + 3000 && until <= now + 4000, "until {until}, now {now}");
+                call["args"].as_object_mut().unwrap().remove("until");
+                let mut args = json!({"id": "mooki/x", "key": "granted", "value": "[]"});
+                if named {
+                    args["from"] = json!(from);
+                }
+                assert_eq!(call["args"], args);
+                let mut reply = answer;
+                reply["id"] = call["id"].clone();
+                b.say(&reply);
+            }
+            b
+        }
+    });
+    assert_eq!(trust_call(&link, "mooki/x", "granted", "[]", Some(&from)), 1);
+    assert_eq!(trust_call(&link, "mooki/x", "granted", "[]", Some(&from)), 2, "stale");
+    assert_eq!(trust_call(&link, "mooki/x", "granted", "[]", Some(&from)), 0, "refused");
+    assert_eq!(trust_call(&link, "mooki/x", "granted", "[]", None), 1, "an older game's, naming no copy");
+    let _b = builder.join().unwrap();
+}
+
+/// A builder that never answers a `trust` request: the change is said not kept after about 5 s (host-sys's
+/// `trust_set`), never the channel's 30 s: the request holds the trust file's own thread, every later change of the
+/// file queued behind it. (The game's close does not wait for a builder request past its deadline: only a write of the
+/// game's own, `api::loader::trust_flush`.)
+#[test]
+fn a_trust_change_waits_about_5_s_for_the_builder() {
+    let (link, mut b) = linked(&all_ops());
+    let from = format!("content:sha256:{}", "1".repeat(64));
+    let started = std::time::Instant::now();
+    let (kept, call) = std::thread::scope(|s| {
+        let call = s.spawn(|| b.next());
+        let kept = trust_call(&link, "mooki/x", "granted", "[]", Some(&from));
+        (kept, call.join().unwrap())
+    });
+    let waited = started.elapsed();
+    assert_eq!(kept, 0, "not kept: no answer");
+    assert_eq!(call["op"], "trust");
+    assert!(waited <= Duration::from_secs(6), "waited {waited:?} for the builder's answer, past 5 s");
+    assert!(waited >= Duration::from_millis(4500), "gave up after {waited:?}, before 5 s");
+    drop(b);
+}
+
 #[test]
 fn a_refused_op_is_the_players_to_see_and_a_closed_channel_answers_what_waits() {
     let (link, mut b) = linked(&["hello", "set_mods", "remove"]);

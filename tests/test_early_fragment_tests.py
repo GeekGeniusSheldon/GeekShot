@@ -32,6 +32,7 @@ SETS = "frt.force_early_z = fragment_tests_early(*fsc, fs->program.info.stores_f
 
 FIXTURE = r'''
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -41,6 +42,7 @@ FIXTURE = r'''
 namespace Shader { struct ProgramHeader { uint8_t raw[0x50]; }; }
 // (#2434: a fragment stage's words for the mods' CURVE hooks, gpu/vk/program_hooks.h: none needed here)
 namespace program_hooks { struct Words { static Words of(const uint8_t*, size_t) { return {}; } }; }
+@CONTROL_SIZE@
 @CODE@;
 @HEAD@
     return c;
@@ -94,6 +96,7 @@ def main():
     head = between(shader, "Code parse_code(const uint8_t* ctl, const std::vector<uint8_t>& area, uint64_t key) {",
                    "    const bool graphics = st != 5;")
     text = (FIXTURE.replace("@CODE@", block(shader, "struct Code {"))
+            .replace("@CONTROL_SIZE@", between(shader, "constexpr uint32_t kControlSize", "\n"))
             .replace("@HEAD@", head.replace("Code parse_code(", "Code parse_head(", 1))
             .replace("@ON@", block(shader, "bool early_fragment_tests_on() {"))
             .replace("@EARLY@", block(shader, "bool fragment_tests_early(")))

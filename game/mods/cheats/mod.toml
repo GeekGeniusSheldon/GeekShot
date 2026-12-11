@@ -204,6 +204,7 @@ options = [
   "Gerudo Fortress",
   "Haunted Wasteland",
   "Desert Colossus",
+  "Hyrule Field (Market side)",
   "Inside the Deku Tree",
   "Dodongo's Cavern",
   "Jabu-Jabu's Belly",
@@ -217,7 +218,7 @@ options = [
   "Gerudo Training Ground",
   "Ganon's Castle",
 ]
-headings = [{ label = "Overworld", first = 0 }, { label = "Dungeons", first = 19 }]
+headings = [{ label = "Overworld", first = 0 }, { label = "Dungeons", first = 20 }]
 default = 0
 place = { tab = "cheats", section = "world", order = 11 }
 store = "run"

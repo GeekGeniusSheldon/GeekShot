@@ -52,7 +52,13 @@ void auto_tune_measure(double gpu_ms, double draws, double fps) {
     const double target = fps_target_ms();
     const int refresh = (display_refresh_mhz() + 500) / 1000;
     const float cap = target > 0 ? (float)(1000.0 / target) : refresh > 0 ? (float)refresh : 60.0f;
-    const ::auto_settings::Load load = ::auto_settings::measure(auto_tuning, (float)gpu_ms, (float)draws, (float)fps, cap);
+    // (the smallest picture the tuning can step to: two steps down, engine_rules AUTO_MAX_STEPS; its pixels' share of now's)
+    int lightest = s.resolution;
+    for (int i = 0; i < 2; i++)
+        if (const int v = ur::step(upscaler(), lightest, 1); ur::percent(v) > 0 && ur::percent(v) < ur::percent(lightest)) lightest = v;
+    const float share = ur::percent(s.resolution) > 0 ? (float)ur::percent(lightest) / (float)ur::percent(s.resolution) : 1.0f;
+    const ::auto_settings::Load load =
+        ::auto_settings::measure(auto_tuning, (float)gpu_ms, (float)draws, (float)fps, cap, share * share);
     if (load == ::auto_settings::LOAD_NONE) return;
     static const char* const said[] = {"", "frames missed, the GPU the cause", "the CPU holds the frame rate", "room to spare",
                                        "held"};

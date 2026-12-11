@@ -3,11 +3,17 @@ gpu/vk/tests and a byte-compile of every tracked Python file. All of them run ev
 printed whole at the end, with a table of every check (slowest first). $GITHUB_STEP_SUMMARY, when it is set, gets the\nfailures first, each with its first error line, then that table.
 Exits 1 when anything failed. On Linux a check that ends or times out takes every process it started with it.
 
-    python -I -B tests/run_all.py [--jobs N] [--timeout SECONDS] [--strict] [--no-skip] [--shard K/N]
+    python -I -B tests/run_all.py [--jobs N] [--timeout SECONDS] [--deadline SECONDS] [--strict] [--no-skip]
+                                  [--shard K/N] [--budget SECONDS] [--skip-alone] [--times FILE ...] [--times-out FILE]
                                   [--list] [--junit FILE] [--exact] [name ...]
     python -I -B tests/run_all.py --container [any of these]   (Linux: in a container with CI's tools, scripts/linux/checks.sh)
     python -I -B tests/run_all.py --changed [BASE]   (only the checks that read files changed since BASE: main on the
                                                      remote that points at Longshot, else origin/main)
+    python -I -B tests/run_all.py --build-libs [--libs-out DIR]   (the libraries every check needs, built; `name path` a
+                                                                  line; none run. Every one must end up in DIR (or
+                                                                  the compile cache's libs/), found in
+                                                                  LONGSHOT_TEST_LIBS or built: one that cannot be,
+                                                                  for a missing tool too, fails the run)
 
 A name picks the checks whose path contains it (--exact: only a check whose path is exactly the name; with names given
 and none matching, nothing runs and it exits 2). --strict: a check that needs a tool this PC lacks (a compiler, the
@@ -18,7 +24,7 @@ writes the results as JUnit XML. Standard library only: no package is installed 
 The shader recompiler's SPIR-V fixtures (tests/global_load_16, tests/native_suatom, tests/f2i_immediate) are three checks:
 each built with cmake (CC, CXX), its program run to emit the modules, and every module checked by spirv-val (Linux).
 
-A test says what it needs in its own file, with up to four top-level assignments of plain literals (after its
+A test says what it needs in its own file, with up to six top-level assignments of plain literals (after its
 docstring and imports). The runner reads them with ast and never imports the test; a test that declares none runs with
 no arguments and its own defaults.
 
@@ -28,6 +34,13 @@ no arguments and its own defaults.
     RUN_ALL_SKIP = {"windows": "needs spirv-val: checked on Linux"}       # OS ("linux", "windows") -> why it is skipped
     RUN_ALL_ALONE = True                                                  # it measures time or CPU: run alone, after
                                                                           # the others, one at a time
+    RUN_ALL_LIBS = ["sirit"]                                              # libraries of tests/check_libs.py it links
+    RUN_ALL_READS = ["gpu/vk/eden/**"]                                    # files it reads but does not name (--changed)
+
+{lib:NAME} in an argument is the path of library NAME's archive (tests/check_libs.py), which the runner builds before
+it starts the checks that name one (it is declared by that too); "" where there is none (Windows, no archiver, a build
+that failed), and the test then builds or compiles it itself. LONGSHOT_TEST_LIBS=<dir> takes them from <dir> (what
+--build-libs --libs-out <dir> made, on another machine of the same image) where their keys match.
 
 {name} in an argument is a tool or folder find_tools looks for (cc, cxx, cxx_command, clang, vulkan_headers, spirv_headers, spirv_val,
 glslang, dav1d, cargo, windres, llvm_mc, llvm_nm, cmake; clang is a C compiler that is clang on every OS, $CLANG else PATH's, for the checks
@@ -42,8 +55,18 @@ fails, on every OS, without running.
 The slowest checks start first, so a long one does not begin last and run on alone: tests/run_all_times.json has each
 OS's checks of 2 s or more, as CI last measured them (a check not in it counts as 1 s). --shard K/N runs the K-th of N
 parts, which split the checks by those times so the parts take about as long (CI runs Windows in parts); every check is
-in exactly one part, whatever the times say, so stale times only make the parts uneven. After a full run on one OS,
---write-times puts that run's times in the file, for that OS.
+in exactly one part, whatever the times say, so stale times only make the parts uneven. After a full run on one OS
+(no names, --shard, --budget or --skip-alone), --write-times puts that run's times in the file, for that OS. --times
+FILE (again for more: merged, a later file's time wins) reads others instead (CI's newest from main), --times-out FILE
+writes this run's (any run, a part's too), and an entry for a check that is no longer in the tree is left out.
+--budget S leaves out the checks that took longer than S seconds by those times; --skip-alone the RUN_ALL_ALONE ones.
+--deadline S, from the run's start (a monotonic clock): the preparation (gen-shaders, the libraries) is stopped at it
+too, with every process it started, no check starts after it, the ones still running are stopped at it (TIMEOUT), and
+the summary is printed whole, saying what it stopped; the run fails.
+
+Each check gets LONGSHOT_CHECK_JOBS, its share of the CPUs (the CPUs over --jobs, at least 1; all of them for one run
+alone), for the compilers it runs at once. A failure's name and first error line are printed when it ends, its whole
+output again at the end.
 
 Each check starts through tests/check_cache_boot.py, which sends its compiler calls (and the C++ checks' own) through
 tests/check_cache.py: a compile keyed by its preprocessed source, flags and compiler, kept in a folder shared by every
@@ -56,6 +79,7 @@ command line (--exact).
 import argparse
 import ast
 import concurrent.futures
+import contextlib
 import importlib.util
 import itertools
 import json
@@ -77,7 +101,7 @@ OS = "windows" if WINDOWS else "linux"
 
 # What a check needs is declared in the test file itself, as top-level literals the runner reads with ast (the test is
 # never imported): see the docstring above and read_declarations below.
-DECLARATIONS = ("RUN_ALL_ARGS", "RUN_ALL_MODULES", "RUN_ALL_SKIP", "RUN_ALL_ALONE")
+DECLARATIONS = ("RUN_ALL_ARGS", "RUN_ALL_MODULES", "RUN_ALL_SKIP", "RUN_ALL_ALONE", "RUN_ALL_LIBS", "RUN_ALL_READS")
 # (a list's or a dict's methods that change it in place: a declaration changed that way is not what the runner reads)
 MUTATORS = {"append", "extend", "insert", "remove", "pop", "clear", "update", "setdefault", "popitem", "sort",
             "reverse", "__setitem__", "__delitem__", "__iadd__", "__ior__"}
@@ -88,6 +112,7 @@ TIMES = os.path.join(ROOT, "tests", "run_all_times.json")
 BYTE_COMPILE_ATOM = "tests/byte_compile_tracked.py"
 DEFAULT_SECS = 1.0   # (a check not in TIMES: most take about that or less)
 TIMES_MIN = 2.0      # (--write-times keeps only the checks that took this long or longer)
+SLOW_SECS = 60.0     # (the step summary names the checks that took longer: a check is meant to take seconds)
 # (the checks' compiles through tests/check_cache.py; None when it is turned off, or not beside this file)
 BOOT = os.path.join(ROOT, "tests", "check_cache_boot.py")
 try:
@@ -97,6 +122,18 @@ except ImportError:
     check_cache = None
 finally:
     sys.path.pop(0)
+# (the libraries the checks link, {lib:NAME}: None where tests/check_libs.py is not beside this file)
+try:
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import check_libs
+except ImportError:
+    check_libs = None
+finally:
+    sys.path.pop(0)
+LIB_NAMES = tuple(sorted(check_libs.LIBS)) if check_libs else ()
+LIB_PATHS = {}       # (each library built for this run: name -> its archive)
+DEADLINE = [None]    # (--deadline: the time (time.monotonic()) no check starts after and every running one is stopped at)
+PREP_STOPPED = []    # (what of the preparation the --deadline stopped: gen-shaders, a library)
 
 # Retired: the central tables these declarations replaced. They stay, empty, so that an entry a branch from before the
 # move adds here stops the run and says where it belongs, instead of being dropped without a word. Do not add to them.
@@ -196,6 +233,7 @@ class Check:
         self.name, self.run, self.why_skip = name, run, why_skip
         self.status, self.secs, self.output = "skip", 0.0, ""
         self.alone = False
+        self.libs = []   # (the libraries of tests/check_libs.py it links)
 
 
 class DeclarationError(Exception):
@@ -203,12 +241,13 @@ class DeclarationError(Exception):
 
 
 def read_declarations(path, rel, tools):
-    """A test's RUN_ALL_ARGS, RUN_ALL_MODULES and RUN_ALL_SKIP (see the docstring), from its top-level assignments,
-    checked against the placeholders in tools and the OSes in OSES. {"args": [...], "modules": [...], "skip": {os:
-    why}}, empty where the test declares nothing. A file that does not parse declares nothing and says why in
-    "unparsed" (its check fails with that, on every OS, without running); a bad declaration raises DeclarationError naming
+    """A test's RUN_ALL_ARGS, RUN_ALL_MODULES, RUN_ALL_SKIP, RUN_ALL_ALONE, RUN_ALL_LIBS and RUN_ALL_READS (see the
+    docstring), from its top-level assignments, checked against the placeholders in tools, the libraries in LIB_NAMES
+    and the OSes in OSES. {"args": [...], "modules": [...], "skip": {os: why}, "alone": bool, "libs": [...] (declared
+    or named by {lib:NAME}), "reads": [...]}, empty where the test declares nothing. A file that does not parse declares
+    nothing and says why in "unparsed" (its check fails with that, on every OS, without running); a bad declaration raises DeclarationError naming
     the file and line."""
-    found = {"args": [], "modules": [], "skip": {}, "alone": False, "unparsed": None}
+    found = {"args": [], "modules": [], "skip": {}, "alone": False, "libs": [], "reads": [], "unparsed": None}
     with open(path, "rb") as f:
         source = f.read()
     try:
@@ -284,6 +323,21 @@ def read_declarations(path, rel, tools):
                 raise bad(node, "RUN_ALL_ALONE must be True (or not set)")
             found["alone"] = True
             continue
+        if name in ("RUN_ALL_LIBS", "RUN_ALL_READS"):
+            if not isinstance(v, list) or not all(isinstance(x, str) and x.strip() for x in v):
+                raise bad(node, "%s must be a list of strings" % name)
+            if name == "RUN_ALL_LIBS":
+                unknown = sorted(set(v) - set(LIB_NAMES))
+                if unknown:
+                    raise bad(node, "RUN_ALL_LIBS names an unknown library %s (known: %s; tests/check_libs.py)"
+                              % (", ".join(map(repr, unknown)), ", ".join(LIB_NAMES)))
+                found["libs"] = sorted(set(found["libs"]) | set(v))
+            else:
+                odd = [x for x in v if x.startswith(("/", "\\")) or ".." in x.split("/") or "\\" in x]
+                if odd:
+                    raise bad(node, "RUN_ALL_READS takes globs of the checkout's paths, with / (not %s)" % ", ".join(odd))
+                found["reads"] = list(v)
+            continue
         if name == "RUN_ALL_ARGS" and isinstance(v, dict):
             if not all(isinstance(k, str) and isinstance(a, list) and all(isinstance(x, str) for x in a)
                        for k, a in v.items()):
@@ -300,11 +354,17 @@ def read_declarations(path, rel, tools):
         if not all(isinstance(a, list) and all(isinstance(x, str) for x in a) for a in arg_lists):
             raise bad(node, "%s must be a list of strings" % name)
         if name == "RUN_ALL_ARGS":
-            unknown = sorted({x.strip("{}") for a in arg_lists for x in a if x.startswith("{")} - set(tools))
+            named = {x.strip("{}") for a in arg_lists for x in a if x.startswith("{")}
+            libs = {n[4:] for n in named if n.startswith("lib:")}
+            unknown = sorted({n for n in named if not n.startswith("lib:")} - set(tools))
             if unknown:
-                raise bad(node, "RUN_ALL_ARGS names an unknown placeholder %s (known: %s)"
+                raise bad(node, "RUN_ALL_ARGS names an unknown placeholder %s (known: %s, {lib:NAME})"
                           % (", ".join("{%s}" % u for u in unknown), ", ".join(sorted(tools))))
+            if libs - set(LIB_NAMES):
+                raise bad(node, "RUN_ALL_ARGS names an unknown library %s (known: %s; tests/check_libs.py)"
+                          % (", ".join("{lib:%s}" % u for u in sorted(libs - set(LIB_NAMES))), ", ".join(LIB_NAMES)))
             found["args"] = list(selected)
+            found["libs"] = sorted(set(found["libs"]) | libs)
         else:
             found["modules"] = list(v)
     return found
@@ -324,7 +384,9 @@ def stale_tables():
 def python_check(rel, decl, tools, timeout):
     args, missing = [], []
     for a in decl["args"]:
-        if a.startswith("{"):
+        if a.startswith("{lib:"):
+            args.append(a)   # (the archive's path: known once the run has built it, LIB_PATHS)
+        elif a.startswith("{"):
             v = tools.get(a.strip("{}"))
             if not v:
                 missing.append(a.strip("{}"))
@@ -345,8 +407,29 @@ def python_check(rel, decl, tools, timeout):
 
     def run():
         boot = [BOOT] if cache_root() else []
-        return run_check([sys.executable, "-I", "-B"] + boot + [os.path.join(ROOT, rel)] + args, timeout)
+        given = [LIB_PATHS.get(a[5:-1], "") if a.startswith("{lib:") else a for a in args]
+        return run_check([sys.executable, "-I", "-B"] + boot + [os.path.join(ROOT, rel)] + given, limit(timeout))
     return run, missing
+
+
+def limit(timeout):
+    """A check's timeout, cut to what is left before the --deadline"""
+    if DEADLINE[0] is None:
+        return timeout
+    return max(0.01, min(timeout, DEADLINE[0] - time.monotonic()))
+
+
+def past_deadline(slack=0.0):
+    """Whether the --deadline has passed (or is within slack seconds)"""
+    return DEADLINE[0] is not None and time.monotonic() >= DEADLINE[0] - slack
+
+
+def check_jobs():
+    """LONGSHOT_CHECK_JOBS as the runner set it for the checks (see the docstring), else every CPU"""
+    try:
+        return max(1, int(os.environ.get("LONGSHOT_CHECK_JOBS", "")))
+    except ValueError:
+        return os.cpu_count() or 2
 
 
 # (Linux) A check's processes end with it: when it times out, and what it left running when it ends.
@@ -363,15 +446,18 @@ SCAN_LOCK = threading.Lock()
 PROC = sys.platform.startswith("linux") and os.path.isdir("/proc")
 
 
-def run_check(cmd, timeout):
+def run_check(cmd, timeout, env=None, stdout=subprocess.PIPE):
+    """cmd run to its end or timeout (subprocess.TimeoutExpired), its output kept (stdout=PIPE, with stderr) or sent
+    to stdout; on Linux every process it started ends with it. Used for the checks and for what the run prepares and
+    builds for them (gen-shaders, the fixtures' cmake builds), so the --deadline stops them all alike"""
+    stderr = subprocess.STDOUT if stdout == subprocess.PIPE else None
     if not PROC:
-        return subprocess.run(cmd, cwd=ROOT, timeout=timeout, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        return subprocess.run(cmd, cwd=ROOT, env=env, timeout=timeout, stdout=stdout, stderr=stderr,
                               stdin=subprocess.DEVNULL)
     token = "%d.%d" % (os.getpid(), next(CHECK_IDS))
-    env = dict(os.environ)
+    env = dict(os.environ if env is None else env)
     env[CHECKS_ENV] = (env.get(CHECKS_ENV, "") + " " + token).strip()
-    with subprocess.Popen(cmd, cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                          stdin=subprocess.DEVNULL) as p:
+    with subprocess.Popen(cmd, cwd=ROOT, env=env, stdout=stdout, stderr=stderr, stdin=subprocess.DEVNULL) as p:
         try:
             out, _ = p.communicate(timeout=timeout)
         except BaseException:   # (the timeout, with the output so far: not waited for again, as a child may hold it)
@@ -474,10 +560,10 @@ def cpp_checks(tools, timeout):
         def run():
             with tempfile.TemporaryDirectory() as tmp:
                 exe = os.path.join(tmp, "t.exe")
-                r = run_check(cached([cxx, "-std=c++20", *flags, os.path.join(ROOT, src), "-o", exe]), timeout)
+                r = run_check(cached([cxx, "-std=c++20", *flags, os.path.join(ROOT, src), "-o", exe]), limit(timeout))
                 if r.returncode:
                     return r
-                return run_check([exe] + [a.replace("{tmp}", tmp) for a in args], timeout)
+                return run_check([exe] + [a.replace("{tmp}", tmp) for a in args], limit(timeout))
         return run
     rect = "gpu/vk/tests/present_rect_test.cpp"
     out.append((rect, build_and_run(rect, ["-Wall", "-Wextra", "-Werror"], [])))
@@ -495,28 +581,46 @@ def cpp_checks(tools, timeout):
 
 # (the shader recompiler's SPIR-V fixtures: each built with cmake against the SPIR-V headers, its modules emitted and
 # every one checked by spirv-val. --uniform-buffer-standard-layout: the back end's device has
-# uniformBufferStandardLayout, so constant buffers are u32 arrays of stride 4; native_suatom's modules have none)
+# uniformBufferStandardLayout, so constant buffers are u32 arrays of stride 4; native_suatom's modules have none. Each
+# links its library of tests/check_libs.py, -DLONGSHOT_TEST_LIB, where the run built it; else cmake compiles its sources.
+# The last field is what the fixture reads beyond its library (--changed): its folder, the source its CMakeLists.txt
+# names outside it, the front end's files it compiles itself)
 SPIRV_FIXTURES = (
-    ("tests/global_load_16", [["global_load_16_ir"], ["global_load_16_ir", "--cas-loops", {"RX_VK_FOLLOW_STORES": "1"}]], True),
-    ("tests/native_suatom", [["native_suatom"]], False),
-    ("tests/f2i_immediate", [["f2i_immediate"]], True),
+    ("tests/global_load_16", [["global_load_16_ir"], ["global_load_16_ir", "--cas-loops", {"RX_VK_FOLLOW_STORES": "1"}]], True,
+     "recompiler", ("tests/global_load_16/**", "tests/global_load_16_ir.cpp")),
+    ("tests/native_suatom", [["native_suatom"]], False, "recompiler_maxwell",
+     ("tests/native_suatom/**", "tests/native_suatom.cpp")),
+    ("tests/f2i_immediate", [["f2i_immediate"]], True, "recompiler",
+     ("tests/f2i_immediate/**", "gpu/vk/eden/shader_recompiler/frontend/maxwell/**")),
 )
+
+
+def fixture_reads(fixture):
+    """The globs of what a SPIR-V fixture reads: its own (SPIRV_FIXTURES' last field) and its library's folders (every
+    gpu/ file where tests/check_libs.py is not beside this file)"""
+    lib = fixture[3]
+    return list(fixture[4]) + (check_libs.reads(lib) if check_libs else ["gpu/**"])
+
+
+def fixtures_changed(changed):
+    """The SPIR-V fixtures (their folders) that read one of these changed files"""
+    return [f[0] for f in SPIRV_FIXTURES if any(glob_match(g, c) for g in fixture_reads(f) for c in changed)]
 
 
 def spirv_fixture_checks(tools, timeout):
     """SPIRV_FIXTURES, a check each: (name, run) pairs, and what they need that is missing here"""
     out = []
 
-    def fixture(rel, runs, std_layout):
+    def fixture(rel, runs, std_layout, lib, _reads):
         def run():
             with tempfile.TemporaryDirectory(prefix="spirv-fixture-") as tmp:
                 env = dict(os.environ, CC=tools["cc"] or "", CXX=tools["cxx"] or "")
                 build, logs = os.path.join(tmp, "build"), []
                 headers = os.path.dirname(tools["spirv_headers"].rstrip("/\\"))   # (the folder above include/)
                 for cmd in ([tools["cmake"], "-S", os.path.join(ROOT, rel), "-B", build, "-DREPO_ROOT=" + ROOT,
-                             "-DSPIRV_HEADERS_ROOT=" + headers],
-                            [tools["cmake"], "--build", build, "--parallel", str(os.cpu_count() or 2)]):
-                    r = subprocess.run(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout)
+                             "-DSPIRV_HEADERS_ROOT=" + headers, "-DLONGSHOT_TEST_LIB=" + LIB_PATHS.get(lib, "")],
+                            [tools["cmake"], "--build", build, "--parallel", str(check_jobs())]):
+                    r = run_check(cmd, limit(timeout), env=env)   # (the build's compilers end with it)
                     logs.append(r.stdout)
                     if r.returncode:
                         return Result(r.returncode, b"".join(logs))
@@ -524,8 +628,7 @@ def spirv_fixture_checks(tools, timeout):
                 for argv in runs:
                     extra = dict(env, **argv[-1]) if isinstance(argv[-1], dict) else env
                     argv = [a for a in argv if not isinstance(a, dict)]
-                    r = subprocess.run([os.path.join(build, argv[0]), *argv[1:], modules], env=extra,
-                                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout)
+                    r = run_check([os.path.join(build, argv[0]), *argv[1:], modules], limit(timeout), env=extra)
                     logs.append(r.stdout)
                     if r.returncode:
                         return Result(r.returncode, b"".join(logs))
@@ -535,29 +638,41 @@ def spirv_fixture_checks(tools, timeout):
                 for f in spv:
                     cmd = [tools["spirv_val"], "--target-env", "vulkan1.3"]
                     cmd += ["--uniform-buffer-standard-layout"] if std_layout else []
-                    r = subprocess.run(cmd + [os.path.join(modules, f)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                       timeout=timeout)
+                    r = run_check(cmd + [os.path.join(modules, f)], limit(timeout))
                     if r.returncode:
                         return Result(r.returncode, b"".join(logs) + ("spirv-val %s:\n" % f).encode() + r.stdout)
                 return Result(0, b"".join(logs) + ("%d modules valid\n" % len(spv)).encode())
         return run
-    for rel, runs, std_layout in SPIRV_FIXTURES:
-        out.append((rel, fixture(rel, runs, std_layout)))
+    for f in SPIRV_FIXTURES:
+        out.append((f[0], fixture(*f)))
     missing = [what for what, key in (("cmake", "cmake"), ("a C++ compiler", "cxx"), ("a C compiler", "cc"),
                                       ("spirv-val", "spirv_val"), ("the SPIR-V headers", "spirv_headers")) if not tools[key]]
     return out, missing
 
 
-def load_times(path=TIMES):
-    """{check: seconds} for this OS from tests/run_all_times.json; {} when it is missing or unreadable (the order is
-    then by name, and the parts of --shard are still whole)"""
-    try:
-        with open(path, encoding="utf-8") as f:
-            data = json.load(f)
-    except (OSError, ValueError):
-        return {}
-    mine = data.get(OS) if isinstance(data, dict) else None
-    return {k: float(v) for k, v in (mine or {}).items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
+def good_time(v):
+    """A check's time that can be used: a number of seconds, 0 to a year (not true, Infinity, NaN, below 0, or an integer
+    too large for a float: compared, never converted, so it raises no OverflowError)"""
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 3.2e7
+
+
+def load_times(path=TIMES, root=ROOT):
+    """{check: seconds} for this OS from tests/run_all_times.json, or from several files (a list: merged, a later file's
+    time for a check wins); {} when they are missing or unreadable (the order is then by name, and the parts of --shard
+    are still whole). With root, a check that is no longer in it (a test renamed or deleted) is left out"""
+    out = {}
+    for one in ([path] if isinstance(path, (str, os.PathLike)) else path):
+        try:
+            with open(one, encoding="utf-8") as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            continue
+        mine = data.get(OS) if isinstance(data, dict) else None
+        out.update({k: float(v) for k, v in (mine if isinstance(mine, dict) else {}).items()
+                    if good_time(v)})
+    if root:
+        out = {k: v for k, v in out.items() if k == BYTE_COMPILE_ATOM or os.path.exists(os.path.join(root, k))}
+    return out
 
 
 def by_time(names, times):
@@ -576,14 +691,17 @@ def shard_of(names, times, count):
     return part
 
 
-def write_times(ran, path=TIMES):
-    """This OS's entry in tests/run_all_times.json, replaced by the checks of this run that took TIMES_MIN or longer"""
+def write_times(ran, path=TIMES, minimum=TIMES_MIN):
+    """This OS's entry in tests/run_all_times.json, replaced by the checks of this run that took `minimum` or longer.
+    --times-out gives 0: every check that ran is written, a fast one too, so CI's merge (scripts/ci_merge_times.py)
+    replaces a check's older time when it got fast instead of keeping it"""
     try:
         with open(path, encoding="utf-8") as f:
             data = json.load(f)
     except (OSError, ValueError):
         data = {}
-    data[OS] = {c.name: round(c.secs, 1) for c in sorted(ran, key=lambda c: c.name) if c.secs >= TIMES_MIN}
+    data[OS] = {c.name: round(c.secs, 1) for c in sorted(ran, key=lambda c: c.name)
+                if c.secs >= minimum and getattr(c, "status", None) != "skip"}
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write(json.dumps({k: data[k] for k in sorted(data)}, indent=1) + "\n")
 
@@ -621,19 +739,48 @@ def default_base():
 
 
 def changed_files(base):
-    """The files changed since base's merge base with HEAD, committed or not, and the untracked ones (git, repository paths)"""
+    """The files changed since base's merge base with HEAD, committed or not, and the untracked ones (git, repository paths;
+    a renamed file's old path too, and paths as they are, not quoted)"""
     def git(*args):
-        r = subprocess.run(["git", "-C", ROOT] + list(args), capture_output=True, text=True)
+        """git's output as bytes, untouched (no newline normalised)"""
+        r = subprocess.run(["git", "-C", ROOT, "-c", "core.quotePath=false"] + list(args), capture_output=True)
         if r.returncode:
-            raise SystemExit("--changed: git %s: %s" % (" ".join(args), r.stderr.strip()))
-        return [line.strip() for line in r.stdout.splitlines() if line.strip()]
-    mb = git("merge-base", "HEAD", base)[0]
-    return sorted(set(git("diff", "--name-only", mb)) | set(git("ls-files", "--others", "--exclude-standard")))
+            raise SystemExit("--changed: git %s: %s" % (" ".join(args), r.stderr.decode(errors="replace").strip()))
+        return r.stdout
+
+    def paths(*args):
+        """a -z listing's paths: split on NUL alone, so a path holding a newline or a line separator stays whole"""
+        return [os.fsdecode(p) for p in git(*args).split(b"\0") if p]
+    mb = git("merge-base", "HEAD", base).decode().strip()
+    return sorted(set(paths("diff", "--name-only", "--no-renames", "-z", mb)) | set(paths("ls-files", "-z", "--others", "--exclude-standard")))
 
 
-def reads_changed(tests, changed):
-    """(the tests to run, whether every check is to run) for these changed files"""
-    import re
+def glob_match(pattern, path):
+    """Whether a checkout's path (with /) matches a glob of RUN_ALL_READS: * within a folder, ** across folders"""
+    rx, i = "", 0
+    while i < len(pattern):
+        if pattern.startswith("**/", i):
+            rx, i = rx + "(?:.*/)?", i + 3
+        elif pattern.startswith("**", i):
+            rx, i = rx + ".*", i + 2
+        elif pattern[i] == "*":
+            rx, i = rx + "[^/]*", i + 1
+        elif pattern[i] == "?":
+            rx, i = rx + "[^/]", i + 1
+        else:
+            rx, i = rx + re.escape(pattern[i]), i + 1
+    return re.fullmatch(rx, path) is not None
+
+
+def reads_of(decl):
+    """The globs of what a test reads beyond the files its text names: its RUN_ALL_READS and its libraries' folders"""
+    return list(decl["reads"]) + [g for lib in decl["libs"] if check_libs for g in check_libs.reads(lib)]
+
+
+def reads_changed(tests, changed, reads=None):
+    """(the tests to run, whether every check is to run) for these changed files. reads: {test: [globs]} (reads_of),
+    a test picked also when a changed file matches one of its globs"""
+    reads = reads or {}
     if any(c == "tests/run_all.py" or (c.startswith("tests/") and c.endswith(".py") and not os.path.basename(c).startswith("test_"))
            for c in changed):
         return list(tests), True
@@ -648,7 +795,7 @@ def reads_changed(tests, changed):
         names.append(re.compile("|".join(alts)))
     picked = []
     for rel in tests:
-        if rel in changed:
+        if rel in changed or any(glob_match(g, c) for g in reads.get(rel, ()) for c in changed):
             picked.append(rel)
             continue
         with open(os.path.join(ROOT, rel), encoding="utf-8", errors="replace") as f:
@@ -656,6 +803,96 @@ def reads_changed(tests, changed):
         if any(n.search(text) for n in names):
             picked.append(rel)
     return picked, False
+
+
+def build_libs(names, tools, jobs, out=None, prebuilt=None, say=print, strict=False):
+    """The libraries of tests/check_libs.py these checks link, built (or found: in prebuilt, LONGSHOT_TEST_LIBS, where
+    the key matches; else made before in out, the compile cache's libs/ by default) into LIB_PATHS. A library that cannot
+    be built here is left out ({lib:NAME} is then "" and the test compiles it itself). Returns the ones that failed.
+
+    strict (--build-libs, CI's build job): every library is wanted in out, the folder handed on: one that cannot be
+    built here (no archiver, no SPIR-V headers, Windows) fails, and one found in prebuilt is copied into out.
+    A library still building at the --deadline is stopped (PREP_STOPPED), and fails"""
+    failed = []
+    if not names:
+        return failed
+    if not check_libs:
+        if strict:
+            say("libraries: tests/check_libs.py is not beside the runner: none built")
+            return sorted(names)
+        return failed
+    cxx = tools.get("cxx")
+    if not check_libs.available(cxx):
+        say("libraries: none here (%s): the checks compile their sources" % (
+            "Windows" if WINDOWS else "no ar or llvm-ar for %s" % cxx if cxx else "no C++ compiler"))
+        return sorted(names) if strict else failed
+    folder = out or (check_libs.default_folder() if strict else None)
+    with prep_processes():
+        build_each(names, tools, jobs, folder, prebuilt, say, strict, failed)
+    if strict:
+        for name in sorted(set(names) - set(failed)):
+            path = LIB_PATHS.get(name)
+            if not (path and os.path.isfile(path)
+                    and os.path.commonpath([os.path.abspath(path), os.path.abspath(folder)]) == os.path.abspath(folder)):
+                say("library %s: FAILED: not in %s (%s)" % (name, folder, path))
+                failed.append(name)
+    return sorted(failed)
+
+
+@contextlib.contextmanager
+def prep_processes():
+    """(Linux, with a --deadline) What the preparation starts, its compilers under tests/check_cache.py too, carries a
+    token of its own, as a check's processes do (run_check): stopped at the --deadline, the ones left are ended"""
+    if not PROC or DEADLINE[0] is None:
+        yield
+        return
+    token = "%d.%d" % (os.getpid(), next(CHECK_IDS))
+    before = os.environ.get(CHECKS_ENV)
+    os.environ[CHECKS_ENV] = ((before or "") + " " + token).strip()
+    try:
+        yield
+    finally:
+        if before is None:
+            os.environ.pop(CHECKS_ENV, None)
+        else:
+            os.environ[CHECKS_ENV] = before
+        if past_deadline():
+            end_check(None, token)
+
+
+def build_each(names, tools, jobs, folder, prebuilt, say, strict, failed):
+    """build_libs' libraries one by one, into LIB_PATHS; the ones that failed added to failed"""
+    cxx = tools.get("cxx")
+    for name in sorted(names):
+        lack = [t for t in check_libs.needs(name) if not tools.get(t)]
+        if lack:
+            say("library %s: %s, no %s here" % (name, "FAILED" if strict else "not built", ", ".join(lack)))
+            if strict:
+                failed.append(name)
+            continue
+        if past_deadline():
+            say("library %s: not built, the --deadline had passed" % name)
+            PREP_STOPPED.append("library %s" % name)
+            failed.append(name)
+            continue
+        t = time.monotonic()
+        try:
+            found = None
+            if prebuilt:
+                k = check_libs.key(name, cxx, tools.get("spirv_headers"))
+                found = k and check_libs.find(name, k, prebuilt)
+                if not found:
+                    say("library %s: none in %s with this tree's and compiler's key, built here" % (name, prebuilt))
+                elif strict:
+                    found = check_libs.place(found, k, folder)   # (the folder handed on has it)
+            LIB_PATHS[name] = found or check_libs.build(name, cxx, tools.get("spirv_headers"), folder=folder, jobs_=jobs,
+                                                        deadline=DEADLINE[0])
+            say("library %s: %s (%.1f s)" % (name, LIB_PATHS[name], time.monotonic() - t))
+        except check_libs.LibError as e:
+            if past_deadline():
+                PREP_STOPPED.append("library %s" % name)
+            say("library %s: FAILED: %s" % (name, e))
+            failed.append(name)
 
 
 def compile_all():
@@ -735,6 +972,7 @@ def in_container(args):
 
 
 def main():
+    start = time.monotonic()
     unicode_output()
     if "--container" in sys.argv[1:]:
         return in_container(sys.argv[1:])
@@ -742,9 +980,18 @@ def main():
     p.add_argument("names", nargs="*")
     p.add_argument("--jobs", type=int, default=os.cpu_count() or 2)
     p.add_argument("--timeout", type=int, default=600, help="seconds per check (default 600)")
+    p.add_argument("--deadline", type=float, metavar="SECONDS",
+                   help="seconds from the run's start: no check starts after it, running ones are stopped at it, and the "
+                        "run fails with its whole summary")
     p.add_argument("--strict", action="store_true", help="a missing tool fails the check instead of skipping it")
     p.add_argument("--no-skip", action="store_true", help="also run the checks on the skip list")
     p.add_argument("--shard", type=shard_arg, metavar="K/N", help="run only the K-th of N parts (split by the times)")
+    p.add_argument("--budget", type=float, metavar="SECONDS",
+                   help="leave out the checks that took longer than SECONDS by the times (one not in them: 1 s)")
+    p.add_argument("--skip-alone", action="store_true", help="leave out the RUN_ALL_ALONE checks (they measure time or CPU)")
+    p.add_argument("--times", action="append", metavar="FILE",
+                   help="the checks' times from FILE instead of tests/run_all_times.json (again: merged, a later file wins)")
+    p.add_argument("--times-out", metavar="FILE", help="write the times of every check this run ran, for this OS, to FILE")
     p.add_argument("--write-times", action="store_true",
                    help="write this run's times to tests/run_all_times.json for this OS (a full run only)")
     p.add_argument("--list", action="store_true",
@@ -757,26 +1004,24 @@ def main():
     p.add_argument("--changed", nargs="?", const="", metavar="BASE",
                    help="only the checks that read a file changed since BASE's merge base (default main on the remote that "
                         "points at Longshot, forge/main as forge.py adds it, else origin/main), or an untracked one")
+    p.add_argument("--build-libs", action="store_true",
+                   help="build the libraries (tests/check_libs.py) every check needs, print `name path` a line, run none")
+    p.add_argument("--libs-out", metavar="DIR", help="the folder the libraries are built in (default: the compile cache's)")
     a = p.parse_args()
     if a.write_times and (a.names or a.shard):
         p.error("--write-times needs a full run: no names, no --shard")
+    if a.write_times and (a.budget is not None or a.skip_alone):
+        p.error("--write-times needs a full run: no --budget, no --skip-alone (--times-out FILE writes any run's times)")
     if a.changed is not None and (a.names or a.write_times):
         p.error("--changed picks the checks itself: no names, no --write-times")
-    times = load_times()
+    if a.build_libs and (a.names or a.changed is not None or a.list):
+        p.error("--build-libs builds the libraries of every check: no names, no --changed, no --list")
+    if a.deadline is not None:
+        DEADLINE[0] = start + a.deadline
+    times = load_times(a.times or TIMES)
     bundled_mingw()
     tools = find_tools()
-    # (the checks read Longshot's compiled shaders, which nothing checks in: made here first, a no-op when
-    # gen/shaders/STAMP says they are current; builder/crates/gen-shaders)
-    shaders = os.path.join(ROOT, "builder", "crates", "gen-shaders", "Cargo.toml")
-    if tools["glslang"] and tools["cargo"] and os.path.isfile(shaders):   # (a tree of a test's own, made up, has none)
-        try:   # (a test that runs main() with its stderr a string buffer: no file to hand the child)
-            to = sys.stderr if sys.stderr.fileno() >= 0 else None
-        except (AttributeError, OSError, ValueError):
-            to = None
-        subprocess.run([tools["cargo"], "run", "-q", "--locked", "-p", "gen-shaders", "--", "all", "--glslang",
-                        tools["glslang"]], cwd=ROOT, check=True, stdout=to)   # (run_all's own output stays its own: --list, junit)
-    elif not os.path.isfile(os.path.join(ROOT, "gen", "shaders", "STAMP")):
-        print("run_all: no glslang or no cargo, and no gen/shaders: the shader headers are missing (mise run shaders)", file=sys.stderr)
+    prebuilt = os.environ.get("LONGSHOT_TEST_LIBS") or None
 
     checks = []
     tests = sorted("tests/" + f for f in os.listdir(os.path.join(ROOT, "tests"))
@@ -788,8 +1033,61 @@ def main():
         for line in stale:
             print("  " + line, file=sys.stderr)
         return 2
+
     def picked(name):
         return name in a.names if a.exact else any(n in name for n in a.names)
+
+    decls = {}
+
+    def read_all(rels):
+        """The declarations of these tests into decls: the errors, each naming its file and line"""
+        errors = []
+        for rel in rels:
+            if rel in decls:
+                continue
+            try:
+                decls[rel] = read_declarations(os.path.join(ROOT, rel), rel, tools)
+            except DeclarationError as e:
+                errors.append(str(e))
+        if errors:
+            print("tests/run_all.py: bad declarations, nothing run:", file=sys.stderr)
+            for e in errors:
+                print("  " + e, file=sys.stderr)
+        return errors
+
+    if a.build_libs:   # (every check's libraries, and the SPIR-V fixtures': what CI's build job hands the parts)
+        if read_all(tests):
+            return 2
+        names = {lib for d in decls.values() for lib in d["libs"]} | {f[3] for f in SPIRV_FIXTURES}
+        failed = build_libs(names, tools, a.jobs, out=a.libs_out, prebuilt=prebuilt,
+                            say=lambda line: print(line, file=sys.stderr, flush=True), strict=True)
+        for name in sorted(LIB_PATHS):
+            print(name, LIB_PATHS[name], flush=True)
+        return 1 if failed else 0
+
+    # (the checks read Longshot's compiled shaders, which nothing checks in: made here first, a no-op when
+    # gen/shaders/STAMP says they are current; builder/crates/gen-shaders)
+    shaders = os.path.join(ROOT, "builder", "crates", "gen-shaders", "Cargo.toml")
+    if tools["glslang"] and tools["cargo"] and os.path.isfile(shaders):   # (a tree of a test's own, made up, has none)
+        try:   # (a test that runs main() with its stderr a string buffer: no file to hand the child)
+            to = sys.stderr if sys.stderr.fileno() >= 0 else None
+        except (AttributeError, OSError, ValueError):
+            to = None
+        try:   # (run_all's own output stays its own: --list, junit. Stopped at the --deadline, with cargo's children)
+            made = run_check([tools["cargo"], "run", "-q", "--locked", "-p", "gen-shaders", "--", "all", "--glslang",
+                              tools["glslang"]], limit(float("inf")) if DEADLINE[0] else None, stdout=to)
+        except subprocess.TimeoutExpired:
+            made = None
+            PREP_STOPPED.append("gen-shaders")
+            print("run_all: gen-shaders stopped at the --deadline", file=sys.stderr, flush=True)
+        # (where cargo cannot build gen-shaders, as in the checks' container, which has no network for its crates, the
+        # shaders made before are used: the checks that need newer ones say so themselves)
+        if made is not None and made.returncode:
+            if not os.path.isfile(os.path.join(ROOT, "gen", "shaders", "STAMP")):
+                raise SystemExit("run_all: gen-shaders failed and there are no gen/shaders (mise run shaders)")
+            print("run_all: gen-shaders failed (above): the gen/shaders made before are used", file=sys.stderr)
+    elif not os.path.isfile(os.path.join(ROOT, "gen", "shaders", "STAMP")):
+        print("run_all: no glslang or no cargo, and no gen/shaders: the shader headers are missing (mise run shaders)", file=sys.stderr)
 
     # (only the tests asked for: a bad declaration elsewhere does not stop a run of one named test)
     if a.names:
@@ -798,26 +1096,20 @@ def main():
     if a.changed is not None:
         a.changed = a.changed or default_base()
         changed = changed_files(a.changed)
-        tests, everything = reads_changed(tests, changed)
+        if read_all(tests):   # (what each test reads beyond the files it names: RUN_ALL_READS, its libraries)
+            return 2
+        tests, everything = reads_changed(tests, changed, {rel: reads_of(decls[rel]) for rel in tests})
         print("--changed: %d files changed since %s, %s" % (
             len(changed), a.changed, "every check (the runner or a shared test file changed)" if everything else
             "%d checks read them; the whole run is still the one a pull request needs" % len(tests)), flush=True)
-    decls, errors = {}, []
-    for rel in tests:
-        try:
-            decls[rel] = read_declarations(os.path.join(ROOT, rel), rel, tools)
-        except DeclarationError as e:
-            errors.append(str(e))
-    if errors:
-        print("tests/run_all.py: bad declarations, nothing run:", file=sys.stderr)
-        for e in errors:
-            print("  " + e, file=sys.stderr)
+    if read_all(tests):
         return 2
     for rel in tests:
         reason = decls[rel]["skip"].get(OS)
         run, missing = python_check(rel, decls[rel], tools, a.timeout)
         c = Check(rel, run)
         c.alone = decls[rel]["alone"]
+        c.libs = decls[rel]["libs"]
         if decls[rel]["unparsed"]:   # (no skip to read: the same failure on every OS, not run)
             c.run = lambda why=decls[rel]["unparsed"]: Result(1, (why + "\n").encode())
         elif reason and not a.no_skip and not picked(rel):
@@ -839,11 +1131,13 @@ def main():
                 c.run = lambda m=missing: Result(1, ("not found: %s (--strict)\n" % ", ".join(m)).encode())
         checks.append(c)
     fixtures, missing = spirv_fixture_checks(tools, a.timeout)
-    if not everything and not any(c.startswith(("gpu/", "tests/global_load_16/", "tests/native_suatom/",
-                                                "tests/f2i_immediate/")) for c in changed):
-        fixtures = []   # (--changed: they build the shader recompiler and their own folder)
+    if not everything:   # (--changed: the fixtures that read a changed file: their own files, their library's folders)
+        wanted = set(fixtures_changed(changed))
+        fixtures = [(name, run) for name, run in fixtures if name in wanted]
+    fixture_libs = {f[0]: [f[3]] for f in SPIRV_FIXTURES}
     for name, run in fixtures:
         c = Check(name, run)
+        c.libs = fixture_libs.get(name, [])
         if WINDOWS and not a.no_skip and not picked(name):
             c.why_skip = "built with cmake and checked by spirv-val: checked on Linux"
         elif missing:
@@ -858,6 +1152,13 @@ def main():
         if a.exact and not checks:
             print("run_all: --exact: no check matches %s, nothing run" % ", ".join(a.names), file=sys.stderr)
             return 2
+    for c in checks:
+        if c.why_skip:
+            continue
+        if a.skip_alone and c.alone:
+            c.why_skip = "RUN_ALL_ALONE: left out by --skip-alone"
+        elif a.budget is not None and times.get(c.name, DEFAULT_SECS) > a.budget:
+            c.why_skip = "over the --budget of %g s (it took %.0f s)" % (a.budget, times.get(c.name, DEFAULT_SECS))
     part = ""
     if a.shard:
         k, n = a.shard
@@ -876,39 +1177,64 @@ def main():
         fd, stats = tempfile.mkstemp(prefix="check-cache-", suffix=".txt")
         os.close(fd)
         os.environ["LONGSHOT_CHECK_CACHE_STATS"] = stats   # (the checks' compiles each add a line: hit, miss or pass)
+    if check_libs and not a.libs_out:
+        check_libs.prune()
+    # (the libraries the checks to run link, built once for them all, with every CPU, before any starts)
+    build_libs({lib for c in checks if not c.why_skip for lib in c.libs}, tools, a.jobs, out=a.libs_out,
+               prebuilt=prebuilt, say=lambda line: print(line, flush=True))
 
     def one(c):
-        t = time.time()
+        if past_deadline():
+            c.why_skip = "not started: the --deadline had passed"
+            return c
+        t = time.monotonic()
         try:
             r = c.run()
             c.status = "pass" if r.returncode == 0 else "FAIL"
             c.output = r.stdout.decode("utf-8", "replace")
         except subprocess.TimeoutExpired as e:
             c.status = "TIMEOUT"
-            c.output = (e.stdout or b"").decode("utf-8", "replace") + "\n(stopped after %d s)\n" % e.timeout
+            c.output = (e.stdout or b"").decode("utf-8", "replace")
+            if past_deadline(0.05):
+                c.output += "\n(stopped at the --deadline, %.0f s after the run's start)\n" % (DEADLINE[0] - start)
+            else:
+                c.output += "\n(stopped after %d s)\n" % e.timeout
         except Exception as e:   # (a check that could not even start is a failure, not a crash of the runner)
             c.status = "FAIL"
             c.output = "%s: %s\n" % (type(e).__name__, e)
-        c.secs = time.time() - t
+        c.secs = time.monotonic() - t
         return c
+
+    def ended(c, how=""):
+        if c.why_skip:
+            print("%-7s %7s  %s  (%s)" % ("skip", "", c.name, c.why_skip), flush=True)
+            return
+        print("%-7s %6.1fs  %s%s" % (c.status, c.secs, c.name, how), flush=True)
+        if c.status != "pass":   # (what went wrong at once: the whole output comes at the end)
+            print("        %s" % first_error(c.output)[:300], flush=True)
 
     # (slowest first: see the docstring)
     to_run = sorted((c for c in checks if not c.why_skip), key=lambda c: rank[c.name])
-    t0 = time.time()
+    t0 = time.monotonic()
     print("%d checks, %d skipped, %d at once (%s%s)" % (len(to_run), len(checks) - len(to_run), a.jobs, OS, part),
           flush=True)
+    # (each check's share of the CPUs for its own compilers: see the docstring)
+    cpus = os.cpu_count() or 2
+    os.environ["LONGSHOT_CHECK_JOBS"] = str(max(1, cpus // max(1, a.jobs)))
     # (RUN_ALL_ALONE: a check that measures time or CPU, run one at a time after the others, on an idle machine)
     with concurrent.futures.ThreadPoolExecutor(max(1, a.jobs)) as ex:
         for c in concurrent.futures.as_completed([ex.submit(one, c) for c in to_run if not c.alone]):
-            c = c.result()
-            print("%-7s %6.1fs  %s" % (c.status, c.secs, c.name), flush=True)
+            ended(c.result())
     alone = [c for c in to_run if c.alone]
     if alone:
         print("%d checks alone, one at a time: %s" % (len(alone), ", ".join(c.name for c in alone)), flush=True)
+    os.environ["LONGSHOT_CHECK_JOBS"] = str(cpus)
     for c in alone:
-        one(c)
-        print("%-7s %6.1fs  %s  (alone)" % (c.status, c.secs, c.name), flush=True)
-    wall = time.time() - t0
+        ended(one(c), "  (alone)")
+    wall = time.monotonic() - t0
+    late = [c for c in to_run if c.why_skip]   # (not started: the --deadline)
+    to_run = [c for c in to_run if not c.why_skip]
+    stopped = [c for c in to_run if c.status == "TIMEOUT" and "--deadline" in c.output]
 
     failed = [c for c in to_run if c.status != "pass"]
     gh = os.environ.get("GITHUB_ACTIONS") == "true"
@@ -923,6 +1249,11 @@ def main():
     passed = sum(c.status == "pass" for c in to_run)
     head = "%d passed, %d failed, %d skipped in %.0f s (%s%s, %d at once)" % (
         passed, len(failed), len(checks) - len(to_run), wall, OS, part, a.jobs)
+    if DEADLINE[0] is not None and (late or stopped):
+        head += "; the --deadline (%g s) stopped %d and left %d unstarted" % (a.deadline, len(stopped), len(late))
+    if PREP_STOPPED:
+        head += "; the --deadline (%g s) passed while preparing: %s stopped" % (a.deadline, ", ".join(PREP_STOPPED))
+    slow = sorted((c for c in to_run if c.secs > SLOW_SECS), key=lambda c: -c.secs)
     print("\n%-8s %8s  %s" % ("result", "time", "check"))
     for c in order:
         print("%-8s %8s  %s%s" % (c.status, "" if c.why_skip else "%.1fs" % c.secs, c.name,
@@ -936,6 +1267,9 @@ def main():
             words = []
         print("compile cache: %d hits, %d misses, %d passed through (%s)" % (
             words.count("hit"), words.count("miss"), words.count("pass"), cache_root()))
+    if slow:
+        print("slow (over %d s, a check is meant to take seconds): %s" % (
+            SLOW_SECS, ", ".join("%s %.0f s" % (c.name, c.secs) for c in slow)))
     print(head, flush=True)
 
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
@@ -946,6 +1280,11 @@ def main():
             lines += ["Failed:", ""]
             for c in failed:
                 lines.append("- **%s** `%s`: `%s`" % (c.status, c.name, first_error(c.output).replace("`", "'")[:200]))
+            lines.append("")
+        if slow:
+            lines += ["**Warning: slow checks** (over %d s; a check is meant to take seconds: "
+                      "docs/dev/developing.md#write-a-check):" % SLOW_SECS, ""]
+            lines += ["- `%s`: %.0f s" % (c.name, c.secs) for c in slow]
             lines.append("")
         lines += ["<details><summary>Every check</summary>", "", "| Result | Time | Check | Note |", "|---|---:|---|---|"]
         for c in order:
@@ -962,7 +1301,10 @@ def main():
     if a.write_times:
         write_times(to_run)
         print("times for %s written to %s" % (OS, os.path.relpath(TIMES, ROOT)))
-    return 1 if failed else 0
+    if a.times_out:
+        write_times(to_run, a.times_out, minimum=0)
+        print("times for %s written to %s" % (OS, a.times_out))
+    return 1 if failed or late or PREP_STOPPED else 0
 
 
 if __name__ == "__main__":

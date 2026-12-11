@@ -139,6 +139,9 @@ in it and makes the write on the thread about to update it, before anything of t
 - life: the life parameter, by compare-and-swap (as the game writes it), held to the maximum;
 - position, rotation, velocity: the character controller's own methods (its vtable +0xe8, +0x110, +0x78); an actor
   without a controller has its main rigid body's transform or velocity set instead;
+- an exact position (`setPosition`'s `exact`): the actor's own direct set (`SeqOneShotSetPlayerPos`'s, the location
+  `actors.setPositionDirect`, called with 0): its world matrix as a pending warp, its body and its controller at once,
+  no sweep and its velocity kept; the actor's position shows it from its second update on;
 - shown: the model controller's byte and its change bit 0x800, as OneShotSetModelVisible sets them;
 - a hit: a one-shot internal hit (type 9) registered with the life component's internal damage calculator, which the
   life apply later in the update makes, with the game's own death processing. The calculator holds the hit at +0x18
@@ -182,7 +185,7 @@ other. With nothing published the site is one relaxed load. How long a fuse has 
 ## Answers
 
 `actors.answer` answers a question an actor's behaviour tree asks the game, in place of the game's answer, for the
-actors its filter names. Each query has a table (at most 256 answers), built whole by the main thread and published
+actors its filter names. Each query has a table (at most 4,096 answers: every hook's 32), built whole by the main thread and published
 with one exchange; the site of each, an inline table rule just before the query stores its answer, finds the node's
 actor (node +8, +8, +0x1f0) and answers the mod's value, the game's for every other actor. No mod code runs on the
 game's thread: the table holds what the mods answered at the frame's serial point.

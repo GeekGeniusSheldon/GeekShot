@@ -301,6 +301,25 @@ impl Services {
     }
 }
 
+/// A read of a service's own (`longshot/progress`' placements), counted among the reads waiting until it is dropped:
+/// the fake game's frame waits for it as for a mod's ([`Services::content_reads_settle`]).
+pub(crate) struct ReadHold(Arc<Mutex<usize>>);
+
+impl Drop for ReadHold {
+    fn drop(&mut self) {
+        give_back(&self.0);
+    }
+}
+
+impl Services {
+    /// A read counted from now until the hold is dropped.
+    pub(crate) fn content_read_hold(&self) -> ReadHold {
+        let waiting = Arc::clone(&self.content.borrow().waiting);
+        *waiting.lock().unwrap_or_else(PoisonError::into_inner) += 1;
+        ReadHold(waiting)
+    }
+}
+
 /// A read counted in `waiting` that will not reach the reader's thread: its count given back.
 fn give_back(waiting: &Mutex<usize>) {
     let mut w = waiting.lock().unwrap_or_else(PoisonError::into_inner);
@@ -366,6 +385,9 @@ impl ContentApi for Services {
     }
     fn sound(&self, _cx: &mut CallCx<'_>, def: &Json) -> ApiResult<String> {
         self.declare("sound", def.as_str())
+    }
+    fn alias(&self, _cx: &mut CallCx<'_>, def: &Json) -> ApiResult<String> {
+        self.declare("alias", def.as_str())
     }
     fn path(&self, _cx: &mut CallCx<'_>, def: &Json) -> ApiResult<String> {
         self.declare("path", def.as_str())
@@ -472,8 +494,12 @@ impl ContentReadApi for Services {
         if options.actor.as_deref().is_some_and(|a| !word_ok(a, 63, true)) {
             return Err(ApiError::argument("an actor's name is 1 to 63 letters, digits and _, as Obj_TreasureBox"));
         }
-        let job =
-            ReadJob::Placements { map: map.to_owned(), param: options.param.clone(), actor: options.actor.clone() };
+        let job = ReadJob::Placements {
+            map: map.to_owned(),
+            param: options.param.clone(),
+            actor: options.actor.clone(),
+            whole: false,
+        };
         self.read_enqueue(job, promise, resolve::content_read_placements)
     }
 }

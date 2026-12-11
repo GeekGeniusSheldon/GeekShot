@@ -43,6 +43,7 @@ pub mod actors;
 pub mod animations;
 pub mod audio;
 pub mod audio_mix;
+mod benchmark;
 pub mod camera;
 pub mod content;
 pub mod curve;
@@ -72,12 +73,14 @@ pub mod mods_host;
 pub mod native;
 pub mod nav;
 pub mod net;
+mod nfd_fold;
 pub mod notices;
 pub mod ogg;
 pub mod output;
 pub mod pad_routes;
 mod pause_menu;
 pub mod poses;
+mod progress;
 pub mod recordings;
 pub mod renderer_reasons;
 pub mod restart_note;
@@ -103,10 +106,14 @@ pub struct ServicesConfig {
     /// `<user>/modstore`.
     pub storage_root: PathBuf,
     /// `<profile>/saves/modstore` when the run keeps its saves in a launcher profile: the per-save stores' root (`StorageConfig`'s
-    /// `save_root`); `None` under `storage_root`.
+    /// `save_root`) and of the mods' grant queue ([`items::journal_path`]); `None` under `storage_root`.
     pub save_storage_root: Option<PathBuf>,
-    /// The save profile the run plays in when it is a mod's own (`StorageConfig::save_profile`).
+    /// The save profile the run plays in when it is a mod's own (`StorageConfig::save_profile`; its grant queue a file
+    /// of its own too).
     pub save_profile: Option<String>,
+    /// The run plays a launcher profile (`LONGSHOT_PROFILE`, as the builder gave it): its mods' grant queue is its saves'
+    /// own ([`items::journal_path`]) even when its saves folder is the user folder (no `save_storage_root` then).
+    pub launcher_profile: bool,
     /// The profile's `profile.json`'s path (the storage profile's), when the run has a profile.
     pub mods_list: Option<String>,
     /// The save folder's last part, `None` before the game mounted its saves.
@@ -169,6 +176,7 @@ pub struct Services {
     world: RefCell<world::WorldService>,
     nav: RefCell<nav::NavService>,
     pause_menu: RefCell<pause_menu::PauseMenuService>,
+    progress: RefCell<progress::ProgressService>,
     settings_host: RefCell<settings_host::SettingsHostService>,
     mods_host: RefCell<mods_host::ModsHostService>,
     memory: RefCell<memory::MemoryService>,
@@ -218,7 +226,14 @@ impl Services {
     /// The services, over these places.
     #[must_use]
     pub fn new(cfg: ServicesConfig) -> Self {
-        let items_file = cfg.storage_root.parent().map(|user| user.join(items::JOURNAL_NAME));
+        // (the mods' grants with the saves they are for: a launcher profile's, a mod's save profile's, else the user
+        // folder's, items::journal_path)
+        let items_file = items::journal_path(
+            &cfg.storage_root,
+            cfg.save_storage_root.as_deref(),
+            cfg.save_profile.as_deref(),
+            cfg.launcher_profile,
+        );
         let shots_dir = cfg.storage_root.parent().map(|user| user.join("screenshots"));
         let storage = Storage::new(StorageConfig {
             disk: Arc::clone(&cfg.disk),
@@ -254,6 +269,7 @@ impl Services {
             world: RefCell::default(),
             nav: RefCell::default(),
             pause_menu: RefCell::default(),
+            progress: RefCell::default(),
             settings_host: RefCell::default(),
             mods_host: RefCell::default(),
             memory: RefCell::default(),
@@ -296,6 +312,7 @@ impl Services {
             storage_root: "/u/modstore".into(),
             save_storage_root: None,
             save_profile: None,
+            launcher_profile: false,
             mods_list: None,
             save_user: Box::new(|| None),
             options: Arc::new(MemOptions::default()),
@@ -399,6 +416,8 @@ impl Services {
     /// what the mod wrote: game/DESIGN.md, "The undo journal"), its claims free, its grants and requests gone.
     pub fn mod_stopped(&mut self, main: &MainThread, id: &ModId) {
         game_core::equipment::drop_owner(id.as_str());
+        game_core::quick_select::drop_owner(id.as_str());
+        game_core::magic::highlight(id.as_str(), false);
         let live = self.journal.get_mut().take_live(id);
         for l in live {
             (l.undo)(self, main);
@@ -430,18 +449,22 @@ impl Services {
     /// At the acquire phase, before the mods' frame event: the save's moments (the journal follows them), and the
     /// stores' writes handed over. `on_title`: the game's state says the title screen (`None`: it cannot tell).
     pub fn save_frame(&mut self, main: &MainThread, now_ns: i64, on_title: Option<bool>) {
+        game_core::quick_select::invalidate_candidates();
         self.storage.get_mut().frame(main, now_ns, on_title, self.journal.get_mut());
     }
 
     /// `storage.save.loaded` (order 1, after `frame`, before `update`), when the save's data changed.
     pub fn loaded_events(&mut self, main: &MainThread) -> Vec<Outgoing> {
-        self.storage
-            .get_mut()
+        let storage = self.storage.get_mut();
+        storage
             .take_loaded(main)
             .map(|slot| Outgoing {
                 path: "storage.save.loaded",
                 to: None,
-                payload: Value::Record(vec![("slot".into(), slot.map_or(Value::Null, |s| Value::Int(i64::from(s))))]),
+                payload: Value::Record(vec![
+                    ("slot".into(), slot.map_or(Value::Null, |s| Value::Int(i64::from(s)))),
+                    ("playthroughId".into(), Value::String(storage.playthrough_id().to_string())),
+                ]),
             })
             .into_iter()
             .collect()
@@ -473,6 +496,10 @@ impl Services {
         for id in &regrant {
             if !self.holds_p(id, Permission::InputWrite) {
                 game_core::equipment::drop_owner(id.as_str());
+                game_core::quick_select::drop_owner(id.as_str());
+            }
+            if !self.holds_p(id, Permission::StateWrite) {
+                game_core::magic::highlight(id.as_str(), false);
             }
             self.net_regrant(id);
         }

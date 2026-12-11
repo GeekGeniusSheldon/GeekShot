@@ -51,15 +51,20 @@ typedef uint32_t VkBufferUsageFlags;
 #define VK_BUFFER_USAGE_TRANSFER_SRC_BIT 0x1u
 #define VK_BUFFER_USAGE_TRANSFER_DST_BIT 0x2u
 #define VK_BUFFER_USAGE_STORAGE_BUFFER_BIT 0x20u
+#define VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT 0x20000u
+#define VK_MEMORY_PROPERTY_HOST_COHERENT_BIT 2u
+#define VK_MEMORY_PROPERTY_HOST_CACHED_BIT 4u
+#define VK_NULL_HANDLE nullptr
 struct Obj { int heap = -1; uint64_t size = 0; };
 typedef Obj* VkBuffer;
 typedef Obj* VmaAllocation;
 struct VkBufferCreateInfo { int sType; const void* pNext; uint32_t flags; uint64_t size; VkBufferUsageFlags usage; };
-enum VmaMemoryUsage { VMA_MEMORY_USAGE_UNKNOWN = 0, VMA_MEMORY_USAGE_AUTO = 7 };
+enum VmaMemoryUsage { VMA_MEMORY_USAGE_UNKNOWN = 0, VMA_MEMORY_USAGE_AUTO = 7, VMA_MEMORY_USAGE_AUTO_PREFER_HOST = 9 };
 #define VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT 0x1u
 #define VMA_ALLOCATION_CREATE_MAPPED_BIT 0x4u
 #define VMA_ALLOCATION_CREATE_WITHIN_BUDGET_BIT 0x100u
 #define VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT 0x400u
+#define VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT 0x800u
 struct VmaAllocationCreateInfo { uint32_t flags; VmaMemoryUsage usage; uint32_t requiredFlags, preferredFlags, memoryTypeBits;
                                  void* pool; void* pUserData; float priority; };
 struct VmaAllocationInfo { uint32_t memoryType; void* deviceMemory; uint64_t offset, size; void* pMappedData; void* pUserData; };
@@ -71,13 +76,19 @@ static uint64_t used[3], budget[3];
 static const bool host_visible_type[3] = {false, true, true};
 static char mapped_bytes[64];
 static void* vma = nullptr;
-static struct { bool memory_budget = true; } dev;
+static struct { bool memory_budget = true; struct { bool cached_page_table = false; } policy; } dev;
+static uint32_t system_properties = VK_MEMORY_PROPERTY_HOST_CACHED_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+static bool unmap_cached = false;
 struct Tiers { float rest = 0.5f; };
 static Tiers memory_tiers() { return {}; }
 static void buffer_count(VmaAllocation, bool) {}
 static bool budget_switch = true;
 static bool buffer_budget_on() { return budget_switch; }
 static int calls = 0;
+static int destroyed = 0;
+static bool checking_table = false;
+static void expect(bool ok, const char* what);
+static void vmaDestroyBuffer(void*, VkBuffer b, VmaAllocation) { used[b->heap] -= b->size; delete b; destroyed++; }
 
 // VMA's choice for VMA_MEMORY_USAGE_AUTO: a host-visible buffer the GPU reads (any usage but transfers) prefers DEVICE_LOCAL |
 // HOST_VISIBLE, one only copied from prefers system memory, a device-only one DEVICE_LOCAL. Asked to stay within the budgets
@@ -86,6 +97,14 @@ static int calls = 0;
 static VkResult vmaCreateBuffer(void*, const VkBufferCreateInfo* bi, const VmaAllocationCreateInfo* ai, VkBuffer* buffer,
                                 VmaAllocation* allocation, VmaAllocationInfo* info) {
     calls++;
+    if (checking_table) {
+        const auto usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+        const bool preferred = dev.policy.cached_page_table && calls == 1;
+        const auto access = preferred ? VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT : VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT;
+        const auto required = access | VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
+        expect(bi->usage == usage, "every table attempt supports shader addresses, storage and transfer writes");
+        expect((ai->flags & required) == required, "every table attempt requests mapped dedicated memory and its host access");
+    }
     *buffer = nullptr, *allocation = nullptr;
     int order[3] = {0, 2, 1};
     if (ai->flags & VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT) {
@@ -94,12 +113,15 @@ static VkResult vmaCreateBuffer(void*, const VkBufferCreateInfo* bi, const VmaAl
     }
     for (int t : order) {
         if (t < 0) break;
+        const uint32_t properties = t == 1 ? system_properties : t == 2 ? VK_MEMORY_PROPERTY_HOST_COHERENT_BIT : 0;
+        if ((properties & ai->requiredFlags) != ai->requiredFlags) continue;
         if ((ai->flags & VMA_ALLOCATION_CREATE_WITHIN_BUDGET_BIT) && used[t] + bi->size > budget[t]) continue;
         used[t] += bi->size;
         Obj* o = new Obj{t, bi->size};
         *buffer = o, *allocation = o;
         info->memoryType = (uint32_t)t;
         info->pMappedData = (ai->flags & VMA_ALLOCATION_CREATE_MAPPED_BIT) && host_visible_type[t] ? mapped_bytes : nullptr;
+        if (unmap_cached && ai->usage == VMA_MEMORY_USAGE_AUTO_PREFER_HOST) info->pMappedData = nullptr;
         return VK_SUCCESS;
     }
     return VK_ERROR_OUT_OF_DEVICE_MEMORY;
@@ -171,6 +193,32 @@ int main() {
     calls = 0;
     expect(arena(false) == 0 && calls == 1, "a device-only buffer: as before, one call");
 
+    checking_table = true;
+    auto table = [] {
+        VkBuffer b = nullptr;
+        VmaAllocation a = nullptr;
+        void* mapped = nullptr;
+        calls = 0;
+        return create_page_table_buffer(56 * kMB, b, a, &mapped) && mapped ? a->heap : -1;
+    };
+    heaps(0, 0, 0);
+    expect(table() == 2 && calls == 1, "unlisted device keeps original page table");
+    dev.policy.cached_page_table = true;
+    expect(table() == 1 && calls == 1, "cached coherent page table");
+    heaps(0, 3740, 0);
+    budget_switch = false;
+    expect(table() == 1 && calls == 1, "switch off: the preferred table may exceed its heap budget");
+    budget_switch = true;
+    dev.memory_budget = false;
+    expect(table() == 1 && calls == 1, "without the budget extension: the preferred table may exceed its heap budget");
+    dev.memory_budget = true;
+    expect(table() == 2 && calls == 2, "over-budget cached heap falls back");
+    heaps(0, 0, 0);
+    system_properties = VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
+    expect(table() == 2 && calls == 2, "non-coherent heap cannot supply the preferred table");
+    system_properties |= VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    unmap_cached = true;
+    expect(table() == 2 && calls == 2 && destroyed == 1 && used[1] == 0, "unmapped attempt released before fallback");
     if (failures) return 1;
     std::printf("placement: ok\n");
     return 0;
@@ -356,7 +404,10 @@ def main():
     vma = (VK / "vk_vma.cpp").read_text(encoding="utf-8")
     replay = (VK / "vk_replay.cpp").read_text(encoding="utf-8")
     with tempfile.TemporaryDirectory(prefix="longshot-submit-oom-") as temp:
-        placement = PLACEMENT.replace("/* CREATE_BUFFER */", block(vma, "bool create_buffer(uint64_t size, VkBufferUsageFlags usage"))
+        memory = (VK / "vk_memory.cpp").read_text(encoding="utf-8")
+        placement = PLACEMENT.replace("/* CREATE_BUFFER */", "\n".join([
+            block(vma, "bool create_buffer(uint64_t size, VkBufferUsageFlags usage"),
+            block(vma, "bool create_buffer_cached("), block(memory, "static bool create_page_table_buffer(")]))
         failed |= compile_and_run(a.cxx, placement, temp, "placement", [([], {})])
         submit = SUBMIT.replace("/* SUBMIT_OR_RETRY */", between(replay, START_SUBMIT, END_SUBMIT) + block(replay, SUBMIT_OR_RETRY))
         env_clear = {"RX_VK_TEST_SUBMIT_REFUSE": ""}

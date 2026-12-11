@@ -1,6 +1,6 @@
 """The world light grid of the lantern lights (gpu/vk/rt_light_grid.h, shaders/rt_lights.glsl rt_grid_*, vk_rt_emitters.cpp grid_frame, vk_rt_lights.cpp): the pure part built as C++ and run
 on invented lights (tests/test_rt_light_grid.cpp: a light found from every cell its sphere touches and none other, the choice of an overflowing cell the same whatever the order,
-collisions, the fades and when the grid is rebuilt, the cost of a thousand lights), and, read from the sources, that the shader's hash, key words and look-up are the C++'s, that the
+collisions, the fades and when the grid is rebuilt; the cost of a thousand lights is tests/test_rt_light_grid_timing.py's), and, read from the sources, that the shader's hash, key words and look-up are the C++'s, that the
 pass walks the grid cell of the pixel's world position and not a camera's list, and that the buffer's upload is the layout's. No game, GPU or Vulkan.
 
 python -I -B tests/test_rt_light_grid.py [--cxx g++]
@@ -33,7 +33,6 @@ def main():
         need(not r.returncode, "test_rt_light_grid.cpp did not build:\n" + r.stdout)
         r = subprocess.run([str(exe)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         need(not r.returncode and "ok" in r.stdout.split(), "test_rt_light_grid.cpp failed:\n" + r.stderr + r.stdout)
-    cost = [l for l in r.stdout.splitlines() if l.startswith("build ")]
 
     grid = (VK / "rt_light_grid.h").read_text(encoding="utf-8")
     glsl = (VK / "shaders" / "rt_lights.glsl").read_text(encoding="utf-8")
@@ -71,7 +70,7 @@ def main():
     att = glsl[glsl.index("float rt_light_attenuation"):]
     need("const float x = d * l.inv_range;" in att and "float win = clamp(1.0 - x * x * x * x, 0.0, 1.0);" in att and "win *= win;" in att, "the window (1 - (d / range)^4)^2 is not the lamps' own")
     print("PASS rt light grid: found from every cell touched and none other, the cell's choice independent of the order, collisions, fades and rebuilds, the shader's arithmetic the C++'s, "
-          "the pixel's cell and not the camera's, the upload; " + ("; ".join(cost) if cost else "no cost line"))
+          "the pixel's cell and not the camera's, the upload")
 
 
 if __name__ == "__main__":

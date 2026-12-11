@@ -303,8 +303,13 @@ export function tabShown(chosen: string, prompt: boolean): string {
 }
 /** That slot's name. */
 export const MODS_SLOT = "mods";
-/** The most options a Choice takes (the UI channel's cap). */
+/** The most values a slider's row shows as a Slider of texts, and a range's row as a Choice: more make a plain slider. */
 export const CHOICES = 64;
+/** The most options a choice's row takes as a Choice (the UI's cap, game/crates/ui caps.rs OPTIONS, which is a
+ *  manifest's OPTIONS_MAX): each of a mod's options reachable by its label. */
+export const CHOICE_OPTIONS = 1024;
+/** The most values the row of `d` shows as a Choice: a choice's every option, a range's CHOICES. */
+export const choiceMost = (d: { readonly kind: string }): number => d.kind === "choice" ? CHOICE_OPTIONS : CHOICES;
 
 /** A binding's slots and values (settings_host bind: host-sys bindings::slot). */
 export const BIND = { pad: [0, 1], keys: [2, 3], toggle: 4 } as const;
@@ -608,7 +613,6 @@ export const RESOLUTION_PERCENT: readonly number[] = [0, 100, 75, 67, 50, 58, 33
 
 /** Ascending fixed Render resolution stops per upscaler, matching `upscaler_rows.h` `snap_render`. */
 const GAME_STOPS: readonly number[] = [4, 3, 2, 1];                  // 50%, 67%, 75%, 100%
-const OFF_STOPS: readonly number[] = [6, 4, 3, 2, 1];                // 33%, 50%, 67%, 75%, 100%
 const FSR3_STOPS: readonly number[] = [6, 4, 5, 3, 2, 8, 9, 1];      // 33%, 50%, 58%, 67%, 75%, 83%, 92%, 100%
 const SLIDER_STOPS: readonly number[] = [6, 4, 5, 3, 2, 8, 9];       // 33%, 50%, 58%, 67%, 75%, 83%, 92%
 const SLIDER_DESC: readonly number[] = [9, 8, 2, 3, 5, 4, 6];        // descending kSlider tie-break order
@@ -670,10 +674,8 @@ export function upscalerEngines(d: SettingsHostDecl, now: number): number[] {
 export function resolutionStops(upscaler: number): readonly number[] {
   if (nativeUpscalerOf(upscaler) !== null)
     return SLIDER_STOPS;
-  if (upscaler === UPSCALER.FSR3 || upscaler === UPSCALER.SGSR2 || upscaler === UPSCALER.MAKO)
+  if (upscaler === UPSCALER.FSR3 || upscaler === UPSCALER.SGSR2 || upscaler === UPSCALER.MAKO || upscaler === UPSCALER.OFF)
     return FSR3_STOPS;
-  if (upscaler === UPSCALER.OFF)
-    return OFF_STOPS;
   return GAME_STOPS;
 }
 

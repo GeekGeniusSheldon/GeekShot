@@ -1115,15 +1115,40 @@ builds.e0f3ccfa = { fn = "f_80435860", offset = 0x74, to = 0x78 }   # (blr x8: t
 [[site]]
 name = "sound.systemUpdate"
 engine = "hos_site_sound_system"
-doc = "The sound job's phase 0 is about to call the sound system's update, after its module loops; non-zero skips it and the rest of phase 0"
+doc = "The sound job's phase 0 has called the sound system's update, after its module loops; non-zero skips the rest of phase 0"
 at = "jump"
 shape = "data"
 thread = "worker"
 # e0f3ccfa: f_80435860 after its two module loops: bl f_8012f9c0 (the sound system's update), then the engine's own calls
-# and a third module loop. On a frame the gate held, all of it is skipped to the function's end (ldp x20, x19, [sp, #64]).
+# and a third module loop. On a frame the gate held, the update runs (its own site holds its timed part, below), and what
+# follows it is skipped to the function's end (ldp x20, x19, [sp, #64]).
 signature_offset = 0xb0
-signature = "b9000fea f9400160 f9000be8 b8417288 b80173e8 94000000/fc000000"   # (str w10, [sp, #12]; ldr x0, [x11]; str x8, [sp, #16]; ldur w8, [x20, #23]; stur w8, [sp, #23]; bl *)
-builds.e0f3ccfa = { fn = "f_80435860", offset = 0xc4, to = 0x14c }   # (bl f_8012f9c0) # (ldp x20, x19, [sp, #64]: the function's end)
+signature = "b9000fea f9400160 f9000be8 b8417288 b80173e8 97f3e827 90000008/9f00001f"   # (str w10, [sp, #12]; ldr x0, [x11]; str x8, [sp, #16]; ldur w8, [x20, #23]; stur w8, [sp, #23]; bl f_8012f9c0; adrp x8, *)
+builds.e0f3ccfa = { fn = "f_80435860", offset = 0xc8, to = 0x14c }   # (adrp x8, the engine's slot: after bl f_8012f9c0) # (ldp x20, x19, [sp, #64]: the function's end)
+
+[[site]]
+name = "sound.systemHeld"
+engine = "hos_site_sound_system_held"
+doc = "The sound system's update has taken the commands queued for it; non-zero (a frame the sound gate held, the sound system's own update) skips its flush and the engine's calls, with w8 set to keep its call count"
+at = "jump"
+shape = "data"
+thread = "worker"
+args = ["x19:ptr:system", "x21:ptr:engine"]
+# e0f3ccfa: f_8012f9c0, xlink's system update (the sound system's from f_80435860, the effects' from f_83b525b0): its
+# property triggers, then the commands the game queued (bl f_80130600 with w1 0, at +0x1e0), the lock's release, then
+# here: the flush (f_80130600 with w1 1, when a wait for it is set), the engine's vt+16 and vt+24, the count's load and
+# the clear of +0x50. On a frame the gate held, for the sound system alone, they are skipped to the epilogue's first load
+# (ldp x22, x21, [sp, #96]). The callback supplies the count minus one in w8, so the epilogue's add and store keep it.
+signature_offset = 0x204
+signature = "f9404668 f9404269 6b09011f 1a9f07e8 0a140108 7100051f"   # (ldr x8, [x19, #0x88]; ldr x9, [x19, #0x80]; cmp w8, w9; cset w8, ne; and w8, w8, w20; cmp w8, #1)
+guards = [
+    { offset = 0x34, signature = "aa0003f3" },   # (mov x19, x0: the system)
+    { offset = 0x8c, signature = "f9400115" },   # (ldr x21, [x8]: the engine, from the slot its getter names)
+    { offset = 0x288, signature = "b9499a68" },   # (ldr w8, [x19, #0x998])
+    { offset = 0x294, signature = "11000508" },   # (add w8, w8, #1)
+    { offset = 0x2a4, signature = "b9099a68" },   # (str w8, [x19, #0x998])
+]
+builds.e0f3ccfa = { fn = "f_8012f9c0", offset = 0x204, to = 0x290 }   # (ldr x8, [x19, #0x88]: the queue's end again) # (ldp x22, x21, [sp, #96])
 
 [[site]]
 name = "music.update"
@@ -1794,6 +1819,26 @@ signature_offset = 0x9f8
 signature = "385943a8 0a140114 1e2a0823"   # (ldurb w8, [x29, #-0x6c]; and w20, w8, w20; fmul s3, s1, s10)
 builds.e0f3ccfa = { fn = "f_808b5ff0", offset = 0x9f8 }
 
+# The follow camera's centering above 60 fps (issue 3618; game_core::fixes::high_fps).
+[[site]]
+name = "camera.followSpeed"
+engine = "hos_site_camera_follow_speed"
+doc = "The follow camera has measured how far Link moved since its last update (s0), before it divides that by its parameter (s4); s10 the camera's step"
+at = "after"
+shape = "data"
+thread = "worker"
+args = ["s0:f32:distance", "s4:f32:param", "s10:f32:step"]
+# e0f3ccfa: The follow camera's centering above 60 fps (issue 3618; game_core::fixes::high_fps). f_80644c80, the player
+# camera's update, in its state 3 (the block camera.followYaw jumps past): the target of the speed it turns behind Link
+# by (+0x1bc) is made from the horizontal distance between Link's position and the last update's (the shared state's
+# +0x98 and +0xa4) over the parameter +0x1c0, capped at 1. Its eases of that speed and of the yaw (+0x1a4) are scaled by
+# the step (s10), the distance is not: a short frame's move made the target, and the centering, slower above 60 fps.
+# The callback gives a 60 fps frame's move (the distance over the frame's step) while the step is under 1. The function
+# is camera.update's; the guard checks the code the callback relies on around the site: the parameter's load, the square
+# root the site follows, and the divide and the clamp that take s0 after it.
+guards = [{ offset = 0x2788, signature = "bd41c264 1e21c000 1e241800 1e282000 1e20cd0b" }]   # (ldr s4, [x19, #0x1c0]; fsqrt s0, s0; fdiv s0, s0, s4; fcmp s0, s8; fcsel s11, s8, s0, gt)
+builds.e0f3ccfa = { fn = "f_80644c80", within = "camera.update", offset = 0x278c }
+
 # The game's job barriers waiting for their work (game_core::fixes::barrier has the protocol and why; HOS_GAME_BARRIER_WAIT, on
 # by default).
 [[site]]
@@ -2098,6 +2143,23 @@ args = ["x0:ptr:event", "x8:ptr:getValue"]
 signature_offset = 0x260
 signature = "b94166c8 8b081ae0 f9400308 d63f0100 7100041f"   # (ldr w8, [x22, #0x164]; add x0, x23, x8, lsl #6; ldr x8, [x24]; blr x8; cmp w0, #1)
 builds.e0f3ccfa = { fn = "f_805902c0", offset = 0x26c }
+
+# e0f3ccfa: f_8049dd00 sizes each shadow-casting character's shadow map every frame: the side is a float product (a factor of
+# the camera's distance, clamped to 0.01-5.0, times the object's base side at +0x6b0) made an integer, at least 1 (fcvtzs; cmp;
+# csinc), and stored at the shadow object's +0x5e8 (x27), which the render target's size, its viewport and its matrices are
+# made from (found with the write-watch). Before the store the host rounds w8 up to a multiple of 64 (HOS_SHADOW_SIDE=0: off),
+# so the map keeps one size over many frames and the render target pool its image.
+[[site]]
+name = "shadow.characterSide"
+engine = "hos_site_shadow_character_side"
+doc = "A character's shadow map side is about to be stored (w8, at x27 + 0x5e8): rounded up to a multiple of 64 (HOS_SHADOW_SIDE)"
+at = "before"
+shape = "data"
+thread = "worker"
+args = ["w8:u32:side", "x27:ptr:shadow"]
+signature_offset = 0x14d4
+signature = "bd46b361 1e200980 5e21d821 1e210800 1e380008 7100051f 1a9fc508 b905eb68"   # (ldr s1, [x27, #0x6b0]; fmul s0, s12, s0; scvtf s1, s1; fmul s0, s0, s1; fcvtzs w8, s0; cmp w8, #1; csinc w8, w8, wzr, gt; str w8, [x27, #0x5e8])
+builds.e0f3ccfa = { fn = "f_8049dd00", offset = 0x14f0 }
 
 [[site]]
 name = "frame.limiterWait"
@@ -3069,6 +3131,54 @@ signature = "d14007ff d12c43ff b001d376 2a0403f7"
 builds.e0f3ccfa = { fn = "f_81231c00" }
 
 [[site]]
+name = "items.quickSelectFilter"
+engine = "game_quick_select_filter"
+doc = "Keep a hidden actor out of the wheel's row list, before the game's list predicate is called"
+at = "jump"
+shape = "data"
+thread = "worker"
+args = ["x1:ptr:actorName", "x29:ptr:frame", "w0:u32:result"]
+signature_offset = 0x100
+signature = "b940fbe2 12000284 aa0003e1 aa1303e0 aa1703e3 94000000/fc000000 360002a0"
+builds.e0f3ccfa = { fn = "f_80a8e0d0", offset = 0x114, to = 0x118 }
+
+[[site]]
+name = "items.quickSelectGroupedFilter"
+engine = "game_quick_select_grouped_filter"
+doc = "Keep a hidden actor out of the wheel's grouped row list, using the resolved actor name"
+at = "jump"
+shape = "data"
+thread = "worker"
+args = ["x1:ptr:actorName", "x29:ptr:frame", "w0:u32:result"]
+signature_offset = 0xbd4
+signature = "b940e7e2 910223e1 12000284 aa1303e0 aa1803e3 94000000/fc000000 36000780"
+builds.e0f3ccfa = { fn = "f_80a8e0d0", offset = 0xbe8, to = 0xbec }
+
+[[site]]
+name = "items.quickSelectKeepHiddenAssignment"
+engine = "game_quick_select_keep_hidden_assignment"
+doc = "Keep a hidden current item assigned when Quick Select falls back to focusing the first visible entry"
+at = "jump"
+shape = "data"
+thread = "worker"
+args = ["x29:ptr:frame"]
+signature_offset = 0x284
+signature = "12800002 52800023 52800024 39570101 94000000/fc000000 aa1303e0 2a1f03e1"
+guards = [{ offset = 0x20, signature = "d108c3ff" }, { offset = 0x120, signature = "f90007e8" }]
+builds.e0f3ccfa = { fn = "f_833e8c40", offset = 0x294, to = 0x298 }
+
+[[site]]
+name = "magic.fullHighlight"
+doc = "Allow the native meter's full highlight after its animation frame read"
+at = "before"
+shape = "data"
+thread = "worker"
+args = ["x19:ptr:widget", "x23:u64:ordinary"]
+signature_offset = 0xb4
+signature = "f9403668 f9401100 94000000/fc000000 37000077 710006bf 54002d6a"
+builds.e0f3ccfa = { fn = "f_802efdc0", offset = 0xc0 }
+
+[[site]]
 name = "items.usableVisual"
 doc = "Custom shortcut icons use generic item geometry while keeping their own actor name"
 shape = "data"
@@ -3481,6 +3591,75 @@ builds.e0f3ccfa = { fn = "f_810355d0" }
 [[location]]
 name = "items.uiScreen"           # (a screen of the UI's, by its key: the action's own look-up)
 builds.e0f3ccfa = { fn = "f_81035510" }
+[[location]]
+name = "items.shortcutGroups"
+builds.e0f3ccfa = { fn = "f_80a8f690" }
+[[location]]
+name = "items.shortcutEntry"
+builds.e0f3ccfa = { fn = "f_80a8ef20" }
+[[location]]
+name = "items.shortcutName"
+builds.e0f3ccfa = { fn = "f_8002a4c0" }
+[[location]]
+name = "items.shortcutAllowed"
+builds.e0f3ccfa = { fn = "f_805b6af0" }
+[[location]]
+name = "items.shortcutId"
+builds.e0f3ccfa = { fn = "f_833c6860" }
+[[location]]
+name = "items.shortcutCurrent"
+builds.e0f3ccfa = { fn = "f_8019b6e0" }
+[[location]]
+name = "items.shortcutSelect"
+builds.e0f3ccfa = { fn = "f_81231c00" }
+[[location]]
+name = "items.shortcutWheelQuery"
+builds.e0f3ccfa = { fn = "f_8331efa0" }
+[[location]]
+name = "items.shortcutWheelOpen"
+builds.e0f3ccfa = { fn = "f_806a3e20" }
+[[location]]
+name = "items.shortcutWheelRefresh"
+builds.e0f3ccfa = { fn = "f_80a95770" }
+[[location]]
+name = "items.shortcutWheelSort"
+builds.e0f3ccfa = { fn = "f_8330a730" }
+[[location]]
+name = "items.readEquipment"
+builds.e0f3ccfa = { fn = "f_80a9a860" }
+[[location]]
+name = "items.accessoryWorn"
+builds.e0f3ccfa = { fn = "f_802f04a0" }
+[[location]]
+name = "items.equipByName"
+builds.e0f3ccfa = { fn = "f_80a9acd0" }
+[[location]]
+name = "items.clearEquipment"
+builds.e0f3ccfa = { fn = "f_833c6a40" }
+[[location]]
+name = "items.clearLiveEquipment"
+builds.e0f3ccfa = { fn = "f_810cceb0" }
+[[location]]
+name = "items.equipmentChanged"
+builds.e0f3ccfa = { fn = "f_833cc230" }
+[[location]]
+name = "items.setAccessoryWorn"
+builds.e0f3ccfa = { fn = "f_833c7760" }
+[[location]]
+name = "magic.readValue"
+builds.e0f3ccfa = { fn = "f_8019b3b0" }
+[[location]]
+name = "magic.writeValue"
+builds.e0f3ccfa = { fn = "f_809d39e0" }
+[[location]]
+name = "magic.component"
+builds.e0f3ccfa = { fn = "f_80964e50" }
+[[location]]
+name = "magic.componentVtable"
+builds.e0f3ccfa = { data = 0x84b6dfc0 }
+[[location]]
+name = "magic.refill"
+builds.e0f3ccfa = { fn = "f_82ea0f80" }
 # the actors (game_core::actors) and Link (game_core::player)
 [[location]]
 name = "actors.update"            # (GameActor's per-frame method: the site actors.update's function)
@@ -3512,6 +3691,9 @@ builds.e0f3ccfa = { data = 0x84b45e18 }
 [[location]]
 name = "actors.cctChangePosition" # (the character controller's position method)
 builds.e0f3ccfa = { fn = "f_806d2530" }
+[[location]]
+name = "actors.setPositionDirect" # (the actor's own position set: SeqOneShotSetPlayerPos's, flag 0 directly)
+builds.e0f3ccfa = { fn = "f_80964e70" }
 [[location]]
 name = "actors.cctChangeRotation"
 builds.e0f3ccfa = { fn = "f_806d8910" }

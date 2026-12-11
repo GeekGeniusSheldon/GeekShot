@@ -68,12 +68,14 @@ for READMEs, release notes and chat. Forgejo's `/releases/latest` covers stable 
 
 `<os>` is `windows` (`…-windows-x64.exe`, or `…-windows-x64-setup.exe` before launcher v2), `linux`
 (`…-linux-x64.AppImage`, or `…-x86_64.AppImage`), or `windows-portable` for old links (the Windows program, which has
-portable mode built in since v2, else the old `…-windows-x64-portable.zip`). A link is a `302` to the file on
-git-cdn.magicbean.dev, kept a minute. A path no release could answer is a `404` page at once, without reading the
+portable mode built in since v2, else the old `…-windows-x64-portable.zip`). A link is a `302` to the file on the
+release mirror, releases.magicbean.dev (or, for a release the mirror doesn't hold, git-cdn.magicbean.dev), kept a minute. A path no release could answer is a `404` page at once, without reading the
 releases; a channel or file that isn't there is a `404` page that says so and names the newest launcher; an unreadable
 release list is a `502` page. Error pages are never cached. The channels follow the launcher's own rules
 (`Core/ReleaseManifest.cs`, `scripts/release.py newest`): `src/lib/launcher-releases.ts`. The launcher's and the
-game's release lists are read at once, through git-cdn.magicbean.dev, and kept 60 seconds in Cloudflare's cache.
+game's release lists are read at once from the release mirror's `releases.json` (MagicBeanDev/Release's
+`scripts/mirror.py`, no Worker in front), or through git-cdn.magicbean.dev when the mirror has no usable list within 3
+seconds, and kept 60 seconds in Cloudflare's cache.
 
 ## News
 

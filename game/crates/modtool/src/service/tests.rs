@@ -349,6 +349,63 @@ fn installs_from_git_and_from_files_are_checked_by_their_hash() {
 }
 
 #[test]
+fn a_git_release_on_a_known_host_installs_from_its_archive_falls_back_to_git_and_keeps_its_hash_mismatch() {
+    let w = World::new("archive");
+    let targz = crate::archive::tests::targz;
+    // (o/hud: the host's archive is the commit's files, and the repository is served nowhere: no git is needed)
+    let hud = mod_files("o/hud", "1.0.0", "");
+    let hud_commit = "1".repeat(40);
+    let hud_tar = format!("https://github.com/o/hud/archive/{hud_commit}.tar.gz");
+    let mut entries: Vec<(String, Option<Vec<u8>>)> = vec![(format!("hud-{hud_commit}/"), None)];
+    entries.extend(hud.iter().map(|(p, b)| (format!("hud-{hud_commit}/{p}"), Some(b.clone()))));
+    let borrowed_entries: Vec<(&str, Option<&[u8]>)> =
+        entries.iter().map(|(p, b)| (p.as_str(), b.as_deref())).collect();
+    w.net.serve(&hud_tar, targz(&borrowed_entries));
+    // (o/lfs: its archive lacks a file the commit has (a `.gitattributes` export-ignore), so git fetches it)
+    let lfs_git = "https://github.com/o/lfs.git";
+    let repo = w.serve_git_mod(lfs_git, "o/lfs", &["1.0.0"]);
+    let lfs = mod_files("o/lfs", "1.0.0", "");
+    let lfs_tar = format!("https://github.com/o/lfs/archive/{}.tar.gz", repo.head);
+    let manifest = lfs.iter().find(|(p, _)| p == "mod.toml").unwrap();
+    w.net.serve(&lfs_tar, targz(&[("lfs/mod.toml", Some(&manifest.1))]));
+    let mods = json!([
+        {"id": "o/hud", "releases": [{"version": "1.0.0", "api": 1, "sha256": hash(&hud), "size": 1,
+                                       "git": {"url": "https://github.com/o/hud.git", "commit": hud_commit}}]},
+        {"id": "o/lfs", "releases": [{"version": "1.0.0", "api": 1, "sha256": hash(&lfs), "size": 1,
+                                       "git": {"url": lfs_git, "commit": repo.head}}]},
+    ]);
+    w.serve_repo("https://site.example/longshot-repo.json", 1, &mods);
+    w.add("https://site.example/longshot-repo.json");
+    for id in ["o/hud", "o/lfs"] {
+        let r = w.cli(Op::Install(Pick { id: id.into(), source: None, version: None, sha256: None, plan: false }));
+        assert_eq!(r["version"], "1.0.0", "{id}");
+    }
+    // (o/stale: the listing's hash is not the archive's, and there is no git: a hash mismatch, which refreshes the
+    // listing, not only git's error)
+    let stale_commit = "2".repeat(40);
+    let stale = mod_files("o/stale", "1.0.0", "");
+    let stale_entries: Vec<(String, Option<Vec<u8>>)> =
+        stale.iter().map(|(p, b)| (format!("stale/{p}"), Some(b.clone()))).collect();
+    let borrowed_stale: Vec<(&str, Option<&[u8]>)> =
+        stale_entries.iter().map(|(p, b)| (p.as_str(), b.as_deref())).collect();
+    w.net.serve(&format!("https://github.com/o/stale/archive/{stale_commit}.tar.gz"), targz(&borrowed_stale));
+    let mods2 = json!([{"id": "o/stale", "releases": [{"version": "1.0.0", "api": 1, "sha256": "0".repeat(64),
+        "size": 1, "git": {"url": "https://github.com/o/stale.git", "commit": stale_commit}}]}]);
+    w.serve_repo("https://other.example/longshot-repo.json", 2, &mods2);
+    w.add("https://other.example/longshot-repo.json");
+    let e = w.op(
+        Caller::Cli,
+        Op::Install(Pick { id: "o/stale".into(), source: None, version: None, sha256: None, plan: false }),
+    );
+    assert_eq!(e.unwrap_err().code, "hash_mismatch");
+    let log = w.net.log.lock().unwrap().clone();
+    assert!(log.contains(&hud_tar), "{log:?}");
+    assert!(!log.iter().any(|l| l.starts_with("git https://github.com/o/hud")), "no git for o/hud: {log:?}");
+    let at = |l: &str| log.iter().position(|x| x == l).unwrap_or_else(|| panic!("{l} never fetched: {log:?}"));
+    assert!(at(&lfs_tar) < at(&format!("git {lfs_git} {}", repo.head)), "archive first, then git: {log:?}");
+}
+
+#[test]
 fn a_repository_republished_since_it_was_fetched_is_fetched_again_and_the_install_goes_through() {
     let w = World::new("republished");
     let url = "https://cdn.example/hl.lsmod";
@@ -384,8 +441,12 @@ fn update_and_remove() {
     let (one, two) = (mod_files("a/hud", "1.0.0", ""), mod_files("a/hud", "1.1.0", ""));
     w.net.serve("https://cdn.example/1.lsmod", lsmod(&borrowed(&one)));
     w.net.serve("https://cdn.example/2.lsmod", lsmod(&borrowed(&two)));
-    let mods = json!([{"id": "a/hud", "releases": [release("1.0.0", &hash(&one), "https://cdn.example/1.lsmod"),
-                                                   release("1.1.0", &hash(&two), "https://cdn.example/2.lsmod")]}]);
+    let (mut first, mut second) = (
+        release("1.0.0", &hash(&one), "https://cdn.example/1.lsmod"),
+        release("1.1.0", &hash(&two), "https://cdn.example/2.lsmod"),
+    );
+    (first["size"], second["size"]) = (json!(1_000), json!(2_000));
+    let mods = json!([{"id": "a/hud", "releases": [first, second]}]);
     w.serve_repo("https://site.example/longshot-repo.json", 1, &mods);
     w.add("https://site.example/longshot-repo.json");
     w.cli(Op::Install(Pick {
@@ -397,6 +458,7 @@ fn update_and_remove() {
     }));
     let inst = w.cli(Op::Installed(InstalledArgs::default()));
     assert_eq!(hud(&inst)["update"]["version"], "1.1.0");
+    assert_eq!(hud(&inst)["update"]["size"], 2_000, "the update's size, not the installed one's");
     assert_eq!(hud(&inst)["source"], "https://site.example/longshot-repo.json");
     let r = w.cli(Op::Update(Pick { id: "a/hud".into(), source: None, version: None, sha256: None, plan: false }));
     assert_eq!((r["from"].as_str(), r["to"].as_str()), (Some("1.0.0"), Some("1.1.0")));
@@ -724,13 +786,16 @@ fn a_withdrawn_release_is_never_the_newest_and_releases_say_their_licence() {
     let w = World::new("withdrawn");
     let mut bad = release("1.1.0", &"5".repeat(64), "https://cdn.example/bad.lsmod");
     bad["withdrawn"] = json!(true);
+    bad["size"] = json!(2_222);
     let mut good = release("1.0.0", &"6".repeat(64), "https://cdn.example/good.lsmod");
+    good["size"] = json!(1_111);
     good["licence"] = json!("MIT");
     let mods = json!([{"id": "a/hud", "categories": ["ui"], "tags": ["hud"], "releases": [good, bad]}]);
     w.serve_repo("https://site.example/longshot-repo.json", 1, &mods);
     w.add("https://site.example/longshot-repo.json");
     let r = w.cli(Op::Search(SearchArgs::default()));
     assert_eq!(r["mods"][0]["latest"]["version"], "1.0.0", "the withdrawn 1.1.0 is not offered");
+    assert_eq!(r["mods"][0]["latest"]["size"], 1_111, "the offered release's size, not the withdrawn one's");
     assert_eq!((r["mods"][0]["licence"].as_str(), r["mods"][0]["categories"][0].as_str()), (Some("MIT"), Some("ui")));
     let d = w.cli(Op::Details(DetailsArgs { id: "a/hud".into(), source: None }));
     assert_eq!(d["versions"][1]["withdrawn"], true);
@@ -906,6 +971,73 @@ fn a_zip_is_added_or_imported_through_the_archive_readers_rules() {
         w.op(Caller::Cli, Op::Import(PathArgs { path: z.to_string_lossy().into_owned(), ..PathArgs::default() }))
             .is_err()
     );
+}
+
+/// The player's own zip of an emulator mod imports under the import's limits, its files copied; a zip
+/// bomb (an entry far past the archive reader's ratio) is still refused.
+#[test]
+fn a_large_emulator_zip_imports_and_a_zip_bomb_does_not() {
+    let w = World::new("zips-large");
+    let dir = w.b.profile_dir.clone().unwrap();
+    let src = Scratch::new("zips-large-src");
+    // (a zip over the archive reader's default 50,000 entries passes the import's reading of it; unpacking that many
+    // files takes minutes in a debug build, so it stops there)
+    let names: Vec<String> = (0..=content::archive::MAX_ENTRIES).map(|i| format!("romfs/{i}")).collect();
+    let many: Vec<(&str, &[u8])> = names.iter().map(|n| (n.as_str(), &b""[..])).collect();
+    let z = src.write("Many.zip", lsmod(&many));
+    assert!(content::archive::Archive::open(&z, None).is_err(), "over the default");
+    let a = super::open_import_zip(&z).unwrap();
+    assert_eq!(a.count(), names.len());
+    let z = src.write("Randomizer.zip", lsmod(&[("romfs/a.bin", &b"r"[..])]));
+    let r = w.cli(Op::Import(PathArgs { path: z.to_string_lossy().into_owned(), ..PathArgs::default() }));
+    assert_eq!(r[0]["id"], "local/randomizer");
+    // (8 MiB of zeros deflated to a few KiB: past the ratio of 200)
+    let z = src.write("bomb.zip", deflated_zip("romfs/a.bin", &vec![0u8; 8 << 20]));
+    let e = w.op(Caller::Cli, Op::Import(PathArgs { path: z.to_string_lossy().into_owned(), ..PathArgs::default() }));
+    assert!(e.is_err(), "a zip bomb is refused");
+    assert!(!dir.join("mods/local~bomb").exists());
+}
+
+/// A zip of one deflated file.
+fn deflated_zip(name: &str, data: &[u8]) -> Vec<u8> {
+    let body = miniz_oxide::deflate::compress_to_vec(data, 9);
+    let n = |v: usize| u32::try_from(v).expect("small");
+    let crc = content::assets::png::crc32(data);
+    let head = |sig: u32, out: &mut Vec<u8>, central: bool| {
+        out.extend_from_slice(&sig.to_le_bytes());
+        if central {
+            out.extend_from_slice(&20u16.to_le_bytes());
+        }
+        for v in [20u16, 0x0800, 8, 0, 0x21] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        for v in [crc, n(body.len()), n(data.len())] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        out.extend_from_slice(&u16::try_from(name.len()).expect("short").to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        if central {
+            out.extend_from_slice(&[0u8; 6]);
+            out.extend_from_slice(&(0o100_644u32 << 16).to_le_bytes());
+            out.extend_from_slice(&0u32.to_le_bytes());
+        }
+        out.extend_from_slice(name.as_bytes());
+    };
+    let mut out = Vec::new();
+    head(0x0403_4b50, &mut out, false);
+    out.extend_from_slice(&body);
+    let mut central = Vec::new();
+    head(0x0201_4b50, &mut central, true);
+    let cd_offset = n(out.len());
+    out.extend_from_slice(&central);
+    out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
+    out.extend_from_slice(&[0u8; 4]);
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&n(central.len()).to_le_bytes());
+    out.extend_from_slice(&cd_offset.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out
 }
 
 #[test]
@@ -1228,7 +1360,7 @@ fn a_default_repo_is_there_unasked_its_key_built_in_and_a_removal_is_remembered(
     };
     w.net.serve_git(url, index(&sk, &pk));
     let key: &'static str = Box::leak(pk.clone().into_boxed_str());
-    crate::sources::set_test_defaults(vec![crate::repo::DefaultRepo { url, name: "Default", key }]);
+    crate::sources::set_test_defaults(vec![crate::repo::DefaultRepo { url, name: "Default", key, former: &[] }]);
     // (there without being added, fetched the first time the sources are listed, its key the built-in one)
     let list = w.cli(Op::Sources(SourcesArgs::default()));
     assert_eq!(list.as_array().map(Vec::len), Some(1), "{list}");
@@ -1276,6 +1408,136 @@ fn a_default_repo_is_there_unasked_its_key_built_in_and_a_removal_is_remembered(
     assert_eq!((r["added"].as_bool(), r["key"].as_str()), (Some(true), Some(key)));
     let list = w.cli(Op::Sources(SourcesArgs::default()));
     assert_eq!(list[1]["url"], url, "{list}");
+}
+
+/// A default repo's URL before it moved, and after.
+const MOVED_FROM: &str = "https://forge.example/official/mods.git";
+const MOVED_TO: &str = "https://forge.example/official/index.git";
+/// The moved repo's former URLs.
+const MOVED: &[&str] = &[MOVED_FROM];
+
+/// A mod a default repo's index lists: id, version, files.
+type Listed<'a> = (&'a str, &'a str, &'a [(String, Vec<u8>)]);
+
+/// A default repo's index as a git repository, listing `mods` (`[(id, version, files)]`), signed with `sk`.
+fn default_index(sk: &ed25519_dalek::SigningKey, pk: &str, mods: &[Listed<'_>]) -> FakeRepo {
+    let mods: Vec<Value> = mods
+        .iter()
+        .map(|(id, version, files)| {
+            json!({"id": id, "releases": [{"version": version, "api": 1, "sha256": hash(files), "size": 1,
+                "permissions": [], "files": [{"url": format!("https://forge.example/{version}.lsmod")}]}]})
+        })
+        .collect();
+    let text = serde_json::to_vec(&json!({"v": 1, "name": "Official", "key": pk, "mods": mods})).unwrap();
+    let sig = sign(sk, &text);
+    let mut g = FakeRepo { branch: "main".into(), ..FakeRepo::default() };
+    g.commit(&[("longshot-repo.json", text.as_slice()), ("longshot-repo.json.sig", sig.as_slice())]);
+    g
+}
+
+#[test]
+fn a_default_repo_that_moved_is_one_source_at_its_new_url_its_key_and_mods_kept() {
+    let w = World::new("defaults-moved");
+    let (old, new) = (MOVED_FROM, MOVED_TO);
+    let (sk, pk) = keys(4);
+    let key: &'static str = Box::leak(pk.clone().into_boxed_str());
+    let one = mod_files("official/timer", "1.0.0", "");
+    let two = mod_files("official/timer", "1.1.0", "");
+    w.net.serve("https://forge.example/1.0.0.lsmod", lsmod(&borrowed(&one)));
+    w.net.serve("https://forge.example/1.1.0.lsmod", lsmod(&borrowed(&two)));
+    w.net.serve_git(old, default_index(&sk, &pk, &[("official/timer", "1.0.0", &one)]));
+    crate::sources::set_test_defaults(vec![crate::repo::DefaultRepo { url: old, name: "Default", key, former: &[] }]);
+    w.cli(Op::Sources(SourcesArgs::default()));
+    w.cli(Op::Install(Pick { id: "official/timer".into(), source: None, version: None, sha256: None, plan: false }));
+    // (the repo moves: its index at a new URL, the old one remembered as its former)
+    w.net.serve_git(new, default_index(&sk, &pk, &[("official/timer", "1.1.0", &two)]));
+    crate::sources::set_test_defaults(vec![crate::repo::DefaultRepo { url: new, name: "Default", key, former: MOVED }]);
+    let list = w.cli(Op::Sources(SourcesArgs::default()));
+    assert_eq!(list.as_array().map(Vec::len), Some(1), "one source, not the old and the new: {list}");
+    assert_eq!(
+        (list[0]["url"].as_str(), list[0]["key"].as_str(), list[0]["name"].as_str(), list[0]["mods"].as_u64()),
+        (Some(new), Some(key), Some("Official"), Some(1)),
+        "{list}"
+    );
+    let defaults = std::fs::read_to_string(w.b.cache.path().join("mods/defaults.json")).unwrap();
+    assert!(defaults.contains(new) && defaults.contains(old), "the old one kept for a builder from before: {defaults}");
+    // (the mod installed from its old URL is updated from the new one)
+    let ups = w.cli(Op::CheckUpdates(SourcesArgs::default()));
+    assert_eq!(ups[0]["to"]["version"], "1.1.0", "{ups}");
+    w.cli(Op::Update(Pick { id: "official/timer".into(), source: None, version: None, sha256: None, plan: false }));
+    assert_eq!(w.pin("official/timer"), Some(Pin::Source { version: "1.1.0".into(), hash: hash(&two) }));
+    // (added by its old URL, it is the repo at its new one: no second source)
+    let e = w.op(Caller::Cli, Op::SourceAdd(SourceAdd { url: old.into(), yes: true, ..SourceAdd::default() }));
+    assert_eq!(e.unwrap_err().code, "failed", "a source already");
+    assert_eq!(w.cli(Op::Sources(SourcesArgs::default())).as_array().map(Vec::len), Some(1));
+}
+
+#[test]
+fn a_default_repo_removed_at_its_old_url_stays_removed_once_it_moved() {
+    let w = World::new("defaults-moved-removed");
+    let (old, new) = (MOVED_FROM, MOVED_TO);
+    let (sk, pk) = keys(4);
+    let key: &'static str = Box::leak(pk.clone().into_boxed_str());
+    w.net.serve_git(old, default_index(&sk, &pk, &[]));
+    w.net.serve_git(new, default_index(&sk, &pk, &[]));
+    crate::sources::set_test_defaults(vec![crate::repo::DefaultRepo { url: old, name: "Default", key, former: &[] }]);
+    assert_eq!(w.cli(Op::Sources(SourcesArgs::default())).as_array().map(Vec::len), Some(1));
+    w.cli(Op::SourceRemove(SourceUrl { url: old.into() }));
+    crate::sources::set_test_defaults(vec![crate::repo::DefaultRepo { url: new, name: "Default", key, former: MOVED }]);
+    assert_eq!(w.cli(Op::Sources(SourcesArgs::default())), json!([]));
+    w.serve_repo("https://site.example/longshot-repo.json", 7, &json!([]));
+    w.add("https://site.example/longshot-repo.json");
+    let list = w.cli(Op::Sources(SourcesArgs::default()));
+    assert_eq!(list.as_array().map(Vec::len), Some(1), "still removed after a write: {list}");
+    let defaults = std::fs::read_to_string(w.b.cache.path().join("mods/defaults.json")).unwrap();
+    assert!(defaults.contains(old), "a builder from before the move, run again, keeps it removed: {defaults}");
+}
+
+#[test]
+fn an_update_first_thing_after_the_move_uses_the_new_address() {
+    let w = World::new("defaults-moved-update-first");
+    let (old, new) = (MOVED_FROM, MOVED_TO);
+    let (sk, pk) = keys(4);
+    let key: &'static str = Box::leak(pk.clone().into_boxed_str());
+    let one = mod_files("official/timer", "1.0.0", "");
+    let two = mod_files("official/timer", "1.1.0", "");
+    w.net.serve("https://forge.example/1.0.0.lsmod", lsmod(&borrowed(&one)));
+    w.net.serve("https://forge.example/1.1.0.lsmod", lsmod(&borrowed(&two)));
+    w.net.serve_git(old, default_index(&sk, &pk, &[("official/timer", "1.0.0", &one)]));
+    crate::sources::set_test_defaults(vec![crate::repo::DefaultRepo { url: old, name: "Default", key, former: &[] }]);
+    w.cli(Op::Sources(SourcesArgs::default()));
+    w.cli(Op::Install(Pick { id: "official/timer".into(), source: None, version: None, sha256: None, plan: false }));
+    w.net.serve_git(new, default_index(&sk, &pk, &[("official/timer", "1.1.0", &two)]));
+    crate::sources::set_test_defaults(vec![crate::repo::DefaultRepo { url: new, name: "Default", key, former: MOVED }]);
+    // (no list first: the update itself reads the moved source at its new address)
+    w.cli(Op::Update(Pick { id: "official/timer".into(), source: None, version: None, sha256: None, plan: false }));
+    assert_eq!(w.pin("official/timer"), Some(Pin::Source { version: "1.1.0".into(), hash: hash(&two) }));
+}
+
+#[test]
+fn a_moved_source_keeps_its_last_listing_while_the_new_address_fails() {
+    let w = World::new("defaults-moved-offline");
+    let (old, new) = (MOVED_FROM, MOVED_TO);
+    let (sk, pk) = keys(4);
+    let key: &'static str = Box::leak(pk.clone().into_boxed_str());
+    let one = mod_files("official/timer", "1.0.0", "");
+    w.net.serve_git(old, default_index(&sk, &pk, &[("official/timer", "1.0.0", &one)]));
+    crate::sources::set_test_defaults(vec![crate::repo::DefaultRepo { url: old, name: "Default", key, former: &[] }]);
+    w.cli(Op::Sources(SourcesArgs::default()));
+    // (moved, and the new address doesn't answer: nothing served there)
+    crate::sources::set_test_defaults(vec![crate::repo::DefaultRepo { url: new, name: "Default", key, former: MOVED }]);
+    let list = w.cli(Op::Sources(SourcesArgs::default()));
+    assert_eq!((list[0]["url"].as_str(), list[0]["mods"].as_u64()), (Some(new), Some(1)), "{list}");
+    // (not carried at all, as on a drive without hard links: the listing at its former URL is read)
+    let place = crate::sources::Place::new(w.b.cache.path());
+    let moved = place.read().unwrap().sources.remove(0);
+    // (absent already where hard links aren't, which is the case this covers)
+    match std::fs::remove_file(place.dir_of(&moved).join("listing.json")) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => panic!("{e}"),
+        _ => (),
+    }
+    let list = w.cli(Op::Sources(SourcesArgs::default()));
+    assert_eq!((list[0]["url"].as_str(), list[0]["mods"].as_u64()), (Some(new), Some(1)), "{list}");
 }
 
 /// The profile's switch of `id`.

@@ -12,8 +12,12 @@ The generated shaders (scripts/ci_shaders.sh, the gen-shaders crate) are not tra
 gen/shaders/ and each output its STAMP names (`out  <path>`). Build scripts watch them (game/crates/api's), so they are
 recorded and dated the same way, or api and every crate above it, the builder too, would compile again on each run.
 
-  record <target dir>    tracked and generated files' SHA-256, to <target dir>/source-hashes.json
-  apply  <target dir>    unchanged files dated 2000-01-01
+  record <target dir>          tracked and generated files' SHA-256, to <target dir>/source-hashes.json
+  apply  <target dir> [...]    unchanged files dated 2000-01-01
+
+A job that restores two caches built at different commits (CI's build job: the dev builds' target/ and the release
+builder's target/release) applies both at once: a file is dated back only when it is the same as every record found,
+since a file dated back for one build that is changed for the other would leave that build stale.
 
 Python's standard library and git only.
 """
@@ -65,15 +69,20 @@ def main(argv: list[str]) -> int:
             hashes = {p: digest(p) for p in files()}
             pathlib.Path(target, NAME).write_text(json.dumps(hashes, sort_keys=True), encoding="utf-8")
             print(f"{len(hashes)} files' SHA-256 recorded")
-        case ["apply", target]:
-            try:
-                recorded = json.loads(pathlib.Path(target, NAME).read_text(encoding="utf-8"))
-            except (OSError, ValueError):
+        case ["apply", *targets] if targets:
+            records = []
+            for target in targets:
+                try:
+                    records.append(json.loads(pathlib.Path(target, NAME).read_text(encoding="utf-8")))
+                except (OSError, ValueError):
+                    print(f"no recorded files in {target}: nothing in it is taken as built")
+            if not records:
                 print("no recorded files in the restored target folder: every file is new")
                 return 0
             same = changed = 0
             for p in files():
-                if recorded.get(p) == digest(p):
+                d = digest(p)
+                if all(r.get(p) == d for r in records):
                     os.utime(p, (OLD, OLD))
                     same += 1
                 else:

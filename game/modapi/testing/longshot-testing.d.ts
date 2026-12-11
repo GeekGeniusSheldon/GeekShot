@@ -16,6 +16,8 @@ declare module "longshot/testing" {
     gameFps?: number;
     frameGeneration?: boolean;
     frameGenerationBy?: string;
+    /** "MFG Unlocker": the renderer found it loaded beside the game (LsFrameStats.framegen_with 1); left out: nothing. */
+    frameGenerationWith?: string;
     targetMs?: number;
     frameMs?: number;
     lowFps?: number;
@@ -780,6 +782,8 @@ declare module "longshot/testing" {
     readonly stopped: boolean;
     /** longshot/ui as the game runs it: UI's trees, layout and picture, and the player's side. */
     readonly ui: FakeUi;
+    /** The menus' languages and the pause menu's buttons. */
+    readonly menu: FakeMenu;
     /** The controller and the camera. */
     readonly input: FakeInput;
     readonly camera: FakeCamera;
@@ -799,6 +803,11 @@ declare module "longshot/testing" {
     /** The mod holds the game still (game.pause), or hides its HUD (hideGameHud). */
     readonly paused: boolean;
     readonly hudHidden: boolean;
+    /** What the game reads every frame for the running mods now: `flags`, how many flags (flagChanged's and
+     *  flagsChanged's, all mods together); `items`, whether it compares the save's places (the items' watch, on while a
+     *  running mod listens to items.checked, checksReset or granted, or holds items.grant). What a mod costs the game's
+     *  frame while it only waits. */
+    readonly watched: { readonly flags: number; readonly items: boolean };
     /** The command the action ring shows for a mod (longshot/ui showActionPrompt): its Switch button and its command,
      *  null while none is held (the newest prompt held, of all mods, is the one shown). */
     readonly actionPrompt: { readonly button: "A" | "B" | "X" | "Y"; readonly command: string } | null;
@@ -947,7 +956,7 @@ declare module "longshot/testing" {
       components?: { readonly [actor: string]: { readonly [reference: string]: unknown } };
       /** what read.placements(map) answers: the maps' placements (a map not given answers null) */
       placements?: { readonly [map: string]: readonly { readonly id: string; readonly actor: string; readonly layer?: "dynamic" | "static";
-        readonly position?: readonly [number, number, number]; readonly params?: { readonly [key: string]: unknown } }[] };
+        readonly position?: readonly [number, number, number]; readonly links?: readonly string[]; readonly params?: { readonly [key: string]: unknown } }[] };
       /** the Banc/ folder each map's files are in, for read.mapName (a map not given: its placements' folder) */
       maps?: { readonly [map: string]: string };
     }): this;
@@ -1014,6 +1023,9 @@ declare module "longshot/testing" {
      *  map change no load was seen for (mapLoading and mapLoaded together). */
     enterMap(map: string, options?: { age?: Age; timeOfDay?: number }): this;
     toTitle(): this;
+    /** A flag of the game's set (made when new, of `kind` or of the value's type): `flagChanged` tells it at the next
+     *  frame to a listener that named it, and `flagsChanged` to a listener whose list names it, the flags set in one
+     *  frame in one call. */
     setFlag(name: string | number, value: number, options?: { kind?: FlagKind }): this;
     /** A flag's value now (after the mod's writes), or undefined when the fake game has no such flag. */
     flag(name: string | number): number | undefined;
@@ -1218,6 +1230,17 @@ declare module "longshot/testing" {
     give(item: string, count?: number): Promise<GrantResult>;
     /** Ends the test as skipped, saying why (a feature this build lacks: `if (!game.hasFeature("world.ray"))`). */
     skip(reason: string): never;
+  }
+
+  /** The fake game's menus (`game.menu`), the languages a test needs: the fake game's alone. */
+  export interface FakeMenu {
+    /** The menu's language as a code ("pt-BR"): what longshot/i18n's t looks texts up in ("en" until set). */
+    setLang(code: string): this;
+    /** The language the game runs in, one of its codes ("fr"): longshot/i18n's tGame and gameLang, and content.read's
+     *  own ("en-US" until set). A mod reads it at its start, so set it before the first frame. */
+    setGameLang(code: string): this;
+    /** The texts of the buttons the mods put on the pause menu, in the page's order. */
+    readonly pauseButtons: readonly string[];
   }
 
   /** A test with options: where it runs (`fake: true` the fake game only, `game: true` the real game only), its timeout in

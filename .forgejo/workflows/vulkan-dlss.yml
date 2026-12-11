@@ -30,7 +30,7 @@ defaults:
 jobs:
   vulkan-dlss:
     name: Windows Vulkan back end with NVIDIA DLSS, DLSS FG through Streamline and AMD FSR 4 (llvm-mingw, link check)
-    runs-on: ubuntu-24.04
+    runs-on: ci
     timeout-minutes: 45
     steps:
       - name: Check out source

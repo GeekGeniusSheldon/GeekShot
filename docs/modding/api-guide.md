@@ -28,11 +28,12 @@ import, it cannot reach.
 | Module | What it is | Guide |
 |---|---|---|
 | `longshot` | The API itself: `version`, `has()`, the error classes, the shared types, and `stopping`, before the player's switch stops the mod | [Features](#features-has-and-notavailableerror), [Errors](#errors), [When the player turns your mod off](scripting.md#when-the-player-turns-your-mod-off) |
-| `longshot/game` | The game: `state()`, its flags, the frame's events (`frame`, `update`), its moments (`mapLoaded`, `saveWriting`, `flagChanged`, `paused`), `pause()` and game-time `after()` | [Scripting](scripting.md#the-api), [The game's moments](game-events.md), [Writes](writes.md) |
+| `longshot/game` | The game: `state()`, its flags, the frame's events (`frame`, `update`), its moments (`mapLoaded`, `saveWriting`, `flagChanged`, `flagsChanged`, `paused`), `pause()` and game-time `after()` | [Scripting](scripting.md#the-api), [The game's moments](game-events.md), [Writes](writes.md) |
 | `longshot/player` | Link: `state()` (position, velocity, life, rupees), `set()`, `setPosition()`, `setAge()` | [Scripting](scripting.md#reading-the-games-state), [Writes](writes.md) |
 | `longshot/log` | The mod's log: `debug`, `info`, `warn`, `error` | [Scripting](scripting.md#logging) |
 | `longshot/storage` | The mod's own data, in three scopes: `global`, `profile`, `save` | [Storage](storage.md) |
 | `longshot/items` | The places Link checks, the items that reach him, and items a mod gives | [Items](items.md) |
+| `longshot/progress` | The Progress catalogue (what there is to do, each line with a named id) and each line's state in the save | [Progress](progress.md) |
 | `longshot/actors` | The game's live actors: a frozen list each frame, handles, their events, writes, actors a mod spawns or attaches to another's bone, and answers to their behaviour's questions | [Actors](actors.md) |
 | `longshot/rules` | Data rules: damage taken and dealt, an actor's life at spawn, what a chest gives, cutscenes skipped | [Rules](rules.md) |
 | `longshot/input` | The controller: the mod's actions, the pad as the game reads it, a filter on it, presses, rumble, the mouse | [Input](input.md) |

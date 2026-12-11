@@ -31,6 +31,8 @@ pub(crate) enum Op {
     Add,
     Import,
     Gc,
+    SaveProgress,
+    SaveProgressMark,
 }
 
 /// Performs an op for the command line: its progress on stderr in text mode (each step once).
@@ -258,8 +260,41 @@ pub(crate) fn run(op: Op, args: &[OsString], cx: &BuilderCx<'_>, out: &mut Out) 
             out.line(format!("{verb} {n} versions, {} bytes", r["freed"]));
             out.result(r);
         }
+        Op::SaveProgress => {
+            let a = Args::parse("save-progress", args, &[], &[])?;
+            let (slot, language) = match a.at_most("save-progress", 2)? {
+                [slot] => (slot, None),
+                [slot, language] => (slot, Some(language.clone())),
+                _ => return Err(Error::Usage("mod save-progress <slot> [language]".into())),
+            };
+            let slot = number(slot, "slot")?;
+            let r = perform(cx, ops::Op::SaveProgress(ops::SaveProgressArgs { slot, language }))?;
+            let lines = r["lines"].as_array().map_or(&[][..], Vec::as_slice);
+            let done = lines.iter().filter(|l| l["state"] == "done").count();
+            out.line(format!("slot {slot}: {done} of {} done ({})", lines.len(), s(&r, "file")));
+            out.result(r);
+        }
+        Op::SaveProgressMark => {
+            let a = Args::parse("save-progress-mark", args, &[], &[])?;
+            let [slot, line, revision] = a.at_most("save-progress-mark", 3)? else {
+                return Err(Error::Usage("mod save-progress-mark <slot> <line> <revision>".into()));
+            };
+            let slot = number(slot, "slot")?;
+            let (line, revision) = (line.clone(), revision.clone());
+            let args = ops::SaveProgressMarkArgs { slot, line: line.clone(), revision };
+            let r = perform(cx, ops::Op::SaveProgressMark(args))?;
+            out.line(format!("line {line} marked done in slot {slot}; the save before is {}", s(&r, "backup")));
+            if let Some(why) = r["unconfirmed"].as_str() {
+                out.line(why.to_owned());
+            }
+            out.result(r);
+        }
     }
     Ok(())
+}
+
+fn number<T: std::str::FromStr>(text: &str, what: &str) -> Result<T> {
+    text.parse().map_err(|_| Error::Usage(format!("{what} {text}: a number")))
 }
 
 fn pick(a: &Args, id: String) -> ops::Pick {

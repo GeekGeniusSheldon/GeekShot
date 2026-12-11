@@ -84,6 +84,8 @@ export const TABS: readonly Panel[] = [
     { heading: "more", label: "More graphics settings" },
     { link: "graphics_post", opens: "graphics_post", label: "Post-processing", value: "reshade_preset",
       help: "Post-processing: the ReShade presets." },
+    // (the Benchmark mod's rows: its settings, Run benchmark, Last results)
+    { heading: "benchmark", label: "Benchmark" },
   ] },
   { key: "gameplay", label: "Gameplay", entries: [
     // (where the HUD sits; its groups' own places and sizes on a page, its link shown from Middle 16:9 on)

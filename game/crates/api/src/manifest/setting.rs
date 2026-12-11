@@ -11,7 +11,7 @@ use crate::json;
 use crate::settings::{Codec, NativeUse, Reader, Section, Store};
 
 /// Settings one mod declares, at most.
-pub const SETTINGS_MAX: usize = 64;
+pub const SETTINGS_MAX: usize = 512;
 /// The most bytes of a setting's id.
 pub const ID_MAX: usize = 64;
 /// The most bytes of a label, and of each choice's option.
@@ -19,7 +19,7 @@ pub const LABEL_MAX: usize = 128;
 /// The most bytes of a help text.
 pub const HELP_MAX: usize = 1024;
 /// A choice's options, at most.
-pub const OPTIONS_MAX: usize = 64;
+pub const OPTIONS_MAX: usize = 1024;
 /// The most bytes of a slider's or a number's unit.
 pub const UNIT_MAX: usize = 16;
 /// A text's `maxLength`, at most.
@@ -949,7 +949,7 @@ fn headings_of(v: &J, options: usize) -> Result<Vec<(String, i64)>, String> {
 
 /// The fields of [`NativeUse`] (Longshot's own system mods only: a player's mod refused any of them).
 fn native_of(f: &Fields, system: bool, spec: &SettingSpec) -> Result<NativeUse, String> {
-    const FIELDS: [&str; 30] = [
+    const FIELDS: [&str; 31] = [
         "switchScale",
         "hidden",
         "switch",
@@ -974,6 +974,7 @@ fn native_of(f: &Fields, system: bool, spec: &SettingSpec) -> Result<NativeUse, 
         "confirm",
         "picks",
         "headings",
+        "closesMenu",
         "stopsAtEnds",
         "wraps",
         "commitOnRelease",
@@ -1074,6 +1075,10 @@ fn native_of(f: &Fields, system: bool, spec: &SettingSpec) -> Result<NativeUse, 
         return Err("\"picks\" is for a button".into());
     }
     n.picks = f.short("picks", 80)?;
+    n.closes_menu = f.flag("closesMenu")?;
+    if n.closes_menu && !matches!(spec.kind, SettingType::Button) {
+        return Err("\"closesMenu\" is for a button".into());
+    }
     if let Some(v) = f.get("headings") {
         let SettingType::Choice { options } = &spec.kind else { return Err("\"headings\" is for a choice".into()) };
         n.headings = headings_of(v, options.len())?;

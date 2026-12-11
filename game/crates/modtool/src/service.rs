@@ -165,6 +165,14 @@ pub fn perform(caller: Caller, op: Op, env: &Env<'_, '_>) -> Result<Value, OpErr
             not_game("collect the store")?;
             store_gc(&a, env)
         }
+        Op::SaveProgress(a) => {
+            not_game("read a save slot's progress (its own window reads the game)")?;
+            crate::progress_ops::save_progress(&env.profile_dir()?, &crate::progress_ops::catalogue(env.cx)?, &a)
+        }
+        Op::SaveProgressMark(a) => {
+            not_game("write a save")?;
+            crate::progress_ops::save_progress_mark(&env.profile_dir()?, &crate::progress_ops::catalogue(env.cx)?, &a)
+        }
         Op::SetMods(_) | Op::RequestTrust(_) | Op::Resolve(_) => {
             Err(OpError::new("mod_tooling_missing", "the profile layer's op"))
         }
@@ -184,8 +192,10 @@ impl Source {
 
 /// The configured source a request names, or `refused`: a URL that is not one is never fetched.
 fn configured<'s>(list: &'s [Source], spec: &str) -> Result<&'s Source, OpError> {
+    // (a default repo's former URL, a mod installed from it before it moved, is the repo at its URL now)
+    let now = sources::moved(spec.trim_end_matches('/'), None);
     list.iter()
-        .find(|s| s.spec() == spec || (s.path.is_none() && s.url == spec.trim_end_matches('/')))
+        .find(|s| s.spec() == spec || (s.path.is_none() && s.url == now))
         .ok_or_else(|| OpError::refused(format!("{spec}: not a configured source (`mod source add` adds one)")))
 }
 
@@ -277,11 +287,17 @@ fn sources_op(a: &SourcesArgs, env: &Env<'_, '_>) -> Result<Value, OpError> {
 }
 
 fn source_add(a: &SourceAdd, env: &Env<'_, '_>) -> Result<Value, OpError> {
-    let origin = sources::origin(&a.url, a.path.as_deref())?;
+    let mut origin = sources::origin(&a.url, a.path.as_deref())?;
     let (url, path) = match &origin {
         Origin::Git { url, path } => (url.clone(), path.clone()),
         Origin::RepoFile(u) | Origin::Package(u) => (u.clone(), None),
     };
+    // (a default repo's former URL adds the repo at its URL now)
+    let now = sources::moved(&url, path.as_deref());
+    if now != url {
+        origin = sources::origin(&now, None)?;
+    }
+    let url = now;
     if let Some(k) = &a.accept_key
         && !repo::key_ok(k)
     {
@@ -501,7 +517,7 @@ fn search(a: &SearchArgs, env: &Env<'_, '_>) -> Result<Value, OpError> {
                 "id": o.m.id, "name": o.m.name.as_deref().unwrap_or(&o.m.id), "summary": o.m.summary,
                 "description": o.m.description, "source_code": o.m.source_code, "tags": o.m.tags, "icon": media(env, o.m.icon.as_deref()), "source": o.source.spec(),
                 "from_repo": o.source.kind == Kind::Repo,
-                "latest": latest.map(|r| json!({"version": r.version, "api": r.api, "sha256": r.sha256})),
+                "latest": latest.map(|r| json!({"version": r.version, "api": r.api, "sha256": r.sha256, "size": r.size})),
                 "risk": latest.map(|r| crate::tier::of(r).0), "unsafe": latest.is_some_and(crate::tier::is_unsafe),
                 "replaces_game_files": latest.is_some_and(|r| r.replaces_game_files),
                 "fits": latest.and_then(repo::fits),
@@ -848,7 +864,7 @@ fn installed_list(env: &Env<'_, '_>, dir: &Path) -> Result<Vec<Value>, OpError> 
                 out.push(json!({
                     "id": id, "name": name, "version": version, "sha256": hash, "on": on, "source": source,
                     "pinned": pinned,
-                    "update": update.map(|r| json!({"version": r.version, "sha256": r.sha256})),
+                    "update": update.map(|r| json!({"version": r.version, "sha256": r.sha256, "size": r.size})),
                 }));
             }
             Some(Pin::Manual { path }) => out.push(json!({
@@ -877,6 +893,9 @@ fn installed(a: &InstalledArgs, env: &Env<'_, '_>) -> Result<Value, OpError> {
 fn check_updates(a: &SourcesArgs, env: &Env<'_, '_>) -> Result<Value, OpError> {
     if a.refresh {
         refresh_all(env)?;
+    } else {
+        // (a source never fetched, a default repo just moved to its new address, read first)
+        fetch_new(env)?;
     }
     let list = installed_list(env, &env.profile_dir()?)?;
     Ok(Value::Array(
@@ -887,13 +906,31 @@ fn check_updates(a: &SourcesArgs, env: &Env<'_, '_>) -> Result<Value, OpError> {
     ))
 }
 
-/// A release's files fetched from wherever it has them (git first, then each package URL in turn), their content
-/// hash checked against the release's before anything is kept. `hash_mismatch` when files were found but none had
-/// the release's hash.
+/// A release's files fetched from wherever it has them (a git release from its host's archive of the commit, else with
+/// git; then each package URL in turn), their content hash checked against the release's before anything is kept.
+/// `hash_mismatch` when files were found but none had the release's hash.
 fn fetch_release(env: &Env<'_, '_>, id: &str, r: &Release) -> Result<ModBundle, OpError> {
     let mut last: Option<OpError> = None;
     let mut mismatch = None;
     let text = format!("downloading {id} {}", r.version);
+    // (an archive whose files have another hash: kept, so a listing gone stale is refreshed even when git can't run)
+    let mut archive_mismatch = None;
+    if let Some(g) = &r.git
+        && let Some(url) = crate::archive::url(&g.url, &g.commit)
+    {
+        // (the host's archive of the commit first: no git needed; one that is not the commit's files, or none, and git
+        // fetches it below)
+        let got = env.with_fetcher(&text, |f| -> Result<ModBundle, OpError> {
+            let bytes = f.net.get(&url, sources::MOD_MAX, f.watch).map_err(sources::net_error)?;
+            ModBundle::of(crate::archive::read(&bytes, g.path.as_deref(), f.watch.cancelled)?)
+        });
+        match got {
+            Ok(m) if m.sha256 == r.sha256 => return Ok(m),
+            Ok(m) => archive_mismatch = Some(format!("{url} has the content hash {}", m.sha256)),
+            Err(e) if e.code == "cancelled" => return Err(e),
+            Err(_) => {}
+        }
+    }
     if let Some(g) = &r.git {
         let got = env.with_fetcher(&text, |f| -> Result<ModBundle, OpError> {
             let dir = f.scratch.join("git");
@@ -921,6 +958,13 @@ fn fetch_release(env: &Env<'_, '_>, id: &str, r: &Release) -> Result<ModBundle, 
             Err(e) => last = Some(e),
         }
     }
+    // (the archive's mismatch only when nothing else was found: what failed after it, such as no git, said beside it)
+    let mismatch = mismatch.or_else(|| {
+        archive_mismatch.map(|a| match &last {
+            Some(e) => format!("{a} (then: {})", e.text),
+            None => a,
+        })
+    });
     match (mismatch, last) {
         (Some(m), _) => Err(OpError::new(
             "hash_mismatch",
@@ -1082,6 +1126,11 @@ fn install(caller: Caller, p: &Pick, env: &Env<'_, '_>, update: bool) -> Result<
     if caller == Caller::Game && (p.source.is_none() || p.version.is_none() || p.sha256.is_none()) {
         return Err(OpError::refused("the game names the mod's source, version and sha256, as the source lists them"));
     }
+    if caller != Caller::Game {
+        // (a source never fetched, a default repo just moved to its new address, read first: an install or an update
+        // may be the first command after the builder was updated)
+        fetch_new(env)?;
+    }
     let dir = env.profile_dir()?;
     // (a mod of mods/ only written down is not one installed: an install takes its place)
     let before = Profile::read(&dir)?.entry(&p.id).filter(|e| !e.copied()).map(profile::Entry::pin);
@@ -1194,6 +1243,8 @@ pub fn ensure(env: &Env<'_, '_>, id: &str, version: &str, hash: &str) -> Result<
         }
         _ => None,
     };
+    // (a source never fetched, a default repo just moved, read first: a repair may be the first thing after an update)
+    fetch_new(env)?;
     let o = find(env, id, source.as_deref())?;
     let Some(r) = o.m.releases.iter().find(|r| r.version == version && r.sha256 == hash) else {
         let newest = sources::newest(&o.m, &o.source).map_or_else(|| "none".to_owned(), |r| r.version.clone());
@@ -1360,25 +1411,38 @@ fn delete_own(dir: &Path, rel: &str) -> Result<(), OpError> {
     if meta.is_symlink() || !meta.is_dir() {
         return std::fs::remove_file(&at).map_err(fail);
     }
-    fn writable(p: &Path) {
-        let Ok(m) = std::fs::symlink_metadata(p) else { return };
-        if m.is_symlink() {
-            return;
-        }
-        let mut perm = m.permissions();
-        if perm.readonly() {
-            #[allow(clippy::permissions_set_readonly_false)]
-            perm.set_readonly(false);
-            let _ = std::fs::set_permissions(p, perm);
-        }
-        if m.is_dir() {
-            for e in std::fs::read_dir(p).into_iter().flatten().flatten() {
-                writable(&e.path());
-            }
-        }
-    }
     writable(&at);
     std::fs::remove_dir_all(&at).map_err(fail)
+}
+
+/// `p` and everything under it made removable (never through a link): on Windows the read-only attribute cleared (a
+/// read-only file stops its folder's removal); on Unix only the owner's write bit added to folders (what removing
+/// their files needs), a file's own mode left as it is (a hard link to it outside the mod keeps its permissions).
+pub(crate) fn writable(p: &Path) {
+    let Ok(m) = std::fs::symlink_metadata(p) else { return };
+    if m.is_symlink() {
+        return;
+    }
+    let mut perm = m.permissions();
+    #[cfg(windows)]
+    if perm.readonly() {
+        #[allow(clippy::permissions_set_readonly_false)]
+        perm.set_readonly(false);
+        let _ = std::fs::set_permissions(p, perm);
+    }
+    #[cfg(unix)]
+    if m.is_dir() {
+        use std::os::unix::fs::PermissionsExt as _;
+        if perm.mode() & 0o200 == 0 {
+            perm.set_mode(perm.mode() | 0o200);
+            let _ = std::fs::set_permissions(p, perm);
+        }
+    }
+    if m.is_dir() {
+        for e in std::fs::read_dir(p).into_iter().flatten().flatten() {
+            writable(&e.path());
+        }
+    }
 }
 
 /// The name a mod's id has as a folder or file of the profile's `mods/`: `owner~name`.
@@ -1520,13 +1584,42 @@ fn forget_grants(dir: &Path, id: &str) -> Result<(), OpError> {
     Ok(())
 }
 
-/// A `.zip` unpacked with the game's archive reader and its rules (no path out of its folder, no link, the size
-/// caps) into a scratch folder of the cache: the folder.
+/// What the player's own `.zip` given to `mod import` may hold: as many files as an imported mod
+/// ([`crate::files::FILES_MAX`]), each at most `mod_store::FILE_MAX`, any number of bytes the disk has room for
+/// (`sources`' limits); the ratio, names and the rest are the archive's defaults. A package keeps the defaults.
+fn import_zip_limits() -> content::archive::Limits {
+    content::archive::Limits {
+        max_entries: u32::try_from(crate::files::FILES_MAX).unwrap_or(u32::MAX),
+        max_total: u64::MAX,
+        max_entry: mod_store::FILE_MAX,
+        ..content::archive::Limits::default()
+    }
+}
+
+/// The player's `.zip` read and checked whole by the archive reader with [`import_zip_limits`]: what
+/// [`unpack_zip`] unpacks.
+fn open_import_zip(path: &Path) -> Result<content::archive::Archive, OpError> {
+    content::archive::Archive::open(path, Some(&import_zip_limits()))
+        .map_err(|e| OpError::new("failed", format!("{}: {e}", path.display())))
+}
+
+/// A `.zip` unpacked with the game's archive reader and its rules (no path out of its folder, no link, each entry's
+/// compression ratio and declared size, [`import_zip_limits`]) into a scratch folder of the cache: the folder. Import
+/// takes a folder or a zip; a 7z or a RAR is extracted first (the launcher stages them into a folder).
 fn unpack_zip(env: &Env<'_, '_>, path: &Path) -> Result<PathBuf, OpError> {
     let bad = |e: &dyn std::fmt::Display| OpError::new("failed", format!("{}: {e}", path.display()));
-    let archive = content::archive::Archive::open(path, None).map_err(|e| bad(&e))?;
+    let archive = open_import_zip(path)?;
     let scratch = env.place().scratch();
     std::fs::create_dir_all(&scratch).map_err(|e| bad(&e))?;
+    // (room for the unpacked files on the cache's disk; the copy into the profile checks its own disk then,
+    // `import::Converted::write`, which sees this unpack when the two share one)
+    let size = (0..archive.count()).fold(0u64, |sum, i| sum.saturating_add(archive.size(i)));
+    if let Some(free) = game_files::disk::free_bytes(&scratch).filter(|&f| f < size) {
+        return Err(OpError::new(
+            "no_space",
+            format!("{}: unpacks to {size} bytes, {free} free on the cache's disk", path.display()),
+        ));
+    }
     archive.unpack(&scratch).map_err(|e| bad(&e))
 }
 
@@ -1596,8 +1689,7 @@ fn import_found(
         let before = present_hash(env, &dir, &made.id);
         let replaced = before.is_some();
         let off = switched_off(&dir, src)?;
-        write_files(&made.files, &to)?;
-        let sha256 = crate::hash::of_dir(&to).map_err(|e| OpError::new("failed", e.to_string()))?;
+        let sha256 = made.write(&to)?;
         add_manual(&dir, &made.id, &format!("mods/{}", made.folder))?;
         if off {
             profile::edit(&dir, |p| {

@@ -8,6 +8,8 @@
 
 /// The game's code (game/crates/game-core): its engine callbacks and the inline sites' functions.
 pub use game_core;
+/// The nn::os synchronization objects (game/crates/hos-sync): its `hos_sync_*` functions, which host/nn_os_sync.c calls.
+pub use hos_sync;
 /// The game side: `game/game.h`'s functions (game/crates/longshot-game), over every game crate.
 pub use longshot_game;
 /// RenHDrum (third_party/renhdrum): its `renhdrum_*` C ABI, which host/rumble_renhdrum.c calls.

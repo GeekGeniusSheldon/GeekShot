@@ -9,7 +9,7 @@ import { flags, update } from "longshot/game";
 import log from "longshot/log";
 
 // The flags to follow. These names are made up for the example: a real tracker takes its names from Longshot's
-// flag name list (spec 9.2), and this one only shows how.
+// flag name list (spec 9.2, docs/modding/flag-names.md), and this one only shows how.
 const GOALS = ["example.first-goal", "example.second-goal", "example.third-goal"];
 
 if (!has("game.flags.has") || !has("game.flags.get") || !has("game.update")) {

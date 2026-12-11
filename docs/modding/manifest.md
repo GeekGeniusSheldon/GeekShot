@@ -125,8 +125,8 @@ a mod naming itself, a default outside its own setting's bounds, and the reserve
 | `version` | string | yes | | This release's version, `major.minor.patch` ([Versions](#versions)) |
 | `license` | string | no | none | The licence, ideally an SPDX id (`MIT`, `GPL-3.0-or-later`). 1 to 128 bytes. The portal requires it |
 | `api` | string | with `runtime` or `sites` | none | The Modding API version the mod was written for, `major.minor` (`"0.3"`) |
-| `description` | string | no | none | What the mod does, a sentence or two (1 to 1024 bytes, no control characters): the launcher shows it when the mod is selected, and `mod publish` copies it into a repo's index. Longshot's built-in mods each have one |
-| `sourceCode` | string | no | none | Where the mod's source can be read: an `https://` web address (its folder in a repository, or its own repository), at most 1024 bytes, no spaces. The launcher links to it beside the licence, and `mod publish` copies it into a repo's index |
+| `description` | string | no | none | What the mod does, a sentence or two (1 to 1024 bytes, no control characters): the launcher shows it when the mod is selected, and a mods index copies it into its entry. Longshot's built-in mods each have one |
+| `sourceCode` | string | no | none | Where the mod's source can be read: an `https://` web address (its folder in a repository, or its own repository), at most 1024 bytes, no spaces. The launcher links to it beside the licence, and a mods index copies it into its entry |
 | `runtime` | string | no | none: a content-only mod | `"js"` is the only runtime. Leave it out for a mod that runs no code |
 | `entry` | string | with `runtime`, unless `content` | | The script that starts the mod, a path inside the mod: a TypeScript module (`"src/main.ts"`, `.tsx`, `.mts`), which the game compiles as it loads it, or a JavaScript one (`"main.js"`) |
 | `content` | string | no | none | The mod's content module, a `.ts`, `.tsx`, `.mts`, `.js` or `.mjs` file inside the mod, run once while the game starts to declare what the mod adds ([Content](content.md)). Only with `runtime`, and with `content.add` in `permissions` (or `content.patch`, for a module of [typed patches](content.md#typed-patches) alone). A mod with `content` and no `entry` adds its content and runs no script |
@@ -135,7 +135,7 @@ a mod naming itself, a default outside its own setting's bounds, and the reserve
 | `optionalPermissions` | array of strings | no | `[]` | What it may ask for while running. None may also be in `permissions` |
 | `dependencies` | array of strings | no | `[]` | Other mods and the Longshot release ([Dependencies](#dependencies)) |
 | `requires` | array of strings | no | `[]` | API features the mod cannot run without (`"player.state.life"`, the names `has()` takes: [the reference](reference.md#features)): parts joined by `.`, each a lower-case letter followed by letters, digits and `_` (`maxLife`). A game without one keeps the mod off and says which; `Longshot.exe mod types` turns them into the mod's TypeScript types (`types/longshot-env.d.ts`) |
-| `exports` | array of strings | no | `[]` | The names of the entry module's functions other mods may call (`import { f } from "mod:<id>"`, [mods together](mods-together.md)): JavaScript names (letters, digits, `_`, `$`, not starting with a digit), not `default`, at most 256. Only with `runtime` |
+| `exports` | array of strings | no | `[]` | The names of the entry module's functions other mods may call (`import { f } from "mod:<id>"`, [mods together](mods-together.md)): JavaScript names (letters, digits, `_`, `$`, not starting with a digit), not `default`, at most 1024. Only with `runtime` |
 | `net` | array of strings | no | `[]` | The servers the mod may reach ([the network](net.md)): `"wss://host[:port]"`, `"https://host[:port]"` (lower case, no path), or `"*"` for any. Each is also the permission `net:<origin>` (`net:*`), required unless `optionalPermissions` lists it. At most 64. Only with `runtime` |
 | `reads` | array of strings | no | `[]` | Other mods' settings the mod reads, read only: `"<mod id>:<setting id>"`, at most 32 ([settings](settings.md#another-mods-setting-reads)). Needs the permission `settings.read`, which needs it; the prompt and the Mods tab name each one. Only with `runtime` |
 | `ipc` | array of strings | no | `[]` | (Longshot's own system mods only, for now) the local endpoints the mod may connect to ([local IPC](ipc.md)): 1 to 32 patterns, `"unix:<path>"` or `"pipe:<name>"`, with `{a-b}` ranges and `$XDG_RUNTIME_DIR`, `$TMPDIR`, `$HOME`. Needs the permission `ipc`, which needs it. A player's mod naming either is refused. Only with `runtime` |
@@ -143,7 +143,7 @@ a mod naming itself, a default outside its own setting's bounds, and the reserve
 | `multiplayer` | string | no | `"local"` | Who in a room needs the mod: `"local"` (each player's choice), `"all"` (everyone, the same version), `"host"` (only the host). A mod with `state.write`, `items.grant`, `content.add`, `actors.spawn` or `actors.remove`, in either permission list, cannot be `"local"` |
 | `order` | string | no | `"normal"` | `"last"` keeps the mod at the bottom of the mod list ([loading last](#loading-last-order)) |
 | `saves` | string | no | `"shared"` | `"shared"` or `"separate"`: whether the mod's saves are the game's own slots or a set of their own |
-| `settings` | array of objects | no | `[]` | Declared settings, at most 64: each an object with an `id`, a `type` (`toggle`, `choice`, `slider`, `number`, `text`, `keybind`, `color`), a `label` and its type's fields, checked as [the settings guide](settings.md#declaring-them) says. One that breaks a rule refuses the manifest, naming the setting |
+| `settings` | array of objects | no | `[]` | Declared settings, at most 512: each an object with an `id`, a `type` (`toggle`, `choice`, `slider`, `number`, `text`, `keybind`, `color`), a `label` and its type's fields, checked as [the settings guide](settings.md#declaring-them) says. One that breaks a rule refuses the manifest, naming the setting |
 | `saveFlags` | array of objects | no | `[]` | The mod's own save flags, at most 256: each an `id` (1 to 64 of letters, digits, `.`, `_`, `-`), a `kind` (`switch` or `counter`), and for a counter `min` and `max` (whole numbers of 32 bits; 0 and 2147483647 when not given); `default` within them. Needs `storage`. Kept with the save slot in `storage.save` and read with `save.flags` ([storage.md](storage.md#save-flags)). One that breaks a rule refuses the manifest (field `saveFlags`) |
 | `defaultLanguage` | string | no | none | Which of the mod's languages fills in the others, a code like `"USen"` (two capitals, two lower-case letters) |
 | `gameLanguages` | array of objects | no | `[]` | Game languages the mod adds, at most 8: each an `id` (a language code none of the game's 16 is, `"sv"`, `"en-US-x-retold"`), a `name` (the Game language row's, 1 to 64 bytes) and a `base` (the game's language it is played in, `"en-US"`). Its texts are the mod's `languages/<id>/` ([game languages](i18n.md#game-languages)). Needs no permission and no `runtime` |
@@ -425,6 +425,10 @@ numbers). Pinned to `1.0.0`: `1.0.0` loads. Pinned to `3.0.0`: off, `version-not
 | `incompatible` | It names a loading mod incompatible (`!`) | that mod |
 | `claim` | Another loading mod claims something it claims | that mod |
 | `cycle` | Its dependencies order it after itself | the next mod in the cycle |
+
+The mod's page in the Mods tab shows the reason. A player with such a mod on at the game's start, or one whose script
+fails at its start, is also told as they start playing, in one short notice that says how many
+([the Mods tab system mod](../dev/reference/settings-declarations.md#the-mods-tab-system-mod)).
 
 ## For the launcher
 

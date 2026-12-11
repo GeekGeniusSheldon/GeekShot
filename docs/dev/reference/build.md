@@ -15,7 +15,7 @@ is in. The tree it builds from (`host/`, `gpu/vk/`, `third_party/`, `assets/`) i
 `LONGSHOT_ROOT`, the pack it carries, the checkout above the program.
 
 ```sh
-longshot-builder [play] [--profile <id | dir>] [--safe-start] [-- game args]   # the profile's game, built first when it must be (below)
+longshot-builder [play] [--profile <id | dir>] [--safe-start] [--benchmark ...] [-- game args]   # the profile's game, built first when it must be (below)
 longshot-builder build --profile <id | dir> [--game <file.nup>] [settings]     # the settings written to the profile, its game folder made current
 longshot-builder check --game <file.nup>                         # the supported build? (exit 0: yes; 1: no)
 longshot-builder verify (--profile <id | dir> | --out <game folder>) [--repair]   # its files checked against what the build put there
@@ -417,6 +417,19 @@ With `--set <mod id>:<key>=<value>` (before a `--`, as many as wanted), the game
 (`build_driver::play::SET_VAR`), those settings joined with `,` (a comma of a value as `\,`): each holds for that play
 alone, over the player's, and is never written ([system mods](../../modding/system-mods.md#a-setting-for-one-run-longshot_set)).
 
+With `--benchmark [--passes N] [--preset 720p|1080p|1440p|4k] [--benchmark-out FILE]` (before a `--`), the game of
+that play runs the built-in benchmark (#2501, [game/mods/benchmark](../../../game/mods/benchmark/README.md)): its first
+start alone is given **`LONGSHOT_BENCHMARK=cli`**, `LONGSHOT_BENCHMARK_PASSES` (1 to 10, default 1) and
+`LONGSHOT_BENCHMARK_PRESET` (empty: the player's settings), all three `ONE_OFF_VARS`, and `LONGSHOT_SET` with Skip
+opening on, V-Sync off and no frame rate cap (every run), and the preset's settings (its `output_res`, no upscaler, no
+dynamic resolution, 100%, no frame generation) after any `--set`. Once the game ends the builder reads the run's log for the game's last
+`benchmark: result <JSON>` line and prints its table (exit 0; the JSON to `--benchmark-out` too), or its
+`benchmark: stopped: <why>` (exit 1), or says none came (exit 1). The menu's Run benchmark asks through a file instead:
+the game writes `<profile>/saves/save/.benchmark-request.json` (`{"format":1,"passes":1,"preset":"1080p"}`) and asks
+for Restart now; at every start (play's and `game`'s) the builder takes the file, deleting it first (a crash never runs
+it again), and gives that start `LONGSHOT_BENCHMARK=menu` and the rest the same way (`longshot-builder`'s
+`benchmark.rs`).
+
 ### One copy per profile
 
 Play holds its profile while it builds and while the game runs, `build --profile` while it builds (a build and a
@@ -482,9 +495,12 @@ linux-x64|windows-x64] [--output json|text]` installs a release's `longshot-buil
 manifest's stamps). The launcher calls it for every version it installs; the steps and the delta rules are
 [releases](releases.md#deltas-applied)'s:
 
-1. The forge's published releases listed (`https://git.magicbean.dev/api/v1/repos/MagicBeanDev/Longshot/releases`,
-   50 a page), asked of `git-cdn.magicbean.dev` first, then of git.magicbean.dev itself; `stable` and `nightly` are
-   their channel's newest, a tag not in the list is asked for by its tag.
+1. The published releases listed: the release mirror's `https://releases.magicbean.dev/MagicBeanDev/Longshot/releases.json`
+   first (one file, no Worker in front; MagicBeanDev/Release's `scripts/mirror.py` writes it after each release),
+   else the forge's (`https://git.magicbean.dev/api/v1/repos/MagicBeanDev/Longshot/releases`, 50 a page), asked of
+   `git-cdn.magicbean.dev` first, then of git.magicbean.dev itself; `stable` and `nightly` are their channel's newest,
+   a tag not in the list is asked for by its tag. A release taken from the mirror's list is confirmed with
+   git.magicbean.dev itself before it is installed: one the forge no longer publishes is refused (`no_such_release`).
 2. Its `SHA256SUMS` checked against `SHA256SUMS.sig` with the release key the builder carries
    (`scripts/release_keys.json`; `LONGSHOT_LAUNCHER_TRUST` or `LONGSHOT_TRUST` naming one more PEM key, for a test
    release).
@@ -498,7 +514,10 @@ manifest's stamps). The launcher calls it for every version it installs; the ste
 
 Every download is an anonymous `GET` over https by the system's curl (Windows' own `System32\curl.exe`), redirects
 followed over https only; no token or cookie is sent, so none can follow a redirect to the forge's storage.
-`LONGSHOT_NO_CDN=1` (or `LONGSHOT_LAUNCHER_NO_CDN=1`) asks git.magicbean.dev alone. It is cancellable (the progress
+`LONGSHOT_NO_CDN=1` (or `LONGSHOT_LAUNCHER_NO_CDN=1`) asks git.magicbean.dev alone. A file linked on the mirror that
+fails is asked of the forge's same path (edge first); `LONGSHOT_NO_MIRROR=1` (or `LONGSHOT_LAUNCHER_NO_MIRROR=1`) skips the mirror, and so do the CDN switches: with those,
+git.magicbean.dev alone. The forge has 10 seconds to confirm a release taken from the mirror's list: a 404, a
+draft or another release answered refuse it; a timeout or another HTTP error leaves the mirror's signed release taken. It is cancellable (the progress
 window's Cancel in the builder's windows; a launcher ends the process, and the next fetch clears what was left). With
 `--output json` it says `fetch_progress` events, its `log` lines (which delta, why a fall back), then `fetched` or an
 `error` ([events](build-events.md#the-events)). Exit status 0 done, 1 stopped.
@@ -647,7 +666,7 @@ builder {"event":"progress","id":7,"fraction":0.4,"text":"..."}
   | `restart` | `build`, true or false | notes it; the game then exits normally and the builder starts it again ([as above](#building-again-for-the-game)) | `build`: whether it builds first |
   | `cancel` | `id` | stops that pending request, which answers `cancelled` | whether one was pending |
   | `open` | `what` alone | a link, or a log's or a bug report's file or folder, opened on the desktop by [the sandbox's rule](sandbox.md#what-the-builder-does-for-the-game) | `refused`, `busy` within a second of the last, `failed` |
-  | `trust` | `id`, `key`, `value` | a change of the profile's `trust.json` kept only when it narrows the file, a grant taken back, in the entry of the copy of the mod the builder finds in the profile itself (its `"from"`; `api::loader::trust::record`, under the edit lock; [the trust file](sandbox.md#the-trust-file)) | a widening `refused`, a mod the profile has no copy of `refused`, a 257th change a run `busy` |
+  | `trust` | `id`, `key`, `value`, `from`, `until` | a change of the profile's `trust.json` kept only when it narrows the file, a grant taken back, in the entry of the copy of the mod the builder finds in the profile itself (its `"from"`; `api::loader::trust::record_for`, under the edit lock; [the trust file](sandbox.md#the-trust-file)), and only when that is the copy `from` names, the one the game loaded; no `from`, an older game's request, bound to the builder's copy as before. `until` is the deadline to start the change's write (Unix ms, 4 s after the game sent it; the game waits 5 s for the answer): no write starts after it, the lock waited for no longer, the time checked again after the profile's read and once the write's `.bak` is flushed, before the file is touched (`launcher_profile::write_in_place_if`). A write started by then is not called back and may end after `until`. The game says the change kept only when it has the reply as its 5 s wait ends: it takes a reply already queued before it looks at the clock (`Link::wait_for`), so one queued just past the 5 s may count, a true answer. A reply that comes later, even for a write that ended in time, is said not kept while the file holds the change: the grant taken back, the player's own change | `late` past `until` (the file left as it is), `stale` when the builder finds another copy than `from` (checked first: the file left as it is), a widening `refused`, a mod the profile has no copy of `refused`, a 257th change a run `busy` |
   | `perf_send` | `path` alone | a summary in the game folder's `perf_pending/` posted to the stamp's `perf_reports=`, on a thread of its own | `{"status"}`; `none` without an address, `busy` while one is in flight or past 64 a run |
   | `save_download` | `name`, `show`; Windows `handle` | a file of the game's (Linux: a memory file beside the frame) saved in the Downloads folder | `{"where", "dir"}`; `busy` within 2 s or past 16 a run |
   | `bug_report` | `version`, `gpu`, `options` (each at most 16 KiB); the picture as `save_download`'s file, Windows `handle` | the Insert menu's Bug report written in `bug-reports/<date>_<time>/` and its folder opened (`build_driver::bug_report`), on a thread of its own | `{"dir"}`; `busy` within 2 s of the last or past 16 a run |
@@ -661,7 +680,8 @@ builder {"event":"progress","id":7,"fraction":0.4,"text":"..."}
   it answers `mod_tooling_missing` to all. A name that can't be an op (`[a-z0-9_]`, up to 32) is `unknown_op`.
 - Codes: `unknown_op`, `bad_args` (not a JSON object, no op or id, `args` not an object), `refused` (no `hello` first, a
   version it does not speak, a message over the limit or a broken frame: then the channel closes), `busy` (16 requests wait for answers: more
-  is `busy`; the edit lock held), `cancelled`, `not_found`, `mod_tooling_missing`.
+  is `busy`; the edit lock held), `cancelled`, `not_found`, `stale` (`trust`'s copy no longer the profile's),
+  `late` (`trust`'s write not started by its `until`), `mod_tooling_missing`.
 - Events, unasked: `profile_changed` (profile.json changed since the builder last said anything: checked on each request,
   and not told for the game's own `set_mods`), `progress` and `done` (with the request's `id`).
 
@@ -730,7 +750,7 @@ longshot-builder from-source --self --archive <file.tar.gz> ...                 
 | Option | What it does |
 |---|---|
 | `--commit <40 hex>` | The commit, by its full hash: its archive is downloaded from `<--url>/archive/<commit>.tar.gz`. With `--archive`, the commit the archive must name |
-| `--url <base>` | The repository, as Forgejo's API names it (https only). Default `https://git.magicbean.dev/api/v1/repos/MagicBeanDev/Longshot` (the web page's own `/archive/` is not served for a commit) |
+| `--url <base>` | The repository, as Forgejo's API names it (https only). Default `https://git.magicbean.dev/api/v1/repos/MagicBeanDev/Longshot` (the web page's own `/archive/` is not served for a commit). Not with `--archive`, but for `--self --archive <file> --commit <40 hex>`: the hand-off of a `--commit` build, whose `source.json` then names the archive's URL as its `from`. A commit whose builder is older than that hand-off's check (main 238971531 and before) refuses it (exit 2, `--url goes with --commit alone`): for such a commit, download `<--url>/archive/<commit>.tar.gz` and give `--archive <file> --commit <40 hex>` without `--url`, which hands over no `--url` (its `source.json` then says `archive` as its `from`) |
 | `--archive <file>` | The commit's archive (git archive's `.tar.gz`, the commit in its pax header), given instead |
 | `--self` | This program is that commit's own builder, just compiled (by the launcher, or by a `from-source` without it): the version is made of it, and nothing compiles it again. Refused by a builder that carries a pack already |
 | `--out <folder>` | The version folder: its `Longshot` (Linux) or `Longshot.exe` (Windows, a windowed program) and `source.json`; anything else in it (`builds/`, `profile/`, `cache/`) is kept |
@@ -970,7 +990,7 @@ winning over its variable. Every other variable here is a developer's or a test'
 | `LONGSHOT_FP_NAN_MID=1` | The hot units' float slow paths with a middle path ([the lift](#the-lift-switches), below; off by default since 2026-11-29); `LONGSHOT_FP_NAN_MID_SKIP=<entries>` leaves those functions out of it |
 | `LONGSHOT_FP_NATIVE=0` | Every float add, subtract, multiply, divide, fused multiply-add and square root keeps its check for a NaN or a subnormal, as before the switch ([the lift](#the-lift-switches), below). On by default (unset, `1` or any word but an off one) |
 | `LONGSHOT_WATCH_STORES=1` | (development) Every guest store the lift writes tests the write-watch's range, for the control bridge's `watch` ([reverse engineering](reverse-engineering.md#the-write-watch); `dev.py rt --re` sets it). Off (unset, or anything but `1`), the IR and every key are as without it. Never measured |
-| `RX_MARCH=<level>` | The game's CPU level. Default: this PC's CPU (`-march=native`); `cpu_unknown` when clang cannot say what that is. A release's build (its tools' `BUILD_ORIGIN` `release`) on a CPU without x86-64-v3 (as LLVM defines it: AVX, AVX2, BMI1, BMI2, F16C, FMA, LZCNT, MOVBE, XSAVE and v2's) fails with `cpu_too_old`; a build from source (a checkout, `from-source`) on such a CPU is built at native, its third-party code too, without the prebuilt set. `RX_MARCH` is not checked |
+| `RX_MARCH=<level>` | The game's CPU level. Default: this PC's CPU (`-march=native`); `cpu_unknown` when clang cannot say what that is. A release's build (its tools' `BUILD_ORIGIN` `release`) on a CPU without x86-64-v3 (as LLVM defines it: AVX, AVX2, BMI1, BMI2, F16C, FMA, LZCNT, MOVBE, XSAVE and v2's) fails with `cpu_too_old`; a build from source (a checkout, `from-source`) on such a CPU is built at native, its third-party code too, without the prebuilt set. A build from source's carried game Rust (`from-source`) compiles the cloth's kernels at `RX_MARCH`'s level, else this PC's x86-64 level (`LONGSHOT_CLOTH_CPU`), fixed when the version folder is made: a later game build at a lower level, or the folder moved to an older PC, keeps them. `RX_MARCH` is not checked |
 | `RX_VK_PGO=gen\|<file>` | The renderer counts branches for a profile, or builds with this one. Default: `assets/profiles/longshot_vk.profdata.xz` ([recording one](../developing.md#record-the-renderers-play-profile)) |
 | `RX_VK_LTO=0` | The renderer's own files built each on its own, not as ThinLTO bitcode optimised together at its link. Default: ThinLTO on Linux (Market, RTX 3090: +0.7 % fps at 720p, +1.2 % at 4K, the link ~5 s longer on 24 threads); Windows builds file by file |
 | `RX_RELEASE=1` | A release build: no console window, shaders prepared before the title. `build`, play's builds and `dev build` always are; `dev compile` only with it |

@@ -45,6 +45,9 @@ pub struct MovieCam {
     pub dpitch: f32,
     /// The camera's update within frame `f`.
     pub i: u32,
+    /// Playing: the recording's view was written into the camera's block at this update, so the mouse camera takes
+    /// the block's angles as its own.
+    pub put: u32,
 }
 
 /// One menu choice of an input recording's (`MovieMenu` of `host/input_movie.h`).

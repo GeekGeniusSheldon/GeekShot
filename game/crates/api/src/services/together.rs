@@ -39,7 +39,7 @@ pub const LISTENS: usize = 256;
 /// Registries in all.
 pub const REGISTRIES: usize = 4096;
 /// Registries one mod makes.
-pub const REGS_A_MOD: usize = 16;
+pub const REGS_A_MOD: usize = 64;
 /// One mod's entries in all registries together, as JSON.
 pub const REG_BYTES: usize = 1 << 20;
 /// Entries one mod has in one registry.

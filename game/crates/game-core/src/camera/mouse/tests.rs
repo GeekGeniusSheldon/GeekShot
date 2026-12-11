@@ -509,6 +509,30 @@ fn a_recording_takes_the_decisions_down_and_a_replay_gives_them_back() {
 }
 
 #[test]
+fn a_replays_put_back_view_is_the_mouses_new_start() {
+    let mut t = T::new();
+    state(CAM, 4);
+    t.h.movie = 1;
+    t.h.play = Cam { native: 1, free: 1, ..Cam::default() };
+    t.seed_at(0.0, 10.0);
+    // (the replay's own angles drifted from the recording's: HOS_INPUT_SYNC writes the recording's into the block)
+    putf(CAM + 0x1a4, 16.0);
+    putf(CAM + 0x18c, 2.0);
+    t.frame(0, 0);
+    assert!(near(yaw(), 10.0) && near(pitch(), 0.0), "not put: the angles held are put back over the block's");
+    putf(CAM + 0x1a4, 16.0);
+    putf(CAM + 0x18c, 2.0);
+    t.h.play.put = 1;
+    t.frame(0, 0);
+    assert!(near(yaw(), 16.0) && near(pitch(), 2.0), "put: the recording's view is kept: {} {}", yaw(), pitch());
+    // (and the recording's turns go on from it)
+    t.h.play = Cam { native: 1, free: 1, moved: 1, dyaw: 1.0, dpitch: 0.5, ..Cam::default() };
+    putf(CAM + 0x1a4, -50.0);
+    t.frame(0, 0);
+    assert!(near(yaw(), 15.0) && near(pitch(), 2.5), "the turn from the put view: {} {}", yaw(), pitch());
+}
+
+#[test]
 fn the_maths_match_the_c() {
     // (float)((-dx) * (0.1 * sens)), f64 product then one rounding to f32)
     assert_eq!(turn(10, 4, 1.0, false, false), ((10.0 * 0.1f64) as f32, (4.0 * 0.1f64) as f32));

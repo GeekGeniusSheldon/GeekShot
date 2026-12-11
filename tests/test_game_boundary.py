@@ -27,6 +27,9 @@ import os
 import re
 from pathlib import Path
 
+# (the trees it walks: a change anywhere in them can cross the boundary without naming a file this check names)
+RUN_ALL_READS = ["host/**", "gpu/**", "game/**"]
+
 ROOT = Path(__file__).resolve().parents[1]
 SOURCES = (".c", ".cc", ".cpp", ".h", ".hh", ".hpp", ".inc", ".inl", ".def")
 # (third-party code the renderer compiles: not Longshot's, and none of it is the game's)

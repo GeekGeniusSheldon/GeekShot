@@ -1058,5 +1058,21 @@
  "Sharper: a good floor at 1440p and above.": "より鮮明: 1440p 以上に適した下限。",
  "Lets the renderer adjust the 3D resolution automatically between the configured minimum (50% by default) and 100% (92% with DLSS, FSR 4 and XeSS, whose 100% is their Native AA) when the GPU is busy, including with frame generation.": "GPU の負荷が高いとき、設定した最小値（既定 50%）から 100%（DLSS、FSR 4、XeSS では 92%。それらの 100% は Native AA）の間で 3D 解像度を自動で調整します。フレーム生成中も有効です。",
  "The frame rate Dynamic resolution holds, frame generation's frames not counted, never above the Game frame rate cap. Auto: the cap (with V-Sync, no higher than the display's refresh), or the display's refresh when Uncapped.": "動的解像度が保つフレームレート（フレーム生成のフレームは数えず、ゲームのフレームレート上限を超えません）。自動：上限（V-Sync 時はディスプレイのリフレッシュレート以下）、上限なしではディスプレイのリフレッシュレート。",
- "Game's own goes no lower than 50%, so Dynamic resolution stops at 50% here. 33% works with the other upscalers, 42% with all but NVIDIA DLSS.": "ゲーム標準は 50% より下がらないため、ここでは動的解像度は 50% で止まります。33% は他のアップスケーラーで、42% は NVIDIA DLSS 以外で使えます。"
+ "Game's own goes no lower than 50%, so Dynamic resolution stops at 50% here. 33% works with the other upscalers, 42% with all but NVIDIA DLSS.": "ゲーム標準は 50% より下がらないため、ここでは動的解像度は 50% で止まります。33% は他のアップスケーラーで、42% は NVIDIA DLSS 以外で使えます。",
+ "Benchmark": "ベンチマーク",
+ "Benchmark settings": "ベンチマークの設定",
+ "Your settings": "あなたの設定",
+ "Your own graphics settings, as they are now (V-Sync off and no frame rate cap, as for every benchmark).": "現在のグラフィック設定そのまま（すべてのベンチマークと同じく、垂直同期オフ、フレームレート上限なし）。",
+ "The settings Run benchmark measures with: yours, or one of the presets for comparing PCs. A preset holds for the benchmark alone; every benchmark runs with V-Sync off and no frame rate cap.": "ベンチマーク実行で計測に使う設定：あなたの設定、またはPCを比べるためのプリセット。プリセットはベンチマークの間だけ有効です。すべてのベンチマークは垂直同期オフ、フレームレート上限なしで実行されます。",
+ "Run benchmark": "ベンチマークを実行",
+ "Run": "実行",
+ "The game starts again into a new game of its own (your saves are not opened), runs through the Market, Hyrule Field and Zora's Domain, then starts again into your game and shows the results. About three minutes.": "ゲームが専用の新しいゲームで再起動し（あなたのセーブデータは開かれません）、城下町、ハイラル平原、ゾーラの里を回ってから、あなたのゲームで再起動して結果を表示します。約3分。",
+ "The game starts again into the benchmark, then back into your game. Unsaved progress is lost. Run it?": "ゲームはベンチマークで再起動し、その後あなたのゲームに戻ります。保存していない進行状況は失われます。実行しますか？",
+ "Last results": "前回の結果",
+ "Show": "表示",
+ "Shows the results of the last benchmark.": "前回のベンチマークの結果を表示します。",
+ "1280x720, with no upscaler and no frame generation. Your own settings are not changed.": "1280x720、アップスケーラーなし、フレーム生成なし。あなたの設定は変わりません。",
+ "1920x1080, with no upscaler and no frame generation. Your own settings are not changed.": "1920x1080、アップスケーラーなし、フレーム生成なし。あなたの設定は変わりません。",
+ "2560x1440, with no upscaler and no frame generation. Your own settings are not changed.": "2560x1440、アップスケーラーなし、フレーム生成なし。あなたの設定は変わりません。",
+ "3840x2160, with no upscaler and no frame generation. Your own settings are not changed.": "3840x2160、アップスケーラーなし、フレーム生成なし。あなたの設定は変わりません。"
 }

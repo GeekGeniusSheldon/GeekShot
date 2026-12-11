@@ -327,7 +327,7 @@ fn is_fields(cx: &Context, v: &Val) -> bool {
 
 /// A record argument (an options record: `player.set`'s changes) as its fields by name, each converted as an argument
 /// is; a field holding `undefined` left out (as TypeScript's optional fields are); a field that is itself such an object
-/// a record too, at most 4 deep. Anything that is not such an object goes as any argument does, and the thunk refuses
+/// a record too, at most 4 deep; a field that is an array a list ([`items_of`]). Anything that is not such an object goes as any argument does, and the thunk refuses
 /// it. Refused here: more than 16 fields, or records deeper than that.
 pub(crate) fn to_fields(m: &ModState, v: &Val) -> JsResult<Arg> {
     fields_at(m, v, 0)
@@ -362,6 +362,31 @@ pub(crate) fn to_record_list(m: &ModState, v: &Val) -> JsResult<Arg> {
 /// The most items a list-of-records argument holds.
 const RECORD_LIST: usize = 256;
 
+/// The most items a list inside a record holds (a filter's `flags`: `flags.getMany` takes as many names).
+const FIELD_LIST: usize = 4096;
+
+/// An array that is a record's field (`list<string>`: `flagsChanged`'s filter's `flags`): each item converted as an
+/// argument is, at most `FIELD_LIST` of them, no holes. The thunk checks the items' type.
+fn items_of(m: &ModState, v: &Val) -> JsResult<Arg> {
+    let cx = &m.cx;
+    let n = usize::try_from(cx.length(v)?).unwrap_or(usize::MAX);
+    if n > FIELD_LIST {
+        return Ok(Arg::Refused(format!("is a list of more than {FIELD_LIST} items")));
+    }
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        let a = cx.atom_index(u32::try_from(i).unwrap_or(u32::MAX))?;
+        if !cx.has_atom(v, &a)? {
+            return Ok(Arg::Refused(format!("has a hole at {i}")));
+        }
+        match to_value(m, &cx.get_atom(v, &a)?)? {
+            Arg::Ok(val) => out.push(val),
+            Arg::Refused(why) => return Ok(Arg::Refused(format!("[{i}] {why}"))),
+        }
+    }
+    Ok(Arg::Ok(Value::List(out)))
+}
+
 fn fields_at(m: &ModState, v: &Val, depth: usize) -> JsResult<Arg> {
     let cx = &m.cx;
     if !is_fields(cx, v) {
@@ -382,6 +407,13 @@ fn fields_at(m: &ModState, v: &Val, depth: usize) -> JsResult<Arg> {
         let Ok(name) = k.name else {
             return Ok(Arg::Refused("has a field whose name has a lone surrogate".into()));
         };
+        if cx.is_array(&e) && !cx.is_proxy(&e) {
+            match items_of(m, &e)? {
+                Arg::Ok(val) => out.push((name, val)),
+                Arg::Refused(why) => return Ok(Arg::Refused(format!("{name} {why}"))),
+            }
+            continue;
+        }
         match fields_at(m, &e, depth + 1)? {
             Arg::Ok(val) => out.push((name, val)),
             Arg::Refused(why) => return Ok(Arg::Refused(why)),

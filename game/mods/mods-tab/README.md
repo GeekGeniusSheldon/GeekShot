@@ -5,6 +5,9 @@ and the permission prompt, from the loader (`longshot/mods-host`), drawn with th
 slot `mods` of `system/menu`). docs/dev/reference/settings-declarations.md, The Mods tab system mod. The menu's search
 leads here by the event `system/menu:goto` (the same page, The menu's search).
 
+It also tells the player, once, as play begins, that mods of theirs did not load or start (one notice, `longshot/ui`'s
+`notify`; the same page, The notice at the start).
+
 - `src/main.tsx`: the drawing (`longshot/ui` and its kit); `src/view.ts`: the texts and rules it draws by (pure), its
   own words in the menu's language through `longshot/i18n`'s `t`.
 - `test/`: its tests, `Longshot.exe mod test game/mods/mods-tab` (also run by `cargo test -p modtool`).

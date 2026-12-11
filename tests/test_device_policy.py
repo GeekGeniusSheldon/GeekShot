@@ -48,7 +48,7 @@ amd_retry_no_optimizer amd_cloth_no_optimizer fault_gate_serial task_mesh_fallba
 pcache_fetch_lock split_before_draw astc_on_cpu inline_deku_web_loads networks_left_out dma_buf_imports nv_checkpoints
 maxwell_bc4_pass_split
 allowance_at_count_rule
-mirrors ub_snapshot split_ub_flush native_float_add warp64 mesh_shared_warp batch_submits mma_unroll_try mma_stage_b_try global_table_loop occ_copy
+mirrors ub_snapshot split_ub_flush native_float_add warp64 mesh_shared_warp batch_submits mma_unroll_try mma_stage_b_try cached_page_table global_table_loop occ_copy
 intel_side_by_side_auto fsr4_tune fsr4_arrays_to_buffer fsr4_postpass_wave64 fsr4_compact_builds gpu_clock_adapt readback_late_newest acquire_ahead present_gate vsync_auto_fifo pcache_small_pc bc_small_runs small_vram_textures astc_bc_all
 room_in_blocks_rule squeeze_damped linux_hold_caps_budget dlss_cnn auto_render_third rtx rdna4 threaded_auto_render
 threaded_auto_recorder drop_modules_small_ram native_zstd_keep_core""".split()
@@ -182,7 +182,7 @@ PCS = [
          on="bc_small_runs acquire_ahead fetch_bounds networks_left_out gather_offset position_invariant dma_buf_imports allowance_at_count_rule mirrors "
             "split_ub_flush warp64 mma_unroll_try fsr4_tune astc_bc_all room_in_blocks_rule squeeze_damped "
             "dlss_cnn threaded_auto_render threaded_auto_recorder drop_modules_small_ram",
-         num=(0, 2, 50000, 1, 85, 4, 4778, 2048, 666, 125, 1000, -1, 256, 24, 32, 16, 97, 1, 2, 2, 4, 4, 2, 0)),
+         num=(0, 2, 50000, 1, 85, 4, 4778, 2048, 666, 125, 1000, -1, 256, 12, 32, 16, 97, 1, 2, 2, 4, 4, 2, 0)),
     # (corrected: batched submits are on. Vega is GFX9, not GCN 1-4: it has 16-bit stage inputs, which is the one
     # definition of GCN (DeviceFacts::radv_gcn); batch_on's own, no stage pinned to 32 lanes and 64-lane waves, took it
     # for GCN and left them off. Nothing was measured on Vega either way. Its CPU here has 8 cores without SMT: Threaded
@@ -586,6 +586,13 @@ RULES = [
     ("(long long)policy_rule::native_fadd_listed(VK_DRIVER_ID_AMD_PROPRIETARY, 0x7550, 0xFFFFFFFFu, true)", 0),
     ("(long long)[] { DeviceFacts f{}; f.driver_id = VK_DRIVER_ID_AMD_PROPRIETARY; f.device_id = 0x1114; f.driver_version = 0x8001a0; f.float32_atomic_add = true; f.windows = false; return device_policy(f).native_float_add; }()", 0),
     ("(long long)[] { DeviceFacts f{}; f.driver_id = VK_DRIVER_ID_AMD_PROPRIETARY; f.device_id = 0x1114; f.driver_version = 0x8001a0; f.float32_atomic_add = true; f.windows = true; return device_policy(f).native_float_add; }()", 1),
+    *[("(long long)[] { DeviceFacts f{}; f.driver_id = VK_DRIVER_ID_MESA_RADV; f.device_id = 0x73ff; "
+       'f.device_name = "AMD Radeon RX 6600 XT (RADV NAVI23)"; f.driver_version = 0x6803001; '
+       f"f.device_type = VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU; {change} return device_policy(f).cached_page_table; }}()", expected)
+      for change, expected in [("", 1), ("f.rebar = true;", 0), ('f.device_name = "AMD Radeon RX 6600M (RADV NAVI23)";', 0),
+                               ("++f.driver_version;", 0), ("f.device_id = 0x73bf;", 0),
+                               ("f.device_type = VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;", 0),
+                               ("f.driver_id = VK_DRIVER_ID_AMD_PROPRIETARY;", 0)]],
     # (equal_depth_bias: 0 on discrete Battlemage 0xE2xx and Mesa ANV; 64 on older/integrated Intel Windows families)
     ("(long long)policy_rule::equal_depth_bias(VK_DRIVER_ID_INTEL_PROPRIETARY_WINDOWS, 0xE20Cu)", 0),
     ("(long long)policy_rule::equal_depth_bias(VK_DRIVER_ID_INTEL_PROPRIETARY_WINDOWS, 0xE20Bu)", 0),
@@ -620,6 +627,9 @@ RULES = [
     # asked, nor on another APU Steam runs as a Deck (SteamDeck=1). vk_gpu_clock.cpp reads it, below)
     ("(long long)[] { DeviceFacts f{}; f.vendor_id = 0x1002; f.device_type = VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU; f.driver_id = VK_DRIVER_ID_MESA_RADV; f.device_name = \"AMD Custom GPU 0932 (RADV VANGOGH)\"; return device_policy(f).gpu_clock_adapt; }()", 1),
     ("(long long)[] { DeviceFacts f{}; f.vendor_id = 0x1002; f.device_type = VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU; f.driver_id = VK_DRIVER_ID_MESA_RADV; f.device_name = \"AMD Custom GPU 0405 (RADV VANGOGH)\"; return device_policy(f).gpu_clock_adapt; }()", 1),
+    # (nothing keys on the PCI id, as gpu_clock.h deck_variant says: the OLED's 0x1435 under a name that is not a Deck's is
+    # not the Deck for Auto's rule nor as a handheld, so the readback and the clock stay as they were for it)
+    ("(long long)[] { DeviceFacts f{}; f.vendor_id = 0x1002; f.device_id = 0x1435; f.device_type = VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU; f.driver_id = VK_DRIVER_ID_MESA_RADV; f.device_name = \"AMD Unknown (RADV VANGOGH)\"; return device_policy(f).gpu_clock_adapt || f.handheld(); }()", 0),
     ("(long long)[] { DeviceFacts f{}; f.vendor_id = 0x1002; f.device_type = VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU; f.driver_id = VK_DRIVER_ID_AMD_PROPRIETARY; f.device_name = \"AMD Custom GPU 0932\"; f.windows = true; return device_policy(f).gpu_clock_adapt; }()", 0),
     ("(long long)[] { DeviceFacts f{}; f.vendor_id = 0x1002; f.device_type = VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU; f.driver_id = VK_DRIVER_ID_AMD_PROPRIETARY; f.device_name = \"AMD Custom GPU 0405\"; f.windows = true; return device_policy(f).gpu_clock_adapt; }()", 0),
     ("(long long)[] { DeviceFacts f{}; f.vendor_id = 0x1002; f.device_type = VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU; f.driver_id = VK_DRIVER_ID_MESA_RADV; f.device_name = \"AMD Radeon 780M (RADV PHOENIX)\"; f.steam_deck_env = true; return device_policy(f).gpu_clock_adapt; }()", 0),

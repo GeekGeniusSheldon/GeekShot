@@ -2,7 +2,7 @@
 // changes? and its countdown, from its status), and the menu's asking (a row's `confirm`, a binding another control
 // uses: Rebind or Cancel); and the power menu's dialog (Save, Restart, Quit).
 
-import { Text, useEffect } from "longshot/ui";
+import { Text, styles, useEffect } from "longshot/ui";
 import type { UiNode } from "longshot/ui";
 import { Button, Column, Note, Page, PageBody, Row, Section } from "longshot/ui/kit";
 import * as host from "longshot/settings-host";
@@ -12,6 +12,9 @@ import { listOf, questionOf } from "./view.ts";
 import type { Asking, Power } from "./view.ts";
 import { settle, st } from "./shared.ts";
 import type { Go } from "./shared.ts";
+
+/** (the buttons set apart from the text above them) */
+const own = styles({ answers: { margin: { top: "$space.3" } } });
 
 /** A question in the page's stead: its title, its text, a line under it, and its buttons, side by side or (`stacked`)
  *  one under another. */
@@ -23,8 +26,8 @@ function Question({ title, text, hint, stacked, children }: { title: string; tex
         <Section title={title} collapsible={false}>
           <Note>{text}</Note>
           {hint ? <Note tone="muted">{hint}</Note> : null}
-          {stacked ? <Column gap="$space.1" style={st.line}>{children}</Column>
-            : <Row style={st.line}>{children}</Row>}
+          {stacked ? <Column gap="$space.1" style={[st.line, own.answers]}>{children}</Column>
+            : <Row style={[st.line, own.answers]}>{children}</Row>}
         </Section>
       </PageBody>
     </Page>

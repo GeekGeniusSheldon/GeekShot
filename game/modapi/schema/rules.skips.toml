@@ -16,7 +16,7 @@ since = "0.1"
 permission = "state.write"
 contexts = ["mod"]
 doc = """Skips an event from the next frame (the skips are handed to the game at the frame's serial point, after \
-`update`) until the rule is removed or the mod stops. Several mods' skips add up; a mod has at most 64 at once. The \
+`update`) until the rule is removed or the mod stops. Several mods' skips add up; a mod has at most 256 at once, the mods together 256. The \
 log says when an event a mod skips is asked for."""
 params = [{ name = "rule", type = "SkipRule", doc = "The skip: which event." }]
 returns = { type = "Rule", doc = "The skip, to remove later (`remove()` of `longshot/rules`, or `using`)." }

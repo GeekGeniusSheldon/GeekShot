@@ -12,9 +12,13 @@ from pathlib import Path
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 
-RUN_ALL_ARGS = ["--cxx", "{cxx}", "--headers", "{spirv_headers}"]
+sys.path.insert(0, str(Path(__file__).resolve().parent))   # (python -I leaves this folder off the path)
+import check_libs  # noqa: E402
+
+RUN_ALL_ARGS = ["--cxx", "{cxx}", "--headers", "{spirv_headers}", "--lib", "{lib:sirit}"]
 
 ROOT = Path(__file__).resolve().parents[1]
 VK = ROOT / "gpu" / "vk"
@@ -236,6 +240,7 @@ def check(name, ops, serialized):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--headers", type=Path, required=True)
+    parser.add_argument("--lib", help="libsirit.a (tests/check_libs.py; built here when not given)")
     parser.add_argument("--cxx", default="g++")
     parser.add_argument("--spirv-val", default=None)
     args = parser.parse_args()
@@ -282,7 +287,7 @@ def main():
                     flags += ["-fuse-ld=lld", "-B" + str(Path(link).parent), "-Wl,/nodefaultlib:oldnames"]
         r = subprocess.run([args.cxx, *flags, "-std=c++20", "-O1", "-I" + str(sirit / "include"), "-I" + str(sirit / "src"),
                             "-I" + str(args.headers), "-I" + str(VK / "eden"), "-I" + str(VK / "compat"), str(cpp),
-                            *map(str, sorted((sirit / "src").rglob("*.cpp"))), "-o", str(exe)],
+                            *check_libs.inputs("sirit", args.cxx, args.headers, given=args.lib), "-o", str(exe)],
                            capture_output=True, text=True, timeout=600)
         if r.returncode:
             print(r.stdout + r.stderr)

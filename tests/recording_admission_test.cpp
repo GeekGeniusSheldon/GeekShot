@@ -141,6 +141,7 @@ void make_depth_dummies() {}
 void cmd_fast_begin_recording() {}
 void desc_span_fast_begin_recording() {}
 void pipe_fast_begin_recording() {}
+void pipelines_undrawn_tick() {}
 void ubo_ssbo_fast_begin_recording() {}
 void span_heat_plain_begin_recording() {}
 void draw_overhead_lean_begin_recording() {}

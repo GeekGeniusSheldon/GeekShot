@@ -462,6 +462,8 @@ pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<
     let mut apart = vec![("work folder", p.work.dir.as_path()), ("store", &p.stores.root), (folder::TOOLS, &p.root)];
     apart.extend(base.map(|b| ("base game folder", b)));
     folder::check_places(&p.out, &p.work.dir, &apart, &o.game)?;
+    // (the tree's host compiled against this builder's lift: one game module ABI)
+    stages::check_tree_module_abi(&p.root)?;
     std::fs::create_dir_all(&p.work.dir).at(&p.work.dir)?;
     let _lock = build_core::lock::WorkLock::take(&p.work.dir)?;
     let _game_lock = build_core::lock::GameLock::take(&p.out)?;
@@ -1182,6 +1184,8 @@ pub fn compile_only(
     // (a compile of the lift's units: the hot split's switch as the lift was made with it)
     if matches!(c.mode, build_compile::Mode::Game | build_compile::Mode::GameOnly) {
         stages::check_hot_split(&p.work.gen_dir)?;
+        // (and its runtime header's module ABI as the compiled tree's: that tree's host is compiled against it)
+        stages::check_module_abi(&p.work.gen_dir, &p.root)?;
     }
     // (the units' texts the lift did not write, made again as the compile needs them; only where it compiles the
     // lifted units, so that the lift's switches are not read, nor refused, for the renderer alone or a dry run)

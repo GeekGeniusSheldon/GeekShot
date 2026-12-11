@@ -20,6 +20,9 @@ node = "22.23.5"
 "npm:@typescript/native-preview" = "7.0.0-dev.20260707.2"   # (tsgo: `longshot mod check --types` on the TypeScript mods)
 # (.pre-commit-config.yaml's gitleaks-system hook runs it: the prebuilt release, not a Go toolchain building it)
 "github:gitleaks/gitleaks" = "8.22.1"
+# (CI's rust job runs the workspace's tests with it, `cargo nextest run`: each test in a process of its own, run in
+# parallel across the crates; the CI image has it, scripts/linux/ci_setup.sh part_rust)
+"github:nextest-rs/nextest" = { version = "0.9.152", version_prefix = "cargo-nextest-" }
 # (longshot-builder's and the lifter's: docs/dev/reference/builder.md, "Building and checking the builder";
 # tools.lock's rust, a release's and a source build's, is the same version: tests/test_mise_build.py; the Windows target
 # checks the builder for Windows: `cargo clippy --target x86_64-pc-windows-gnullvm`, and is the game's Rust on Windows,
@@ -72,7 +75,7 @@ shell = "bash -c"
 run = "python3 -I scripts/dev.py tools"
 
 [tasks.rust]
-description = "The Rust workspace's checks (the builder, the game's crates), as CI runs them: rustfmt, clippy with warnings as errors, the generated files compared, cargo test"
+description = "The Rust workspace's checks (the builder, the game's crates), as CI runs them: rustfmt, clippy with warnings as errors, the generated files compared, the tests (cargo nextest, and the doc tests; the cloth's kernels at LONGSHOT_CLOTH_CPU's level, x86-64 unset; CI's x86-64-v3)"
 shell = "bash -c"
 depends = ["shaders"]   # (the system mods' trust hash covers their compiled effects, gen/shaders)
 run = """
@@ -85,8 +88,10 @@ cargo clippy -p modtool --all-targets --locked -- -D warnings
 # (the generated files, as CI compares them: schema-gen's, ffi-gen's game/game.h and host-sys's ffi.rs)
 cargo run -q -p schema-gen --locked -- --check
 cargo run -q -p ffi-gen --locked -- --check
-cargo test --workspace --exclude modtool --locked
-cargo test -p modtool --locked
+# (cargo-nextest, each test in a process of its own: .config/nextest.toml; the doc tests, which nextest does not run, with cargo test)
+cargo nextest run --workspace --exclude modtool --locked
+cargo nextest run -p modtool --locked
+cargo test --doc --workspace --exclude modtool --locked
 """
 
 [tasks.dev]

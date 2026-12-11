@@ -168,5 +168,11 @@
  "unsafe": "onveilig",
  "Loads last": "Laadt als laatste",
  "Your mods load top to bottom, after the built-in ones. A lower mod wins a file two mods have.": "Je mods laden van boven naar beneden, na de ingebouwde. Bij een bestand dat twee mods hebben, wint de onderste.",
- "Mods marked Loads last stay at the bottom.": "Mods met ‘Laadt als laatste’ blijven onderaan."
+ "Mods marked Loads last stay at the bottom.": "Mods met ‘Laadt als laatste’ blijven onderaan.",
+ "Can restart the game into Longshot's benchmark and end the benchmark's run": "Kan het spel opnieuw starten in de benchmark van Longshot en de benchmarkrun beëindigen",
+ "Previous page": "Vorige pagina",
+ "Next page": "Volgende pagina",
+ "Page {n} of {all}": "Pagina {n} van {all}",
+ "1 mod did not load. See why in the Mods tab.": "1 mod is niet geladen. Zie het tabblad Mods.",
+ "{n} mods did not load. See why in the Mods tab.": "{n} mods zijn niet geladen. Zie het tabblad Mods."
 }

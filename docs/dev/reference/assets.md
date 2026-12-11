@@ -11,7 +11,7 @@ made from the mod's own files and the player's own game the first time the game 
 | Models (BFRES): read, checked, renamed | `game/crates/content/src/assets/bfres.rs` |
 | Textures (BNTX), BC7 blocks, a mod's PNG or KTX2 images | `game/crates/content/src/assets/{bntx,bc7,png,ktx2}.rs` |
 | A mod's sound made one of the game's streams (BWAV) | `game/crates/content/src/assets/bwav.rs` |
-| The output recipes (`bntx:`, `bwav:`, `zs:`) | `game/crates/content/src/assets/recipe.rs` |
+| The output recipes (`bntx:`, `bwav:`, `zs:`; an alias's `game:` is the stage's, `make_copy`) | `game/crates/content/src/assets/recipe.rs`, `game/crates/api/src/loader/stage.rs` |
 | A mod's glTF model, drawn by the world layer (not a game file) | `game/crates/content/src/assets/gltf.rs`; [World](world.md#shapes-and-models-in-the-scene) |
 | The checks | `cargo test -p content` |
 

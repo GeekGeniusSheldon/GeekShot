@@ -74,22 +74,40 @@ extern uint8_t *a64_dirty_at, *a64_gpu_pages_at;
 #define A64_DIRTY a64_dirty_at
 #define A64_GPU_PAGES a64_gpu_pages_at
 #else
-extern uint8_t a64_dirty[A64_DIRTY_PAGES];
+extern uint8_t a64_dirty[A64_DIRTY_PAGES + (A64_DIRTY_PAGES >> A64_DIRTY_SUM_SHIFT)];   /* (A64_DIRTY_BYTES) */
 extern uint8_t a64_gpu_pages[A64_DIRTY_PAGES / 8];
 #define A64_DIRTY a64_dirty
 #define A64_GPU_PAGES a64_gpu_pages
 #endif
 #define A64_DIRTY_AT(a) (((uint64_t)(a) >> 12) & (A64_DIRTY_PAGES - 1))
+/* The marks' summary: a byte for each group of 256 pages (A64_DIRTY_SUM_SHIFT), A64_DIRTY_SUMS of them after the marks in
+   the same table (A64_DIRTY_BYTES in all). A store sets the byte of its first page's group after its marks, a release
+   store too, so a scan that exchanges a group's byte to 0 first and reads the group's marks after it (host/rx_backend.c
+   collect_sum) sees every mark made before the byte it took; a byte set after that exchange stays for the next scan. A
+   lifted mark spans 4 KB at most (a store writes 64 bytes at most, and the marks pass's shared mark of several stores
+   spans 4 KB at most: builder/crates/passes marks.rs SPAN), so its last page is its first or the next: a group's byte
+   answers for its 256 pages and the next group's first page (builder/crates/llvm `mark` sets the first page's group's
+   alone). The C below and host code (hos_mark_written) set the byte of every group they mark a page of */
+#define A64_DIRTY_SUMS (A64_DIRTY_PAGES >> A64_DIRTY_SUM_SHIFT)
+#if A64_DIRTY_PAGES % (1 << A64_DIRTY_SUM_SHIFT)
+#error "the marks' table is a whole number of the summary's groups"
+#endif
+#define A64_DIRTY_BYTES (A64_DIRTY_PAGES + A64_DIRTY_SUMS)
+#define A64_DIRTY_SUM(page) (A64_DIRTY[A64_DIRTY_PAGES + ((page) >> A64_DIRTY_SUM_SHIFT)])
 #if defined(A64_NO_MARKS)
 #define A64_MARK(a, n) ((void)0)
 #elif A64_MARK_BITMAP
 #define A64_GPU_PAGE(a) ((A64_GPU_PAGES[A64_DIRTY_AT(a) >> 3] >> (A64_DIRTY_AT(a) & 7)) & 1)
 #define A64_MARK(a, n) ((A64_GPU_PAGE(a) | A64_GPU_PAGE((a) + (n) - 1)) ? \
                         (void)(__atomic_store_n(&A64_DIRTY[A64_DIRTY_AT(a)], 1, __ATOMIC_RELEASE), \
-                               __atomic_store_n(&A64_DIRTY[A64_DIRTY_AT((a) + (n) - 1)], 1, __ATOMIC_RELEASE)) : (void)0)
+                               __atomic_store_n(&A64_DIRTY[A64_DIRTY_AT((a) + (n) - 1)], 1, __ATOMIC_RELEASE), \
+                               __atomic_store_n(&A64_DIRTY_SUM(A64_DIRTY_AT(a)), 1, __ATOMIC_RELEASE), \
+                               __atomic_store_n(&A64_DIRTY_SUM(A64_DIRTY_AT((a) + (n) - 1)), 1, __ATOMIC_RELEASE)) : (void)0)
 #else
 #define A64_MARK(a, n) (__atomic_store_n(&A64_DIRTY[A64_DIRTY_AT(a)], 1, __ATOMIC_RELEASE), \
-                        __atomic_store_n(&A64_DIRTY[A64_DIRTY_AT((a) + (n) - 1)], 1, __ATOMIC_RELEASE))
+                        __atomic_store_n(&A64_DIRTY[A64_DIRTY_AT((a) + (n) - 1)], 1, __ATOMIC_RELEASE), \
+                        __atomic_store_n(&A64_DIRTY_SUM(A64_DIRTY_AT(a)), 1, __ATOMIC_RELEASE), \
+                        __atomic_store_n(&A64_DIRTY_SUM(A64_DIRTY_AT((a) + (n) - 1)), 1, __ATOMIC_RELEASE))
 #endif
 
 /* The host's reads and writes of guest memory (stores mark their pages; the _sp ones are the guest stack's, which the
@@ -167,12 +185,12 @@ typedef struct A64Image {
    runtime reads it once at load (host/game_module.c); nothing in it is hot. A64_MODULE_ABI changes with the table's
    layout and with anything else the runtime and the module must agree on that a64_config.h does not hold (A64Image's
    layout among it: the region table above). */
-#define A64_MODULE_ABI 2
+#define A64_MODULE_ABI 3   /* (3: the marks' table holds their summary after them, A64_DIRTY_BYTES) */
 typedef struct A64Module {
     uint32_t abi, size;                  /* A64_MODULE_ABI, sizeof(A64Module) */
     A64Fn (*lookup)(uint64_t addr);
     void (*icall)(Ctx *A64_NOESC c, uint64_t target);
-    uint8_t *dirty, *gpu_pages;          /* A64_DIRTY_PAGES bytes; A64_DIRTY_PAGES / 8 */
+    uint8_t *dirty, *gpu_pages;          /* A64_DIRTY_BYTES (the marks, then their summary); A64_DIRTY_PAGES / 8 */
     uint64_t (*site_callee_get)(void);
     void (*site_callee_set)(uint64_t callee);
     const A64Image *image;

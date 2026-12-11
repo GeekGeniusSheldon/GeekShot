@@ -1,7 +1,8 @@
 //! `longshot-builder`: a player's own dump to a game folder (docs/dev/reference/builder.md).
 //!
 //! ```text
-//! longshot-builder [play] [--profile <id | dir>] [--set <mod id>:<key>=<value> ...] [--] [game arguments]   (ensure_built, then the game: play.rs)
+//! longshot-builder [play] [--profile <id | dir>] [--set <mod id>:<key>=<value> ...]
+//!                  [--benchmark [--passes N] [--preset P] [--benchmark-out FILE]] [--] [game arguments]   (ensure_built, then the game: play.rs)
 //! longshot-builder build --profile <id | dir> [the profile's settings]   (the settings written, then ensure_built)
 //! longshot-builder check --game <file.nup | dump folder>
 //! longshot-builder verify (--profile <id | dir> | --out <folder>) [--repair]
@@ -46,6 +47,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 mod after;
+mod benchmark;
 mod dev;
 mod doctor;
 mod fetch_cmd;
@@ -60,10 +62,13 @@ mod single;
 
 const USAGE: &str =
     "usage: longshot-builder [play] [--profile <id | dir>] [--builds-dir <dir>] [--output ..] [--safe-start]
-                            [--set <mod id>:<key>=<value> ...] [--] [game arguments]
+                            [--set <mod id>:<key>=<value> ...]
+                            [--benchmark [--passes N] [--preset P] [--benchmark-out FILE]] [--] [game arguments]
                             (the profile's game folder built when it must be (build's routine, its events the
                             same), then the game started; by the name Longshot.exe or Longshot, or with no
-                            arguments in a version folder, it plays)
+                            arguments in a version folder, it plays; --benchmark: the game's benchmark, N passes
+                            (1 to 10, default 1), --preset 720p|1080p|1440p|4k or your settings, its results printed
+                            and, with --benchmark-out, written as JSON)
        longshot-builder build --profile <id | dir> [--builds-dir <dir>] [--game <file.nup | dump folder>] [--upscaler dlss,fsr4,xess|none]
                             [--language <code>] [--accept-licenses nvidia,amd,intel] [--prepare-shaders on|off]
                             [--streamline on|off] [--compile-shaders most|all] [--jobs N]
@@ -405,9 +410,12 @@ fn parse(args: &[String], dev: bool) -> std::result::Result<Args, Usage> {
             "from-source" if a.archive.is_none() && a.commit.is_none() => {
                 Some(Usage("from-source needs --archive <file> or --commit <40 hex>".into()))
             }
-            "from-source" if a.url.is_some() && a.archive.is_some() => {
-                Some(Usage("from-source: --url goes with --commit alone, not --archive".into()))
-            }
+            // (`--self` with `--archive`, `--commit` and `--url` is the hand-off of `from-source --commit`: the URL its
+            // archive was downloaded from, which `source.json` records)
+            "from-source" if a.url.is_some() && a.archive.is_some() && !(a.this && a.commit.is_some()) => Some(Usage(
+                "from-source: --url goes with --commit, not --archive (but with --self --commit, the hand-off's)"
+                    .into(),
+            )),
             "from-source" => need(&a.out, "--out"),
             #[cfg(debug_assertions)]
             "panic-test" => None,
@@ -1238,6 +1246,10 @@ fn game_cmd(args: &[String]) -> ExitCode {
             }
         };
         let start = channel.passed.start.clone();
+        // (the menu's benchmark request, as play's starts take it: benchmark.rs)
+        if let Some(profile) = game_profile(&cmd) {
+            crate::benchmark::menu_start(&mut cmd, &profile);
+        }
         let paths = game_profile(&cmd).map(|profile| game_paths(&resolved(program), &profile));
         let (status, _) = game_start(
             &mut cmd,
@@ -1857,10 +1869,34 @@ mod tests {
             "from-source --commit 72beb786 --out v".into(),
             format!("from-source --commit {c} --out v --url http://example.org/o/r"),
             "from-source --archive a --url https://example.org/o/r --out v".into(),
+            "from-source --self --archive a --url https://example.org/o/r --out v".into(),
+            format!("from-source --archive a --commit {c} --url https://example.org/o/r --out v"),
             format!("from-source --commit {c} --out v --name ../x"),
             format!("from-source --commit {c} --out v --cache /c"),
         ] {
             assert!(args(&bad).is_err(), "{bad}");
+        }
+    }
+
+    /// The commit's own builder takes the command line `from-source --commit` hands it (its archive downloaded, the
+    /// repository it came from, `--self`): the hand-off of a build from a commit is not refused as a usage error.
+    #[test]
+    fn the_compiled_builder_takes_the_hand_off_s_command_line() {
+        let c = "72beb786419f0123456789abcdef0123456789ab";
+        for (url, jobs, json) in [(Some(build_tools::source::REPOSITORY), None, false), (None, Some(3), true)] {
+            let given =
+                from_source::hand_over_args(Path::new("a.tar.gz"), c, "main-72beb786", Path::new("v"), url, jobs, json);
+            let w: Vec<String> = given.iter().map(|s| s.to_string_lossy().into_owned()).collect();
+            let a = match parse(&w, false) {
+                Ok(a) => a,
+                Err(Usage(e)) => panic!("{w:?}: refused: {e}"),
+            };
+            assert!(a.this, "{w:?}");
+            assert_eq!((a.commit.as_deref(), a.archive.as_deref()), (Some(c), Some(Path::new("a.tar.gz"))));
+            assert_eq!((a.url.as_deref(), a.jobs, a.name.as_deref()), (url, jobs, Some("main-72beb786")));
+            // (the folder and the output mode are the outer run's own)
+            assert_eq!(a.out.as_deref(), Some(Path::new("v")), "{w:?}");
+            assert_eq!(format(&a) == Format::Json, json, "{w:?}");
         }
     }
 

@@ -292,6 +292,20 @@ public:
         return result;
     }
     // Validate the small header BEFORE mapping the full payload.
+    /// The size of the file at path (UTF-8), 0 when there is none to read
+    static uint64_t size_of(const std::string& path) {
+#if defined(_WIN32)
+        auto name = wide(path);
+        WIN32_FILE_ATTRIBUTE_DATA a{};
+        if (name.empty() || !GetFileAttributesExW(name.c_str(), GetFileExInfoStandard, &a) ||
+            (a.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) return 0;
+        return (uint64_t)a.nFileSizeHigh << 32 | a.nFileSizeLow;
+#else
+        struct stat st{};
+        return path.empty() || stat(path.c_str(), &st) || !S_ISREG(st.st_mode) ? 0 : (uint64_t)st.st_size;
+#endif
+    }
+
     template<class Valid> static PipelineCacheFile read(const std::string& path, Valid valid) {
         PipelineCacheFile result;
         uint8_t header[32]{};

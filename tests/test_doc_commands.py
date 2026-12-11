@@ -31,7 +31,7 @@ DEV_COMMANDS = {
 MOD_COMMANDS = {
     "game/crates/modtool/src/lib.rs": [
         "help", "init", "types", "schema", "permissions", "check", "format", "test", "run", "dev", "where", "doctor",
-        "allow", "vendor", "pack", "shaders", "anim", "skeleton", "sites", "publish", "data", "serve", "source", "show",
+        "allow", "vendor", "pack", "shaders", "anim", "skeleton", "sites", "data", "serve", "source", "show",
         "install", "update", "remove", "search", "details", "installed", "resolve", "build-state", "settings", "pin",
         "tags", "enable", "order", "disable", "unpin", "add", "import", "emulators", "gc",
     ],

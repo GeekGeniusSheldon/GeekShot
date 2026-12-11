@@ -56,7 +56,11 @@ pub fn action_of(key: &str, mut choice: impl FnMut(&str) -> i64) -> Option<i32> 
         MARK_POSITION => 2,
         RETURN_TO_MARK => 3,
         SET_TIME => HOUR_ACTION + index(choice(CLOCK_HOUR), 24),
-        TELEPORT => TELEPORT_ACTION + index(choice(TELEPORT_TO), game_core::travel::DESTINATIONS.len()),
+        // (the menu's choice in its own order, the action by the destination's number: numbers never move)
+        TELEPORT => {
+            let i = index(choice(TELEPORT_TO), game_core::travel::MENU_ORDER.len());
+            TELEPORT_ACTION + i32::try_from(game_core::travel::menu_destination(i as usize).unwrap_or(0)).unwrap_or(0)
+        }
         SWITCH_AGE => AGE_ACTION,
         _ => return None,
     })
@@ -270,8 +274,9 @@ mod tests {
         let d = parse(DEBUG_JSON).expect("debug.json reads");
         let pouches: Vec<&str> = d.items.iter().map(|i| i.pouch.as_str()).collect();
         assert_eq!(pouches, game_core::travel::INVENTORY_ITEMS, "an edit names an item by its place");
-        let places: Vec<String> = game_core::travel::DESTINATIONS.iter().map(|p| p.name.to_owned()).collect();
-        assert_eq!(choices(TELEPORT_TO), places, "a teleport names its place by its number");
+        let places: Vec<String> =
+            game_core::travel::MENU_ORDER.iter().map(|&i| game_core::travel::DESTINATIONS[i].name.to_owned()).collect();
+        assert_eq!(choices(TELEPORT_TO), places, "the teleport list is the destinations in the menu's order");
         assert!(d.teleport_sections.iter().all(|s| s.first < places.len()));
         let m = crate::manifest();
         let headings = m.settings.iter().find(|s| s.key == TELEPORT_TO).map(|s| s.native.headings.clone());

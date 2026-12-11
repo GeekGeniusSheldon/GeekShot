@@ -25,9 +25,14 @@ import argparse
 from pathlib import Path
 import struct
 import subprocess
+import sys
 import tempfile
 
-RUN_ALL_ARGS = ["--cxx", "{cxx}", "--headers", "{spirv_headers}", "--spirv-val", "{spirv_val}", "--vulkan-headers", "{vulkan_headers}"]
+sys.path.insert(0, str(Path(__file__).resolve().parent))   # (python -I leaves this folder off the path)
+import check_libs  # noqa: E402
+
+RUN_ALL_ARGS = ["--cxx", "{cxx}", "--headers", "{spirv_headers}", "--spirv-val", "{spirv_val}", "--vulkan-headers", "{vulkan_headers}",
+                "--lib", "{lib:sirit}"]
 # (spirv-val: SPIRV-Tools comes with the Linux runner's packages, not on Windows)
 RUN_ALL_SKIP = {"windows": "needs spirv-val: checked on Linux"}
 
@@ -338,6 +343,7 @@ def check_switch(cxx, tmp, vulkan_headers):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--headers", type=Path, required=True)
+    parser.add_argument("--lib", help="libsirit.a (tests/check_libs.py; built here when not given)")
     parser.add_argument("--cxx", default="g++")
     parser.add_argument("--spirv-val", default="spirv-val")
     # (for native_fadd_wanted, compiled with device_policy.h's list; without it, the compiler's own include path)
@@ -370,7 +376,7 @@ def main():
         cpp.write_text(fixture, encoding="utf-8")
         r = subprocess.run([args.cxx, "-std=c++20", "-O1", "-I" + str(sirit / "include"), "-I" + str(sirit / "src"),
                             "-I" + str(args.headers), "-I" + str(VK / "eden"), "-I" + str(VK / "compat"), str(cpp),
-                            *map(str, sorted((sirit / "src").rglob("*.cpp"))), "-o", str(exe)],
+                            *check_libs.inputs("sirit", args.cxx, args.headers, given=args.lib), "-o", str(exe)],
                            capture_output=True, text=True, timeout=600)
         if r.returncode:
             print(r.stdout + r.stderr)

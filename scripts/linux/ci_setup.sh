@@ -2,8 +2,8 @@
 # CI's tools, installed as root on Ubuntu 24.04, in parts: what the CI images hold (scripts/linux/checks.Dockerfile;
 # docs/dev/reference/ci.md, The CI images). Two images, each a list of parts (IMAGES below):
 #
-#   checks   the compilers and Rust: the game-free checks, the Rust workspace, the host's C for Windows (ci.yml's tests, rust,
-#            host-windows), and a local `tests/run_all.py --container`
+#   checks   the compilers and Rust: the game-free checks, the Rust workspace, the host's C for Windows (ci.yml's quick,
+#            build, rust, windows-compile, renderer, tests), and a local `tests/run_all.py --container`
 #   lite     lint and the website (ci.yml's lint, website): Python, pre-commit and its hooks, Node, the linters
 #
 # One list, three users: the Dockerfile runs it, a stage a part; MagicBeanAdmin/Release's longshot-ci-image.yml runs it
@@ -116,7 +116,7 @@ part_system() {
   no_docs
   # g++ clang lld spirv-tools ccache libdav1d-dev: the game-free checks' compilers and libraries; libclang-rt-18-dev:
   # clang's sanitizer runtimes (tests/test_obj_cache_size.py's -fsanitize=address); llvm for llvm-mc (the a64
-  # decoder's test, tests/test_lifter.py); cmake for the SPIR-V fixtures
+  # decoder's test, builder/crates/a64/tests/llvm_mc.rs); cmake for the SPIR-V fixtures
   apt_install "${BASE[@]}" g++ clang lld llvm libclang-rt-18-dev spirv-tools ccache libdav1d-dev cmake pkg-config zip
   command -v llvm-mc > /dev/null || ln -sf "$(find /usr/lib -path '/usr/lib/llvm-*/bin/llvm-mc' | sort -V | tail -1)" /usr/bin/llvm-mc
   git config --system --add safe.directory '*'
@@ -159,8 +159,12 @@ part_tools() {   # (mise.toml's actionlint, ShellCheck and gitleaks)
   tar -xzf /opt/gitleaks.tar.gz -C /usr/local/bin gitleaks
   rm /opt/actionlint.tar.gz /opt/shellcheck.tar.xz /opt/gitleaks.tar.gz
 }
-part_rust() {   # (mise.toml's, minimal profile, with rustfmt and clippy alone: scripts/ci_rust.sh)
+part_rust() {   # (mise.toml's, minimal profile, with rustfmt and clippy alone: scripts/ci_rust.sh; and mise.toml's cargo-nextest)
   GITHUB_PATH='' BASH_ENV='' scripts/ci_rust.sh rustfmt,clippy
+  read -r url sha < <(lock github:nextest-rs/nextest)
+  fetch "$url" "$sha" /opt/nextest.tar.gz
+  tar -xzf /opt/nextest.tar.gz -C /opt/cargo/bin cargo-nextest
+  rm /opt/nextest.tar.gz
   rm -rf /opt/rustup/downloads/* /opt/rustup/tmp/* /opt/cargo/registry
   # (a local run is the caller's user: cargo's registry is written under it)
   chmod -R a+rwX /opt/cargo

@@ -20,6 +20,7 @@
 //! hook sets X30 to the return address the game's call would; when the instruction is the caller's to run, X30 is
 //! put back. Everything the module defines is internal but the wrappers; it refers to the site's flag
 //! `hos_site_on_<ident>`, slot `hos_site_fn_<ident>`, `hos_site_callee` and a rule's value, which the test defines.
+//! For before and after sites, `+<word>,<next-word>` replaces the NOP with two synthetic instructions before the return.
 
 use edits::Inputs;
 use image::{Image, Module, Segment};
@@ -30,7 +31,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 const USAGE: &str = "usage: longshot-builder dev site-hooks --tables <game> --build <build id> --out <file.ll>
-                                       <name>=<site>[@<pc>[:[<callee>]]][/<ident>] ...";
+                                       <name>=<site>[@<pc>[:[<callee>]]][/<ident>][+<word>,<next-word>] ...";
 
 const SVC_1: u32 = 0xd400_0021; // svc #1
 const NOP: u32 = 0xd503_201f;
@@ -52,6 +53,8 @@ struct Spec {
     call: bool,
     callee: Option<u64>,
     ident: Option<String>,
+    /// Synthetic instructions at and immediately after a before/after site.
+    instructions: Option<[u32; 2]>,
 }
 
 fn hex(s: &str) -> Result<u64, String> {
@@ -60,6 +63,14 @@ fn hex(s: &str) -> Result<u64, String> {
 
 fn spec(arg: &str) -> Result<Spec, String> {
     let (name, rest) = arg.split_once('=').ok_or_else(|| format!("{arg:?} is not <name>=<site>..."))?;
+    let (rest, instructions) = if let Some((rest, words)) = rest.split_once('+') {
+        let (first, next) =
+            words.split_once(',').ok_or_else(|| format!("{words:?}: expected two instruction words"))?;
+        let word = |s: &str| u32::from_str_radix(s, 16).map_err(|_| format!("{s:?}: invalid instruction word"));
+        (rest, Some([word(first)?, word(next)?]))
+    } else {
+        (rest, None)
+    };
     let (rest, ident) = match rest.split_once('/') {
         Some((r, i)) => (r, Some(i.to_string())),
         None => (rest, None),
@@ -80,7 +91,7 @@ fn spec(arg: &str) -> Result<Spec, String> {
     if !ok(name) || ident.as_deref().is_some_and(|i| !ok(i)) {
         return Err(format!("{arg:?}: a name and an ident are C identifiers"));
     }
-    Ok(Spec { name: name.into(), site: site.into(), pc, call, callee, ident })
+    Ok(Spec { name: name.into(), site: site.into(), pc, call, callee, ident, instructions })
 }
 
 /// The words of one site's function from `a`, its functions (entry, instructions), its point and its answer's kind.
@@ -221,7 +232,14 @@ fn module(tables: &Tables, build: &str, specs: &[Spec]) -> Result<String, String
                 s.site
             ));
         }
-        let sh = shape(c.form, c.can_return, c.rule.is_some(), a, s.call, s.callee);
+        let mut sh = shape(c.form, c.can_return, c.rule.is_some(), a, s.call, s.callee);
+        if let Some(words) = s.instructions {
+            if !matches!(c.form, sites::Form::Before | sites::Form::After) {
+                return Err(format!("{}: instruction words require a before or after site", s.site));
+            }
+            sh.words = vec![words[0], words[1], RET];
+            sh.functions = vec![(a, 3)];
+        }
         let hook = match &c.rule {
             None => Hook::Callback,
             Some(r) => Hook::Rule {
@@ -347,7 +365,8 @@ mod tests {
                 pc: Some(0x80a9_ca98),
                 call: true,
                 callee: Some(0x80a9_d1c0),
-                ident: Some("other".into())
+                ident: Some("other".into()),
+                instructions: None,
             }
         );
         assert_eq!(spec("h=s.t").unwrap().pc, None);

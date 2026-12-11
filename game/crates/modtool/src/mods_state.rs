@@ -182,10 +182,11 @@ pub fn loading_mods(cx: &BuilderCx<'_>, dev: Vec<PathBuf>, list: Option<Vec<u8>>
 }
 
 /// What the trust file's entry of the mod `id` must name in its `"from"` to count for the copy the game's loader finds
-/// in the profile (its folders, packages and pins, `list` as in [`loading_mods`]), loaded or not: the builder's own
-/// reading, which binds its changes of the file (`api::loader::trust::record`). `None`: the profile has no copy of it.
-pub fn trust_from(cx: &BuilderCx<'_>, list: Option<Vec<u8>>, id: &str) -> Option<String> {
-    let state = read_dev(cx, cx.profile_dir.clone(), &[], Vec::new(), list);
+/// in the profile (its folders, packages and pins, `profile.json` as the file is now: the launcher may have replaced the
+/// mod since the game started), loaded or not: the builder's own reading, which binds its changes of the file
+/// (`api::loader::trust::record_for`, under the profile's edit lock). `None`: the profile has no copy of it.
+pub fn trust_from(cx: &BuilderCx<'_>, id: &str) -> Option<String> {
+    let state = read_dev(cx, cx.profile_dir.clone(), &[], Vec::new(), None);
     state.loader.from_of(id).map(str::to_owned)
 }
 

@@ -142,6 +142,14 @@ pub enum SlotChange {
     },
 }
 
+/// Where an item observation belongs relative to the working save.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ItemSave {
+    Previous,
+    Current,
+    PendingLoad(u64),
+}
+
 /// The most slot changes kept between two reads of them (more are dropped, oldest first).
 const SLOT_CHANGES: usize = 64;
 
@@ -176,7 +184,8 @@ pub struct StorageNotes {
 #[derive(Default)]
 struct NotesShared {
     watching: AtomicBool,
-    notes: Mutex<(VecDeque<Note>, usize)>,
+    /// Each note with its place among the item observations (`game_core::items::observation`).
+    notes: Mutex<(VecDeque<(Note, u64)>, usize)>,
 }
 
 impl StorageNotes {
@@ -206,10 +215,10 @@ impl StorageNotes {
             g.0.pop_front();
             g.1 += 1;
         }
-        g.0.push_back(n);
+        g.0.push_back((n, game_core::items::observation()));
     }
 
-    fn take(&self) -> (Vec<Note>, usize) {
+    fn take(&self) -> (Vec<(Note, u64)>, usize) {
         let mut g = self.shared.notes.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let lost = std::mem::take(&mut g.1);
         (g.0.drain(..).collect(), lost)
@@ -677,6 +686,7 @@ struct Inner {
     loaded_pending: bool,
     loaded_slot: Option<i32>,
     save_serial: u32,
+    playthrough_start: u64,
     slot_changes: VecDeque<SlotChange>,
 }
 
@@ -941,7 +951,7 @@ impl Inner {
         self.write_scope(writer, k, Scope::Save, slot, d);
     }
 
-    fn act(&mut self, writer: &Arc<WriterShared>, n: Note, journal: Option<&mut Journal>) {
+    fn act(&mut self, writer: &Arc<WriterShared>, n: Note, observed_at: u64, journal: Option<&mut Journal>) {
         match n {
             Note::Request => {
                 self.saving = true;
@@ -961,7 +971,7 @@ impl Inner {
                 }
                 self.cur_slot = Some(slot);
                 self.saving = false;
-                self.loaded(Some(slot));
+                self.loaded(Some(slot), observed_at);
             }
             Note::Written(slot) => {
                 if let Some(j) = journal {
@@ -1004,7 +1014,7 @@ impl Inner {
                     self.work_empty(k);
                 }
                 self.cur_slot = None;
-                self.loaded(None);
+                self.loaded(None, observed_at);
             }
             Note::Deleted(slot) => {
                 self.slot_changed(SlotChange::Gone(slot));
@@ -1029,8 +1039,11 @@ impl Inner {
         self.slot_changes.push_back(c);
     }
 
-    fn loaded(&mut self, slot: Option<i32>) {
+    fn loaded(&mut self, slot: Option<i32>, observed_at: u64) {
         self.save_serial = self.save_serial.wrapping_add(1);
+        // Title is sampled before the queued file notes. A late read cannot make an earlier
+        // item observation current again after the title has ended that playthrough.
+        self.playthrough_start = self.playthrough_start.max(observed_at);
         self.loaded_pending = true;
         self.loaded_slot = slot;
     }
@@ -1042,8 +1055,8 @@ impl Inner {
                 "mod storage: {lost} of the game's save notes were lost (more than {NOTES} in a frame)"
             ));
         }
-        for n in got {
-            self.act(writer, n, journal.as_deref_mut());
+        for (n, observed_at) in got {
+            self.act(writer, n, observed_at, journal.as_deref_mut());
         }
     }
 
@@ -1147,6 +1160,7 @@ impl Storage {
             loaded_pending: false,
             loaded_slot: None,
             save_serial: 0,
+            playthrough_start: 0,
             slot_changes: VecDeque::new(),
         };
         Storage { inner: Arc::new(Mutex::new(inner)), writer, notes: StorageNotes::default() }
@@ -1208,7 +1222,7 @@ impl Storage {
                 }
                 inner.cur_slot = None;
                 inner.saving = false;
-                inner.loaded(None);
+                inner.loaded(None, game_core::items::observation());
             }
             inner.title_was = title;
             if title {
@@ -1237,6 +1251,27 @@ impl Storage {
     #[must_use]
     pub fn save_serial(&self) -> u32 {
         self.lock().save_serial
+    }
+
+    /// The observation that began the working save's playthrough.
+    pub(crate) fn playthrough_id(&self) -> u64 {
+        self.lock().playthrough_start
+    }
+
+    /// An item observed after a file read can need the next storage frame to identify its owning save.
+    pub(crate) fn item_save(&self, observed_at: u64) -> ItemSave {
+        if observed_at < self.playthrough_id() {
+            return ItemSave::Previous;
+        }
+        let notes = self.notes.shared.notes.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        notes
+            .0
+            .iter()
+            .rev()
+            .find_map(|&(note, order)| {
+                (matches!(note, Note::Read(_)) && observed_at >= order).then_some(ItemSave::PendingLoad(order))
+            })
+            .unwrap_or(ItemSave::Current)
     }
 
     /// Whether a playthrough's data is open (a slot loaded or saved, or play begun since the title screen).
@@ -1544,6 +1579,46 @@ mod tests {
         );
         assert_eq!(s.keys(&main, "a/b", Scope::Global).unwrap(), ["a\n", "z"]);
         assert_eq!(s.used_bytes(&main, "a/b", Scope::Global).unwrap(), 1 + 5 + 2 + 3);
+    }
+
+    #[test]
+    fn item_receipts_stay_in_their_playthrough_across_loads_and_reverts() {
+        let main = MainThread::for_tests();
+        let disk = Arc::new(MemDisk::new());
+        let mut s = storage(&disk);
+        let mut j = Journal::new();
+        s.watch(&main);
+        let notes = s.notes();
+        notes.note(Note::Read(0));
+        s.frame(&main, 0, Some(false), &mut j);
+        let first = game_core::items::observation();
+        assert_eq!(s.item_save(first), ItemSave::Current);
+
+        notes.note(Note::Read(1));
+        let second = game_core::items::observation();
+        let ItemSave::PendingLoad(next_playthrough) = s.item_save(second) else {
+            panic!("the receipt belongs to a pending load");
+        };
+        s.frame(&main, SECOND, Some(false), &mut j);
+        assert_eq!(s.playthrough_id(), next_playthrough);
+        assert_eq!(s.item_save(first), ItemSave::Previous);
+        assert_eq!(s.item_save(second), ItemSave::Current);
+
+        notes.note(Note::Read(1));
+        let after_revert = game_core::items::observation();
+        s.frame(&main, 2 * SECOND, Some(false), &mut j);
+        assert_eq!(s.item_save(second), ItemSave::Previous);
+        assert_eq!(s.item_save(after_revert), ItemSave::Current);
+
+        notes.note(Note::Request);
+        notes.note(Note::Written(2));
+        s.frame(&main, 3 * SECOND, Some(false), &mut j);
+        assert_eq!(s.item_save(after_revert), ItemSave::Current, "Save As keeps the working playthrough");
+
+        notes.note(Note::Read(2));
+        let before_title = game_core::items::observation();
+        s.frame(&main, 4 * SECOND, Some(true), &mut j);
+        assert_eq!(s.item_save(before_title), ItemSave::Previous, "a queued read cannot undo a title cutoff");
     }
 
     #[test]

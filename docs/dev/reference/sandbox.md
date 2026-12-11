@@ -101,7 +101,7 @@ the same with `\`.
 | the profile's `mods/`, each `LONGSHOT_DEV_MODS` folder, the test mode's folder (`--mod-tests`, else `HOS_MOD_TESTS`), the mod store's `blobs/` and `versions/`, `--romfs`, the image (Linux: also `HOS_SYSTEM_MODS_DIR`) | read | the test mode's folder because the game names its mods in `LONGSHOT_DEV_MODS` only once started, after the builder made the plan. On Windows these development folders are four at most, the test mode's first |
 | your `.nup`, wherever it is | read, alone | the game reads its files in place from it ([the game files' index](../../../host/romfs_index.h) names it). On Windows it is also handed over open |
 | Windows, a game folder with Streamline (`sl.interposer.dll`): NVIDIA's models folder, `%ProgramData%\NVIDIA\NGX\models` | list, the folder alone | Streamline's plugins ask what that folder is as they load, and are unloaded when refused. Nothing in it is opened, and nothing is written. Taken only as a folder of its own: none when it, or a folder above it, is a link (any program may write there) |
-| files written in place, in the user folder: the mods' items journal `longshot_mod_items.txt` and `mouse_sens.txt` (`USER_FILES`) | read and written whole, never removed | each with its stand-in `<file>.hosnew`, which the game writes and moves over it (`host/hos_atomic_file.h`, `files_rules` `STAND_IN`). Not the game folder's `language.txt`: the game reads one a build from before left there, with the game folder, and writes none |
+| files written in place, in the user folder: the mods' items journal `longshot_mod_items.txt` and `mouse_sens.txt` (`USER_FILES`) | read and written whole, never removed | each with its stand-in `<file>.hosnew`, which the game writes and moves over it (`host/hos_atomic_file.h`, `files_rules` `STAND_IN`). The items journal is not a root of a launcher profile's start of a game that keeps it with its saves (its build record's `items_per_save_tree`, `game_layout::has_feature`): that game keeps its own in the profile's `saves/modstore/` (written above), and never opens the user folder's, which held every profile's grants before. This removes the file's own root only: another root that covers it (the user folder's listing, or the game folder's read root when the user folder is inside it) still reaches it as that root allows, but the game does not open it. An older game reads the user folder's in every run, so its profile start keeps the root. Not the game folder's `language.txt`: the game reads one a build from before left there, with the game folder, and writes none |
 | the renderer's shader store, which every game folder shares (`~/.cache/longshot/shaders`, `%LOCALAPPDATA%\Longshot\shaders`, or `LONGSHOT_SHADER_STORE` when it names a narrow folder) | write | made first |
 | the builder's shader caches for the game it plays (`LONGSHOT_SHADER_CACHE`: `<the builder's cache>/shaders/<translator stamp>/<driver>/`, [where things are](build.md#where-things-are)) | write | the prepared programs, the pipeline cache and its play files, the pipeline notes: so a second start compiles nothing (`files_rules` `SHADER_CACHE`) |
 | the NFC tags (`LONGSHOT_NFC_DIR`; `~/.local/share/longshot/nfc`, `%LOCALAPPDATA%\Longshot\nfc`) | write | |
@@ -424,7 +424,8 @@ the builder then trusts: each op holds what it is given to its own rule.
   profile the game folder's `settings/` stays written: its file is the game's own to write. The profile's
   `profile.json` is the builder's to write too (the channel's `set_mods`). The few files the game writes in place while
   it runs are roots of a file each, nothing made or removed beside them but their stand-in ([Files](#files)): the mods'
-  items journal (`longshot_mod_items.txt`, the items service) and `mouse_sens.txt`, in the user folder.
+  items journal (`longshot_mod_items.txt`, the items service; not for a profile's start of a game whose record has
+  `items_per_save_tree`, whose own is in its `saves/modstore/`) and `mouse_sens.txt`, in the user folder.
 - **The crash record** is the builder's ([crash window](crash-window.md#how-it-runs)): it hands every game it starts
   (`play` and `game`; not under `game --wait-for-debugger`) a crash
   block (`LONGSHOT_CRASH_BLOCK`: Linux a memory file's descriptor; Windows a mapping and two events, in the confined
@@ -546,7 +547,7 @@ before the Accept granted it, change it under the profile's edit lock (`.longsho
 builder's: `api::disk::Disk::edit_lock`), from the file as it is then. When the loader's write
 of it fails, it asks the builder
 (`game_host.h` `hos_trust_set`, `game/game.h` `game_builder_trust`: the channel's `trust` op), and the builder keeps only
-what narrows the file: a grant taken back (`api::loader::trust::record`, `build_driver::game_ops`). Code accepted and an
+what narrows the file: a grant taken back (`api::loader::trust::record_for`, `build_driver::game_ops`). Code accepted and an
 unsafe grant added are refused: a confined game's yes to those lasts its run, and the Mods tab asks again at the next
 start; the launcher, or a run with the sandbox off, writes the file itself. The file is the profile's the builder plays,
 never one the game names; the builder writes it in place under the profile's edit lock, at most 256 a run.
@@ -557,9 +558,21 @@ id; a folder or package added by hand by its content, a hash of its `mod.toml`, 
 and its `sites.toml` (not the whole folder: its art and RomFS are not part of it). Every writer computes it from its own
 reading of the mod: the loader, `Longshot.exe mod allow`, and the builder, whose `trust` op and network confirmation
 bind to the copy it finds in the profile itself (`modtool::trust_from`, `modtool::loading_mods`), never one the game
-names (no copy: `refused`). An entry whose `"from"` is not the loaded copy's, or that has none, counts for nothing,
-and a yes for the new copy starts the entry again: a mod removed and another installed with its id, one from another
-source, or one whose `mod.toml`, scripts or sites were edited is asked again.
+names (no copy: `refused`). The game's `trust` request names the copy it loaded (`from`), and the builder makes the
+change only when that is the copy it finds under the edit lock, reading `profile.json` as it is then (not its own copy
+from the start, which the network bounds read: the launcher may have replaced the mod since); another, it answers
+`stale` and leaves the file as it is: the mod may be replaced between the game's check of the file and the builder's
+write, and a grant taken back from the old copy is not the replacement's to lose. The game's `from` only ever stops a
+change; a request without it (an older game's) is bound to the builder's copy, as before. The request also carries the
+deadline to start the change's write (`until`, 4 s after the game sent it; the game waits 5 s for the answer): the
+builder starts no write after it (`late`), checking the time last once the write's `.bak` is flushed. A write started by
+then is not called back and may end after `until`. The game says the change kept only when it has the reply as its 5 s
+wait ends: it takes a reply already queued before it looks at the clock (`Link::wait_for`), so one queued just past the
+5 s may count, a true answer. A reply that comes later, even for a write that ended in time, is said not kept while the
+file holds the change: the grant taken back, the player's own change, never a widening. An entry whose `"from"` is not
+the loaded copy's, or that has none, counts for nothing, and a yes for the new copy starts the entry again: a mod
+removed and another installed with its id, one from another source, or one whose `mod.toml`, scripts or sites were
+edited is asked again.
 
 ## The session bus
 

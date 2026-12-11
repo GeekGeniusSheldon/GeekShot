@@ -154,8 +154,17 @@ fn write_tree(tree: &Path) {
     std::fs::create_dir_all(tp.join("opus")).unwrap();
     std::fs::write(tp.join("opus/sources.txt"), "").unwrap(); // (no libopus: nothing decodes sound)
     std::os::unix::fs::symlink(repo.join("third_party/zstd"), tp.join("zstd")).unwrap();
+    // (the display font's licence and source, which every build ships beside the game: build-driver's build.rs)
+    let fonts = tree.join("builder/crates/ui/fonts");
+    std::fs::create_dir_all(&fonts).unwrap();
+    for f in ["LongshotDisplay-OFL.txt", "LongshotDisplay-SOURCE.md"] {
+        std::fs::copy(repo.join("builder/crates/ui/fonts").join(f), fonts.join(f)).unwrap();
+    }
     std::fs::create_dir_all(tree.join("assets")).unwrap();
     std::fs::write(tree.join("VERSION"), "synthetic\n").unwrap();
+    // (the checkout's runtime header, whose game module ABI the build checks: a tree named by --root without one is refused)
+    std::fs::create_dir_all(tree.join("builder/rt")).unwrap();
+    std::fs::copy(repo.join("builder/rt/a64.h"), tree.join("builder/rt/a64.h")).unwrap();
     // (the checkout's build tools, where a builder's bundle has them: the build compiles with them as a player's does)
     if repo.join("tools").is_dir() {
         std::os::unix::fs::symlink(repo.join("tools"), tree.join("tools")).unwrap();

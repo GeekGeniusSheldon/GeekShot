@@ -89,7 +89,7 @@ controller, and wait for the game to answer.
 | `await game.record(frames)` | what the game read, as a replay | what the player holds (before any filter, so not the setup API's own presses): play a route once by hand, replay it in a test |
 | `await game.waitFor(event \| predicate, frames = 600, filter?)` | an event's next payload (`"actors.damaged"`, `"game.mapLoaded"`, `"game.textShown"`), or a predicate's first truthy value | the same, subscribed through the API |
 | `game.state()`, `game.player()`, `game.actors(query?)` | the fake game's state | `game.state()`, `player.state()`, `actors.list()` |
-| `game.give(item, count?)` | as `items.grant` would (your mod must hold `items.grant` there) | `items.grant` (the runner holds it) |
+| `game.give(item, count?)` | as `items.grant` would | `items.grant` (the runner holds it, so your mod need not) |
 | `game.setFlag(name, value)`, `game.flag(name)` | the fake game's flags (a name set is made) | `game.flags.set` / `get`: only a flag the game's list has (another name is `UnknownNameError`). A flag of your mod's own for a test to set is a [content flag](content.md#flags), named `":Seen"` by its id in both |
 | `game.setPlayer({ life, rupees, position, airPeakY })` | Link's fields (a position given puts his `airPeakY` at its y, as he stands; `airPeakY` after it, the top of a jump he is in) | `player.set`, `player.setPosition`; `airPeakY` (and `velocity`) throw `FakeOnlyError`: make a real jump or drop (`game.press`, `player.setPosition` up high) and reset it with `player.resetAirPeak()` |
 | `game.logs`, `game.faults` | your mod's log and faults | your mod's log and faults from its start (the test mode keeps the last 4000 lines) |
@@ -103,7 +103,7 @@ collector's), on the OS's CPU clock for the script's thread (the fake game's own
 out a budget): CPU time, not the wall's, so a busy PC's wait for a core is not in it. A ceiling on it is multiplied by
 `game.cpuScale`, how much slower this PC runs a fixed piece of work now than the project's dev PC quiet (at least 1), so
 a busy PC moves the ceiling with the mod's time and a real 2x slowdown still fails. It is this PC's time, so a ceiling on it is a cost check with room to spare, not an exact budget: system/menu's test holds a frame
-of its open page under 1 ms and a tab or page switched to under 3 ms. `game.optimized` is false in a debug build of the fake game, whose script engine runs several times slower than the release's (cpuScale does not see that): hold a ceiling only when it is true, and log the numbers either way. `mod test --echo` prints what a test file logs
+of its open page under 1 ms and a tab or page switched to under 3 ms. `game.optimized` is false in a debug build of the fake game, whose script engine runs several times slower than the release's (cpuScale does not see that): hold a ceiling only when it is true, and log the numbers either way. `game.watched` says what the game reads every frame for the running mods, `{ flags, items }`: how many flags `flagChanged` and `flagsChanged` have it read (all mods together), and whether it compares the save's places (the items' watch, on while a running mod listens to `items.checked`, `checksReset` or `granted` and holds `items.read`, or holds `items.grant`): what a mod costs the game's frame while it only waits. `mod test --echo` prints what a test file logs
 too, as `[test info]` lines: a cost test's numbers.
 
 ### The fake game is strict: a fault fails `frames()`
@@ -181,10 +181,12 @@ reach those permissions through the setup API.
 
 A grant your tests make (`items.grant`, `game.give`) is your mod's, as if the mod had made it: counted in
 `items.pending()`, its keys the mod's (a key the mod used settles your test's grant `known`; one only your tests used
-never stops the mod's own grant), given while the mod runs and holds `items.grant`. Its Promise says what became
-of it, in the game too; `game.grants`, the queue's rows, is the fake game's alone. It lasts for the test run only:
-when the run ends its grants go, keys and all, so the next run in the same game starts without them, and the game keeps
-no record of them for a later start, so a test's grant never comes back in play.
+never stops the mod's own grant), given while the mod runs and holds `items.grant`. One `game.give` made is given while
+the mod runs and that test run goes on, though the mod lacks `items.grant`: `game.give` needs no `items.grant` in your
+manifest (your mod's other grants still do). Its Promise says what became of it, in the game too; `game.grants`, the
+queue's rows, is the fake game's alone. It lasts for the test run only: when the run ends its grants go, keys and all,
+so the next run in the same game starts without them, and the game keeps no record of them for a later start, so a
+test's grant never comes back in play.
 
 ## What a result says
 

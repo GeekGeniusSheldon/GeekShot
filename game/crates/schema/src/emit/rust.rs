@@ -956,6 +956,19 @@ fn record_from_value(o: &mut String, s: &Schema, r: &Record) {
                     f.name
                 );
             }
+            // (a list of scalars: a filter's `flags`, each item read as the scalar is)
+            Type::List(of) => {
+                let (read, want) = scalar_read(of).unwrap_or(("rt::string_owned", "well-formed text"));
+                let _ = writeln!(
+                    o,
+                    "                    let (None, crate::value::Value::List(items)) = (&{var}, x) else {{\n                        \
+                     return Err(crate::error::ApiError::argument(format!(\"{{what}} has a field {} that is not a list, or has it twice\")));\n                    }};\n                    \
+                     let Some(read) = items.iter().map({read}).collect::<Option<Vec<_>>>() else {{\n                        \
+                     return Err(crate::error::ApiError::argument(format!(\"{{what}} has a field {} with an item that is not {want}\")));\n                    }};\n                    \
+                     {var} = Some(read);",
+                    f.name, f.name
+                );
+            }
             t => {
                 let (read, want) = scalar_read(t).unwrap_or(("rt::string_owned", "well-formed text"));
                 let _ = writeln!(

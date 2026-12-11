@@ -122,20 +122,23 @@ int main(int argc,char**argv){
 }
 '''
     with tempfile.TemporaryDirectory(prefix='precompile-seh-') as tmp:
-        path=Path(tmp); unit=path/'fixture.cpp';exe=path/'fixture.exe';unit.write_text(cpp,encoding='utf-8')
+        path=Path(tmp)
+        unit=path/'fixture.cpp'
+        exe=path/'fixture.exe'
+        unit.write_text(cpp,encoding='utf-8')
         cmd=[args.cxx,*windows_target(args.cxx),'-std=c++20',str(unit),'-o',str(exe),'-fuse-ld=lld']
-        if args.linker:cmd+=['-B'+str(args.linker.parent)]
+        if args.linker:
+            cmd+=['-B'+str(args.linker.parent)]
         subprocess.run(cmd,check=True,timeout=60)
         for case in [0,1,2,3,4]:
             result=subprocess.run([str(exe),str(case)],timeout=10)
             code=result.returncode & 0xffffffff
             expected=0xc0000005 if args.expect_fault and case==1 else 0
-            if code!=expected:raise SystemExit(f'case {case}: exit {code:#x}, expected {expected:#x}')
+            if code!=expected:
+                raise SystemExit(f'case {case}: exit {code:#x}, expected {expected:#x}')
             print(f'case {case}: exit {code:#x} PASS',flush=True)
     print('PASS: extracted wrapper/compute arm; modeled thread join only')
 
 
 if __name__=='__main__':
     main()
-
-

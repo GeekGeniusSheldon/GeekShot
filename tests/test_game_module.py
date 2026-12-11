@@ -37,7 +37,9 @@ def main():
            "-I", str(ROOT / "third_party" / "opus" / "include")]
     with tempfile.TemporaryDirectory(prefix="game-module-") as tmp:
         tmp = Path(tmp)
-        fakes = {"good": [], "abi": ["-DFAKE_ABI=99"], "base": ["-DFAKE_BASE=0x200000000000ULL"],
+        # (abi2: a module of the ABI before the marks' summary, whose mark table ends at its marks: the summary walk would
+        # read past it, so it must be refused, as any other ABI)
+        fakes = {"good": [], "abi": ["-DFAKE_ABI=99"], "abi2": ["-DFAKE_ABI=2"], "base": ["-DFAKE_BASE=0x200000000000ULL"],
                  "incomplete": ["-DFAKE_INCOMPLETE"], "noentry": ["-DFAKE_NO_ENTRY"]}
         for name, defs in fakes.items():
             subprocess.run([a.cc, "-std=c11", "-O1", "-fPIC", "-shared", "-Wall", "-Werror", "-mcx16", *defs, "-I",
@@ -48,7 +50,8 @@ def main():
                         str(ROOT / "tests" / "game_module_test.c"), str(ROOT / "host" / "game_module.c"), "-ldl", "-o",
                         str(exe)], check=True)
         cases = [("good.so", "ok"), ("missing.so", "did not load"), ("noentry.so", "is not a game module"),
-                 ("abi.so", "does not speak this runtime's module ABI"), ("base.so", "another lift ABI"),
+                 ("abi.so", "does not speak this runtime's module ABI"),
+                 ("abi2.so", "does not speak this runtime's module ABI"), ("base.so", "another lift ABI"),
                  ("incomplete.so", "its table is incomplete"), ("-", "has no game in it")]
         for module, expect in cases:
             path = "-" if module == "-" else str(tmp / module)

@@ -9,7 +9,7 @@
 //! What is not compared: the system registers this decoder does not name (llvm-mc names thousands), and the SYS
 //! aliases (DC, IC, AT, TLBI).
 //!
-//! Needs llvm-mc: the one `LLVM_MC` names, which must run (tests/test_lifter.py sets it), else the one on PATH; with
+//! Needs llvm-mc: the one `LLVM_MC` names, which must run (CI's rust job sets it), else the one on PATH; with
 //! neither, the check says so and passes. `LIFTER_WORDS=<n>` sets the words per group (default 40000).
 
 use a64::{Insn, decode};

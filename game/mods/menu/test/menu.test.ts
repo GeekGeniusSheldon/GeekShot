@@ -415,6 +415,7 @@ const PLACED: Record<string, readonly string[]> = {
     "ray_tracing_preset", "> ray_tracing_settings", "anisotropic_filtering", "shadow_resolution", "shadow_steady_fit",
     "character_shadow_bias", "sun_shadow_bias", "grass_distance", "> sim_turf_settings", "> fog_settings",
     "tree_shadow_smoothing", "tree_shadow_radius", "# more", "> graphics_post", "gpu_device", "headset",
+    "# benchmark", "benchmark_preset", "run_benchmark", "last_benchmark",
   ],
   // (the Graphics tab's other sections, a page each)
   graphics_post: [
@@ -1112,6 +1113,9 @@ export default {
     await game.frames(1);
     const cpuScale = game.cpuScale;
     log.info(`menu frame cost (median/most ms): ${cost.join(", ")}; x${cpuScale.toFixed(2)} (cpuScale)`);
+    // (a debug build's script engine is several times slower than the release's: the ceiling holds in an optimised one)
+    if (!game.optimized)
+      return;
     assert.ok(worst < 2 * cpuScale, `every frame's script under ${(2 * cpuScale).toFixed(2)} ms: ${cost.join(", ")}`);
   },
 
@@ -3126,8 +3130,8 @@ export default {
       {
         name: "Off",
         upscaler: UPSCALER.OFF,
-        wantLabels: ["33%", "50%", "67%", "75%", "100%"],
-        wantPercents: [33, 50, 67, 75, 100],
+        wantLabels: ["33%", "50%", "58%", "67%", "75%", "83%", "92%", "100%"],
+        wantPercents: [33, 50, 58, 67, 75, 83, 92, 100],
       },
       {
         name: "AMD FSR 3.1",

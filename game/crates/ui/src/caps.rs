@@ -15,7 +15,7 @@ pub const OPS: usize = 4 * NODES + STYLES / 4 + 192;
 pub const BATCH_BYTES: usize = 1 << 20;
 /// A Text's text, a TextInput's value, at most bytes.
 pub const TEXT_BYTES: usize = 4096;
-/// One node's props, at most (their strings' bytes and 16 for each prop given).
+/// One node's props, at most (their strings' bytes and 16 for each prop given; a Choice's options apart: [`OPTIONS`]).
 pub const PROPS_BYTES: usize = 8192;
 /// A tree's depth, its root included.
 pub const DEPTH: usize = 64;
@@ -27,8 +27,11 @@ pub const HUD_ROOTS: usize = 8;
 pub const WORLD_ROOTS: usize = 64;
 /// Roots a mod mounts into slots.
 pub const SLOT_FILLS: usize = 16;
-/// A Choice's options, a Tabs' titles.
-pub const OPTIONS: usize = 64;
+/// A Choice's or a Slider's options: a mod's choice setting's (`OPTIONS_MAX` of a manifest's settings). They are kept
+/// apart from [`PROPS_BYTES`], each at most [`OPTION_BYTES`]; the dropdown draws only the rows in its view.
+pub const OPTIONS: usize = 1024;
+/// A Tabs' titles.
+pub const TITLES: usize = 64;
 /// One option's text, bytes.
 pub const OPTION_BYTES: usize = 128;
 /// A style list's ids.

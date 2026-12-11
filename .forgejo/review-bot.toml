@@ -1,0 +1,32 @@
+# IssueBot's pull request agent (MagicBeanDev/IssueBot, issuebot/pragent/config.py) reads this from main, never from a
+# pull request's head: the rules a pull request is reviewed under can't be changed by that pull request.
+
+[review]
+notes = '''
+- Switches: every switch, flag, environment variable or option a change adds, changes or removes (RX_, HOS_ and
+  LONGSHOT_ names, gpu/vk/switches.def): its default, whether that default is right for everyone and matches the
+  measurements, whether it is a developer switch rather than a knob players must find, and the docs and tables updated
+  (docs/dev/standards.md).
+- A performance claim needs measurements from the change's own commits against main: same scene, settings, hardware
+  and build on both sides, several runs, bigger than the noise. No numbers on a claimed gain is unproven.
+- Vendored code (third_party/, gpu/third_party/, gpu/vk/sirit/) is not reviewed for style.
+- Nothing made from the game's files is ever committed (outputs sampled from the game count).
+'''
+
+# Phase-1 checks: tools that parse text and run nothing from the repository, at the versions mise.toml pins.
+[[checks]]
+name = "ruff"
+tool = "ruff-check"
+paths = ["*.py"]
+exclude = ["third_party/*", "gpu/third_party/*", "gpu/vk/sirit/*", "docs/old/*", "website/node_modules/*", "_deps/*"]
+config = "ruff.toml"
+format = true      # (@fix and @rebase apply ruff's safe fixes)
+
+[[checks]]
+name = "rustfmt"
+tool = "rustfmt"
+paths = ["*.rs"]
+exclude = ["third_party/*", "gpu/third_party/*", "gpu/vk/sirit/*"]
+config = "rustfmt.toml"
+edition = "auto"   # (each file's nearest Cargo.toml)
+format = true

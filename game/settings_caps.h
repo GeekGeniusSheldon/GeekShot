@@ -138,10 +138,11 @@ typedef struct LsCapabilities {
    game runs to, or the display's refresh uncapped) */
 enum {
     LS_LOAD_NONE = 0,      /* nothing measured yet */
-    LS_LOAD_OVER = 1,      /* frames missed (under 95% of the cap), the GPU over 90% of the cap's frame time */
-    LS_LOAD_CPU = 2,       /* frames missed, the GPU under 90% of it and idle a quarter of the frame shown: the CPU holds it */
+    LS_LOAD_OVER = 1,      /* frames missed (under 95% of the cap), the GPU over 90% of the cap's frame time, and a smaller
+                              picture (two steps down) would reach the cap */
+    LS_LOAD_CPU = 2,       /* else frames missed, the GPU idle a quarter of the frame shown: the CPU holds it */
     LS_LOAD_ROOM = 3,      /* the cap held, the GPU under 50% of its frame time */
-    LS_LOAD_HELD = 4       /* neither */
+    LS_LOAD_HELD = 4       /* none of them (the GPU the limit where no smaller picture reaches the cap among them) */
 };
 
 /* (LsRendererStatus.upscaler: the vendor's upscaler that runs now) */
@@ -334,7 +335,8 @@ typedef struct LsFrameStats {
     uint32_t vram_over;       /* the VRAM in use past what the driver allows */
     int32_t shaders_built;    /* over the graph's 4 s */
     int32_t draws_left_out;   /* likewise */
-    uint32_t reserved;
+    uint32_t framegen_with;   /* what the frame generation shown runs with (gpu/vk/mfg_unlocker_rules.h): 0 nothing, 1 MFG
+                                 Unlocker (a community mod beside the game's program, which DLSS FG runs through) */
     double fps;               /* the frames shown a second, over the last half second */
     double game_fps;          /* the game's own (fps without frame generation) */
     double target_ms;         /* the frame time aimed for (the cap's, or V-Sync's), 0 none */

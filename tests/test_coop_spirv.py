@@ -6,9 +6,13 @@ Uses this repository's Sirit and the actual self-test builder/native-emitter set
 import argparse
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
-RUN_ALL_ARGS = ["--headers", "{spirv_headers}", "--spirv-val", "{spirv_val}"]
+sys.path.insert(0, str(Path(__file__).resolve().parent))   # (python -I leaves this folder off the path)
+import check_libs  # noqa: E402
+
+RUN_ALL_ARGS = ["--cxx", "{cxx}", "--headers", "{spirv_headers}", "--spirv-val", "{spirv_val}", "--lib", "{lib:sirit}"]
 # (spirv-val: SPIRV-Tools comes with the Linux runner's packages, not on Windows)
 RUN_ALL_SKIP = {"windows": "needs spirv-val: checked on Linux"}
 
@@ -29,6 +33,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--cxx', default='clang++')
     parser.add_argument('--headers', type=Path, required=True)
+    parser.add_argument('--lib', help='libsirit.a (tests/check_libs.py; built here when not given)')
     parser.add_argument('--spirv-val', default='spirv-val')
     args = parser.parse_args()
     vk = ROOT / 'gpu/vk'
@@ -98,7 +103,7 @@ int main(int argc, char** argv) {
         sirit = vk / 'sirit'
         exe = directory / 'fixture.exe'
         command = [args.cxx, '-std=c++20', '-O1', '-I' + str(sirit / 'include'), '-I' + str(sirit / 'src'),
-                   '-I' + str(args.headers), str(cpp), *map(str, sorted((sirit / 'src').rglob('*.cpp'))), '-o', str(exe)]
+                   '-I' + str(args.headers), str(cpp), *check_libs.inputs('sirit', args.cxx, args.headers, given=args.lib), '-o', str(exe)]
         subprocess.run(command, check=True)
         subprocess.run([str(exe), str(directory)], check=True)
         for index, name in enumerate(('matrix self-test', 'native matrix with device barrier', 'software matrix', 'ordinary shader',

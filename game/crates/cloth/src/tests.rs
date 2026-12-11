@@ -384,3 +384,74 @@ fn the_log_line_holds_whole_passes_under_the_loggers_limit() {
     assert!(all.contains("bend f_81c7f880: calls 3 (native 0"), "{all}");
     assert!(all.contains("bones f_81ce6500: calls 0") && all.ends_with("MISMATCHES in all 0"), "{all}");
 }
+
+mod target_cpu {
+    include!(concat!(env!("CARGO_MANIFEST_DIR"), "/target_cpu.rs"));
+}
+
+/// `CARGO_CFG_TARGET_FEATURE` of a Rust built for x86-64-v2 (an Ivy Bridge's level, no AVX2, FMA or BMI2) and for
+/// x86-64-v3.
+const V2_FEATURES: &str = "cmpxchg16b,fxsr,popcnt,sse,sse2,sse3,sse4.1,sse4.2,ssse3";
+const V3_FEATURES: &str = "avx,avx2,bmi1,bmi2,cmpxchg16b,f16c,fma,fxsr,lzcnt,movbe,popcnt,sse,sse2,sse3,sse4.1,sse4.2,\
+                           ssse3,xsave";
+
+/// No `-Ctarget-cpu` and no `LONGSHOT_CLOTH_CPU` (a plain `cargo build` or `cargo test`): the level of the target
+/// Rust's own features, never above the Rust the kernels are linked into, and read from the target's configuration
+/// alone, never from the PC compiling, which cargo cannot see (#3439: the fallback was x86-64-v3 on every PC, AVX2's
+/// 0xc000001d on a CPU without it).
+#[test]
+fn with_no_level_named_the_kernels_take_the_rust_s_features() {
+    assert_eq!(target_cpu::level("", None, V3_FEATURES), "x86-64-v3");
+    assert_eq!(target_cpu::level("", None, V2_FEATURES), "x86-64-v2");
+    assert_eq!(target_cpu::level("--remap-path-prefix=/src=longshot", None, V2_FEATURES), "x86-64-v2");
+    assert_eq!(target_cpu::level("-C\x1fopt-level=3", None, V2_FEATURES), "x86-64-v2");
+    assert_eq!(target_cpu::level("", None, "fxsr,sse,sse2"), "x86-64", "Rust's baseline");
+    assert_eq!(target_cpu::level("", None, ""), "x86-64");
+    assert_eq!(target_cpu::level("", None, "avx2,fma,bmi2,popcnt,sse4.2"), "x86-64", "not the whole of v2 or v3");
+}
+
+/// `LONGSHOT_CLOTH_CPU` names the kernels' level when the Rust names none: a release's x86-64-v3 and a build from
+/// source's level for its PC, over the Rust's baseline features (#3439); a blank one names none.
+#[test]
+fn the_level_named_is_the_kernels_when_the_rust_names_none() {
+    let base = "fxsr,sse,sse2";
+    assert_eq!(target_cpu::level("", Some("x86-64-v3"), base), "x86-64-v3", "a release's");
+    assert_eq!(target_cpu::level("--remap-path-prefix=/a=b", Some("x86-64-v2"), base), "x86-64-v2", "a v2 PC's");
+    assert_eq!(target_cpu::level("", Some("x86-64-v2"), V3_FEATURES), "x86-64-v2", "named, over the features");
+    assert_eq!(target_cpu::level("", Some(""), V2_FEATURES), "x86-64-v2", "an empty one names none");
+    assert_eq!(target_cpu::level("", Some(" "), V2_FEATURES), "x86-64-v2", "a blank one names none");
+    assert_eq!(target_cpu::LEVEL_VAR, "LONGSHOT_CLOTH_CPU", "the name the builder and the release script set");
+}
+
+/// The Rust's `-Ctarget-cpu`, in either of its forms, is the kernels' level whatever is named or its features say (a
+/// checkout's build: the C's level, build-compile's `cc_env`); the last wins.
+#[test]
+fn the_kernels_level_is_the_rust_s_target_cpu() {
+    let f = |w: &[&str]| w.join("\x1f");
+    assert_eq!(target_cpu::level(&f(&["-Ctarget-cpu=native"]), Some("x86-64-v2"), V2_FEATURES), "native");
+    assert_eq!(
+        target_cpu::level(&f(&["--remap-path-prefix=/a=b", "-C", "target-cpu=x86-64-v2"]), None, ""),
+        "x86-64-v2"
+    );
+    assert_eq!(
+        target_cpu::level(&f(&["-Ctarget-cpu=x86-64-v3", "-C", "target-cpu=x86-64"]), Some("x86-64-v2"), V3_FEATURES),
+        "x86-64"
+    );
+}
+
+/// A `-Ctarget-cpu=` with no value names none, as the flag absent: the next choice's level, never "" (`-march=`), and
+/// a value given before it stays.
+#[test]
+fn an_empty_target_cpu_names_no_level() {
+    assert_eq!(target_cpu::level("-Ctarget-cpu=", None, V2_FEATURES), "x86-64-v2", "the = form");
+    assert_eq!(
+        target_cpu::level("-C\x1ftarget-cpu=", Some("x86-64-v3"), V2_FEATURES),
+        "x86-64-v3",
+        "the two-word form"
+    );
+    assert_eq!(
+        target_cpu::level("-Ctarget-cpu=x86-64-v2\x1f-Ctarget-cpu=", None, V3_FEATURES),
+        "x86-64-v2",
+        "none after a value: the value stays"
+    );
+}

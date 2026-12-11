@@ -27,7 +27,10 @@ export interface ModsHostSetting {
   readonly help: string | null;
   /** `toggle`, `choice`, `slider`, `number`, `text`, `color`, `keybind`, `button`. */
   readonly type: string;
+  /** Always empty for a choice in `tab()`: its options are read with `options(id, setting)`. */
   readonly options: readonly string[];
+  /** A choice's options' count (0 for another type). */
+  readonly optionCount: number;
   readonly min: number | null;
   readonly max: number | null;
   readonly step: number | null;
@@ -62,7 +65,10 @@ export interface ModsHostPage {
   readonly status: ModsHostStatus;
   readonly live: boolean;
   readonly canRestart: boolean;
+  /** Always empty in `tab()`: read a part at a time with `settings(id, part, setting)`. */
   readonly settings: readonly ModsHostSetting[];
+  /** Its settings in all, its debugKey among them. */
+  readonly settingCount: number;
   /** Its Open debug page key, when it asks for ui.settings (a keybind setting; its id `$debugKey`). */
   readonly debugKey: ModsHostSetting | null;
   readonly permissions: readonly ModsHostPermission[];
@@ -181,6 +187,70 @@ doc = """The Mods tab's data now: every mod with its page, the list's own lines,
 the permission prompt. Built again by the loader while it is read (the tab is open); `stateChanged` says when it moved."""
 returns = { type = "value", doc = "The tab (`ModsHostTab`)." }
 ts = "tab(): ModsHostTab"
+
+[[function]]
+name = "settings"
+since = "0.1"
+permission = "mods.host"
+contexts = ["mod"]
+doc = """A part of a mod's settings, by its row id: what `tab()` leaves out (its page has `settingCount` and no \
+`settings`), so the script holds no mod's labels and help but those of the part shown. A part is at most 48 settings \
+and 256 KiB of choices' options (its first row whatever its own); its settings are the page's own, then its \
+`debugKey`. `setting` (not `""`): the part holding that setting, else part `part`, held to the parts there are."""
+params = [
+  { name = "id", type = "string", doc = "The mod's row id (`ModsHostMod.id`)." },
+  { name = "part", type = "int", doc = "The part, from 0." },
+  { name = "setting", type = "string", doc = "A setting's id whose part to give, or `\"\"`." },
+]
+returns = { type = "value", doc = "`{ settings, part, parts, from, count }`: the part's settings (`ModsHostSetting[]`), which part it is of how many, its first setting's place in the page and the page's settings in all." }
+ts = "settings(id: string, part: number, setting: string): { readonly settings: readonly ModsHostSetting[]; readonly part: number; readonly parts: number; readonly from: number; readonly count: number }"
+
+[[function]]
+name = "find"
+since = "0.1"
+permission = "mods.host"
+contexts = ["mod"]
+doc = """The settings of every mod's page a search finds, searched by the game so the script never holds them all: \
+those whose label, id or help has every word of `query`, folded and ordered as the UI kit's `searchItems` does (case, \
+hyphens and accents aside: NFD, its combining accents dropped; a label starting with it first, then label, label and \
+id, then help). Buttons, bindings and Longshot's own mods' debug keys are left out, and so are the rows `skip` names \
+and, unless `system`, Longshot's own mods' settings, before the first `most` (at most 64) are taken: `more` counts \
+only the others found."""
+params = [
+  { name = "query", type = "string", doc = "What is typed." },
+  { name = "most", type = "int", doc = "The most to give, 0 to 64." },
+  { name = "skip", type = "value", doc = "The settings not to give, each `<page>:<setting>` (a row the menu finds itself), or null." },
+  { name = "system", type = "bool", doc = "Whether Longshot's own mods' settings are given too." },
+]
+returns = { type = "value", doc = "`{ found: [{ id, page, setting, label, help, system, keybind }], more }`: each its mod's row id, page id, the setting's id, label and help, whether the mod is Longshot's and whether the setting is a keybind (rebound on the Keybinds page)." }
+ts = "find(query: string, most: number, skip: readonly string[] | null, system: boolean): { readonly found: readonly { readonly id: string; readonly page: string; readonly setting: string; readonly label: string; readonly help: string; readonly system: boolean; readonly keybind: boolean }[]; readonly more: number }"
+
+[[function]]
+name = "options"
+since = "0.1"
+permission = "mods.host"
+contexts = ["mod"]
+doc = """A choice setting's options, by its mod's row id and the setting's id: what `tab()` leaves out (each choice there \
+has its `optionCount` and no `options`), so the tab holds no mod's labels but those of the page shown (a mod's \
+1,024 options of 128 bytes each, every mod's together, would be the script's heap). An empty list for a mod, a \
+setting or a choice the tab does not have now."""
+params = [
+  { name = "id", type = "string", doc = "The mod's row id (`ModsHostMod.id`)." },
+  { name = "setting", type = "string", doc = "The setting's id." },
+]
+returns = { type = "value", doc = "Its options, in order (`string[]`)." }
+ts = "options(id: string, setting: string): readonly string[]"
+
+[[function]]
+name = "startupFailed"
+since = "0.1"
+permission = "mods.host"
+contexts = ["mod"]
+doc = """How many of the player's mods with a manifest, on at this start, did not load or start; null until every mod of \
+the start has had its start. Taken once, then the same for the session: a mod switched or added later changes nothing. \
+Not counted: one that waits for the player (permissions, its code's warning, a build), and Longshot's own."""
+returns = { type = "int?", doc = "The number; null while mods are still starting." }
+ts = "startupFailed(): number | null"
 
 [[function]]
 name = "setMods"

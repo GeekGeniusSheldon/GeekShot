@@ -17,7 +17,7 @@ doc = """Adds a rule: from the frame the game can read the contents' names (the 
 frame's serial point, after `update`, once the pouch is there) until it is removed or the mod stops, an empty bottle the \
 game would fill with `where.gives` is filled with `give.item` instead. Both are contents by their names; a name the \
 game's pouch does not know is left out, and the log says so. A later rule for the same content wins, across mods too. \
-A mod has at most 64 bottle rules at once."""
+A mod has at most 256 bottle rules at once, the mods together 256."""
 params = [{ name = "rule", type = "BottleRule", doc = "The rule: which content, and what instead." }]
 returns = { type = "Rule", doc = "The rule, to remove later (`remove()` of `longshot/rules`, or `using`)." }
 throws = ["ArgumentError", "LimitError"]

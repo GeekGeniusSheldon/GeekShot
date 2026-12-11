@@ -65,12 +65,44 @@ pub(crate) fn on_opening_skip_query(cx: &mut SiteCx<'_, '_>) -> i32 {
 
 const EVENT_SKIP_GRACE_NS: i64 = 750_000_000;
 
+/// How many reasons for not skipping the log says in a run, each once (the rest go unsaid).
+const EVENT_SKIP_TOLD_MAX: usize = 32;
+
+/// The longest event name the log writes out (a name the game's events have: letters, digits and `_`).
+const EVENT_NAME_LOGGED_MAX: usize = 64;
+
+/// What the site read for its event player's name, for the log's notes only (the skip takes the name as before).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NameRead {
+    /// No event player (x23 is 0).
+    NoPlayer,
+    /// The event player's name pointer reads 0.
+    NoPointer,
+    /// The pointer, or a byte it points at, cannot be read.
+    Unreadable,
+    /// No end (a 0 byte) in the first 79 bytes.
+    Unterminated,
+    /// Bytes that are not UTF-8, up to a 0.
+    NotUtf8,
+    /// Bytes that are not UTF-8, and a byte after them that cannot be read.
+    UnreadableNotUtf8,
+    /// Bytes that are not UTF-8, and no end (a 0 byte) in the first 79.
+    UnterminatedNotUtf8,
+    /// A whole name (possibly empty).
+    Read,
+}
+
 #[derive(Default)]
 struct EventSkipState {
     seen_player: u64,
     seen_start_ns: i64,
     seen_name: String,
     logged_name: String,
+    /// Whether the log said the setting is on and its site reached (once a run).
+    reached: bool,
+    /// What the log said was not skipped, each once a run: an event's name, or a reason with no name (no event player,
+    /// no name, a name not read whole, one not of an event name's form).
+    told: Vec<String>,
 }
 
 impl EventSkipState {
@@ -86,7 +118,15 @@ static EVENT_SKIP: Mutex<EventSkipState> = Mutex::new(EventSkipState {
     seen_start_ns: 0,
     seen_name: String::new(),
     logged_name: String::new(),
+    reached: false,
+    told: Vec::new(),
 });
+
+/// Whether the skip takes a name for a cutscene it skips: a `Dm_*` name, not a map change's `Dm_SY_BancChange*` (the
+/// name as taken: whole, or the UTF-8 bytes read before a read stopped). The log's notes follow the same rule.
+fn event_skip_cutscene(name: &str) -> bool {
+    name.starts_with("Dm_") && !name.starts_with("Dm_SY_BancChange")
+}
 
 /// Pure decision helper for `on_event_skip`: enforces gameplay state, `Dm_*` filtering
 /// (excluding `Dm_SY_BancChange*`), and a frame-rate-independent 750 ms fade-in grace period.
@@ -102,7 +142,7 @@ fn event_skip_step(
         state.reset();
         return (false, false);
     }
-    if name.is_empty() || !name.starts_with("Dm_") || name.starts_with("Dm_SY_BancChange") {
+    if !event_skip_cutscene(name) {
         return (false, false);
     }
     if state.seen_player != player || state.seen_name != name {
@@ -124,6 +164,89 @@ fn event_skip_step(
     (true, newly_logged)
 }
 
+/// Whether a name has an event name's form, the only names the log writes out: 1 to 64 letters, digits and `_` (so no
+/// other guest text, and no line break, reaches the log).
+fn event_name_form(name: &str) -> bool {
+    (1..=EVENT_NAME_LOGGED_MAX).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+/// The log's lines for one pass of the site with the setting on, in a game, when it does not skip: the first such pass
+/// of a run says the site is reached (so a run with the setting on and no such line had no pass of the site that got
+/// past the setting and the game's state), and a reason not to skip says itself once a run (the same event name twice,
+/// or two nameless passes for one reason, say it once). The reasons: no event player, no name pointer, a name not read
+/// whole (unreadable, no end, not UTF-8), an empty name, a name not of an event name's form (not written out), not a
+/// cutscene's `Dm_*`, a map change's `Dm_SY_BancChange*`. A name the skip takes for a cutscene (`event_skip_cutscene`,
+/// a read cut short included) is in its grace period here and gives no reason (the reach line may still come). At most
+/// 32 reasons a run; nothing is allocated for one already said or past the cap.
+fn event_skip_notes(state: &mut EventSkipState, player: u64, read: NameRead, name: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    if !state.reached {
+        state.reached = true;
+        out.push("cinematic skip: on, and the game reaches its site (event.skip)".to_owned());
+    }
+    if event_skip_cutscene(name) {
+        return out;
+    }
+    let named = read == NameRead::Read && event_name_form(name);
+    let why = match read {
+        NameRead::NoPlayer => "the site has no event player",
+        NameRead::NoPointer => "its event player has no name pointer",
+        NameRead::Unreadable => "its event player's name cannot be read",
+        NameRead::Unterminated => "its event player's name has no end within 79 bytes",
+        NameRead::NotUtf8 => "its event player's name is not UTF-8",
+        NameRead::UnreadableNotUtf8 => "its event player's name cannot be read, and the bytes before are not UTF-8",
+        NameRead::UnterminatedNotUtf8 => "its event player's name has no end within 79 bytes, and is not UTF-8",
+        NameRead::Read if name.is_empty() => "its event player has no name",
+        NameRead::Read if !named => "its event player's name is not an event name (not written out)",
+        NameRead::Read if !name.starts_with("Dm_") => "not a cutscene (Dm_*)",
+        NameRead::Read if name.starts_with("Dm_SY_BancChange") => "a map change's",
+        NameRead::Read => return out,
+    };
+    // (the key: the event's name, or the reason when no name is written out; a reason has spaces, a name none)
+    let key = if named { name } else { why };
+    if state.told.len() >= EVENT_SKIP_TOLD_MAX || state.told.iter().any(|k| k == key) {
+        return out;
+    }
+    state.told.push(key.to_owned());
+    out.push(if named {
+        format!("cinematic skip: {name} not skipped: {why}")
+    } else {
+        format!("cinematic skip: not skipped: {why} (event player {player:#x})")
+    });
+    out
+}
+
+/// An event player's name, read a byte at a time (`byte(i)`, `None` where it cannot be read) into `name`: the bytes up to
+/// a 0, a failed read or 79 of them, when they are UTF-8 (`name` left empty otherwise); and what the read found.
+fn event_name_read(byte: impl Fn(u64) -> Option<u8>, name: &mut String) -> NameRead {
+    let mut buf = [0u8; 80];
+    let mut len = 0;
+    let mut end = NameRead::Unterminated;
+    for (i, at) in buf.iter_mut().enumerate().take(79) {
+        let Some(b) = byte(i as u64) else {
+            end = NameRead::Unreadable;
+            break;
+        };
+        if b == 0 {
+            end = NameRead::Read;
+            break;
+        }
+        *at = b;
+        len = i + 1;
+    }
+    match std::str::from_utf8(&buf[..len]) {
+        Ok(s) => {
+            name.push_str(s);
+            end
+        }
+        Err(_) => match end {
+            NameRead::Unreadable => NameRead::UnreadableNotUtf8,
+            NameRead::Unterminated => NameRead::UnterminatedNotUtf8,
+            _ => NameRead::NotUtf8,
+        },
+    }
+}
+
 /// event.skip (`f_83b6b870+0x6f0`): when Debug > Skip cinematics is enabled during gameplay,
 /// sets bit 2 of `w8` after a 750 ms fade-in grace period so EventManager skips `Dm_*` cutscenes.
 pub(crate) fn on_event_skip(cx: &mut SiteCx<'_, '_>) -> i32 {
@@ -131,31 +254,27 @@ pub(crate) fn on_event_skip(cx: &mut SiteCx<'_, '_>) -> i32 {
     let in_game = crate::state::read().is_some_and(|s| s.mode != crate::state::Mode::Title);
     let player = cx.guest().x(23);
     let mut name = String::new();
-    if enabled
-        && in_game
-        && player != 0
-        && let Some(name_ptr) = mem::read::<u64>(player, 8)
-        && name_ptr != 0
-    {
-        let mut buf = [0u8; 80];
-        let mut len = 0;
-        for (i, at) in buf.iter_mut().enumerate().take(79) {
-            let Some(b) = mem::read::<u8>(name_ptr, i as u64) else { break };
-            if b == 0 {
-                break;
-            }
-            *at = b;
-            len = i + 1;
-        }
-        if let Ok(s) = std::str::from_utf8(&buf[..len]) {
-            name.push_str(s);
-        }
+    // (what was read, for the log's notes; the name the skip takes is as before: the bytes up to a 0, a failed read
+    // or 79 of them, when they are UTF-8)
+    let mut read = NameRead::NoPlayer;
+    if enabled && in_game && player != 0 {
+        read = match mem::read::<u64>(player, 8) {
+            None => NameRead::Unreadable,
+            Some(0) => NameRead::NoPointer,
+            Some(name_ptr) => event_name_read(|i| mem::read::<u8>(name_ptr, i), &mut name),
+        };
     }
     let now_ns = host_sys::time::now_ns();
-    let (skip, newly_logged) = {
+    let (skip, newly_logged, notes) = {
         let mut st = EVENT_SKIP.lock().unwrap_or_else(|e| e.into_inner());
-        event_skip_step(&mut st, enabled, in_game, player, &name, now_ns)
+        let (skip, newly_logged) = event_skip_step(&mut st, enabled, in_game, player, &name, now_ns);
+        let notes =
+            if enabled && in_game && !skip { event_skip_notes(&mut st, player, read, &name) } else { Vec::new() };
+        (skip, newly_logged, notes)
     };
+    for line in notes {
+        log::info(&line);
+    }
     if skip {
         let x8 = cx.guest().x(8);
         cx.guest().set_x(8, x8 | 4);
@@ -337,6 +456,101 @@ mod tests {
         assert!(!is_player(actor), "a longer name");
         fake::write_u64(actor, 0x1234);
         assert!(!is_player(actor));
+    }
+
+    #[test]
+    fn event_skip_says_once_why_an_event_is_not_skipped() {
+        use NameRead::*;
+        let mut st = EventSkipState::default();
+        assert_eq!(
+            event_skip_notes(&mut st, 0, NoPlayer, ""),
+            [
+                "cinematic skip: on, and the game reaches its site (event.skip)",
+                "cinematic skip: not skipped: the site has no event player (event player 0x0)"
+            ]
+        );
+        assert!(event_skip_notes(&mut st, 0, NoPlayer, "").is_empty(), "each said once");
+        assert_eq!(
+            event_skip_notes(&mut st, 0x500, Read, ""),
+            ["cinematic skip: not skipped: its event player has no name (event player 0x500)"]
+        );
+        for (read, why) in [
+            (NoPointer, "its event player has no name pointer"),
+            (Unreadable, "its event player's name cannot be read"),
+            (Unterminated, "its event player's name has no end within 79 bytes"),
+            (NotUtf8, "its event player's name is not UTF-8"),
+        ] {
+            assert_eq!(
+                event_skip_notes(&mut st, 0x500, read, "Npc_Partial"),
+                [format!("cinematic skip: not skipped: {why} (event player 0x500)")],
+                "a name not read whole is never written out, nor taken for an event's (a Dm_ one: in its grace)"
+            );
+        }
+        assert_eq!(
+            event_skip_notes(&mut st, 0x500, Read, "Npc_Hylia_001"),
+            ["cinematic skip: Npc_Hylia_001 not skipped: not a cutscene (Dm_*)"]
+        );
+        assert_eq!(
+            event_skip_notes(&mut st, 0x500, Read, "Dm_SY_BancChangeArrive_01"),
+            ["cinematic skip: Dm_SY_BancChangeArrive_01 not skipped: a map change's"]
+        );
+        assert!(
+            event_skip_notes(&mut st, 0x600, Read, "Npc_Hylia_001").is_empty(),
+            "a name said once, whoever plays it"
+        );
+        // (other guest text, a line break in it or not: only the reason, never the text)
+        for text in ["a\ncinematic skip: forged", "Npc Hylia", &"N".repeat(65)] {
+            let lines = event_skip_notes(&mut st, 0x500, Read, text);
+            assert!(lines.iter().all(|l| !l.contains(text) && !l.contains('\n')), "{lines:?}");
+        }
+        assert!(
+            event_skip_notes(&mut st, 0x500, Read, "Dm_HrlCastle_0000").is_empty(),
+            "a cutscene waits its grace silently"
+        );
+        for k in 0..40 {
+            let _ = event_skip_notes(&mut st, 0x500, Read, &format!("Npc_{k}"));
+        }
+        assert_eq!(st.told.len(), EVENT_SKIP_TOLD_MAX, "the lines stop after a few");
+    }
+
+    #[test]
+    fn a_name_read_cut_short_says_why_it_stopped_even_when_not_utf8() {
+        // (a read that stops at an unreadable byte, or after 79 bytes, of bytes that are not UTF-8: the note names
+        // both, the stop and the encoding)
+        for (bytes, stop) in [(vec![0xff, 0xfe], "cannot be read"), (vec![0xff; 100], "has no end within 79 bytes")] {
+            let mut name = String::new();
+            let read = event_name_read(|i| bytes.get(i as usize).copied(), &mut name);
+            assert!(name.is_empty(), "no name taken from bytes not UTF-8");
+            let mut st = EventSkipState { reached: true, ..Default::default() };
+            let lines = event_skip_notes(&mut st, 0x500, read, &name);
+            assert!(lines.len() == 1 && lines[0].contains(stop) && lines[0].contains("not UTF-8"), "{stop}: {lines:?}");
+        }
+        // (whole reads are as before)
+        let mut name = String::new();
+        assert_eq!(event_name_read(|i| b"Dm_Kokiri\0".get(i as usize).copied(), &mut name), NameRead::Read);
+        assert_eq!(name, "Dm_Kokiri");
+        let mut name = String::new();
+        assert_eq!(event_name_read(|i| [0xff, 0].get(i as usize).copied(), &mut name), NameRead::NotUtf8);
+        let mut name = String::new();
+        assert_eq!(event_name_read(|i| b"Dm_K".get(i as usize).copied(), &mut name), NameRead::Unreadable);
+        assert_eq!(name, "Dm_K", "the skip takes the bytes read, as before");
+    }
+
+    #[test]
+    fn a_cutscene_name_read_cut_short_waits_its_grace_silently() {
+        // (a name cut short but UTF-8, `Dm_...`: the skip takes it for a cutscene and waits its grace; the notes say
+        // nothing then, as for a whole one)
+        for (read, name) in
+            [(NameRead::Unreadable, "Dm_K".to_owned()), (NameRead::Unterminated, format!("Dm_{}", "K".repeat(76)))]
+        {
+            let mut st = EventSkipState { reached: true, ..Default::default() };
+            assert_eq!(event_skip_step(&mut st, true, true, 0x500, &name, 0), (false, false), "in its grace");
+            assert!(event_skip_notes(&mut st, 0x500, read, &name).is_empty(), "{read:?}: silent in the grace");
+        }
+        // (one the skip does not take, cut short, still says why)
+        let mut st = EventSkipState { reached: true, ..Default::default() };
+        let lines = event_skip_notes(&mut st, 0x500, NameRead::Unreadable, "Npc_K");
+        assert!(lines.len() == 1 && lines[0].contains("cannot be read"), "{lines:?}");
     }
 
     #[test]

@@ -111,8 +111,17 @@ int hos_mem_region(uint64_t addr, uint64_t size);      /* (hos_mem.c) the contro
 static inline void hos_mark_written_here(const void *p, size_t n) {
     const uintptr_t a = (uintptr_t)p - (uintptr_t)A64_MEM;
     if (!n || (uintptr_t)p < (uintptr_t)A64_MEM || a >= HOS_GUEST_SPACE) return;
-    for (uintptr_t q = a >> 12; q <= (a + n - 1) >> 12 && q < A64_DIRTY_PAGES; q++)
-        __atomic_store_n(&A64_DIRTY[q], 1, __ATOMIC_RELEASE);
+    uintptr_t q = a >> 12, last = (a + n - 1) >> 12;
+    if (last >= A64_DIRTY_PAGES) last = A64_DIRTY_PAGES - 1;
+    /* (group by group, each group of the range from its first page's to its last's: the marks of the pages its window
+       holds, up to the next group's first page, then its summary byte, rt/a64.h A64_DIRTY_SUM, before any later page's
+       mark. A walk that takes the byte then sees no mark of this range that the window does not read: host/rx_backend.c
+       collect_sum. A range that ends on a group's first page sets that group's byte too, as A64_MARK does) */
+    for (uintptr_t g = q >> A64_DIRTY_SUM_SHIFT; g <= last >> A64_DIRTY_SUM_SHIFT && g < A64_DIRTY_SUMS; g++) {
+        const uintptr_t next = (g + 1) << A64_DIRTY_SUM_SHIFT, end = next < last ? next : last;
+        for (; q <= end; q++) __atomic_store_n(&A64_DIRTY[q], 1, __ATOMIC_RELEASE);
+        __atomic_store_n(&A64_DIRTY[A64_DIRTY_PAGES + g], 1, __ATOMIC_RELEASE);
+    }
 }
 #define HOS_WRITTEN(p, n) hos_mark_written_here((p), (n))
 #elif defined(A64_WRITE_TRACK) && !defined(__EMSCRIPTEN__)
@@ -193,6 +202,7 @@ static inline int hos_ab_value(const char *name, int normal) {
     return side < 0 ? normal : hos_ab_value_at(name, normal, side);
 }
 int hos_ab_frame(int64_t from_ns, int64_t to_ns);
+int hos_ab_names(const char *name, int *value);   /* (this run's A/B, its plan taken, names the switch; *value: its value) */
 void hos_ab_start(void);     /* (hos_main.c, before the game's threads) */
 void hos_ab_present(void);   /* (rx_nvn_present: the host's per-side sums) */
 void hos_ab_end(void);       /* (hos_close_finish: their line in the log) */
@@ -213,6 +223,8 @@ void hos_fatal(Ctx *c, const char *fmt, ...);
 uint64_t hos_sys_alloc(uint64_t size, uint64_t align);     /* zeroed, from the system region, never freed */
 uint64_t hos_region_alloc(uint64_t size, uint64_t align);  /* address space above the heap */
 void hos_region_free(uint64_t addr);
+void hos_pages_mark_given_back(uint64_t a, uint64_t n, int back);   /* (longshot, hos_mem.c) the game gave the pages back (1), mapped them (0) */
+int hos_pages_given_back(uint64_t a, uint64_t n);   /* (hos_mem.c) 1: a page of [a, a + n) given back and not mapped again */
 int hos_regions(uint64_t (*out)[2], int cap);   /* the regions: {start, end}, at most cap; how many */
 void hos_mem_init(uint64_t image_end);
 int hos_output_page_change_begin(uint64_t addr, uint64_t size);
@@ -239,6 +251,7 @@ void hos_thread_pin(void *h, const char *name);   /* HOS_PIN: host CPU affinity 
 int hos_game_cores(void);   /* totk_cores.c: HOS_GAME_CORES, or 0 */
 const char *hos_thread_name(HosThread *t);
 void hos_thread_name_copy(HosThread *t, char *out, size_t cap);
+int hos_thread_name_live(const HosThread *t, char *out, size_t cap);   /* (longshot: t any value; 1 and its name when it is a live thread) */
 int hos_thread_serial(const HosThread *t);   /* one of the frame's serial threads (game thread, Presentation Thread) */
 int64_t hos_spin_ns(void);   /* the calling thread's spin before a wait sleeps, ns (HOS_SPIN_US, HOS_SPIN_OTHER_US) */
 void hos_thread_affinity(HosThread *t, int ideal, uint64_t mask);

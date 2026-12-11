@@ -5,9 +5,9 @@ chooses it like the game's own buttons, with a controller or the mouse.
 
 ```ts
 import { pauseMenu } from "longshot/game";
-import { t } from "longshot/i18n";
+import { tGame } from "longshot/i18n";
 
-const button = pauseMenu.addButton({ label: t("My mod") });
+const button = pauseMenu.addButton({ label: tGame("My mod") });
 button.pressed.on(() => openMyWindow());
 ```
 
@@ -22,8 +22,9 @@ It needs the permission `ui.pausemenu` ("Can add a button to the game's pause me
   whatever the mod shows. While the cursor is on a mod's button the game does not see A at all: a choice the game made
   of a button it does not know would leave the menu unable to close.
 - **Its text** is 1 to 48 bytes of UTF-8, shown as given. The game's own font draws it, so a language's letters show
-  only where that font has them. When the language changes, give it its new text with
-  `button.setLabel(...)`: it shows from the next time the menu is opened or its cursor moves.
+  only where that font has them: look the text up with [`tGame`](i18n.md#the-games-language), in the language the game
+  runs in, as the buttons around it are. To change it later, give it its new text with `button.setLabel(...)`: it shows
+  from the next time the menu is opened or its cursor moves.
 - **Hiding it** (`button.setVisible(false)`) takes it off the page at once and keeps its place; `true` brings it back.
 - **Releasing it** (`release()`, or the mod stopping) stops `pressed` at once; the button leaves the page the next time
   the game makes the menu, and until then choosing it does nothing.

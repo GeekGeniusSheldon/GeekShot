@@ -14,19 +14,11 @@
 #include <sstream>
 #include <string>
 #include <vector>
-#if defined(DECODER_SUYU)
-#include "video_core/textures/astc.h"
-#else
 #include "texdecode/texdecode.h"
-#endif
 
 // The renderer's CPU ASTC decode of a level, as vk_texture.cpp calls it (linear mode): here a level of one block, one 16-byte block into
 // bw * bh RGBA texels, rows of bw texels. A block astcenc takes as legal must not count as an error block.
 static void renderer_cpu_astc_decode(const uint8_t block[16], unsigned bw, unsigned bh, uint8_t* rgba) {
-#if defined(DECODER_SUYU)   // (the decoder main used before: tests/test_texdecode_astc_partitions.py --decoder suyu)
-    Tegra::Texture::ASTC::DecompressSerial(std::span<const uint8_t>(block, 16), bw, bh, 1, bw, bh, std::span<uint8_t>(rgba, (size_t)bw * bh * 4));
-    return;
-#else
     const int64_t errors = mkwvk::texdecode::astc_decode(std::span<const uint8_t>(block, 16), bw, bh, 1, bw, bh, false,
                                                          std::span<uint8_t>(rgba, (size_t)bw * bh * 4),
                                                          mkwvk::texdecode::Rgba8{0, 0, 0, 0});   // (vk_texture.cpp's error colour)
@@ -34,7 +26,6 @@ static void renderer_cpu_astc_decode(const uint8_t block[16], unsigned bw, unsig
         fprintf(stderr, "astc_decode returned %lld for a legal block\n", (long long)errors);
         exit(2);
     }
-#endif
 }
 
 static bool unhex(const std::string& s, std::vector<uint8_t>& out) {

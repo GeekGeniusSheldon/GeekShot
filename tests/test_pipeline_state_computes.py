@@ -265,7 +265,7 @@ def check_source(draw):
     pre = body_of("void precompile_run(")
     for line in ('const ComputePlan plan = env_on("LONGSHOT_PREPARE_ONLY") ? compute_warm_plan()',
                  "if (!plan.all && !plan.none) wanted.insert(plan.keys.begin(), plan.keys.end());",
-                 "}, plan.all, true);"):
+                 "}, plan.all, true, programs_start_over);"):
         if line not in pre:
             raise SystemExit("precompile_run does not take its compute programs from computes_plan: no `%s`" % line)
     # (every call, however many: precompile_run's, the index's for a preparation left out, ...; and the warm plan's, which takes

@@ -49,13 +49,17 @@ class ChangedTests(unittest.TestCase):
         self.assertIn("tests/test_perf_report.py", run_all.reads_changed(TESTS, ["tests/test_perf_report.cpp"])[0])   # (named in it)
 
     def test_the_files_come_from_git_committed_or_not_and_untracked(self):
-        answers = {("merge-base", "HEAD", "origin/main"): "abc123\n", ("diff", "--name-only", "abc123"): "nx2/a.py\nnx2/b.py\n",
-                   ("ls-files", "--others", "--exclude-standard"): "tests/test_new.py\n"}
+        # (a rename's both paths (--no-renames), names as they are (-z, core.quotePath off))
+        answers = {("merge-base", "HEAD", "origin/main"): "abc123\n",
+                   ("diff", "--name-only", "--no-renames", "-z", "abc123"): "nx2/a.py\0nx2/caf\u00e9 b.py\0nx2/two\nlines\u2028.py\0",
+                   ("ls-files", "-z", "--others", "--exclude-standard"): "tests/test_new.py\0nx2/cr\r.py\0"}
 
         def git(cmd, **kw):
-            return subprocess.CompletedProcess(cmd, 0, answers[tuple(cmd[3:])], "")
+            self.assertEqual(cmd[3:5], ["-c", "core.quotePath=false"])
+            self.assertNotIn("text", kw)   # (bytes: no newline normalised)
+            return subprocess.CompletedProcess(cmd, 0, answers[tuple(cmd[5:])].encode(), b"")
         with mock.patch.object(run_all.subprocess, "run", git):
-            self.assertEqual(run_all.changed_files("origin/main"), ["nx2/a.py", "nx2/b.py", "tests/test_new.py"])
+            self.assertEqual(run_all.changed_files("origin/main"), ["nx2/a.py", "nx2/caf\u00e9 b.py", "nx2/cr\r.py", "nx2/two\nlines\u2028.py", "tests/test_new.py"])
 
     def test_the_base_is_main_on_the_remote_that_points_at_longshot(self):
         # (forge.py adds forge for it unless a remote points there already; a GitHub-era clone's origin is GitHub)

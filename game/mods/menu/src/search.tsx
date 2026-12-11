@@ -14,7 +14,8 @@ import { keptRow, useDecls } from "longshot/settings-host/store";
 import type { SettingsHostDecl } from "longshot/settings-host";
 import { t } from "longshot/i18n";
 import * as mods from "longshot/mods-host";
-import { modEntries } from "./mods.ts";
+import type { ModsHostTab } from "longshot/mods-host";
+import { modEntries, settingEntries } from "./mods.ts";
 import type { ModsEntry } from "./mods.ts";
 import { SEARCHED, fitHelp, modsPart, pageKeys, searchIndex, searchPart } from "./view.ts";
 import type { Found, Place, SearchPart } from "./view.ts";
@@ -117,6 +118,9 @@ function FinderOf({ onShow }: { onShow: (shown: Shown) => void }) {
     /** Whether parts made found nothing, so the index lacks them; whether a new index is due, and the query to be
      *  matched again; whether the index has everything. */
     behind: false, due: false, match: false, whole: false, index: searchIndex([], t),
+    /** The tab last read (the mods' names for the settings the game finds), the settings declared on SEARCHED's
+     *  pages (their rows are found there), and whether every page is in the index. */
+    tab: null as ModsHostTab | null, skip: [] as string[], pages: false,
     /** What to draw at the next frame, and what was last drawn. */
     out: null as Shown | null, drawn: NONE_SHOWN });
   const changed = () => { state.current.unread = true; };
@@ -151,12 +155,22 @@ function FinderOf({ onShow }: { onShow: (shown: Shown) => void }) {
       at.whole = pages && at.modsMade;
       // (the settings first: results as good keep this order)
       at.index = searchIndex([...at.made.map((m) => m.part), ...at.mods], (english) => t(english), pages);
+      at.skip = at.made.flatMap((m) => m.part.declared ?? []);
+      at.pages = pages;
     } else if (at.match) {
       at.match = false;
       const { items, placeOf } = at.index;
-      const found = searchItems(at.query, items);
+      // (the mods' settings searched by the game, the first MOST of them: a row of the menu's is found there)
+      // (the rows of the menu's and, until every page is searched, Longshot's own mods' are left out by the game, before
+      //  it takes the first MOST: `more` counts only the others)
+      const settings = at.query.trim() === "" || !at.tab ? { entries: [], more: 0 }
+        : settingEntries(at.tab, at.query, MOST, at.skip, at.pages, t);
+      const shown = modsPart(settings.entries).entries;
+      // (a keybind setting the game found, its help with it, in the place of the Keybinds page's entry for it)
+      const again = new Set(shown.map((e) => e.id));
+      const found = searchItems(at.query, [...items.filter((e) => !again.has(e.id)), ...shown]);
       const out = { rows: found.slice(0, MOST).map((r) => ({ r, path: placeOf(r).path })),
-        more: Math.max(found.length - MOST, 0), done: at.whole, placeOf };
+        more: Math.max(found.length - MOST, 0) + settings.more, done: at.whole, placeOf };
       at.out = sameShown(out, at.drawn) ? null : out;
     } else if (at.still < STILL) {
       return;
@@ -195,7 +209,8 @@ function FinderOf({ onShow }: { onShow: (shown: Shown) => void }) {
       at.fresh = [];
       if (!at.modsMade)
         at.mods = at.fresh;
-      at.rest = modEntries(mods.tab(), t);
+      at.tab = mods.tab();
+      at.rest = modEntries(at.tab, t);
     } else {
       const i = at.made.length;
       const decls = read[i];

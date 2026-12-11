@@ -1764,7 +1764,4665 @@
    }
   },
   {
-   "name": "more than 64 settings",
+   "name": "512 settings, the most (more than an old reader's 64)",
+   "valid": true,
+   "manifest": {
+    "id": "mooki/many",
+    "name": "Many",
+    "version": "1.0.0",
+    "settings": [
+     {
+      "id": "s1",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s2",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s3",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s4",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s5",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s6",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s7",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s8",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s9",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s10",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s11",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s12",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s13",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s14",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s15",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s16",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s17",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s18",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s19",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s20",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s21",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s22",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s23",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s24",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s25",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s26",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s27",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s28",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s29",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s30",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s31",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s32",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s33",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s34",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s35",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s36",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s37",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s38",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s39",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s40",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s41",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s42",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s43",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s44",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s45",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s46",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s47",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s48",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s49",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s50",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s51",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s52",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s53",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s54",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s55",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s56",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s57",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s58",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s59",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s60",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s61",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s62",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s63",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s64",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s65",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s66",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s67",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s68",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s69",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s70",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s71",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s72",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s73",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s74",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s75",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s76",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s77",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s78",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s79",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s80",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s81",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s82",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s83",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s84",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s85",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s86",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s87",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s88",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s89",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s90",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s91",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s92",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s93",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s94",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s95",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s96",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s97",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s98",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s99",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s100",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s101",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s102",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s103",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s104",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s105",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s106",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s107",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s108",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s109",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s110",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s111",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s112",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s113",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s114",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s115",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s116",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s117",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s118",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s119",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s120",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s121",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s122",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s123",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s124",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s125",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s126",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s127",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s128",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s129",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s130",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s131",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s132",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s133",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s134",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s135",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s136",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s137",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s138",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s139",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s140",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s141",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s142",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s143",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s144",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s145",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s146",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s147",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s148",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s149",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s150",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s151",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s152",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s153",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s154",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s155",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s156",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s157",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s158",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s159",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s160",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s161",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s162",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s163",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s164",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s165",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s166",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s167",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s168",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s169",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s170",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s171",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s172",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s173",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s174",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s175",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s176",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s177",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s178",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s179",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s180",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s181",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s182",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s183",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s184",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s185",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s186",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s187",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s188",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s189",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s190",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s191",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s192",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s193",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s194",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s195",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s196",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s197",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s198",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s199",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s200",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s201",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s202",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s203",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s204",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s205",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s206",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s207",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s208",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s209",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s210",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s211",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s212",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s213",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s214",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s215",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s216",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s217",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s218",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s219",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s220",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s221",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s222",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s223",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s224",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s225",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s226",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s227",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s228",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s229",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s230",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s231",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s232",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s233",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s234",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s235",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s236",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s237",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s238",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s239",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s240",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s241",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s242",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s243",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s244",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s245",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s246",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s247",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s248",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s249",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s250",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s251",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s252",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s253",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s254",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s255",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s256",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s257",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s258",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s259",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s260",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s261",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s262",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s263",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s264",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s265",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s266",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s267",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s268",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s269",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s270",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s271",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s272",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s273",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s274",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s275",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s276",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s277",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s278",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s279",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s280",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s281",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s282",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s283",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s284",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s285",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s286",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s287",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s288",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s289",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s290",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s291",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s292",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s293",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s294",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s295",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s296",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s297",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s298",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s299",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s300",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s301",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s302",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s303",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s304",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s305",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s306",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s307",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s308",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s309",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s310",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s311",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s312",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s313",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s314",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s315",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s316",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s317",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s318",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s319",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s320",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s321",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s322",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s323",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s324",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s325",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s326",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s327",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s328",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s329",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s330",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s331",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s332",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s333",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s334",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s335",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s336",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s337",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s338",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s339",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s340",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s341",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s342",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s343",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s344",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s345",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s346",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s347",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s348",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s349",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s350",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s351",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s352",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s353",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s354",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s355",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s356",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s357",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s358",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s359",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s360",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s361",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s362",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s363",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s364",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s365",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s366",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s367",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s368",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s369",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s370",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s371",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s372",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s373",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s374",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s375",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s376",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s377",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s378",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s379",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s380",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s381",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s382",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s383",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s384",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s385",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s386",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s387",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s388",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s389",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s390",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s391",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s392",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s393",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s394",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s395",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s396",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s397",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s398",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s399",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s400",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s401",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s402",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s403",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s404",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s405",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s406",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s407",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s408",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s409",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s410",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s411",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s412",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s413",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s414",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s415",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s416",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s417",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s418",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s419",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s420",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s421",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s422",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s423",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s424",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s425",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s426",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s427",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s428",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s429",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s430",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s431",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s432",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s433",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s434",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s435",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s436",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s437",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s438",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s439",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s440",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s441",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s442",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s443",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s444",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s445",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s446",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s447",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s448",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s449",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s450",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s451",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s452",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s453",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s454",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s455",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s456",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s457",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s458",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s459",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s460",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s461",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s462",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s463",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s464",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s465",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s466",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s467",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s468",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s469",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s470",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s471",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s472",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s473",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s474",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s475",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s476",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s477",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s478",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s479",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s480",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s481",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s482",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s483",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s484",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s485",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s486",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s487",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s488",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s489",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s490",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s491",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s492",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s493",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s494",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s495",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s496",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s497",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s498",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s499",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s500",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s501",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s502",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s503",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s504",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s505",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s506",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s507",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s508",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s509",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s510",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s511",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s512",
+      "type": "toggle",
+      "label": "S"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a choice of 1024 options, the most, its default the last",
+   "valid": true,
+   "manifest": {
+    "id": "mooki/many",
+    "name": "Many",
+    "version": "1.0.0",
+    "settings": [
+     {
+      "id": "pick",
+      "type": "choice",
+      "label": "Pick",
+      "options": [
+       "O0",
+       "O1",
+       "O2",
+       "O3",
+       "O4",
+       "O5",
+       "O6",
+       "O7",
+       "O8",
+       "O9",
+       "O10",
+       "O11",
+       "O12",
+       "O13",
+       "O14",
+       "O15",
+       "O16",
+       "O17",
+       "O18",
+       "O19",
+       "O20",
+       "O21",
+       "O22",
+       "O23",
+       "O24",
+       "O25",
+       "O26",
+       "O27",
+       "O28",
+       "O29",
+       "O30",
+       "O31",
+       "O32",
+       "O33",
+       "O34",
+       "O35",
+       "O36",
+       "O37",
+       "O38",
+       "O39",
+       "O40",
+       "O41",
+       "O42",
+       "O43",
+       "O44",
+       "O45",
+       "O46",
+       "O47",
+       "O48",
+       "O49",
+       "O50",
+       "O51",
+       "O52",
+       "O53",
+       "O54",
+       "O55",
+       "O56",
+       "O57",
+       "O58",
+       "O59",
+       "O60",
+       "O61",
+       "O62",
+       "O63",
+       "O64",
+       "O65",
+       "O66",
+       "O67",
+       "O68",
+       "O69",
+       "O70",
+       "O71",
+       "O72",
+       "O73",
+       "O74",
+       "O75",
+       "O76",
+       "O77",
+       "O78",
+       "O79",
+       "O80",
+       "O81",
+       "O82",
+       "O83",
+       "O84",
+       "O85",
+       "O86",
+       "O87",
+       "O88",
+       "O89",
+       "O90",
+       "O91",
+       "O92",
+       "O93",
+       "O94",
+       "O95",
+       "O96",
+       "O97",
+       "O98",
+       "O99",
+       "O100",
+       "O101",
+       "O102",
+       "O103",
+       "O104",
+       "O105",
+       "O106",
+       "O107",
+       "O108",
+       "O109",
+       "O110",
+       "O111",
+       "O112",
+       "O113",
+       "O114",
+       "O115",
+       "O116",
+       "O117",
+       "O118",
+       "O119",
+       "O120",
+       "O121",
+       "O122",
+       "O123",
+       "O124",
+       "O125",
+       "O126",
+       "O127",
+       "O128",
+       "O129",
+       "O130",
+       "O131",
+       "O132",
+       "O133",
+       "O134",
+       "O135",
+       "O136",
+       "O137",
+       "O138",
+       "O139",
+       "O140",
+       "O141",
+       "O142",
+       "O143",
+       "O144",
+       "O145",
+       "O146",
+       "O147",
+       "O148",
+       "O149",
+       "O150",
+       "O151",
+       "O152",
+       "O153",
+       "O154",
+       "O155",
+       "O156",
+       "O157",
+       "O158",
+       "O159",
+       "O160",
+       "O161",
+       "O162",
+       "O163",
+       "O164",
+       "O165",
+       "O166",
+       "O167",
+       "O168",
+       "O169",
+       "O170",
+       "O171",
+       "O172",
+       "O173",
+       "O174",
+       "O175",
+       "O176",
+       "O177",
+       "O178",
+       "O179",
+       "O180",
+       "O181",
+       "O182",
+       "O183",
+       "O184",
+       "O185",
+       "O186",
+       "O187",
+       "O188",
+       "O189",
+       "O190",
+       "O191",
+       "O192",
+       "O193",
+       "O194",
+       "O195",
+       "O196",
+       "O197",
+       "O198",
+       "O199",
+       "O200",
+       "O201",
+       "O202",
+       "O203",
+       "O204",
+       "O205",
+       "O206",
+       "O207",
+       "O208",
+       "O209",
+       "O210",
+       "O211",
+       "O212",
+       "O213",
+       "O214",
+       "O215",
+       "O216",
+       "O217",
+       "O218",
+       "O219",
+       "O220",
+       "O221",
+       "O222",
+       "O223",
+       "O224",
+       "O225",
+       "O226",
+       "O227",
+       "O228",
+       "O229",
+       "O230",
+       "O231",
+       "O232",
+       "O233",
+       "O234",
+       "O235",
+       "O236",
+       "O237",
+       "O238",
+       "O239",
+       "O240",
+       "O241",
+       "O242",
+       "O243",
+       "O244",
+       "O245",
+       "O246",
+       "O247",
+       "O248",
+       "O249",
+       "O250",
+       "O251",
+       "O252",
+       "O253",
+       "O254",
+       "O255",
+       "O256",
+       "O257",
+       "O258",
+       "O259",
+       "O260",
+       "O261",
+       "O262",
+       "O263",
+       "O264",
+       "O265",
+       "O266",
+       "O267",
+       "O268",
+       "O269",
+       "O270",
+       "O271",
+       "O272",
+       "O273",
+       "O274",
+       "O275",
+       "O276",
+       "O277",
+       "O278",
+       "O279",
+       "O280",
+       "O281",
+       "O282",
+       "O283",
+       "O284",
+       "O285",
+       "O286",
+       "O287",
+       "O288",
+       "O289",
+       "O290",
+       "O291",
+       "O292",
+       "O293",
+       "O294",
+       "O295",
+       "O296",
+       "O297",
+       "O298",
+       "O299",
+       "O300",
+       "O301",
+       "O302",
+       "O303",
+       "O304",
+       "O305",
+       "O306",
+       "O307",
+       "O308",
+       "O309",
+       "O310",
+       "O311",
+       "O312",
+       "O313",
+       "O314",
+       "O315",
+       "O316",
+       "O317",
+       "O318",
+       "O319",
+       "O320",
+       "O321",
+       "O322",
+       "O323",
+       "O324",
+       "O325",
+       "O326",
+       "O327",
+       "O328",
+       "O329",
+       "O330",
+       "O331",
+       "O332",
+       "O333",
+       "O334",
+       "O335",
+       "O336",
+       "O337",
+       "O338",
+       "O339",
+       "O340",
+       "O341",
+       "O342",
+       "O343",
+       "O344",
+       "O345",
+       "O346",
+       "O347",
+       "O348",
+       "O349",
+       "O350",
+       "O351",
+       "O352",
+       "O353",
+       "O354",
+       "O355",
+       "O356",
+       "O357",
+       "O358",
+       "O359",
+       "O360",
+       "O361",
+       "O362",
+       "O363",
+       "O364",
+       "O365",
+       "O366",
+       "O367",
+       "O368",
+       "O369",
+       "O370",
+       "O371",
+       "O372",
+       "O373",
+       "O374",
+       "O375",
+       "O376",
+       "O377",
+       "O378",
+       "O379",
+       "O380",
+       "O381",
+       "O382",
+       "O383",
+       "O384",
+       "O385",
+       "O386",
+       "O387",
+       "O388",
+       "O389",
+       "O390",
+       "O391",
+       "O392",
+       "O393",
+       "O394",
+       "O395",
+       "O396",
+       "O397",
+       "O398",
+       "O399",
+       "O400",
+       "O401",
+       "O402",
+       "O403",
+       "O404",
+       "O405",
+       "O406",
+       "O407",
+       "O408",
+       "O409",
+       "O410",
+       "O411",
+       "O412",
+       "O413",
+       "O414",
+       "O415",
+       "O416",
+       "O417",
+       "O418",
+       "O419",
+       "O420",
+       "O421",
+       "O422",
+       "O423",
+       "O424",
+       "O425",
+       "O426",
+       "O427",
+       "O428",
+       "O429",
+       "O430",
+       "O431",
+       "O432",
+       "O433",
+       "O434",
+       "O435",
+       "O436",
+       "O437",
+       "O438",
+       "O439",
+       "O440",
+       "O441",
+       "O442",
+       "O443",
+       "O444",
+       "O445",
+       "O446",
+       "O447",
+       "O448",
+       "O449",
+       "O450",
+       "O451",
+       "O452",
+       "O453",
+       "O454",
+       "O455",
+       "O456",
+       "O457",
+       "O458",
+       "O459",
+       "O460",
+       "O461",
+       "O462",
+       "O463",
+       "O464",
+       "O465",
+       "O466",
+       "O467",
+       "O468",
+       "O469",
+       "O470",
+       "O471",
+       "O472",
+       "O473",
+       "O474",
+       "O475",
+       "O476",
+       "O477",
+       "O478",
+       "O479",
+       "O480",
+       "O481",
+       "O482",
+       "O483",
+       "O484",
+       "O485",
+       "O486",
+       "O487",
+       "O488",
+       "O489",
+       "O490",
+       "O491",
+       "O492",
+       "O493",
+       "O494",
+       "O495",
+       "O496",
+       "O497",
+       "O498",
+       "O499",
+       "O500",
+       "O501",
+       "O502",
+       "O503",
+       "O504",
+       "O505",
+       "O506",
+       "O507",
+       "O508",
+       "O509",
+       "O510",
+       "O511",
+       "O512",
+       "O513",
+       "O514",
+       "O515",
+       "O516",
+       "O517",
+       "O518",
+       "O519",
+       "O520",
+       "O521",
+       "O522",
+       "O523",
+       "O524",
+       "O525",
+       "O526",
+       "O527",
+       "O528",
+       "O529",
+       "O530",
+       "O531",
+       "O532",
+       "O533",
+       "O534",
+       "O535",
+       "O536",
+       "O537",
+       "O538",
+       "O539",
+       "O540",
+       "O541",
+       "O542",
+       "O543",
+       "O544",
+       "O545",
+       "O546",
+       "O547",
+       "O548",
+       "O549",
+       "O550",
+       "O551",
+       "O552",
+       "O553",
+       "O554",
+       "O555",
+       "O556",
+       "O557",
+       "O558",
+       "O559",
+       "O560",
+       "O561",
+       "O562",
+       "O563",
+       "O564",
+       "O565",
+       "O566",
+       "O567",
+       "O568",
+       "O569",
+       "O570",
+       "O571",
+       "O572",
+       "O573",
+       "O574",
+       "O575",
+       "O576",
+       "O577",
+       "O578",
+       "O579",
+       "O580",
+       "O581",
+       "O582",
+       "O583",
+       "O584",
+       "O585",
+       "O586",
+       "O587",
+       "O588",
+       "O589",
+       "O590",
+       "O591",
+       "O592",
+       "O593",
+       "O594",
+       "O595",
+       "O596",
+       "O597",
+       "O598",
+       "O599",
+       "O600",
+       "O601",
+       "O602",
+       "O603",
+       "O604",
+       "O605",
+       "O606",
+       "O607",
+       "O608",
+       "O609",
+       "O610",
+       "O611",
+       "O612",
+       "O613",
+       "O614",
+       "O615",
+       "O616",
+       "O617",
+       "O618",
+       "O619",
+       "O620",
+       "O621",
+       "O622",
+       "O623",
+       "O624",
+       "O625",
+       "O626",
+       "O627",
+       "O628",
+       "O629",
+       "O630",
+       "O631",
+       "O632",
+       "O633",
+       "O634",
+       "O635",
+       "O636",
+       "O637",
+       "O638",
+       "O639",
+       "O640",
+       "O641",
+       "O642",
+       "O643",
+       "O644",
+       "O645",
+       "O646",
+       "O647",
+       "O648",
+       "O649",
+       "O650",
+       "O651",
+       "O652",
+       "O653",
+       "O654",
+       "O655",
+       "O656",
+       "O657",
+       "O658",
+       "O659",
+       "O660",
+       "O661",
+       "O662",
+       "O663",
+       "O664",
+       "O665",
+       "O666",
+       "O667",
+       "O668",
+       "O669",
+       "O670",
+       "O671",
+       "O672",
+       "O673",
+       "O674",
+       "O675",
+       "O676",
+       "O677",
+       "O678",
+       "O679",
+       "O680",
+       "O681",
+       "O682",
+       "O683",
+       "O684",
+       "O685",
+       "O686",
+       "O687",
+       "O688",
+       "O689",
+       "O690",
+       "O691",
+       "O692",
+       "O693",
+       "O694",
+       "O695",
+       "O696",
+       "O697",
+       "O698",
+       "O699",
+       "O700",
+       "O701",
+       "O702",
+       "O703",
+       "O704",
+       "O705",
+       "O706",
+       "O707",
+       "O708",
+       "O709",
+       "O710",
+       "O711",
+       "O712",
+       "O713",
+       "O714",
+       "O715",
+       "O716",
+       "O717",
+       "O718",
+       "O719",
+       "O720",
+       "O721",
+       "O722",
+       "O723",
+       "O724",
+       "O725",
+       "O726",
+       "O727",
+       "O728",
+       "O729",
+       "O730",
+       "O731",
+       "O732",
+       "O733",
+       "O734",
+       "O735",
+       "O736",
+       "O737",
+       "O738",
+       "O739",
+       "O740",
+       "O741",
+       "O742",
+       "O743",
+       "O744",
+       "O745",
+       "O746",
+       "O747",
+       "O748",
+       "O749",
+       "O750",
+       "O751",
+       "O752",
+       "O753",
+       "O754",
+       "O755",
+       "O756",
+       "O757",
+       "O758",
+       "O759",
+       "O760",
+       "O761",
+       "O762",
+       "O763",
+       "O764",
+       "O765",
+       "O766",
+       "O767",
+       "O768",
+       "O769",
+       "O770",
+       "O771",
+       "O772",
+       "O773",
+       "O774",
+       "O775",
+       "O776",
+       "O777",
+       "O778",
+       "O779",
+       "O780",
+       "O781",
+       "O782",
+       "O783",
+       "O784",
+       "O785",
+       "O786",
+       "O787",
+       "O788",
+       "O789",
+       "O790",
+       "O791",
+       "O792",
+       "O793",
+       "O794",
+       "O795",
+       "O796",
+       "O797",
+       "O798",
+       "O799",
+       "O800",
+       "O801",
+       "O802",
+       "O803",
+       "O804",
+       "O805",
+       "O806",
+       "O807",
+       "O808",
+       "O809",
+       "O810",
+       "O811",
+       "O812",
+       "O813",
+       "O814",
+       "O815",
+       "O816",
+       "O817",
+       "O818",
+       "O819",
+       "O820",
+       "O821",
+       "O822",
+       "O823",
+       "O824",
+       "O825",
+       "O826",
+       "O827",
+       "O828",
+       "O829",
+       "O830",
+       "O831",
+       "O832",
+       "O833",
+       "O834",
+       "O835",
+       "O836",
+       "O837",
+       "O838",
+       "O839",
+       "O840",
+       "O841",
+       "O842",
+       "O843",
+       "O844",
+       "O845",
+       "O846",
+       "O847",
+       "O848",
+       "O849",
+       "O850",
+       "O851",
+       "O852",
+       "O853",
+       "O854",
+       "O855",
+       "O856",
+       "O857",
+       "O858",
+       "O859",
+       "O860",
+       "O861",
+       "O862",
+       "O863",
+       "O864",
+       "O865",
+       "O866",
+       "O867",
+       "O868",
+       "O869",
+       "O870",
+       "O871",
+       "O872",
+       "O873",
+       "O874",
+       "O875",
+       "O876",
+       "O877",
+       "O878",
+       "O879",
+       "O880",
+       "O881",
+       "O882",
+       "O883",
+       "O884",
+       "O885",
+       "O886",
+       "O887",
+       "O888",
+       "O889",
+       "O890",
+       "O891",
+       "O892",
+       "O893",
+       "O894",
+       "O895",
+       "O896",
+       "O897",
+       "O898",
+       "O899",
+       "O900",
+       "O901",
+       "O902",
+       "O903",
+       "O904",
+       "O905",
+       "O906",
+       "O907",
+       "O908",
+       "O909",
+       "O910",
+       "O911",
+       "O912",
+       "O913",
+       "O914",
+       "O915",
+       "O916",
+       "O917",
+       "O918",
+       "O919",
+       "O920",
+       "O921",
+       "O922",
+       "O923",
+       "O924",
+       "O925",
+       "O926",
+       "O927",
+       "O928",
+       "O929",
+       "O930",
+       "O931",
+       "O932",
+       "O933",
+       "O934",
+       "O935",
+       "O936",
+       "O937",
+       "O938",
+       "O939",
+       "O940",
+       "O941",
+       "O942",
+       "O943",
+       "O944",
+       "O945",
+       "O946",
+       "O947",
+       "O948",
+       "O949",
+       "O950",
+       "O951",
+       "O952",
+       "O953",
+       "O954",
+       "O955",
+       "O956",
+       "O957",
+       "O958",
+       "O959",
+       "O960",
+       "O961",
+       "O962",
+       "O963",
+       "O964",
+       "O965",
+       "O966",
+       "O967",
+       "O968",
+       "O969",
+       "O970",
+       "O971",
+       "O972",
+       "O973",
+       "O974",
+       "O975",
+       "O976",
+       "O977",
+       "O978",
+       "O979",
+       "O980",
+       "O981",
+       "O982",
+       "O983",
+       "O984",
+       "O985",
+       "O986",
+       "O987",
+       "O988",
+       "O989",
+       "O990",
+       "O991",
+       "O992",
+       "O993",
+       "O994",
+       "O995",
+       "O996",
+       "O997",
+       "O998",
+       "O999",
+       "O1000",
+       "O1001",
+       "O1002",
+       "O1003",
+       "O1004",
+       "O1005",
+       "O1006",
+       "O1007",
+       "O1008",
+       "O1009",
+       "O1010",
+       "O1011",
+       "O1012",
+       "O1013",
+       "O1014",
+       "O1015",
+       "O1016",
+       "O1017",
+       "O1018",
+       "O1019",
+       "O1020",
+       "O1021",
+       "O1022",
+       "O1023"
+      ],
+      "default": 1023
+     }
+    ]
+   }
+  },
+  {
+   "name": "a choice of more than 1024 options",
+   "valid": false,
+   "field": "settings",
+   "manifest": {
+    "id": "mooki/many",
+    "name": "Many",
+    "version": "1.0.0",
+    "settings": [
+     {
+      "id": "pick",
+      "type": "choice",
+      "label": "Pick",
+      "options": [
+       "O0",
+       "O1",
+       "O2",
+       "O3",
+       "O4",
+       "O5",
+       "O6",
+       "O7",
+       "O8",
+       "O9",
+       "O10",
+       "O11",
+       "O12",
+       "O13",
+       "O14",
+       "O15",
+       "O16",
+       "O17",
+       "O18",
+       "O19",
+       "O20",
+       "O21",
+       "O22",
+       "O23",
+       "O24",
+       "O25",
+       "O26",
+       "O27",
+       "O28",
+       "O29",
+       "O30",
+       "O31",
+       "O32",
+       "O33",
+       "O34",
+       "O35",
+       "O36",
+       "O37",
+       "O38",
+       "O39",
+       "O40",
+       "O41",
+       "O42",
+       "O43",
+       "O44",
+       "O45",
+       "O46",
+       "O47",
+       "O48",
+       "O49",
+       "O50",
+       "O51",
+       "O52",
+       "O53",
+       "O54",
+       "O55",
+       "O56",
+       "O57",
+       "O58",
+       "O59",
+       "O60",
+       "O61",
+       "O62",
+       "O63",
+       "O64",
+       "O65",
+       "O66",
+       "O67",
+       "O68",
+       "O69",
+       "O70",
+       "O71",
+       "O72",
+       "O73",
+       "O74",
+       "O75",
+       "O76",
+       "O77",
+       "O78",
+       "O79",
+       "O80",
+       "O81",
+       "O82",
+       "O83",
+       "O84",
+       "O85",
+       "O86",
+       "O87",
+       "O88",
+       "O89",
+       "O90",
+       "O91",
+       "O92",
+       "O93",
+       "O94",
+       "O95",
+       "O96",
+       "O97",
+       "O98",
+       "O99",
+       "O100",
+       "O101",
+       "O102",
+       "O103",
+       "O104",
+       "O105",
+       "O106",
+       "O107",
+       "O108",
+       "O109",
+       "O110",
+       "O111",
+       "O112",
+       "O113",
+       "O114",
+       "O115",
+       "O116",
+       "O117",
+       "O118",
+       "O119",
+       "O120",
+       "O121",
+       "O122",
+       "O123",
+       "O124",
+       "O125",
+       "O126",
+       "O127",
+       "O128",
+       "O129",
+       "O130",
+       "O131",
+       "O132",
+       "O133",
+       "O134",
+       "O135",
+       "O136",
+       "O137",
+       "O138",
+       "O139",
+       "O140",
+       "O141",
+       "O142",
+       "O143",
+       "O144",
+       "O145",
+       "O146",
+       "O147",
+       "O148",
+       "O149",
+       "O150",
+       "O151",
+       "O152",
+       "O153",
+       "O154",
+       "O155",
+       "O156",
+       "O157",
+       "O158",
+       "O159",
+       "O160",
+       "O161",
+       "O162",
+       "O163",
+       "O164",
+       "O165",
+       "O166",
+       "O167",
+       "O168",
+       "O169",
+       "O170",
+       "O171",
+       "O172",
+       "O173",
+       "O174",
+       "O175",
+       "O176",
+       "O177",
+       "O178",
+       "O179",
+       "O180",
+       "O181",
+       "O182",
+       "O183",
+       "O184",
+       "O185",
+       "O186",
+       "O187",
+       "O188",
+       "O189",
+       "O190",
+       "O191",
+       "O192",
+       "O193",
+       "O194",
+       "O195",
+       "O196",
+       "O197",
+       "O198",
+       "O199",
+       "O200",
+       "O201",
+       "O202",
+       "O203",
+       "O204",
+       "O205",
+       "O206",
+       "O207",
+       "O208",
+       "O209",
+       "O210",
+       "O211",
+       "O212",
+       "O213",
+       "O214",
+       "O215",
+       "O216",
+       "O217",
+       "O218",
+       "O219",
+       "O220",
+       "O221",
+       "O222",
+       "O223",
+       "O224",
+       "O225",
+       "O226",
+       "O227",
+       "O228",
+       "O229",
+       "O230",
+       "O231",
+       "O232",
+       "O233",
+       "O234",
+       "O235",
+       "O236",
+       "O237",
+       "O238",
+       "O239",
+       "O240",
+       "O241",
+       "O242",
+       "O243",
+       "O244",
+       "O245",
+       "O246",
+       "O247",
+       "O248",
+       "O249",
+       "O250",
+       "O251",
+       "O252",
+       "O253",
+       "O254",
+       "O255",
+       "O256",
+       "O257",
+       "O258",
+       "O259",
+       "O260",
+       "O261",
+       "O262",
+       "O263",
+       "O264",
+       "O265",
+       "O266",
+       "O267",
+       "O268",
+       "O269",
+       "O270",
+       "O271",
+       "O272",
+       "O273",
+       "O274",
+       "O275",
+       "O276",
+       "O277",
+       "O278",
+       "O279",
+       "O280",
+       "O281",
+       "O282",
+       "O283",
+       "O284",
+       "O285",
+       "O286",
+       "O287",
+       "O288",
+       "O289",
+       "O290",
+       "O291",
+       "O292",
+       "O293",
+       "O294",
+       "O295",
+       "O296",
+       "O297",
+       "O298",
+       "O299",
+       "O300",
+       "O301",
+       "O302",
+       "O303",
+       "O304",
+       "O305",
+       "O306",
+       "O307",
+       "O308",
+       "O309",
+       "O310",
+       "O311",
+       "O312",
+       "O313",
+       "O314",
+       "O315",
+       "O316",
+       "O317",
+       "O318",
+       "O319",
+       "O320",
+       "O321",
+       "O322",
+       "O323",
+       "O324",
+       "O325",
+       "O326",
+       "O327",
+       "O328",
+       "O329",
+       "O330",
+       "O331",
+       "O332",
+       "O333",
+       "O334",
+       "O335",
+       "O336",
+       "O337",
+       "O338",
+       "O339",
+       "O340",
+       "O341",
+       "O342",
+       "O343",
+       "O344",
+       "O345",
+       "O346",
+       "O347",
+       "O348",
+       "O349",
+       "O350",
+       "O351",
+       "O352",
+       "O353",
+       "O354",
+       "O355",
+       "O356",
+       "O357",
+       "O358",
+       "O359",
+       "O360",
+       "O361",
+       "O362",
+       "O363",
+       "O364",
+       "O365",
+       "O366",
+       "O367",
+       "O368",
+       "O369",
+       "O370",
+       "O371",
+       "O372",
+       "O373",
+       "O374",
+       "O375",
+       "O376",
+       "O377",
+       "O378",
+       "O379",
+       "O380",
+       "O381",
+       "O382",
+       "O383",
+       "O384",
+       "O385",
+       "O386",
+       "O387",
+       "O388",
+       "O389",
+       "O390",
+       "O391",
+       "O392",
+       "O393",
+       "O394",
+       "O395",
+       "O396",
+       "O397",
+       "O398",
+       "O399",
+       "O400",
+       "O401",
+       "O402",
+       "O403",
+       "O404",
+       "O405",
+       "O406",
+       "O407",
+       "O408",
+       "O409",
+       "O410",
+       "O411",
+       "O412",
+       "O413",
+       "O414",
+       "O415",
+       "O416",
+       "O417",
+       "O418",
+       "O419",
+       "O420",
+       "O421",
+       "O422",
+       "O423",
+       "O424",
+       "O425",
+       "O426",
+       "O427",
+       "O428",
+       "O429",
+       "O430",
+       "O431",
+       "O432",
+       "O433",
+       "O434",
+       "O435",
+       "O436",
+       "O437",
+       "O438",
+       "O439",
+       "O440",
+       "O441",
+       "O442",
+       "O443",
+       "O444",
+       "O445",
+       "O446",
+       "O447",
+       "O448",
+       "O449",
+       "O450",
+       "O451",
+       "O452",
+       "O453",
+       "O454",
+       "O455",
+       "O456",
+       "O457",
+       "O458",
+       "O459",
+       "O460",
+       "O461",
+       "O462",
+       "O463",
+       "O464",
+       "O465",
+       "O466",
+       "O467",
+       "O468",
+       "O469",
+       "O470",
+       "O471",
+       "O472",
+       "O473",
+       "O474",
+       "O475",
+       "O476",
+       "O477",
+       "O478",
+       "O479",
+       "O480",
+       "O481",
+       "O482",
+       "O483",
+       "O484",
+       "O485",
+       "O486",
+       "O487",
+       "O488",
+       "O489",
+       "O490",
+       "O491",
+       "O492",
+       "O493",
+       "O494",
+       "O495",
+       "O496",
+       "O497",
+       "O498",
+       "O499",
+       "O500",
+       "O501",
+       "O502",
+       "O503",
+       "O504",
+       "O505",
+       "O506",
+       "O507",
+       "O508",
+       "O509",
+       "O510",
+       "O511",
+       "O512",
+       "O513",
+       "O514",
+       "O515",
+       "O516",
+       "O517",
+       "O518",
+       "O519",
+       "O520",
+       "O521",
+       "O522",
+       "O523",
+       "O524",
+       "O525",
+       "O526",
+       "O527",
+       "O528",
+       "O529",
+       "O530",
+       "O531",
+       "O532",
+       "O533",
+       "O534",
+       "O535",
+       "O536",
+       "O537",
+       "O538",
+       "O539",
+       "O540",
+       "O541",
+       "O542",
+       "O543",
+       "O544",
+       "O545",
+       "O546",
+       "O547",
+       "O548",
+       "O549",
+       "O550",
+       "O551",
+       "O552",
+       "O553",
+       "O554",
+       "O555",
+       "O556",
+       "O557",
+       "O558",
+       "O559",
+       "O560",
+       "O561",
+       "O562",
+       "O563",
+       "O564",
+       "O565",
+       "O566",
+       "O567",
+       "O568",
+       "O569",
+       "O570",
+       "O571",
+       "O572",
+       "O573",
+       "O574",
+       "O575",
+       "O576",
+       "O577",
+       "O578",
+       "O579",
+       "O580",
+       "O581",
+       "O582",
+       "O583",
+       "O584",
+       "O585",
+       "O586",
+       "O587",
+       "O588",
+       "O589",
+       "O590",
+       "O591",
+       "O592",
+       "O593",
+       "O594",
+       "O595",
+       "O596",
+       "O597",
+       "O598",
+       "O599",
+       "O600",
+       "O601",
+       "O602",
+       "O603",
+       "O604",
+       "O605",
+       "O606",
+       "O607",
+       "O608",
+       "O609",
+       "O610",
+       "O611",
+       "O612",
+       "O613",
+       "O614",
+       "O615",
+       "O616",
+       "O617",
+       "O618",
+       "O619",
+       "O620",
+       "O621",
+       "O622",
+       "O623",
+       "O624",
+       "O625",
+       "O626",
+       "O627",
+       "O628",
+       "O629",
+       "O630",
+       "O631",
+       "O632",
+       "O633",
+       "O634",
+       "O635",
+       "O636",
+       "O637",
+       "O638",
+       "O639",
+       "O640",
+       "O641",
+       "O642",
+       "O643",
+       "O644",
+       "O645",
+       "O646",
+       "O647",
+       "O648",
+       "O649",
+       "O650",
+       "O651",
+       "O652",
+       "O653",
+       "O654",
+       "O655",
+       "O656",
+       "O657",
+       "O658",
+       "O659",
+       "O660",
+       "O661",
+       "O662",
+       "O663",
+       "O664",
+       "O665",
+       "O666",
+       "O667",
+       "O668",
+       "O669",
+       "O670",
+       "O671",
+       "O672",
+       "O673",
+       "O674",
+       "O675",
+       "O676",
+       "O677",
+       "O678",
+       "O679",
+       "O680",
+       "O681",
+       "O682",
+       "O683",
+       "O684",
+       "O685",
+       "O686",
+       "O687",
+       "O688",
+       "O689",
+       "O690",
+       "O691",
+       "O692",
+       "O693",
+       "O694",
+       "O695",
+       "O696",
+       "O697",
+       "O698",
+       "O699",
+       "O700",
+       "O701",
+       "O702",
+       "O703",
+       "O704",
+       "O705",
+       "O706",
+       "O707",
+       "O708",
+       "O709",
+       "O710",
+       "O711",
+       "O712",
+       "O713",
+       "O714",
+       "O715",
+       "O716",
+       "O717",
+       "O718",
+       "O719",
+       "O720",
+       "O721",
+       "O722",
+       "O723",
+       "O724",
+       "O725",
+       "O726",
+       "O727",
+       "O728",
+       "O729",
+       "O730",
+       "O731",
+       "O732",
+       "O733",
+       "O734",
+       "O735",
+       "O736",
+       "O737",
+       "O738",
+       "O739",
+       "O740",
+       "O741",
+       "O742",
+       "O743",
+       "O744",
+       "O745",
+       "O746",
+       "O747",
+       "O748",
+       "O749",
+       "O750",
+       "O751",
+       "O752",
+       "O753",
+       "O754",
+       "O755",
+       "O756",
+       "O757",
+       "O758",
+       "O759",
+       "O760",
+       "O761",
+       "O762",
+       "O763",
+       "O764",
+       "O765",
+       "O766",
+       "O767",
+       "O768",
+       "O769",
+       "O770",
+       "O771",
+       "O772",
+       "O773",
+       "O774",
+       "O775",
+       "O776",
+       "O777",
+       "O778",
+       "O779",
+       "O780",
+       "O781",
+       "O782",
+       "O783",
+       "O784",
+       "O785",
+       "O786",
+       "O787",
+       "O788",
+       "O789",
+       "O790",
+       "O791",
+       "O792",
+       "O793",
+       "O794",
+       "O795",
+       "O796",
+       "O797",
+       "O798",
+       "O799",
+       "O800",
+       "O801",
+       "O802",
+       "O803",
+       "O804",
+       "O805",
+       "O806",
+       "O807",
+       "O808",
+       "O809",
+       "O810",
+       "O811",
+       "O812",
+       "O813",
+       "O814",
+       "O815",
+       "O816",
+       "O817",
+       "O818",
+       "O819",
+       "O820",
+       "O821",
+       "O822",
+       "O823",
+       "O824",
+       "O825",
+       "O826",
+       "O827",
+       "O828",
+       "O829",
+       "O830",
+       "O831",
+       "O832",
+       "O833",
+       "O834",
+       "O835",
+       "O836",
+       "O837",
+       "O838",
+       "O839",
+       "O840",
+       "O841",
+       "O842",
+       "O843",
+       "O844",
+       "O845",
+       "O846",
+       "O847",
+       "O848",
+       "O849",
+       "O850",
+       "O851",
+       "O852",
+       "O853",
+       "O854",
+       "O855",
+       "O856",
+       "O857",
+       "O858",
+       "O859",
+       "O860",
+       "O861",
+       "O862",
+       "O863",
+       "O864",
+       "O865",
+       "O866",
+       "O867",
+       "O868",
+       "O869",
+       "O870",
+       "O871",
+       "O872",
+       "O873",
+       "O874",
+       "O875",
+       "O876",
+       "O877",
+       "O878",
+       "O879",
+       "O880",
+       "O881",
+       "O882",
+       "O883",
+       "O884",
+       "O885",
+       "O886",
+       "O887",
+       "O888",
+       "O889",
+       "O890",
+       "O891",
+       "O892",
+       "O893",
+       "O894",
+       "O895",
+       "O896",
+       "O897",
+       "O898",
+       "O899",
+       "O900",
+       "O901",
+       "O902",
+       "O903",
+       "O904",
+       "O905",
+       "O906",
+       "O907",
+       "O908",
+       "O909",
+       "O910",
+       "O911",
+       "O912",
+       "O913",
+       "O914",
+       "O915",
+       "O916",
+       "O917",
+       "O918",
+       "O919",
+       "O920",
+       "O921",
+       "O922",
+       "O923",
+       "O924",
+       "O925",
+       "O926",
+       "O927",
+       "O928",
+       "O929",
+       "O930",
+       "O931",
+       "O932",
+       "O933",
+       "O934",
+       "O935",
+       "O936",
+       "O937",
+       "O938",
+       "O939",
+       "O940",
+       "O941",
+       "O942",
+       "O943",
+       "O944",
+       "O945",
+       "O946",
+       "O947",
+       "O948",
+       "O949",
+       "O950",
+       "O951",
+       "O952",
+       "O953",
+       "O954",
+       "O955",
+       "O956",
+       "O957",
+       "O958",
+       "O959",
+       "O960",
+       "O961",
+       "O962",
+       "O963",
+       "O964",
+       "O965",
+       "O966",
+       "O967",
+       "O968",
+       "O969",
+       "O970",
+       "O971",
+       "O972",
+       "O973",
+       "O974",
+       "O975",
+       "O976",
+       "O977",
+       "O978",
+       "O979",
+       "O980",
+       "O981",
+       "O982",
+       "O983",
+       "O984",
+       "O985",
+       "O986",
+       "O987",
+       "O988",
+       "O989",
+       "O990",
+       "O991",
+       "O992",
+       "O993",
+       "O994",
+       "O995",
+       "O996",
+       "O997",
+       "O998",
+       "O999",
+       "O1000",
+       "O1001",
+       "O1002",
+       "O1003",
+       "O1004",
+       "O1005",
+       "O1006",
+       "O1007",
+       "O1008",
+       "O1009",
+       "O1010",
+       "O1011",
+       "O1012",
+       "O1013",
+       "O1014",
+       "O1015",
+       "O1016",
+       "O1017",
+       "O1018",
+       "O1019",
+       "O1020",
+       "O1021",
+       "O1022",
+       "O1023",
+       "O1024"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "more than 512 settings",
    "valid": false,
    "field": "settings",
    "manifest": {
@@ -2094,6 +6752,2246 @@
      },
      {
       "id": "s64",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s65",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s66",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s67",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s68",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s69",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s70",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s71",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s72",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s73",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s74",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s75",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s76",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s77",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s78",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s79",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s80",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s81",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s82",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s83",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s84",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s85",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s86",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s87",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s88",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s89",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s90",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s91",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s92",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s93",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s94",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s95",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s96",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s97",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s98",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s99",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s100",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s101",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s102",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s103",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s104",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s105",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s106",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s107",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s108",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s109",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s110",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s111",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s112",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s113",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s114",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s115",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s116",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s117",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s118",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s119",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s120",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s121",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s122",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s123",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s124",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s125",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s126",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s127",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s128",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s129",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s130",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s131",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s132",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s133",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s134",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s135",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s136",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s137",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s138",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s139",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s140",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s141",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s142",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s143",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s144",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s145",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s146",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s147",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s148",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s149",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s150",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s151",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s152",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s153",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s154",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s155",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s156",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s157",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s158",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s159",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s160",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s161",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s162",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s163",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s164",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s165",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s166",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s167",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s168",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s169",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s170",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s171",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s172",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s173",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s174",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s175",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s176",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s177",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s178",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s179",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s180",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s181",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s182",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s183",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s184",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s185",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s186",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s187",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s188",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s189",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s190",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s191",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s192",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s193",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s194",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s195",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s196",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s197",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s198",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s199",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s200",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s201",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s202",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s203",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s204",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s205",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s206",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s207",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s208",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s209",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s210",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s211",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s212",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s213",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s214",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s215",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s216",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s217",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s218",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s219",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s220",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s221",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s222",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s223",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s224",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s225",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s226",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s227",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s228",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s229",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s230",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s231",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s232",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s233",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s234",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s235",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s236",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s237",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s238",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s239",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s240",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s241",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s242",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s243",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s244",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s245",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s246",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s247",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s248",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s249",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s250",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s251",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s252",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s253",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s254",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s255",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s256",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s257",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s258",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s259",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s260",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s261",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s262",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s263",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s264",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s265",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s266",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s267",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s268",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s269",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s270",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s271",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s272",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s273",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s274",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s275",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s276",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s277",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s278",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s279",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s280",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s281",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s282",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s283",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s284",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s285",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s286",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s287",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s288",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s289",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s290",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s291",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s292",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s293",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s294",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s295",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s296",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s297",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s298",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s299",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s300",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s301",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s302",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s303",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s304",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s305",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s306",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s307",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s308",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s309",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s310",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s311",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s312",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s313",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s314",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s315",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s316",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s317",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s318",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s319",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s320",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s321",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s322",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s323",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s324",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s325",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s326",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s327",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s328",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s329",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s330",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s331",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s332",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s333",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s334",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s335",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s336",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s337",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s338",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s339",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s340",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s341",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s342",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s343",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s344",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s345",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s346",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s347",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s348",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s349",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s350",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s351",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s352",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s353",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s354",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s355",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s356",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s357",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s358",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s359",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s360",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s361",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s362",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s363",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s364",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s365",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s366",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s367",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s368",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s369",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s370",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s371",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s372",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s373",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s374",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s375",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s376",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s377",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s378",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s379",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s380",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s381",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s382",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s383",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s384",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s385",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s386",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s387",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s388",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s389",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s390",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s391",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s392",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s393",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s394",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s395",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s396",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s397",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s398",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s399",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s400",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s401",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s402",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s403",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s404",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s405",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s406",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s407",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s408",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s409",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s410",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s411",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s412",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s413",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s414",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s415",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s416",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s417",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s418",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s419",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s420",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s421",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s422",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s423",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s424",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s425",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s426",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s427",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s428",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s429",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s430",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s431",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s432",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s433",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s434",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s435",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s436",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s437",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s438",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s439",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s440",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s441",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s442",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s443",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s444",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s445",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s446",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s447",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s448",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s449",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s450",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s451",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s452",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s453",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s454",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s455",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s456",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s457",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s458",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s459",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s460",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s461",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s462",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s463",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s464",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s465",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s466",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s467",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s468",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s469",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s470",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s471",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s472",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s473",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s474",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s475",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s476",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s477",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s478",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s479",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s480",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s481",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s482",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s483",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s484",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s485",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s486",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s487",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s488",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s489",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s490",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s491",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s492",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s493",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s494",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s495",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s496",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s497",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s498",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s499",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s500",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s501",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s502",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s503",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s504",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s505",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s506",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s507",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s508",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s509",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s510",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s511",
+      "type": "toggle",
+      "label": "S"
+     },
+     {
+      "id": "s512",
       "type": "toggle",
       "label": "S"
      }

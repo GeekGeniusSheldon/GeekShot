@@ -126,6 +126,7 @@ struct SceneDepth {
 // ---- temporal chain state (matches vk_temporal.cpp State fields read by cut functions) ----
 struct TemporalState {
     std::mutex mu;
+    uint64_t cam_takes = 0;   // (cameras taken: the tie bias's publish reads it)
     Camera cam;
     Camera world_cam;
     SceneDepth reshade_depth;

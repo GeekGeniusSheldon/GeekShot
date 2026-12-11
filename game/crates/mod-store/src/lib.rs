@@ -31,8 +31,10 @@ pub use files::{FolderFiles, ModFile, ModFiles, PackageFiles, RecordFiles};
 pub use gc::{GRACE, GcReport, Ref, Removed};
 pub use record::{FileRef, GitRef, Record, Source, rfc3339, unix_secs};
 
-/// The most files one mod may have.
-pub const FILES_MAX: usize = 50_000;
+/// The most files one mod may have: a large emulator-layout mod of the player's disk (a randomizer replacing whole
+/// game files) can hold over 100,000. A package's archive holds at most `content::archive::MAX_ENTRIES`, so this
+/// bounds folders: what a walk lists and keeps in memory (a path and a digest each). The launcher keeps the same.
+pub const FILES_MAX: usize = 500_000;
 /// The deepest folder a mod's folder is walked into.
 pub const DEPTH_MAX: usize = 32;
 /// The largest file a mod may have (an archive's entry's own limit).

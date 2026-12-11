@@ -1,5 +1,9 @@
 """Execute the precompile graphics build/publication block with counted Vulkan handles.
 
+A start with a record of what sessions before drew (longshot_pipelines_drawn.bin) keeps alive only those: one never
+drawn is built into the caches and destroyed at once, its key deferred and let go (undrawn); one drawn before, or any
+with no record yet, waits for its first draw as before (drawn, no-record); one not made stays the table's (undrawn-null).
+
 Only driver pipeline creation/destruction is faked; cache ownership, locks, atomics
 and delayed worker publication use real C++ objects. No game or GPU is needed.
 """
@@ -49,7 +53,7 @@ class PrecompilePipelineCleanupTests(unittest.TestCase):
 
     def test_pipeline_ownership(self):
         for case in ['insert', 'ready', 'pending', 'null-insert', 'null-collision',
-                     'duplicate', 'delayed-worker']:
+                     'duplicate', 'delayed-worker', 'undrawn', 'drawn', 'no-record', 'undrawn-null']:
             with self.subTest(case=case):
                 result = subprocess.run([str(self.executable), case], capture_output=True,
                                         text=True, timeout=10)

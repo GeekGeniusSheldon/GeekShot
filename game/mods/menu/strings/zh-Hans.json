@@ -1058,5 +1058,21 @@
  "Sharper: a good floor at 1440p and above.": "更清晰:适合 1440p 及以上的下限。",
  "Lets the renderer adjust the 3D resolution automatically between the configured minimum (50% by default) and 100% (92% with DLSS, FSR 4 and XeSS, whose 100% is their Native AA) when the GPU is busy, including with frame generation.": "GPU 繁忙时，让渲染器在设定的最低值（默认 50%）与 100%（DLSS、FSR 4 和 XeSS 为 92%，它们的 100% 是其 Native AA）之间自动调整 3D 分辨率，包括开启帧生成时。",
  "The frame rate Dynamic resolution holds, frame generation's frames not counted, never above the Game frame rate cap. Auto: the cap (with V-Sync, no higher than the display's refresh), or the display's refresh when Uncapped.": "动态分辨率保持的帧率（不计帧生成的帧，且不超过游戏帧率上限）。自动：上限（开启垂直同步时不高于显示器刷新率），无上限时为显示器刷新率。",
- "Game's own goes no lower than 50%, so Dynamic resolution stops at 50% here. 33% works with the other upscalers, 42% with all but NVIDIA DLSS.": "游戏自带的不会低于 50%，因此动态分辨率在此停在 50%。33% 适用于其他超分工具，42% 适用于除 NVIDIA DLSS 外的所有超分工具。"
+ "Game's own goes no lower than 50%, so Dynamic resolution stops at 50% here. 33% works with the other upscalers, 42% with all but NVIDIA DLSS.": "游戏自带的不会低于 50%，因此动态分辨率在此停在 50%。33% 适用于其他超分工具，42% 适用于除 NVIDIA DLSS 外的所有超分工具。",
+ "Benchmark": "基准测试",
+ "Benchmark settings": "基准测试设置",
+ "Your settings": "你的设置",
+ "Your own graphics settings, as they are now (V-Sync off and no frame rate cap, as for every benchmark).": "你当前的图形设置（与每次基准测试一样，关闭垂直同步，不限制帧率）。",
+ "The settings Run benchmark measures with: yours, or one of the presets for comparing PCs. A preset holds for the benchmark alone; every benchmark runs with V-Sync off and no frame rate cap.": "运行基准测试所用的设置：你的设置，或用于比较电脑的预设。预设只在基准测试期间生效；每次基准测试都关闭垂直同步且不限制帧率。",
+ "Run benchmark": "运行基准测试",
+ "Run": "运行",
+ "The game starts again into a new game of its own (your saves are not opened), runs through the Market, Hyrule Field and Zora's Domain, then starts again into your game and shows the results. About three minutes.": "游戏会重新启动进入一局专用的新游戏（不会打开你的存档），依次经过市场、海拉尔平原和佐拉领地，然后重新启动回到你的游戏并显示结果。约三分钟。",
+ "The game starts again into the benchmark, then back into your game. Unsaved progress is lost. Run it?": "游戏会重新启动进入基准测试，之后回到你的游戏。未保存的进度会丢失。要运行吗？",
+ "Last results": "上次结果",
+ "Show": "显示",
+ "Shows the results of the last benchmark.": "显示上次基准测试的结果。",
+ "1280x720, with no upscaler and no frame generation. Your own settings are not changed.": "1280x720，不使用超分辨率，不使用帧生成。你的设置不会改变。",
+ "1920x1080, with no upscaler and no frame generation. Your own settings are not changed.": "1920x1080，不使用超分辨率，不使用帧生成。你的设置不会改变。",
+ "2560x1440, with no upscaler and no frame generation. Your own settings are not changed.": "2560x1440，不使用超分辨率，不使用帧生成。你的设置不会改变。",
+ "3840x2160, with no upscaler and no frame generation. Your own settings are not changed.": "3840x2160，不使用超分辨率，不使用帧生成。你的设置不会改变。"
 }

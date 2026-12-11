@@ -260,7 +260,7 @@
       "else": {
         "properties": {
           "settings": {
-            "maxItems": 64
+            "maxItems": 512
           }
         }
       },
@@ -514,7 +514,7 @@
       "type": "string"
     },
     "exports": {
-      "description": "The names of the entry module's functions other mods may call: JavaScript names (letters, digits, _, $, not starting with a digit), not default, at most 256. Only with runtime",
+      "description": "The names of the entry module's functions other mods may call: JavaScript names (letters, digits, _, $, not starting with a digit), not default, at most 1024. Only with runtime",
       "items": {
         "maxLength": 64,
         "not": {
@@ -523,7 +523,7 @@
         "pattern": "^[A-Za-z_$][A-Za-z0-9_$]*$",
         "type": "string"
       },
-      "maxItems": 256,
+      "maxItems": 1024,
       "type": "array",
       "uniqueItems": true
     },
@@ -897,6 +897,10 @@
             "description": "Can see what this PC is: the names of its processor, graphics card and driver, which can identify it (never with the network)"
           },
           {
+            "const": "benchmark",
+            "description": "(Longshot's own system mods only) Can restart the game into Longshot's benchmark and end the benchmark's run"
+          },
+          {
             "description": "net:<scheme>://<host>[:<port>]: talk to one server. Scheme wss or https only (ws: and http: are refused), a lower-case host, no path",
             "pattern": "^net:(?:https|wss)://[a-z0-9](?:(?:[a-z0-9-]|\\.[a-z0-9-])*\\.?[a-z0-9])?(?::(?:[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?$",
             "type": "string"
@@ -1127,6 +1131,10 @@
             "description": "Can see what this PC is: the names of its processor, graphics card and driver, which can identify it (never with the network)"
           },
           {
+            "const": "benchmark",
+            "description": "(Longshot's own system mods only) Can restart the game into Longshot's benchmark and end the benchmark's run"
+          },
+          {
             "description": "net:<scheme>://<host>[:<port>]: talk to one server. Scheme wss or https only (ws: and http: are refused), a lower-case host, no path",
             "pattern": "^net:(?:https|wss)://[a-z0-9](?:(?:[a-z0-9-]|\\.[a-z0-9-])*\\.?[a-z0-9])?(?::(?:[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?$",
             "type": "string"
@@ -1246,7 +1254,7 @@
       ]
     },
     "settings": {
-      "description": "Declared settings, at most 64, each checked as the settings guide says",
+      "description": "Declared settings, at most 512 (a system mod's not counted), each checked as the settings guide says",
       "items": {
         "allOf": [
           {
@@ -1878,6 +1886,10 @@
               "nfcTags"
             ]
           },
+          "closesMenu": {
+            "description": "(Longshot's own area mods only; button) its press closes the Insert menu first",
+            "type": "boolean"
+          },
           "codec": {
             "description": "(Longshot's own area mods only) how its line in longshot_options.ini is written, when not as its whole number",
             "enum": [
@@ -1947,7 +1959,7 @@
               ],
               "type": "object"
             },
-            "maxItems": 64,
+            "maxItems": 1024,
             "minItems": 1,
             "type": "array"
           },
@@ -2013,7 +2025,7 @@
               "pattern": "^[^\\x00-\\x1f\\x7f]*$",
               "type": "string"
             },
-            "maxItems": 64,
+            "maxItems": 1024,
             "type": "array"
           },
           "id": {
@@ -2200,7 +2212,7 @@
             "type": "array"
           },
           "options": {
-            "description": "(choice) 1 to 64 labels, none twice; the value is an option's index",
+            "description": "(choice) 1 to 1024 labels, none twice; the value is an option's index",
             "items": {
               "description": "An option's label",
               "maxLength": 128,
@@ -2208,7 +2220,7 @@
               "pattern": "^[^\\x00-\\x1f\\x7f]*$",
               "type": "string"
             },
-            "maxItems": 64,
+            "maxItems": 1024,
             "minItems": 1,
             "type": "array",
             "uniqueItems": true
@@ -2345,7 +2357,7 @@
             "items": {
               "type": "integer"
             },
-            "maxItems": 64,
+            "maxItems": 1024,
             "minItems": 1,
             "type": "array"
           },

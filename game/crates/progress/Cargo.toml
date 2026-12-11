@@ -1,0 +1,16 @@
+[package]
+name = "progress"
+description = "The Progress catalogue (data/catalogue.tsv): what there is to do in the game, each line's state from a save's values (the game's or a progress.sav's), its texts by key, and a line marked done in a progress.sav"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+# (the texts, strings/<language>.json)
+serde_json.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

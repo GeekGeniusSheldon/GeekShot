@@ -19,6 +19,12 @@ struct Raw {
     largest: f32,
     path: [u8; 512],
     why: [u8; 128],
+    last_over: i32,
+    last_clean: i32,
+    last_diverged: i32,
+    last_frame: u32,
+    last_end: u32,
+    last_syncs: u32,
 }
 
 /// What is recorded or played now.
@@ -42,9 +48,29 @@ pub struct Status {
     pub largest: f32,
     /// The file recorded or played; with nothing, the last recording made (`""` none).
     pub path: String,
-    /// Why the last playback was given up before its start (`""` none).
+    /// Why the last playback was given up before its start, or did not end cleanly (`""` none).
     pub why: String,
+    /// How the last playback ended, kept from its end until the next play starts (`None`: none ended since).
+    pub last: Option<Ended>,
 }
+
+/// How a playback ended (`host/input_movie.c`'s `movie_last`), as it stood at its end.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Ended {
+    /// It played to its file's end and never diverged.
+    pub clean: bool,
+    /// It went its own way.
+    pub diverged: bool,
+    /// The frame it ended at.
+    pub frame: u32,
+    /// Its last frame.
+    pub end: u32,
+    /// The corrections it made.
+    pub syncs: u32,
+}
+
+/// The most bytes a played file's path has (`host/input_movie.c`'s `S.path`, its NUL apart).
+pub const PATH_MAX: usize = 1023;
 
 /// Mode: recording.
 pub const RECORDING: i32 = 1;
@@ -69,6 +95,13 @@ impl From<&Raw> for Status {
             largest: r.largest,
             path: text_of(&r.path),
             why: text_of(&r.why),
+            last: (r.last_over != 0).then_some(Ended {
+                clean: r.last_clean != 0,
+                diverged: r.last_diverged != 0,
+                frame: r.last_frame,
+                end: r.last_end,
+                syncs: r.last_syncs,
+            }),
         }
     }
 }
@@ -140,6 +173,9 @@ pub fn play(start: bool, sync: i32, path: Option<&str>) -> i32 {
             unsafe { ffi::hos_input_play_stop() };
             return 1;
         }
+        if path.is_some_and(|p| p.len() > PATH_MAX) {
+            return -1;
+        }
         let path = match path.map(std::ffi::CString::new) {
             Some(Ok(p)) => Some(p),
             Some(Err(_)) => return -1,
@@ -161,6 +197,28 @@ pub fn play(start: bool, sync: i32, path: Option<&str>) -> i32 {
     }
 }
 
+/// A playback of `path` in Follow, whatever `HOS_INPUT_VERIFY` says (the benchmark's route): Link pinned to the
+/// recording by the game clock's time. It stops at its start, said in the log, when Follow cannot be had (a build
+/// without the game clock). The answers of [`play`].
+pub fn play_follow(path: &str) -> i32 {
+    #[cfg(not(feature = "fake"))]
+    {
+        if path.len() > PATH_MAX {
+            return -1;
+        }
+        let Ok(path) = std::ffi::CString::new(path) else { return -1 };
+        // SAFETY: the path lives for the call.
+        unsafe { ffi::hos_input_play_follow(path.as_ptr()) }
+    }
+    #[cfg(feature = "fake")]
+    {
+        fake::with(|f| {
+            f.asked.push(format!("play follow {path}"));
+            f.play_answer
+        })
+    }
+}
+
 #[cfg(not(feature = "fake"))]
 mod ffi {
     unsafe extern "C" {
@@ -169,6 +227,7 @@ mod ffi {
         pub fn hos_input_record_start(path: *const core::ffi::c_char, route: i32) -> i32;
         pub fn hos_input_record_stop();
         pub fn hos_input_play_start(path: *const core::ffi::c_char, sync: i32, sync_max: f32) -> i32;
+        pub fn hos_input_play_follow(path: *const core::ffi::c_char) -> i32;
         pub fn hos_input_play_stop();
     }
 }

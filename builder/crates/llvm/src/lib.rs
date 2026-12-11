@@ -61,6 +61,8 @@ pub mod abi {
     pub const MARK_BITMAP: bool = true;
     /// The soft write watch's pages (A64_DIRTY_PAGES).
     pub const DIRTY_PAGES: u64 = 1 << 27;
+    /// The marks' summary after them in the same table: a byte per 2^this pages (A64_DIRTY_SUM_SHIFT).
+    pub const DIRTY_SUM_SHIFT: u32 = 8;
     /// Where guest address 0 is in the host (A64_HOST_BASE).
     pub const MEMORY_BASE: u64 = 0x1000_0000_0000;
 }
@@ -347,7 +349,13 @@ impl Module {
         if let Some(name) = &self.source_filename {
             let _ = writeln!(out, "source_filename = \"{}\"", name.replace(['\\', '"'], "_"));
         }
-        let _ = writeln!(out, "@a64_dirty = external global [{} x i8]", self.opts.dirty_pages);
+        // (the marks, then their summary: rt/a64.h A64_DIRTY_BYTES; a byte for a part group too, as a test's small table
+        // has: the runtime's is whole groups)
+        let _ = writeln!(
+            out,
+            "@a64_dirty = external global [{} x i8]",
+            self.opts.dirty_pages + self.opts.dirty_pages.div_ceil(1 << abi::DIRTY_SUM_SHIFT)
+        );
         if self.opts.mark_bitmap {
             let _ = writeln!(out, "@a64_gpu_pages = external global [{} x i8]", self.opts.dirty_pages / 8);
         }
@@ -1643,11 +1651,21 @@ impl<'m, 'f> FnWriter<'m, 'f> {
         } else {
             None
         };
+        // (the marks' summary, rt/a64.h A64_DIRTY_SUM: the byte of the first page's group of 256, after the marks in the
+        // same table, set after them with a release store, so a scan that takes the byte sees the marks. Only the first
+        // page's: the marks pass's shared marks span 4 KB at most (passes/src/marks.rs SPAN), so the last page is the
+        // first or the next, and a group's byte answers for the next group's first page too (host/rx_backend.c))
+        let (group, sum_at) = (self.temp(), self.temp());
+        self.line(format!("{group} = lshr i64 {first_page}, {}", abi::DIRTY_SUM_SHIFT));
+        self.line(format!("{sum_at} = add i64 {group}, {}", self.m.opts.dirty_pages));
         for page in [first_page, last_page] {
             let p = self.temp();
             self.line(format!("{p} = getelementptr inbounds i8, ptr @a64_dirty, i64 {page}"));
             self.line(format!("store atomic i8 1, ptr {p} release, align 1"));
         }
+        let sum_p = self.temp();
+        self.line(format!("{sum_p} = getelementptr inbounds i8, ptr @a64_dirty, i64 {sum_at}"));
+        self.line(format!("store atomic i8 1, ptr {sum_p} release, align 1"));
         if let Some(done) = done {
             self.line(format!("br label %{done}"));
             self.label(&done);

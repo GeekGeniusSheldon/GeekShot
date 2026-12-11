@@ -102,7 +102,7 @@ pub(crate) fn run(args: &[OsString], _cx: &BuilderCx<'_>, out: &mut Out) -> Resu
 }
 
 /// The mod's folder as a real, absolute path (the resolver's paths are real ones), without Windows' `\\?\`.
-fn real_dir(dir: &Path) -> Result<PathBuf> {
+pub(crate) fn real_dir(dir: &Path) -> Result<PathBuf> {
     let real = std::fs::canonicalize(dir).map_err(|e| Error::io(dir, e))?;
     #[cfg(windows)]
     {

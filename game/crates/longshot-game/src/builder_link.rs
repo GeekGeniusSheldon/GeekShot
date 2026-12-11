@@ -707,8 +707,13 @@ pub fn check(op: &str, args: &Value, releases: &HashSet<Release>) -> Result<(), 
         "open" if a.len() != 1 || !a.get("what").is_some_and(Value::is_string) => {
             return refused("open takes what alone, a link or a path".into());
         }
-        "trust" if a.len() != 3 || ["id", "key", "value"].iter().any(|k| !a.get(*k).is_some_and(Value::is_string)) => {
-            return refused("trust takes id, key and value alone, three strings".into());
+        "trust"
+            if a.len() != 3 + usize::from(a.contains_key("from")) + usize::from(a.contains_key("until"))
+                || ["id", "key", "value"].iter().any(|k| !a.get(*k).is_some_and(Value::is_string))
+                || a.get("from").is_some_and(|f| !f.is_string())
+                || a.get("until").is_some_and(|u| !u.is_u64()) =>
+        {
+            return refused("trust takes id, key, value and from alone, strings, and until, Unix ms".into());
         }
         "mods_watch" if !a.is_empty() => return refused("mods_watch takes nothing".into()),
         "net_channel" if !a.is_empty() => return refused("net_channel takes nothing".into()),
@@ -828,17 +833,21 @@ pub extern "C" fn game_builder_clip_cursor(on: core::ffi::c_int) -> core::ffi::c
 }
 
 /// The builder's `trust` (build_driver::game_ops: kept only when it narrows the profile's `trust.json`, a grant taken
-/// back): 1 kept, 0 not, -1 when the game has no channel to a builder. `host/game_host.h` `hos_trust_set`, any thread
-/// but a frame's (it waits for the answer).
+/// back, in the entry of the copy `from`, the one the game loaded): 1 kept, 0 not (refused, failed, or no copy of the
+/// mod in the profile at all), 2 not made because the builder finds another copy of the mod in the profile (replaced
+/// since), -1 when the game has no channel to a builder. `from` null: the request names no copy, and the builder binds
+/// it to its own (an older game's). `host/game_host.h` `hos_trust_set`, any thread but a frame's (it waits for the
+/// answer).
 ///
 /// # Safety
 ///
-/// `id`, `key` and `value` are each null or a NUL-terminated string.
+/// `id`, `key`, `value` and `from` are each null or a NUL-terminated string.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn game_builder_trust(
     id: *const core::ffi::c_char,
     key: *const core::ffi::c_char,
     value: *const core::ffi::c_char,
+    from: *const core::ffi::c_char,
 ) -> core::ffi::c_int {
     let Some(l) = link() else { return -1 };
     // SAFETY: the caller's contract.
@@ -846,9 +855,51 @@ pub unsafe extern "C" fn game_builder_trust(
         (!p.is_null()).then(|| unsafe { core::ffi::CStr::from_ptr(p) }.to_str().ok()).flatten()
     };
     let (Some(id), Some(key), Some(value)) = (text(id), text(key), text(value)) else { return 0 };
-    match l.call("trust", json!({ "id": id, "key": key, "value": value })) {
+    let from = match from.is_null() {
+        true => None,
+        false => match text(from) {
+            Some(f) => Some(f),
+            None => return 0,
+        },
+    };
+    trust_call(l, id, key, value, from)
+}
+
+/// How long a `trust` request waits for the builder's answer ([`trust_call`]), as host-sys's `trust_set` says: the
+/// builder's own wait for the profile's edit lock is 2 s (build_driver::game_ops). The request waits on the trust
+/// file's own thread (`api::loader`'s writer), every later change of the file queued behind it, so not the channel's
+/// [`CALL_WAIT`]. (The game's close does not wait for it past its own deadline: only a write of the game's own is
+/// waited for, `api::loader::trust_flush`.)
+const TRUST_CALL_WAIT: Duration = Duration::from_secs(5);
+
+/// The deadline to start the change's write (the request's `until`), from the request: the last second of
+/// [`TRUST_CALL_WAIT`] is for the write to end and the builder's reply. The change is said kept only when the game has
+/// that reply as the wait ends: [`Link::wait_for`] takes a reply already queued before it looks at the clock, so one
+/// queued just past the 5 s, before the waiting thread wakes, may count (a true answer: the builder made the change).
+/// A reply that comes later, even for a write that ended in time, is said not kept while the file holds the change:
+/// the grant taken back, the player's own change.
+const TRUST_MAKE_WAIT: Duration = Duration::from_secs(4);
+
+/// [`game_builder_trust`]'s request on the channel `l` and what its answer is to the C, waited for about
+/// [`TRUST_CALL_WAIT`] from when it is sent: [`Link::wait_for`] takes a reply already queued when it wakes, even one
+/// queued just past it. The request carries the deadline to start the write (`until`, Unix ms, [`TRUST_MAKE_WAIT`] from
+/// now): the builder starts no write of the change after it.
+fn trust_call(l: &Link, id: &str, key: &str, value: &str, from: Option<&str>) -> core::ffi::c_int {
+    let mut args = json!({ "id": id, "key": key, "value": value });
+    if let Some(from) = from {
+        args["from"] = json!(from);
+    }
+    let until = std::time::SystemTime::now() + TRUST_MAKE_WAIT;
+    if let Ok(ms) = until.duration_since(std::time::UNIX_EPOCH) {
+        args["until"] = json!(u64::try_from(ms.as_millis()).unwrap_or(u64::MAX));
+    }
+    match l.call_for("trust", args, TRUST_CALL_WAIT) {
         Ok(_) => 1,
         Err(r) if r.code == "mod_tooling_missing" => -1,
+        Err(r) if r.code == "stale" => {
+            host_sys::log::info(&format!("trust: {id}: {key} not made: {}", r.text));
+            2
+        }
         Err(r) => {
             host_sys::log::info(&format!("trust: {id}: {key} not kept ({}: {})", r.code, r.text));
             0

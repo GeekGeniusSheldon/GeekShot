@@ -44,6 +44,7 @@ struct Data {
     tables: BTreeMap<String, Vec<J>>,
     texts: BTreeMap<String, Archive>,
     components: BTreeMap<String, BTreeMap<String, J>>,
+    placements: BTreeMap<String, Vec<J>>,
     maps: BTreeMap<String, String>,
     language: Option<String>,
     /// The content stage's texts (its outputs' `patches/texts-<code>-<n>.json`), over the game's.
@@ -80,6 +81,9 @@ impl FakeReader {
         }
         if let Some(c) = a.get("components") {
             d.components = obj_map(c, |a| Some(obj_map(a, |v| Some(v.clone()))));
+        }
+        if let Some(placements) = a.get("placements") {
+            d.placements = obj_map(placements, |rows| rows.as_array().cloned());
         }
         if let Some(m) = a.get("maps") {
             d.maps = obj_map(m, |f| f.as_str().map(str::to_owned));
@@ -184,7 +188,21 @@ impl ContentReader for FakeReader {
             ReadJob::Component { actor, name } => {
                 Ok(self.lock().components.get(actor).and_then(|c| c.get(name)).map(J::to_string))
             }
-            ReadJob::Placements { .. } => Ok(None),
+            ReadJob::Placements { map, param, actor, .. } => {
+                let d = self.lock();
+                Ok(d.placements.get(map).map(|rows| {
+                    let matched: Vec<&J> = rows
+                        .iter()
+                        .filter(|row| {
+                            actor.as_deref().is_none_or(|name| row.get("actor").and_then(J::as_str) == Some(name))
+                                && param
+                                    .as_deref()
+                                    .is_none_or(|key| row.get("params").and_then(|params| params.get(key)).is_some())
+                        })
+                        .collect();
+                    serde_json::to_string(&matched).expect("fixture placements serialize")
+                }))
+            }
         }
     }
 }

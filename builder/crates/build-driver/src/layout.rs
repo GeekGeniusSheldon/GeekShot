@@ -341,6 +341,14 @@ pub fn is_tree(dir: &Path) -> bool {
     ["host", "game", "gpu/vk", "third_party", "assets"].iter().all(|d| dir.join(d).is_dir())
 }
 
+/// The first folder above the program `exe` (through its links: fs::canonicalize) that is the builder's tree, spelt
+/// plain on Windows: canonicalize gives `\\?\X:\...`, and clang finds no header beside a source of a tree spelt so.
+fn tree_above(exe: &Path) -> Option<PathBuf> {
+    let exe = std::fs::canonicalize(exe).ok()?;
+    let found = exe.ancestors().skip(1).find(|d| is_tree(d))?.to_path_buf();
+    Some(if cfg!(windows) { plain(found) } else { found })
+}
+
 /// The builder's tree: `given`, else `LONGSHOT_ROOT`, else the sources the program carries, unpacked into the cache
 /// (a release's: crate::sources), else the first folder at or above the program's own that is one (a checkout's
 /// program is under `target/<profile>/`).
@@ -363,9 +371,8 @@ pub fn tree_root(given: Option<&Path>, get: impl Fn(&str) -> Option<String>) -> 
     if !crate::sources::embedded().is_empty() {
         return Ok(crate::sources::unpack_embedded(&cache_root(crate::env_os))?.dir);
     }
-    let exe = std::env::current_exe().ok().and_then(|e| std::fs::canonicalize(e).ok());
-    if let Some(found) = exe.as_deref().and_then(|e| e.ancestors().skip(1).find(|d| is_tree(d))) {
-        return Ok(found.to_path_buf());
+    if let Some(found) = std::env::current_exe().ok().and_then(|e| tree_above(&e)) {
+        return Ok(found);
     }
     Err(Error::player(
         "tools_incomplete",
@@ -512,6 +519,52 @@ mod tests {
                 })
             );
         }
+    }
+
+    fn tree_fixture(dir: &Path) -> PathBuf {
+        for d in ["host", "game", "gpu/vk", "third_party", "assets", "target/release"] {
+            std::fs::create_dir_all(dir.join(d)).unwrap();
+        }
+        let exe = dir.join("target/release/longshot-builder.exe");
+        std::fs::write(&exe, b"").unwrap();
+        exe
+    }
+
+    #[test]
+    fn the_tree_above_the_program_is_taken_in_its_plain_spelling() {
+        // (the checkout and CARGO_TARGET_DIR can be too deep for a plain Windows path)
+        #[cfg(windows)]
+        let dir = std::env::temp_dir().join(format!("ls-tree-{}", std::process::id()));
+        #[cfg(not(windows))]
+        let dir = crate::scratch("tree-above");
+        let exe = tree_fixture(&dir);
+        let found = tree_above(&exe).expect("the tree above the program");
+        let canonical = std::fs::canonicalize(&dir).unwrap();
+        assert_eq!(std::fs::canonicalize(&found).unwrap(), canonical);
+        #[cfg(windows)]
+        {
+            // (a custom temporary directory can also be too deep)
+            let tail = canonical.to_str().unwrap().strip_prefix(r"\\?\").unwrap();
+            let plain_len = match tail.strip_prefix(r"UNC\") {
+                Some(unc) => 2 + unc.encode_utf16().count(),
+                None => tail.encode_utf16().count(),
+            };
+            assert_eq!(found.to_string_lossy().starts_with(r"\\?\"), plain_len >= 260, "{}", found.display());
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_long_tree_above_the_program_keeps_its_verbatim_spelling() {
+        let dir = crate::scratch("long-tree-above");
+        let tree = dir.join("a".repeat(130)).join("b".repeat(130));
+        let exe = tree_fixture(&tree);
+        let found = tree_above(&exe).expect("the long tree above the program");
+        let canonical = std::fs::canonicalize(&tree).unwrap();
+        assert!(found.to_string_lossy().starts_with(r"\\?\"), "{}", found.display());
+        assert_eq!(found.as_os_str(), canonical.as_os_str());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

@@ -25,6 +25,12 @@
 #endif
 
 #include "vk_internal.h"
+#ifdef _WIN32
+#include <psapi.h>   // (private_mb)
+#endif
+#ifndef _WIN32
+#include "compute_gate.h"   // (ram_total_mb: a cgroup's memory limit)
+#endif
 #include "vk_draw.h"
 #include "vk_new.h"   // (NewNothrow)
 #include "vk_shader.h"
@@ -368,37 +374,172 @@ PipelineSource& pipeline_source() {
 /// mesh shaders or through the compute fallback), start otherwise. Decided once the device is up (vk_main.cpp); start until then
 std::atomic<int> load_mode{-1};
 std::atomic<bool> struck_last_session{false};   // (load_default.h: the session before this one left a strike)
-namespace {
-/// The PC's RAM in MB, 0 when it is not known (load_default::marker_counts)
 uint32_t ram_total_mb() {
+    static const uint32_t mb = [] {
+        uint64_t ram = 0;
 #ifdef _WIN32
-    MEMORYSTATUSEX m{};
-    m.dwLength = sizeof m;
-    return GlobalMemoryStatusEx(&m) ? (uint32_t)std::min<uint64_t>(m.ullTotalPhys >> 20, UINT32_MAX) : 0;
+        MEMORYSTATUSEX m{};
+        m.dwLength = sizeof m;
+        if (GlobalMemoryStatusEx(&m)) ram = m.ullTotalPhys >> 20;
 #else
-    const long pages = sysconf(_SC_PHYS_PAGES), page = sysconf(_SC_PAGE_SIZE);
-    return pages > 0 && page > 0 ? (uint32_t)std::min<uint64_t>(((uint64_t)pages * (uint64_t)page) >> 20, UINT32_MAX) : 0;
+        const long pages = sysconf(_SC_PHYS_PAGES), page = sysconf(_SC_PAGE_SIZE);
+        if (pages > 0 && page > 0) ram = ((uint64_t)pages * (uint64_t)page) >> 20;
+        const uint64_t limit = compute_gate::cgroup_memory().limit_mb;
+        if (ram && limit && limit < ram) ram = limit;
+#endif
+        const char* t = getenv("RX_VK_TEST_RAM_MB");
+        const uint64_t test = t && *t ? (uint64_t)std::max(0, atoi(t)) : 0;
+        if (ram && test && test < ram) ram = test;
+        return (uint32_t)std::min<uint64_t>(ram, UINT32_MAX);
+    }();
+    return mb;
+}
+
+namespace {
+#ifdef _WIN32
+constexpr bool on_windows = true;   // (programs_load_decide: load_default.h marker_counts)
+#else
+constexpr bool on_windows = false;
+#endif
+/// The process's private memory in MB (Windows: its commit; Linux: its anonymous pages, swapped out ones too), 0 not known
+uint64_t private_mb() {
+#ifdef _WIN32
+    PROCESS_MEMORY_COUNTERS_EX pm{};
+    return K32GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS*)&pm, sizeof pm) ? pm.PrivateUsage >> 20 : 0;
+#else
+    FILE* f = std::fopen("/proc/self/status", "r");
+    if (!f) return 0;
+    char line[256];
+    unsigned long long kb = 0, v = 0;
+    while (std::fgets(line, sizeof line, f))
+        if (std::sscanf(line, "RssAnon: %llu", &v) == 1 || std::sscanf(line, "VmSwap: %llu", &v) == 1) kb += v;
+    std::fclose(f);
+    return kb >> 10;
 #endif
 }
+std::atomic<uint64_t> start_before_mb{0};   // (programs_start_measure: the private memory as start's loads began)
+// (programs_start_over once true: it stays so. The loading threads let go of memory as they stop (Windows takes a freed large
+// block out of PrivateUsage at once): read again, the private memory can be back under the room, and precompile_run would
+// then take a stopped load for a whole one, writing a partial cost and saying the notes were built)
+std::atomic<bool> start_over{false};
+// (a start the marker took, not program_load's: what of the RAM's room its loads may take before programs_start_over says so)
+uint32_t start_room_mb = 0;
+bool start_by_marker = false;
+// (a start the marker took that has not reached the title: its 0 is on file, and the cost it found there, to put back if the
+// game is closed before the title in order: programs_start_closed)
+// (longshot_load_start_cost.txt has one lock: programs_load_decide arms it, programs_start_brake and programs_start_measure
+// finish it, programs_start_closed puts it back, and once closed none of them writes it again. On Linux the window's thread
+// closes while the render thread is still starting (the review of #3370): armed after the close, its 0 stayed, and the next
+// start took a close for a start that died)
+std::mutex start_mu;
+bool start_closed = false;   // (start_mu)
+bool start_open = false;     // (start_mu)
+uint32_t start_cost_found = load_default::kCostNone;
+
 }   // namespace
 
 void programs_load_decide(bool native_mesh) {
     struck_last_session = load_default::strike_take(load_fallback_path());
-    // (a marker left by loads that found listed pipelines in no cache is not followed where RAM cannot hold start: load_default.h)
+    // (a marker is followed where RAM has room for what start took on this PC: load_default.h marker_counts, ram_budget.h)
     const load_default::Marker kind = load_default::marker_kind(load_fallback_path());
-    const uint32_t ram_mb = ram_total_mb();
-    const bool marker = load_default::marker_counts(kind, ram_mb);
+    const std::string cost_path = load_default::start_cost_path(load_fallback_path());
+    const uint32_t ram_mb = ram_total_mb(), cost_mb = load_default::start_cost_read(cost_path);
+    const bool marker = load_default::marker_counts(kind, ram_mb, cost_mb, on_windows);
     // (the program_load setting, RX_VK_LOAD, as the switch's text: Auto none, Create "create", Start "start")
     const char* asked = setting_word(settings_start().program_load, {nullptr, "create", "start"});
-    if (kind != load_default::Marker::kNone && !marker && !asked)
-        logf("vk: longshot_load_start.txt (listed pipelines in no cache) not followed: %u MB of RAM, %u MB or less: every "
-             "listed program before the title would not fit (program_load Start: before the title all the same)", ram_mb,
-             load_default::kStartRamMb);
+    const bool preparing = env_on("LONGSHOT_PREPARE_ONLY");   // (a --prepare-shaders run: the marker left aside, choose)
+    if (kind != load_default::Marker::kNone && !marker && !asked && !preparing) {
+        const std::string why = cost_mb == load_default::kCostDied
+                                    ? std::string("a start before the title began here and did not reach the title")
+                                    : std::to_string(ram_mb) + " MB of RAM has no room for every listed program before the title (" +
+                                          std::to_string(cost_mb ? cost_mb : mkwvk::ram_budget::kStartMb) +
+                                          (cost_mb ? " MB at this install's last such start" : " MB: none measured here") + ")";
+        logf("vk: longshot_load_start.txt (%s) not followed: %s (ram_budget.h, %s; program_load Start: before the title all "
+             "the same)", kind == load_default::Marker::kLacked ? "listed pipelines in no cache" : "first uses waited for loads",
+             why.c_str(), cost_path.c_str());
+    }
     const load_default::Choice c = load_default::choose(asked, native_mesh, marker,
-                                                        env_on("RX_VK_PROGRAM_CACHE_ZSTD"), precompile_wanted());
+                                                        env_on("RX_VK_PROGRAM_CACHE_ZSTD"), precompile_wanted(), preparing);
+    // (a start the marker took here says so first: one that dies before the title leaves this, and the next is create. Braked
+    // at the RAM's room, except the waits' marker's on Windows, whose memory spills into the page file: marker_counts)
+    if (!c.create && marker && !asked && !preparing) {   // (a preparation's loads are no start: programs_start_measure)
+        {   // (closed already: the file stays as it was)
+            std::lock_guard lk(start_mu);
+            if (!start_closed) {
+                load_default::start_cost_write(cost_path, 0);
+                start_cost_found = cost_mb, start_open = true;
+            }
+        }
+        start_by_marker = ram_mb != 0 && !(on_windows && kind == load_default::Marker::kWaits);
+        start_room_mb = mkwvk::ram_budget::plan(ram_mb, 0, false).room_mb;
+    }
     load_mode.store(c.create ? 1 : 0, std::memory_order_release);
     logf("vk: programs are loaded %s: %s (program_load, RX_VK_LOAD=create or start, says which)",
          c.create ? "when the game makes them (create)" : "before the title (start)", c.why);
+}
+bool programs_start_over() {
+    if (!start_by_marker) return false;
+    if (start_over.load(std::memory_order_relaxed)) return true;
+    const uint64_t before = start_before_mb.load(std::memory_order_relaxed), now = before ? private_mb() : 0;
+    if (!(now > before && now - before > start_room_mb)) return false;
+    start_over.store(true, std::memory_order_relaxed);
+    return true;
+}
+void programs_start_brake() {
+    const uint64_t before = start_before_mb.exchange(0, std::memory_order_relaxed), now = before ? private_mb() : 0;
+    // (what start would have taken is more than this: the next starts judge it by that, and load programs at create)
+    const uint32_t mb = (uint32_t)std::clamp<uint64_t>(std::max<uint64_t>(now > before ? now - before : 0, start_room_mb + 1ull), 1,
+                                                       UINT32_MAX - 1);
+    bool wrote = false;
+    {
+        std::lock_guard lk(start_mu);
+        if (start_closed) return;   // (closed: programs_start_closed put back what this start found)
+        start_open = false;
+        wrote = load_default::start_cost_write(load_default::start_cost_path(load_fallback_path()), mb);
+    }
+    logf("vk: programs before the title stopped at %u MB of private memory, past the %u MB this PC's RAM has room for "
+         "(ram_budget.h): the pipelines not made yet are made when first drawn, and the next starts load programs when the game "
+         "makes them%s", mb, start_room_mb, wrote ? "" : " (longshot_load_start_cost.txt did not write: they try start again)");
+}
+void programs_start_measure(bool begin) {
+    // (a --prepare-shaders run under RX_VK_LOAD=start: its loads compile, and are no start's cost)
+    if (programs_load_at_create() || env_on("LONGSHOT_PREPARE_ONLY")) return;
+    if (begin) {
+        start_over.store(false, std::memory_order_relaxed);
+        start_before_mb.store(std::max<uint64_t>(1, private_mb()), std::memory_order_relaxed);
+        return;
+    }
+    const uint64_t before = start_before_mb.exchange(0, std::memory_order_relaxed), now = before ? private_mb() : 0;
+    if (!before || !now) return;
+    const uint32_t mb = (uint32_t)std::clamp<uint64_t>(now > before ? now - before : 1, 1, UINT32_MAX - 1);
+    const std::string path = load_default::start_cost_path(load_fallback_path());
+    bool wrote = false;
+    {   // (closed while the loads ran: what they took is a part, and the close put back what the start found)
+        std::lock_guard lk(start_mu);
+        if (start_closed) return;
+        start_open = false;
+        wrote = load_default::start_cost_write(path, mb);
+    }
+    logf("vk: every listed program before the title took %u MB of private memory (%llu MB to %llu MB)%s", mb,
+         (unsigned long long)before, (unsigned long long)now, wrote ? "" : "; longshot_load_start_cost.txt did not write");
+}
+void programs_start_closed() {
+    const std::string path = load_default::start_cost_path(load_fallback_path());
+    bool back = false;
+    {
+        std::lock_guard lk(start_mu);
+        start_closed = true;   // (from here no start arms the file, and the title or the brake writes nothing)
+        if (!start_open) return;
+        start_open = false;   // (the brake still stops the loads the close waits for: it only writes nothing now)
+        // (a start that died and was tried again (start_by_marker's RAM, marker_counts) puts the death back: 0, not
+        // kCostDied's UINT32_MAX MB, which no RAM has room for)
+        back = start_cost_found == load_default::kCostNone
+                   ? std::remove(path.c_str()) == 0
+                   : load_default::start_cost_write(path, start_cost_found == load_default::kCostDied ? 0 : start_cost_found);
+    }
+    logf("vk: closed during the loads before the title: not a start that died, %s", back
+             ? "longshot_load_start_cost.txt as it was before it"
+             : "longshot_load_start_cost.txt could not be put back (the next starts load programs when the game makes them)");
 }
 bool programs_load_at_create() { return load_mode.load(std::memory_order_acquire) == 1; }
 namespace {
@@ -559,7 +700,7 @@ void programs_frames_note() {
     logf("vk: %lld listed pipelines were in no cache when their programs were loaded in this session (over %lld): they are "
          "compiled in play, %s%s", lacked, load_default::kNotInCacheMost,
          followed ? "so the next start loads every listed program before the title again"
-                  : "and the next start still loads them when the game makes them: this PC has 20 GB of RAM or less",
+                  : "and the next start still loads them when the game makes them: this PC's RAM has no room for start",
          wrote ? " (longshot_load_start.txt)" : "; the marker did not write");
 }
 

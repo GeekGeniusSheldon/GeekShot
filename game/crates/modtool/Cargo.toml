@@ -16,9 +16,9 @@ build-core.workspace = true
 content.workspace = true
 # (the profile's edit lock: #2286's, the one every program that writes a profile takes)
 launcher-profile.workspace = true
+# (the Progress catalogue and a save read and marked: save_progress, save_progress_mark)
+progress.workspace = true
 ed25519-dalek.workspace = true
-# (mod publish --new-key: a key's seed from the OS)
-getrandom.workspace = true
 # (mod data: the game's files as the builder reads them: the romfs index of a version folder, a dump's folder, and
 #  the .zs files with the game's zstd dictionaries)
 build-assets.workspace = true
@@ -45,6 +45,9 @@ serde_json = { workspace = true, features = ["raw_value"] }
 thiserror.workspace = true
 # (mod pack: a package's deflate, the archive reader's own)
 miniz_oxide.workspace = true
+# (a git release fetched as its host's archive of the commit, a .tar.gz: no git needed to install it)
+flate2.workspace = true
+tar.workspace = true
 # (mod check and mod vendor: a module's imports, the API members it uses and the names it binds, read by the game
 # compiler's parser; mod vendor: where a package import leads, found with oxc's resolver)
 oxc_allocator.workspace = true

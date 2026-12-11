@@ -6,26 +6,38 @@ import argparse
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))   # (python -I leaves this folder off the path)
+import check_libs  # noqa: E402
 
 # (env_on, the switches' rule, before the code cut out of the sources: gpu/vk/compat/longshot_env.h)
 ENV_ON_H = str(Path(__file__).resolve().parents[1] / "gpu" / "vk" / "compat" / "longshot_env.h")
 
-RUN_ALL_ARGS = ["--headers", "{spirv_headers}"]
+RUN_ALL_ARGS = ["--cxx", "{cxx}", "--headers", "{spirv_headers}", "--lib", "{lib:sirit}"]
 
 ROOT=Path(__file__).resolve().parents[1]
 
 
 def block(text,marker):
-    start=text.index(marker);end=text.index('{',start)+1;depth=1
+    start=text.index(marker)
+    end=text.index('{',start)+1
+    depth=1
     while depth:
-        depth+=(text[end]=='{')-(text[end]=='}');end+=1
+        depth+=(text[end]=='{')-(text[end]=='}')
+        end+=1
     return text[start:end]
 
 
 def main():
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--headers',type=Path,required=True);p.add_argument('--cxx',default='clang++');a=p.parse_args()
-    vk=ROOT/'gpu/vk';source=(vk/'eden/shader_recompiler/backend/spirv/spirv_emit_context.cpp').read_text(encoding='utf-8')
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--headers',type=Path,required=True)
+    p.add_argument('--lib', help='libsirit.a (tests/check_libs.py; built here when not given)')
+    p.add_argument('--cxx',default='clang++')
+    a=p.parse_args()
+    vk=ROOT/'gpu/vk'
+    source=(vk/'eden/shader_recompiler/backend/spirv/spirv_emit_context.cpp').read_text(encoding='utf-8')
     setup=block(source,'if (stage == Stage::Task && !runtime_info.mesh_fallback && env_on("RX_VK_MESH_FIRST")')
     fixture=r'''
 #include <sirit/sirit.h>
@@ -80,13 +92,22 @@ int main() {
     std::printf("PASS: %u setup/type/capability cases, first-task option %s\n",cases,requested?"on":"off");
 }
 '''
-    work=ROOT/'work';work.mkdir(exist_ok=True)
+    work=ROOT/'work'
+    work.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='mesh-first-types-',dir=work) as t:
-        folder=Path(t).resolve();folder.relative_to(work.resolve());cpp=folder/'fixture.cpp';exe=folder/'fixture.exe';cpp.write_text(fixture,encoding='utf-8');sirit=vk/'sirit'
-        subprocess.run([a.cxx,'-std=c++20', '-include', ENV_ON_H,'-O1','-I'+str(sirit/'include'),'-I'+str(sirit/'src'),'-I'+str(a.headers),str(cpp),*map(str,sorted((sirit/'src').rglob('*.cpp'))),'-o',str(exe)],check=True)
-        env=dict(os.environ);env.pop('RX_VK_MESH_FIRST',None)
+        folder=Path(t).resolve()
+        folder.relative_to(work.resolve())
+        cpp=folder/'fixture.cpp'
+        exe=folder/'fixture.exe'
+        cpp.write_text(fixture,encoding='utf-8')
+        sirit=vk/'sirit'
+        subprocess.run([a.cxx,'-std=c++20', '-include', ENV_ON_H,'-O1','-I'+str(sirit/'include'),'-I'+str(sirit/'src'),'-I'+str(a.headers),str(cpp),*check_libs.inputs('sirit', a.cxx, a.headers, given=a.lib),'-o',str(exe)],check=True)
+        env=dict(os.environ)
+        env.pop('RX_VK_MESH_FIRST',None)
         subprocess.run([str(exe)],env=env,check=True)
-        env['RX_VK_MESH_FIRST']='1';subprocess.run([str(exe)],env=env,check=True)
+        env['RX_VK_MESH_FIRST']='1'
+        subprocess.run([str(exe)],env=env,check=True)
 
 
-if __name__=='__main__':main()
+if __name__=='__main__':
+    main()

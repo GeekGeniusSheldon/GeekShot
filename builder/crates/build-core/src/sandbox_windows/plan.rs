@@ -45,6 +45,10 @@ pub struct Input {
     pub user_dir: Option<String>,
     /// The profile's saves folder (host/save_dir.h): its `save\`, `save-work\` and `modstore\` written.
     pub save_dir: Option<String>,
+    /// The game keeps its mods' grant queue with each tree of saves (`build_core::game_layout::ITEMS_PER_SAVE_TREE`, its
+    /// build record's): a profile's start of it is not granted the user folder's ([`profile_items`]). False for an
+    /// older game, which reads that file in every run.
+    pub items_per_save_tree: bool,
     /// The settings' own folder, a profile's `settings\` or the game folder's (host/options_path.c).
     pub settings_dir: Option<String>,
     /// The profile's profile.json, read alone (its switches, order and grants are the builder's to write: set_mods).
@@ -315,7 +319,22 @@ pub fn game_subdir(leaf: &str, organized: bool) -> String {
     }
 }
 
-/// The mods' items journal in the user folder.
+/// Whether the start has a launcher profile's saves folder ([`Input::save_dir`]), where a game that keeps its mods'
+/// items journal with its saves keeps it, in `saves\modstore\` ([`profile_items`]). One that is no whole path counts
+/// too (it is dropped, and the game does not start).
+pub fn has_saves(input: &Input) -> bool {
+    input.save_dir.as_deref().is_some_and(|s| !s.is_empty())
+}
+
+/// Whether the start's mods' grant queue is its profile's own ([`has_saves`], and a game that keeps it there,
+/// [`Input::items_per_save_tree`]; game/crates/api/src/services/items.rs): the user folder's is then neither granted
+/// nor made. An older game's profile start keeps the grant: that game reads the user folder's file in every run.
+pub fn profile_items(input: &Input) -> bool {
+    has_saves(input) && input.items_per_save_tree
+}
+
+/// The mods' items journal in the user folder: a start's with no launcher profile, or an older game's
+/// ([`profile_items`]).
 pub fn items_file(user_dir: Option<&str>) -> Option<String> {
     let u = user_dir.filter(|u| !u.is_empty())?;
     let mut n = u.len();
@@ -425,9 +444,14 @@ pub fn plan(input: &Input) -> (bool, Grants) {
         "the profile's trust.json, read (the builder writes it)",
     );
     // (the user folder's single files, files_rules::USER_FILES; none in the game folder: the game writes no
-    // language.txt, it reads one a build from before left, with the game folder)
+    // language.txt, it reads one a build from before left, with the game folder. Not the items journal for a profile's
+    // start of a game that keeps it with its saves (profile_items): its own is in its saves\modstore\, and the user
+    // folder's holds every profile's grants from before. An older game's profile start keeps it: that game reads it)
     if let Some(user) = i.user_dir.as_deref().and_then(path_norm) {
         for name in crate::files_rules::USER_FILES {
+            if name == ITEMS_NAME && profile_items(i) {
+                continue;
+            }
             p.add_in(
                 i,
                 Some(user.as_str()),
@@ -970,12 +994,27 @@ mod tests {
     fn a_profile_s_saves() {
         let mut i = layout();
         i.save_dir = Some(r"D:\Profiles\two\saves".into());
+        // (an older game's profile start: that game reads the user folder's grant queue in every run, so it keeps
+        // the grant)
+        let p = made(&i);
+        assert!(
+            has(&p, r"C:\Users\p\AppData\Roaming\Longshot\longshot_mod_items.txt", Access::FileWrite),
+            "an older game's profile start loses the grant queue it reads"
+        );
+        i.items_per_save_tree = true;
         let p = made(&i);
         assert!(has(&p, r"D:\Profiles\two\saves", Access::FileRead), "listed");
         let save = p.find(r"D:\Profiles\two\saves\save").unwrap();
         assert!(save.access == Access::Write && save.make);
         assert!(has(&p, r"D:\Profiles\two\saves\save-work", Access::Write));
         assert!(has(&p, r"D:\Profiles\two\saves\modstore", Access::Write));
+        // (the mods' grant queue is the profile's, in its saves\modstore\: the user folder's, every profile's from
+        // before, is never reached, so its grants are not given in this profile's play; the other single file kept)
+        assert!(
+            p.find(r"C:\Users\p\AppData\Roaming\Longshot\longshot_mod_items.txt").is_none(),
+            "a profile's run is granted the user folder's grant queue"
+        );
+        assert!(has(&p, r"C:\Users\p\AppData\Roaming\Longshot\mouse_sens.txt", Access::FileWrite), "mouse_sens.txt");
         assert!(
             p.find(r"D:\Profiles\one\saves\save").is_none()
                 && p.find(r"D:\Profiles\two").is_none()

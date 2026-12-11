@@ -17,6 +17,10 @@ use crate::error::ApiResult;
 
 use super::Services;
 
+/// What frameGenerationWith says for `LsFrameStats.framegen_with`'s 1 (gpu/vk/mfg_unlocker_rules.h): MFG Unlocker, a
+/// community mod loaded beside the game's program that DLSS FG runs through. A product's name, the same in every language.
+const MFG_UNLOCKER: &str = "MFG Unlocker";
+
 /// The renderer's level (`LS_STATS_*`) for a detail.
 fn level_of(d: StatsDetail) -> i32 {
     match d {
@@ -111,6 +115,7 @@ pub(crate) fn frame_stats_of(s: &LsFrameStats) -> FrameStats {
         game_fps: num(s.game_fps),
         frame_generation: s.framegen != 0,
         frame_generation_by: (s.framegen != 0 && !by.is_empty()).then_some(by),
+        frame_generation_with: (s.framegen != 0 && s.framegen_with == 1).then(|| MFG_UNLOCKER.to_owned()),
         target_ms: num(s.target_ms),
         frame_ms: (at_least(link::STATS_FRAME_TIME) && s.frames > 0 && s.frame_ms > 0.0).then(|| num(s.frame_ms)),
         low_fps: num(s.low_fps),
@@ -135,7 +140,19 @@ pub(crate) fn system_of(s: &LsFrameStats) -> Option<SystemInfo> {
         cpu: c_text(&s.cpu),
         gpu: c_text(&s.gpu),
         driver: c_text(&s.driver),
+        os: os_name().to_owned(),
     })
+}
+
+/// The operating system this build runs on, as people name it.
+#[must_use]
+fn os_name() -> &'static str {
+    match std::env::consts::OS {
+        "windows" => "Windows",
+        "macos" => "macOS",
+        "linux" => "Linux",
+        other => other,
+    }
 }
 
 /// A column's span, ns (`LS_STATS_COLUMNS` slots over the graph's 4 s).
@@ -337,6 +354,19 @@ mod tests {
         assert_eq!(f.detail, None);
         assert_eq!((f.fps, f.scroll), (0.0, 1.0));
         assert_eq!(f.frame_generation_by, None, "who makes the frames only with frame generation on");
+    }
+
+    #[test]
+    fn mfg_unlocker_is_said_only_with_frame_generation_on() {
+        assert_eq!(frame_stats_of(&measured(1)).frame_generation_with, None, "DLSS FG on its own");
+        let mut s = measured(1);
+        s.framegen_with = 1;
+        assert_eq!(frame_stats_of(&s).frame_generation_with.as_deref(), Some("MFG Unlocker"));
+        s.framegen = 0;
+        assert_eq!(frame_stats_of(&s).frame_generation_with, None, "only with frame generation on");
+        s.framegen = 1;
+        s.framegen_with = 7;
+        assert_eq!(frame_stats_of(&s).frame_generation_with, None, "a value this game does not know says nothing");
     }
 
     #[test]

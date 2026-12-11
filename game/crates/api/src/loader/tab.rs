@@ -154,6 +154,11 @@ pub struct TabSnapshot {
     pub restart_later: bool,
     /// This start is a Safe start (`HOS_NO_MODS`, or the tab's Safe start asked for it): no mods but the `always` ones.
     pub safe_start: bool,
+    /// How many of the player's mods, on at this start, did not load or start: `None` until every mod of the start has
+    /// had its start, then the same for the whole session. A switch is not a failure, made while mods are still
+    /// starting or later (one that failed and is switched off before the count is given is left out), and a mod added
+    /// since the start is not counted.
+    pub startup_failed: Option<u32>,
 }
 
 /// One edit from the menu, by its row's id (and a setting by its id, a permission by its name).

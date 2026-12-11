@@ -45,7 +45,7 @@ body:
     id: what
     attributes:
       label: What happened
-      description: What you saw, what you expected, and the steps to get there. For low fps or stutter, the fps before and after, and whether it happens again on a second pass through the same spot.
+      description: What you saw, what you expected, and the steps to get there. For low fps or stutter, the fps before and after, whether it happens again on a second pass through the same spot, and the built-in benchmark's results if you can (F1 → Graphics → Benchmark → Run benchmark, then Copy).
     validations:
       required: true
   - type: input

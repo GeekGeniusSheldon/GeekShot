@@ -1,4 +1,5 @@
-"""Game-free check of the Guide's startup file selection and its all-or-nothing fallback."""
+"""Game-free check of the Guide's startup file selection and its all-or-nothing fallback, a data folder whose path
+leaves no room for the Guide's files among them: nothing is read at a path cut short, and the stock Guide stays."""
 
 import argparse
 import os
@@ -32,7 +33,8 @@ typedef long LONG;
 
 static volatile LONG romfs_state[3];
 static char opened_table[MAX_PATH];
-static int starts, reject, replaced, input_two, reads, placed, labelled;
+static int starts, reject, replaced, input_two, reads, placed, labelled, file_reads;
+static const char *setup_dir = "data/";
 static const char *en = "mals/usen.product.110.sarc.zs";
 static const char *fr = "mals/eufr.product.110.sarc.zs";
 static const char *locale_file = "SystemGuide.sarc.zs";
@@ -60,7 +62,7 @@ static LONG InterlockedCompareExchange(volatile LONG *at, LONG new_value, LONG e
 static void InterlockedExchange(volatile LONG *at, LONG new_value) { *at = new_value; }
 static void Sleep(int ms) { (void)ms; assert(!"unexpected wait in serial fixture"); }
 static int setup(char *dir, size_t cap, int *face) {
-    snprintf(dir, cap, "data/");
+    snprintf(dir, cap, "%s", setup_dir);
     *face = HOS_PROMPT_PS5;
     return 1;
 }
@@ -82,7 +84,10 @@ static int prepare_prompt(int which, char *out) {
 }
 static int made_dir(char *directory, size_t cap) { snprintf(directory, cap, "%s", ""); return 1; }
 static uint8_t *read_all(const char *path, const char *magic, long *size) {
-    (void)path; (void)magic;
+    (void)magic;
+    size_t n = strlen(path);   /* (a path cut short at MAX_PATH loses its end: never one to read) */
+    assert(n + 1 < MAX_PATH && n >= 4 && !strcmp(path + n - 4, ".bin") && "a path cut short is read");
+    ++file_reads;
     *size = 1;
     return malloc(1);
 }
@@ -151,6 +156,15 @@ static void open_as(const char *key, const char *mod, const char *expected) {
 int main(int count, char **values) {
     assert(count == 2);
     const char *scenario = values[1];
+    /* (a data folder that fits a path alone, with no room for prompts/ps5/guide.bin after it) */
+    static char long_dir[MAX_PATH];
+    if (!strcmp(scenario, "long folder")) {
+        memset(long_dir, 'd', MAX_PATH - 20);
+        long_dir[MAX_PATH - 21] = '/';
+        setup_dir = long_dir;
+        assert(strlen(setup_dir) + strlen("prompts/guides.bin") < MAX_PATH &&
+               strlen(setup_dir) + strlen("prompts/ps5/guide.bin") >= MAX_PATH);
+    }
     input_two = !strcmp(scenario, "Input 2 only");
     if (!strcmp(scenario, "admit") || input_two) {
         open_as(en, NULL, locale_file);
@@ -177,6 +191,7 @@ int main(int count, char **values) {
         open_as(TEXTURES_PATH, NULL, "stock1");
         open_as(LAYOUTS_PATH, NULL, "stock2");
         assert(starts == reject);
+        if (setup_dir == long_dir) assert(file_reads == 0 && labelled == 0);
     }
     return 0;
 }
@@ -202,7 +217,7 @@ def main() -> None:
         subprocess.run(cc + ["-std=c11", "-Wall", "-Wextra", "-Werror", "-I", str(ROOT), str(unit),
                              str(ROOT / "host" / "prompts_binds.c"), "-o", str(tool)], check=True)
         for case in ("admit", "Input 2 only", "early archive", "early font override", "staging fails",
-                     "overridden resources", "custom locale", "filesystem overlay"):
+                     "overridden resources", "custom locale", "filesystem overlay", "long folder"):
             env = os.environ.copy()
             env.pop("HOS_FS_OVERLAY", None)
             if case == "filesystem overlay":

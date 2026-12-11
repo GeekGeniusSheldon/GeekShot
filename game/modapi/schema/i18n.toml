@@ -1,5 +1,5 @@
-# The module "longshot/i18n": a mod's own translations, its strings/<lang>.json, looked up in the menu's language. Game
-# side: api::services::i18n (api::i18n reads the files); the fake game: game/crates/modtool/src/testing_game/.
+# The module "longshot/i18n": a mod's own translations, its strings/<lang>.json, looked up in the menu's language or
+# the game's. Game side: api::services::i18n (api::i18n reads the files); the fake game: game/crates/modtool/src/testing_game/.
 # docs/modding/i18n.md.
 
 [namespace]
@@ -8,10 +8,11 @@ since = "0.1"
 doc = """A mod's texts in the player's language: its folder's `strings/<lang>.json` (`en.json`, `pt-BR.json`: a language \
 code each), each a JSON object of texts by key (nested objects are keys joined with `.`). A text is looked up in the \
 menu's language (the Insert menu's Menu language row; its Auto is the game's language), then that language's first part \
-(`pt` for `pt-BR`), then English, then the key itself. Its values fill it in: an object's by name (`{name}`), a list's \
+(`pt` for `pt-BR`), then English, then the key itself; `tGame` looks it up in the language the game runs in instead. \
+Its values fill it in: an object's by name (`{name}`), a list's \
 in order through the text's printf conversions (`%d`, `%s`, `%.1f`, `%2$s`). A value is a string, a number, or a text \
-of its own (`{ key, vars }`), looked up in turn. Each lookup is kept until the language changes: call `t` as often as \
-you draw, with no cache of your own. Needs no permission. See [translations](i18n.md)."""
+of its own (`{ key, vars }`), looked up in turn. Each of `t`'s lookups is kept until the language changes: call `t` as \
+often as you draw, with no cache of your own. Needs no permission. See [translations](i18n.md)."""
 ts_types = """
 /** A value of a text's: a string or a number as it is, or a text of its own, looked up in turn. */
 export type I18nVar = string | number | I18nText;
@@ -39,6 +40,31 @@ params = [
 ]
 returns = { type = "string", doc = "The text." }
 throws = ["LimitError"]
+
+[[function]]
+name = "tGame"
+since = "0.1"
+permission = "none"
+contexts = ["mod"]
+doc = """As `t`, in the language the game runs in, whatever the Menu language row says: for a text shown among the game's \
+own, in the game's font, as a [pause menu button](pause-menu.md)'s. A run played in a mod's game language looks in the \
+`strings/` file named by that language's id first, then, for a key it lacks, in the game's language it is played in. The game's \
+language changes only with a restart."""
+ts = "tGame(key: string, vars?: readonly I18nVar[] | Readonly<Record<string, I18nVar>>): string"
+params = [
+  { name = "key", type = "string", doc = "The text's key in `strings/<lang>.json`, 1 to 4096 bytes." },
+  { name = "vars", type = "value", variadic = true, doc = "At most one: the text's values, as `t` takes them." },
+]
+returns = { type = "string", doc = "The text." }
+throws = ["LimitError"]
+
+[[function]]
+name = "gameLang"
+since = "0.1"
+permission = "none"
+contexts = ["mod"]
+doc = "The language the game runs in, as one of the game's codes (`\"en-US\"`, `\"fr-CA\"`): a mod's game language counts as the one it is played in."
+returns = { type = "string", doc = "Its code." }
 
 [[function]]
 name = "lang"

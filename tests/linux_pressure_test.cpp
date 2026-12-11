@@ -262,9 +262,15 @@ void test_meminfo_and_shortfall(const std::string& dir) {
     CHECK(read_meminfo(&avail, &swap_free, path.c_str(), &total_ram, &has_swap));
     CHECK(has_swap && avail == 400 * kMB && swap_free == 2000 * kMB && total_ram == (15120384ull << 10));
 
-    // 3. should_drop_modules: on by default for <= 20 GB RAM or active pressure, off on 32-64 GB desktops
+    // 3. should_drop_modules: on by default where the RAM has no room for the modules (ram_budget.h) or under active pressure,
+    // off from 20-24 GB up; start takes its room first
     CHECK(should_drop_modules(15120 * kMB, 0, nullptr, nullptr));
-    CHECK(should_drop_modules(20480 * kMB, 0, nullptr, nullptr));
+    CHECK(should_drop_modules(16384 * kMB, 0, nullptr, nullptr));
+    CHECK(!should_drop_modules(20480 * kMB, 0, nullptr, nullptr));
+    CHECK(should_drop_modules(20480 * kMB, 0, nullptr, nullptr, true));   // (start takes 20 GB's room, and 24 GB's)
+    CHECK(should_drop_modules(24576 * kMB, 0, nullptr, nullptr, true));
+    CHECK(!should_drop_modules(32768 * kMB, 0, nullptr, nullptr, true));
+    CHECK(!should_drop_modules(0, 0, nullptr, nullptr, true));   // (the RAM not known: kept, as before)
     CHECK(!should_drop_modules(32768 * kMB, 0, nullptr, nullptr));
     CHECK(!should_drop_modules(65536 * kMB, 0, nullptr, nullptr));
     CHECK(should_drop_modules(32768 * kMB, 128 * kMB, nullptr, nullptr));   // active pressure at start

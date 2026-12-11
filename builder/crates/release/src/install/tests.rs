@@ -439,3 +439,26 @@ fn a_tag_asked_for_is_the_release_installed() {
     assert!(!out.join("Longshot.x86_64").exists() && !out.join(RECORD).exists());
     std::fs::remove_dir_all(&d).unwrap();
 }
+
+#[test]
+fn a_full_file_the_mirror_damaged_is_the_forge_s() {
+    let d = scratch("mirror-damaged");
+    let mut f = line(1, 0);
+    let tag = nightly(1);
+    let name = format!("longshot-builder-{tag}-{P}");
+    let mirror = format!("https://releases.magicbean.dev/MagicBeanDev/Longshot/releases/download/{tag}/{name}");
+    // (the release lists its full file on the mirror, which serves other bytes of the same size)
+    for a in f.releases[0]["assets"].as_array_mut().unwrap() {
+        if a["name"] == name.as_str() {
+            a["browser_download_url"] = json!(mirror);
+        }
+    }
+    f.files.insert(mirror.clone(), vec![0; full(1).len()]);
+    let r = run(&f, &tag, &d.join("out"), &[], &fake_patch);
+    let fetched = ok(&r);
+    assert_eq!(fetched.how, How::Full);
+    assert_eq!(std::fs::read(d.join("out/Longshot")).unwrap(), full(1));
+    let asked = f.asked.borrow();
+    let at = |u: &str| asked.iter().position(|a| a == u).unwrap();
+    assert!(at(&mirror) < at(&link(&tag, &name)), "{asked:?}");
+}

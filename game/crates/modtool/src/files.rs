@@ -39,8 +39,8 @@ const LEFT_OUT: &[&str] = &[
     "CLAUDE.md",
 ];
 
-/// The most files a mod may ship, and the deepest folder: what a walk stops at.
-pub const FILES_MAX: usize = 50_000;
+/// The most files a mod may ship: what a walk stops at (the store's, [`mod_store::FILES_MAX`]).
+pub const FILES_MAX: usize = mod_store::FILES_MAX;
 /// The deepest folder a walk goes into.
 pub const DEPTH_MAX: usize = 32;
 

@@ -505,6 +505,12 @@ struct Player<'a> {
     version: &'a Path,
     /// Pass the foreground grant on to the next start after a window restart.
     foreground_restart: bool,
+    /// The game log of the last start, when it had one.
+    last_log: Option<PathBuf>,
+    /// `--benchmark`'s switches, until the start that runs it takes them.
+    benchmark: Option<Vec<(&'static str, String)>>,
+    /// That start, once it ended (its result is read from its log).
+    benchmark_ran: Option<crate::benchmark::Ran>,
 }
 
 impl Host for Player<'_> {
@@ -584,6 +590,10 @@ impl Host for Player<'_> {
                 c.env_remove(var);
             }
         }
+        // (the benchmark: --benchmark's at its first start, else the menu's request, at any start: this start alone runs
+        // it; benchmark.rs)
+        let prepare = args.iter().any(|a| a == "--prepare-shaders");
+        let benchmark = crate::benchmark::arm(&mut c, &mut self.benchmark, profile, prepare);
         if managed {
             c.env("LONGSHOT_LAUNCHER_STARTUP", "1");
         } else {
@@ -610,9 +620,13 @@ impl Host for Player<'_> {
         let log = (!args.iter().any(|a| a == "--prepare-shaders"))
             .then(|| build_core::game_log::open(&log_dir, &tails))
             .flatten();
+        self.last_log = log.as_ref().map(|(path, _)| path.clone());
         let nowhere = build_core::game_log::nowhere();
         // (with a log file or without one: every start's stderr goes through the redacting relay)
         let stderr_tee = redacting_tee(log.map(|(_, file)| file), &tails, nowhere);
+        // (a benchmark start's result and stopped lines, from this child's own stream: the log file it shares with any
+        // other start of the folder (another profile's) may be another run's by the time it is read)
+        let benchmark_lines = stderr_tee.as_ref().filter(|_| benchmark).map(|t| t.keep_lines(crate::benchmark::TAG));
         // (the crash block: a crashing game writes its numbers there and waits; the builder reads the game from outside
         // and writes the record after the run, build_core::crash_block, crash::record)
         let block = build_core::crash_block::Block::new()
@@ -681,6 +695,13 @@ impl Host for Player<'_> {
             paths.framegen_for_run = framegen_for_run;
             let end = block.as_ref().map(build_core::crash_block::Block::end).unwrap_or_default();
             crate::after::after_game(&paths, pid, started, status, watch.oom(), end);
+        }
+        if benchmark {
+            self.benchmark_ran = Some(crate::benchmark::Ran {
+                log: self.last_log.clone(),
+                lines: benchmark_lines.map(|k| k.text()),
+                status: exit_status(status),
+            });
         }
         Ok(play::Started { status: exit_status(status), restart: restart.action })
     }
@@ -974,6 +995,24 @@ pub fn run_with(
         env.retain(|(k, _)| k != play::SET_VAR);
         env.push((play::SET_VAR.into(), joined.into()));
     }
+    // (--benchmark [--passes N] [--preset P] [--benchmark-out FILE]: the game's built-in benchmark, LONGSHOT_BENCHMARK=cli; its result
+    // read from the run's log after the game ends: benchmark.rs)
+    let benchmark = match crate::benchmark::take_args(&mut args) {
+        Ok(b) => b,
+        Err(why) => {
+            let _ = crate::usage_error(why, json);
+            return 2;
+        }
+    };
+    // (its switches given to its start alone, by Player::start: never to a restart)
+    let benchmark_vars = benchmark.as_ref().map(|b| {
+        let set = env
+            .iter()
+            .find(|(k, _)| k == play::SET_VAR)
+            .map(|(_, v)| v.clone())
+            .or_else(|| std::env::var_os(play::SET_VAR));
+        crate::benchmark::vars("cli", b.passes, b.preset, set.as_deref())
+    });
     // A directly launched portable version reads the same NFC tags as its launcher.
     if let Some((data, _)) = exe.parent().and_then(build_driver::layout::portable_launcher_folders)
         && !env.iter().any(|(k, _)| k == "LONGSHOT_NFC_DIR")
@@ -1058,7 +1097,17 @@ pub fn run_with(
     for folder in crate::after::game_folders(&version) {
         crate::after::at_start(&crate::after::paths(&folder, &profile));
     }
-    let mut host = Player { run_build, release, builder, env, version: &version, foreground_restart: false };
+    let mut host = Player {
+        run_build,
+        release,
+        builder,
+        env,
+        version: &version,
+        foreground_restart: false,
+        last_log: None,
+        benchmark: benchmark_vars,
+        benchmark_ran: None,
+    };
     let mut first = true;
     let mut checked = |stale: Option<RebuildReason>, took: std::time::Duration| {
         // (the first check's time from this program's start: longshot.json read and checked)
@@ -1075,8 +1124,12 @@ pub fn run_with(
         build_core::report::Reporter::stdout(crate::output::chosen().format())
             .send(build_core::report::Event::PlayPlan { rebuild: stale.map(RebuildReason::why) });
     };
+    let mut played_through = false;
     let status = match play::play(&version, &profile, &p, builder, &rest, &build_driver::env, &mut host, &mut checked) {
-        Played::Exited(status) => status,
+        Played::Exited(status) => {
+            played_through = true;
+            status
+        }
         Played::UpdateFailed(text) => {
             say(&text, true, true);
             FAILED
@@ -1110,7 +1163,16 @@ pub fn run_with(
     };
     build_driver::storage::prune_if_due(&said);
     crate::after::wait_sent();
-    status
+    // (the benchmark's result, from its start's log, in play's output format; a play that never ended a game had none)
+    match &benchmark {
+        Some(b) => crate::benchmark::report(
+            b,
+            host.benchmark_ran.as_ref().filter(|_| played_through),
+            crate::output::chosen().format(),
+            Box::new(std::io::stdout()),
+        ),
+        None => status,
+    }
 }
 
 #[cfg(test)]

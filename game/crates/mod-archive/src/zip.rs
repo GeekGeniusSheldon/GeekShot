@@ -321,7 +321,8 @@ pub(super) fn read_entries(src: &Source, length: u64, lim: &Limits) -> Result<Ve
     let (mut at, mut total) = (cd.cd_ofs, 0u64);
     for index in 0..cd.cd_count {
         let (e, next) = check_entry(src, length, index, at, &cd, lim)?;
-        total += e.size;
+        // (declared sizes that overflow together are more than any limit)
+        total = total.checked_add(e.size).ok_or(ArchiveError::TooMuchTotal)?;
         entries.push(e);
         if total > lim.max_total {
             return Err(ArchiveError::TooMuchTotal);

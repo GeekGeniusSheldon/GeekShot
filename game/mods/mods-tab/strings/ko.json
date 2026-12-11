@@ -168,5 +168,11 @@
  "unsafe": "안전하지 않음",
  "Loads last": "마지막에 로드",
  "Your mods load top to bottom, after the built-in ones. A lower mod wins a file two mods have.": "내 모드는 기본 제공 모드 다음에 위에서 아래 순서로 로드됩니다. 두 모드에 같은 파일이 있으면 아래쪽 모드가 우선합니다.",
- "Mods marked Loads last stay at the bottom.": "'마지막에 로드' 표시가 있는 모드는 항상 아래에 있습니다."
+ "Mods marked Loads last stay at the bottom.": "'마지막에 로드' 표시가 있는 모드는 항상 아래에 있습니다.",
+ "Can restart the game into Longshot's benchmark and end the benchmark's run": "게임을 Longshot 벤치마크로 다시 시작하고 그 실행을 끝낼 수 있습니다",
+ "Previous page": "이전 페이지",
+ "Next page": "다음 페이지",
+ "Page {n} of {all}": "{all}페이지 중 {n}페이지",
+ "1 mod did not load. See why in the Mods tab.": "모드 1개를 불러오지 못했습니다. 이유는 모드 탭에 있습니다.",
+ "{n} mods did not load. See why in the Mods tab.": "모드 {n}개를 불러오지 못했습니다. 이유는 모드 탭에 있습니다."
 }

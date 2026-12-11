@@ -801,6 +801,11 @@
       status(st) { call("menuStatus", st ?? null); return menu; },
       /** The menu's language as a code ("pt-BR"): what longshot/i18n looks texts up in (en until set) */
       setLang(code) { call("menuSetLang", String(code)); return menu; },
+      /** The language the game runs in, one of its codes ("fr"): longshot/i18n's tGame and gameLang (en-US until set).
+       *  The game reads it at its start, so a mod's text made then is not made again */
+      setGameLang(code) { call("menuSetGameLang", String(code)); return menu; },
+      /** The texts of the buttons the mods put on the pause menu, in the page's order */
+      get pauseButtons() { return call("menuPauseButtons"); },
       open(on = true) { call("menuOpen", !!on); return menu; },
       /** What the renderer answers the Output resolution's preview: { take, seconds (-1 waiting, positive shown, -2
        *  ended, 0 refused), keep }; the game then starts at 1280x720, docked, so a change to 1024x576 previews */
@@ -1075,6 +1080,7 @@
       setGamePaused(on) { call("setGamePaused", !!on); return self(); },
       setGameHudShown(on) { call("setGameHudShown", !!on); return self(); },
       get paused() { return call("paused"); },
+      get watched() { return call("watched"); },
       get hudHidden() { return call("hudHidden"); },
       get actionPrompt() { return call("actionPrompt"); },
       allowPause(on = true) { call("allowPause", !!on); return self(); },

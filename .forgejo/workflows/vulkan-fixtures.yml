@@ -13,7 +13,7 @@ concurrency:
 jobs:
   vulkan-fixtures:
     name: Vulkan fixtures (lavapipe, validation)
-    runs-on: ubuntu-24.04
+    runs-on: ci
     timeout-minutes: 10
     steps:
       - name: Check out source

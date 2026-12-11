@@ -311,7 +311,7 @@ pub fn set_row(services: &Services, main: &MainThread, a: &J) -> Result<J, Strin
     Ok(J::Null)
 }
 
-/// `game.menu.setRecordings({ files?, mode?, started?, held?, diverged?, frame?, end?, syncs?, largest?, path?, why?,
+/// `game.menu.setRecordings({ files?, mode?, started?, held?, diverged?, frame?, end?, syncs?, largest?, path?, why?, last?,
 /// playAnswer? })`: the host's input recordings (`host_sys::movies`).
 pub fn set_recordings(a: &J) -> Result<J, String> {
     bump();
@@ -336,6 +336,14 @@ pub fn set_recordings(a: &J) -> Result<J, String> {
         largest: a.get("largest").and_then(J::as_f64).unwrap_or(0.0) as f32,
         path: text(a, "path"),
         why: text(a, "why"),
+        // (`last: { clean, diverged, frame, end, syncs }`: how the last playback ended, kept until the next play)
+        last: a.get("last").and_then(J::as_object).map(|l| host_sys::movies::Ended {
+            clean: l.get("clean").and_then(J::as_bool).unwrap_or(false),
+            diverged: l.get("diverged").and_then(J::as_bool).unwrap_or(false),
+            frame: l.get("frame").and_then(J::as_u64).and_then(|v| u32::try_from(v).ok()).unwrap_or(0),
+            end: l.get("end").and_then(J::as_u64).and_then(|v| u32::try_from(v).ok()).unwrap_or(0),
+            syncs: l.get("syncs").and_then(J::as_u64).and_then(|v| u32::try_from(v).ok()).unwrap_or(0),
+        }),
     });
     fake::set_play_answer(int(a, "playAnswer", 1));
     Ok(J::Null)
@@ -699,7 +707,8 @@ fn status_of(name: &str) -> PageStatus {
 /// note?, listNoted?, loadsLast?, folder? (the id's last part by default), warning?, asks?, build?, dependents?, cheatsFolder?, page?: { state?, status?, version?, author?, canRestart?,
 /// changes? } }` (a mod with a page by default); and `changed`, `rebuild`, `listBad`, `builder`, `safeStart`, `reload: { later
 /// }`, `cheats: [{ name, folder, note?, kind, on }]`, `keybinds: [{ modId, action, label, key?, pad?, setting? }]`,
-/// `commands: [{ modId, id, label, help? }]` (no arguments) and `hud: [{ modId, key, label }]` (at its mod's own place). A
+/// `commands: [{ modId, id, label, help? }]` (no arguments), `hud: [{ modId, key, label }]` (at its mod's own place) and
+/// `startupFailed` (what `startupFailed()` says; left out: null, the start still under way). A
 /// page's `settings` are declarations as `game.menu.declare`'s (no `page`), each at its default, `editable` unless false.
 pub fn put(a: &J) -> Result<J, String> {
     bump();
@@ -786,6 +795,7 @@ pub fn put(a: &J) -> Result<J, String> {
         rebuild: list(a, "rebuild"),
         list_bad: b(a, "listBad").unwrap_or(false),
         restart_later: b(&reload, "later").unwrap_or(false),
+        startup_failed: a.get("startupFailed").and_then(J::as_u64).and_then(|n| u32::try_from(n).ok()),
         shared: api::services::shared::SharedView {
             keybinds: a
                 .get("keybinds")
@@ -949,6 +959,8 @@ pub fn stats(a: &J) -> Result<J, String> {
         put_text(line, t.as_str().unwrap_or_default());
     }
     put_text(&mut s.framegen_by, &text(a, "frameGenerationBy"));
+    // (the renderer's one value: MFG Unlocker, gpu/vk/mfg_unlocker_rules.h)
+    s.framegen_with = u32::from(text(a, "frameGenerationWith") == "MFG Unlocker");
     put_text(&mut s.version, &text(a, "version"));
     put_text(&mut s.cpu, &text(a, "cpu"));
     put_text(&mut s.gpu, &text(a, "gpu"));

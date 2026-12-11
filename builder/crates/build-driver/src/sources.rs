@@ -323,6 +323,36 @@ pub fn unpack_embedded(cache: &Path) -> Result<Unpacked> {
     Ok(u)
 }
 
+/// Whether `dir` is the tree the program carries, unpacked by it ([`unpack`]: its complete record names the carried
+/// pack's tree), wherever and by whichever run: a release's `dev sources` folder named back with `--root`.
+pub fn is_carried(dir: &Path) -> bool {
+    unpacked_from(embedded(), dir)
+}
+
+/// Whether `dir` is `pack`'s tree, unpacked whole ([`unpack`]: its complete record names the pack's tree hash).
+fn unpacked_from(pack: &[u8], dir: &Path) -> bool {
+    !pack.is_empty() && members(pack).is_ok_and(|all| unpacked_as(dir, &tree_hash(&all)))
+}
+
+/// Whether `dir` holds a tree unpacked whole whose pack's tree hash is `hash` (its complete record).
+fn unpacked_as(dir: &Path, hash: &str) -> bool {
+    std::fs::read_to_string(dir.join(COMPLETE)).ok().is_some_and(|n| n.split_whitespace().next() == Some(hash))
+}
+
+/// The tree the program carries, once [`unpack_embedded`] unpacked it; `None` before, or in a program that carries none.
+pub fn carried_tree() -> Option<&'static Path> {
+    CARRIED_TREE.get().map(PathBuf::as_path)
+}
+
+/// The tree the program carries, for a build of `root`: `root` itself where the program unpacked it, in this run or an
+/// earlier one ([`is_carried`]: named back with `--root`), else the one this run unpacked, if any.
+pub fn carried_for(root: &Path) -> Option<PathBuf> {
+    if is_carried(root) {
+        return Some(root.to_path_buf());
+    }
+    carried_tree().map(Path::to_path_buf)
+}
+
 /// Where the tree a release carries holds the game's Rust built from it for `target`'s platform:
 /// `longshot-rs/prebuilt/<platform>/<library>` (the release adds it to the pack: `longshot-packager release sources
 /// --add`). A checkout never has it.
@@ -331,10 +361,10 @@ pub fn carried_rust_path(target: build_compile::rust::Target) -> PathBuf {
 }
 
 /// The game's Rust the program carries, for a compile of `root`: when `root` is the tree the program carries
-/// (unpacked by [`unpack_embedded`]) and that tree holds the library for this system's platform
-/// ([`carried_rust_path`]), that file; else `None`, and cargo builds the tree's (build-compile's `rust`).
+/// ([`carried_for`]) and that tree holds the library for this system's platform ([`carried_rust_path`]), that file; else
+/// `None`, and cargo builds the tree's (build-compile's `rust`).
 pub fn carried_rust(root: &Path) -> Option<build_compile::rust::Carried> {
-    carried_rust_of(build_compile::rust::Target::this_system(), CARRIED_TREE.get().map(PathBuf::as_path), root)
+    carried_rust_of(build_compile::rust::Target::this_system(), carried_for(root).as_deref(), root)
 }
 
 /// [`carried_rust`] for `target`, the program carrying the tree `tree`.
@@ -557,9 +587,7 @@ pub fn unpack(pack: &[u8], cache: &Path) -> Result<Unpacked> {
         })
         .collect();
     // (each tool once in the cache: the tree links its files)
-    let complete_tree = std::fs::read_to_string(dir.join(COMPLETE))
-        .ok()
-        .is_some_and(|n| n.split_whitespace().next() == Some(hash.as_str()));
+    let complete_tree = unpacked_as(&dir, &hash);
     if !complete_tree {
         // (the carried pack hashed whole, once: a download cut short or damaged is said as such)
         if !pack.is_empty() && std::ptr::eq(pack.as_ptr(), embedded().as_ptr()) {
@@ -1396,6 +1424,23 @@ mod tests {
         // (a folder another builder left half done is replaced)
         std::fs::remove_file(v.dir.join(COMPLETE)).unwrap();
         assert_eq!(unpack(&two, &cache).unwrap().fresh, 1);
+        let _ = std::fs::remove_dir_all(&cache);
+    }
+
+    #[test]
+    fn a_pack_s_unpacked_tree_is_known_as_its_own_wherever_it_is_named_and_no_other_is() {
+        let _one = serial();
+        let cache = scratch("known");
+        let one = pack(&[("tree/host", member(&[("host/a.c", b"int a;")]))]);
+        let two = pack(&[("tree/host", member(&[("host/a.c", b"int b;")]))]);
+        let u = unpack(&one, &cache).unwrap();
+        assert!(unpacked_from(&one, &u.dir), "its own unpacked tree");
+        assert!(unpacked_from(&one, &u.dir.join(".").join("host").join("..")), "named another way");
+        assert!(!unpacked_from(&two, &u.dir), "another pack's");
+        assert!(!unpacked_from(&[], &u.dir), "a program that carries no pack");
+        assert!(!unpacked_from(&one, &cache), "a folder that is not the tree");
+        std::fs::remove_file(u.dir.join(COMPLETE)).unwrap();
+        assert!(!unpacked_from(&one, &u.dir), "a tree not unpacked whole");
         let _ = std::fs::remove_dir_all(&cache);
     }
 

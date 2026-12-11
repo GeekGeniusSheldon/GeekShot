@@ -305,7 +305,7 @@ impl RomfsReader {
         .flatten()
     }
 
-    fn placements(map: &str, param: Option<&str>, actor: Option<&str>) -> Result<Option<String>, Failure> {
+    fn placements(map: &str, param: Option<&str>, actor: Option<&str>, whole: bool) -> Result<Option<String>, Failure> {
         let host = |m: String| (ErrorClass::Host, m);
         let folders = banc_folders().map_err(|why| host(format!("map {map}: {why}")))?;
         let files: Vec<(&str, String)> = [("Dynamic", "dynamic"), ("Static", "static")]
@@ -320,7 +320,7 @@ impl RomfsReader {
         let mut count = 0usize;
         for (layer, rel) in &files {
             let data = read_served(rel).ok_or_else(|| host(format!("{rel}: it cannot be read or decompressed")))?;
-            let q = PlacementQuery { layer, file: Some(rel), param, actor };
+            let q = PlacementQuery { layer, file: Some(rel), param, actor, whole };
             content::read::placements_json(&data, &q, &mut json, &mut count).map_err(|e| match e {
                 content::read::ReadError::PlacementsTooLarge => (
                     ErrorClass::Limit,
@@ -373,7 +373,7 @@ impl RomfsReader {
         let mut ready: Option<String> = None;
         for (layer, rel) in &files {
             let data = read_served(rel).ok_or_else(|| host(format!("{rel}: it cannot be read or decompressed")))?;
-            let q = PlacementQuery { layer, file: Some(rel), param, actor };
+            let q = PlacementQuery { layer, file: Some(rel), param, actor, whole: false };
             let mut next = 0u32;
             loop {
                 let end = content::read::placements_part(&data, &q, &mut next, PART_BYTES, &mut buf, &mut count)
@@ -443,12 +443,15 @@ impl ContentReader for RomfsReader {
                 Ok(json_text(self.map_name(&archive, map, *tags)))
             }
             ReadJob::Component { actor, name } => Ok(self.component(actor, name)),
-            ReadJob::Placements { map, param, actor } => Self::placements(map, param.as_deref(), actor.as_deref()),
+            ReadJob::Placements { map, param, actor, whole } => {
+                Self::placements(map, param.as_deref(), actor.as_deref(), *whole)
+            }
         }
     }
 
     fn read_parts(&self, job: &ReadJob, out: &mut dyn PartSink) -> Option<Result<bool, Failure>> {
-        let ReadJob::Placements { map, param, actor } = job else { return None };
+        // (a whole read is one answer: the catalogue's, never streamed)
+        let ReadJob::Placements { map, param, actor, whole: false } = job else { return None };
         Some(Self::placements_parts(map, param.as_deref(), actor.as_deref(), out))
     }
 }

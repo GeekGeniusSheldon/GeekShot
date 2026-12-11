@@ -7,6 +7,9 @@ no build id; and so when any of those paths has a space in it (a developer's che
 `C:\\Portable Programs\\...`), as cargo splits RUSTFLAGS at every space. The PC's own RUSTFLAGS and
 CARGO_ENCODED_RUSTFLAGS reach nothing.
 
+And `game-rust`'s: the game's Rust a release carries, its cloth's kernels named x86-64-v3 (the level a release
+requires), the rest of it at Rust's own baseline.
+
 And strip_archive, what `game-rust --symbols` strips the game's Rust with: each object replaced, a short import left,
 the symbol table pointing at where the members are now.
 
@@ -139,6 +142,46 @@ class Build(unittest.TestCase):
         self.assertNotIn("pc", flags)
         self.assertNotIn("--cfg=pc", flags)
 
+
+class GameRust(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="longshot-game-rust-")
+        self.addCleanup(shutil.rmtree, self.dir, True)
+
+    def env(self, target):
+        """The environment of `game-rust --target <target>`'s one cargo run (the toolchain and cargo stubbed)"""
+        work = os.path.join(self.dir, target, "work")
+        calls = []
+
+        def run(cmd, cwd=None, env=None, **kw):
+            calls.append(dict(env))
+            made = os.path.join(work, "target", lb.GAME_RUST_TARGETS[target], "game", "liblongshot_rs.a")
+            os.makedirs(os.path.dirname(made), exist_ok=True)
+            with open(made, "wb") as f:
+                f.write(b"!<arch>\n")
+            return subprocess.CompletedProcess(cmd, 0)
+        with mock.patch.object(lb.rust_toolchain, "toolchain", lambda cache, t: os.path.join(self.dir, "rust", "bin")), \
+                mock.patch.object(lb, "offline_cargo_home", lambda cache, work: os.path.join(work, "cargo-home")), \
+                mock.patch.object(lb, "shaderc_lib", lambda target, cache: os.path.join(cache, "shaderc", target)), \
+                mock.patch.object(lb.subprocess, "run", run), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            rc = lb.main(["game-rust", "--target", target, "--cache", os.path.join(self.dir, "cache"), "--work", work,
+                          "--out", os.path.join(self.dir, target, "out")])
+        self.assertEqual(rc, 0)
+        env, = calls
+        return env
+
+    def test_the_release_s_cloth_kernels_are_named_x86_64_v3(self):
+        # (a release is refused on a CPU without x86-64-v3: its cloth's kernels at that level, named, never one left to
+        # the build script's fallback, which follows the PC or the Rust's features (#3439); the rest of the game's Rust
+        # at Rust's own baseline, no -Ctarget-cpu, as before)
+        for target in ("linux", "windows"):
+            with self.subTest(target):
+                env = self.env(target)
+                self.assertEqual(env.get("LONGSHOT_CLOTH_CPU"), "x86-64-v3")
+                flags = rustc_flags(env)
+                self.assertIn("--remap-path-prefix=%s=longshot" % lb.ROOT, flags)
+                self.assertFalse([f for f in flags if "target-cpu" in f], flags)
 
 
 def member(name, body):

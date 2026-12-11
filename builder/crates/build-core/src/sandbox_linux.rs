@@ -1475,11 +1475,18 @@ pub fn gather(
     // (the user folder's single files, files_rules::USER_FILES: the items journal made first; mouse_sens.txt a root
     // whether or not it is there: the game writes it (host/nn_hid.c, with HOS_MOUSE_SENS) only when it was asked to,
     // and an empty one made here would read as a sensitivity of 0 (its folder held, its name made by the stand-in's
-    // move))
+    // move). The items journal, but for a profile's start of a game that keeps it with its saves
+    // (game_layout::ITEMS_PER_SAVE_TREE): that one's own is in its saves/modstore/ (a root written above), and the
+    // user folder's holds every profile's grants from before, which are not this profile's; an older game reads the
+    // user folder's in every run, so its profile start keeps it)
+    let items_per_save_tree = crate::game_layout::has_feature(&game, crate::game_layout::ITEMS_PER_SAVE_TREE);
     for u in &i.user_dirs {
         for name in crate::files_rules::USER_FILES {
             let f = u.join(name);
             if name == "longshot_mod_items.txt" {
+                if items_per_save_tree && (i.save_dir.is_some() || profile.is_some()) {
+                    continue;
+                }
                 prepare_file(&f, "");
             }
             i.writable_files.push(f);
@@ -2357,6 +2364,56 @@ mod tests {
         ];
         want.sort();
         assert_eq!(mine, want, "the profile's roots");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The mods' grant queue is the profile's (in its `saves/modstore/`, written already): a profile's start of a game
+    /// that keeps it there (its record's `items_per_save_tree`) is never given the user folder's, every profile's from
+    /// before, whose grants of no slot would be given in its play; a start with no profile is, as before, and so is an
+    /// older game's profile start, as that game reads it in every run. The other single file of the user folder stays a
+    /// root either way.
+    #[test]
+    fn a_profile_s_start_has_none_of_the_user_folder_s_grant_queue() {
+        let root = std::env::temp_dir().join(format!("l-sbx-items-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (home, game, profile) = (root.join("home"), root.join("game"), root.join("profile"));
+        for d in [&home, &game, &profile] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(game.join("image.bin"), "x").unwrap();
+        std::fs::write(game.join("longshot-game-process"), "x").unwrap();
+        let exe = game.join("longshot-game-process");
+        let user = home.join(".local/share/longshot");
+        let (items, sens) = (user.join("longshot_mod_items.txt"), user.join("mouse_sens.txt"));
+        let mut env = Env::new();
+        env.insert("HOME".into(), home.clone().into());
+        let (i, _) = gathered(&env, &exe, &[], &game);
+        assert!(i.writable_files.contains(&items) && items.is_file(), "no profile: the user folder's, made first");
+        std::fs::remove_file(&items).unwrap();
+        env.insert("LONGSHOT_PROFILE".into(), profile.clone().into());
+        // (an older game, with no record saying it keeps the queue with its saves: its profile start keeps the user
+        // folder's, which it reads)
+        std::fs::write(game.join("longshot_build.json"), r#"{"format":1,"features":["profile"]}"#).unwrap();
+        let (i, _) = gathered(&env, &exe, &[], &game);
+        assert!(i.writable_files.contains(&items) && items.is_file(), "an older game's profile start lost its queue");
+        std::fs::remove_file(&items).unwrap();
+        let record = r#"{"format":1,"features":["profile","items_per_save_tree"]}"#;
+        std::fs::write(game.join("longshot_build.json"), record).unwrap();
+        let (i, _) = gathered(&env, &exe, &[], &game);
+        assert!(!i.writable_files.contains(&items), "a profile's start has the user folder's grant queue");
+        assert!(!items.exists(), "made for a profile's start");
+        assert!(i.writable_files.contains(&sens), "mouse_sens.txt kept");
+        assert!(
+            served_roots(&i)
+                .iter()
+                .filter(|(_, p, _)| items.starts_with(p))
+                .all(|(a, p, _)| *p == user && *a == Access::FileRead),
+            "no root reaches it but the user folder's, which lists it alone"
+        );
+        assert!(
+            served_roots(&i).iter().any(|(a, p, _)| *a == Access::Write && *p == profile.join("saves/modstore")),
+            "the profile's own (saves/modstore) written"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 

@@ -226,6 +226,11 @@ fn floats_at(base: u64, off: u64, limit: f32) -> Option<[f32; 3]> {
 /// within 1e4 m/s, `None` when not read.
 #[must_use]
 pub fn vel(actor: u64) -> Option<[f32; 3]> {
+    floats_at(cct_body(actor)?, layout::BODY_VELOCITY_AT, 1e4)
+}
+
+/// His character controller's body (the one [`vel`] reads), `None` when not found.
+pub(crate) fn cct_body(actor: u64) -> Option<u64> {
     let mut p = ptr_at(actor, layout::COMPONENTS)?;
     for f in layout::CCT_CHAIN {
         p = ptr_at(p, f)?;
@@ -237,8 +242,7 @@ pub fn vel(actor: u64) -> Option<[f32; 3]> {
     if expected == 0 || method != expected {
         return None;
     }
-    let body = ptr_at(p, layout::CCT_BODY)?;
-    floats_at(body, layout::BODY_VELOCITY_AT, 1e4)
+    ptr_at(p, layout::CCT_BODY)
 }
 
 /// His position, for host code that has Link's actor in hand (`game_player_pos`): finite, within 1e6 m, `None` when

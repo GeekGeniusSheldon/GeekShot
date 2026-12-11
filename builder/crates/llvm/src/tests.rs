@@ -693,8 +693,155 @@ fn a_mark_on_the_gpu_bitmap_asks_for_both_its_pages() {
     m.add(&f, Runs::default());
     let text = m.finish();
     assert_eq!(text.matches("getelementptr inbounds i8, ptr @a64_gpu_pages").count(), 2, "{text}");
-    assert_eq!(text.matches("ptr @a64_dirty, i64").count(), 2, "one mark of two pages: {text}");
+    assert_eq!(text.matches("ptr @a64_dirty, i64").count(), 3, "one mark of two pages and its group's summary: {text}");
+    summary_stored_last(&text, Options::default().dirty_pages);
     compiles(&text);
+}
+
+/// In each function of `text`, the marks' summary byte is stored after both page marks, each a release store: its pointer
+/// is the one indexed by the first page's group plus the marks' count (`dirty_pages`). The first page is the mark's
+/// address's own (`lshr` 12 of the address whose `add` of the mark's length less one gives the last page's), masked.
+fn summary_stored_last(text: &str, dirty_pages: u64) {
+    for body in text.split("define ").skip(1) {
+        let lines: Vec<&str> = body.lines().map(str::trim).collect();
+        let def = |rhs: &str| lines.iter().find_map(|l| l.strip_suffix(rhs)?.strip_suffix(" = "));
+        let addr = lines.iter().find_map(|l| {
+            let (end, rest) = l.split_once(" = add i64 ")?;
+            lines
+                .iter()
+                .any(|m| m.ends_with(&format!("= lshr i64 {end}, 12")))
+                .then(|| rest.split_once(", ").map(|(a, _)| a))?
+        });
+        let addr = addr.unwrap_or_else(|| panic!("no mark's address: {body}"));
+        let first = def(&format!("lshr i64 {addr}, 12")).unwrap_or_else(|| panic!("no first page from {addr}: {body}"));
+        let first_page = lines
+            .iter()
+            .find_map(|l| l.split_once(&format!(" = and i64 {first}, ")).map(|(p, _)| p))
+            .unwrap_or_else(|| panic!("no first page masked from {first}: {body}"));
+        let group = def(&format!("lshr i64 {first_page}, 8"));
+        let group = group.unwrap_or_else(|| panic!("no group computed from the first page {first_page}: {body}"));
+        let sum_at = body
+            .lines()
+            .find_map(|l| l.trim().strip_suffix(&format!("add i64 {group}, {dirty_pages}"))?.strip_suffix(" = "));
+        let sum_at = sum_at.unwrap_or_else(|| panic!("no summary index from {group}: {body}"));
+        let sum_p = body
+            .lines()
+            .find_map(|l| l.trim().strip_suffix(&format!("ptr @a64_dirty, i64 {sum_at}"))?.split_once(" = "))
+            .map(|(p, _)| p);
+        let sum_p = sum_p.unwrap_or_else(|| panic!("no summary pointer from {sum_at}: {body}"));
+        let stores: Vec<&str> =
+            body.lines().map(str::trim).filter(|l| l.starts_with("store atomic i8 1, ptr ")).collect();
+        assert_eq!(stores.len(), 3, "two marks and the summary: {body}");
+        assert_eq!(
+            stores[2],
+            format!("store atomic i8 1, ptr {sum_p} release, align 1"),
+            "the summary's store last: {body}"
+        );
+        assert!(stores[..2].iter().all(|s| s.contains(" release") && !s.contains(&format!("ptr {sum_p} "))), "{body}");
+    }
+}
+
+#[test]
+fn a_table_of_fewer_pages_than_a_group_still_holds_its_group_s_byte() {
+    // (a mark of page 0 stores its group's byte at index dirty_pages: the table declared holds it)
+    let opts = Options { polls: false, mark_bitmap: false, dirty_pages: 128, ..Options::default() };
+    let text = Module::new(opts).finish();
+    assert!(text.contains("@a64_dirty = external global [129 x i8]"), "{text}");
+    let opts = Options { polls: false, mark_bitmap: false, dirty_pages: 4096 + 1, ..Options::default() };
+    let text = Module::new(opts).finish();
+    assert!(text.contains("@a64_dirty = external global [4114 x i8]"), "{text}");
+}
+
+#[test]
+fn a_mark_sets_its_pages_then_its_first_page_s_group_byte() {
+    // (the marks' summary, rt/a64.h A64_DIRTY_SUM: after the marks in the same table, a byte per 256 pages; a mark sets the
+    // byte of its first page's group alone, which answers for the next group's first page too: host/rx_backend.c)
+    let Some(clang) = clang() else { return };
+    if !(cfg!(target_arch = "x86_64") && cfg!(target_os = "linux")) {
+        return;
+    }
+    // (both of the lift's paths: without the GPU page bitmap, and with it, every page a GPU page)
+    for mark_bitmap in [false, true] {
+        let opts = Options { polls: false, mark_bitmap, dirty_pages: 4096, ..Options::default() };
+        let mut m = Module::new(opts);
+        for (entry, bytes) in [(0x8000_1000u64, 8u32), (0x8000_2000, 4096)] {
+            let mut f = Function::new(entry);
+            let b0 = f.start;
+            let a = f.push(b0, Op::Get(Loc::X(0)));
+            f.push(b0, Op::Mark { addr: a, bytes });
+            f.terminate(b0, Term::Return);
+            f.verify().unwrap();
+            m.add(&f, Runs::default());
+        }
+        let text = m.finish();
+        assert!(text.contains("@a64_dirty = external global [4112 x i8]"), "the marks and their summary: {text}");
+        let harness = r#"
+#include <stdint.h>
+#include <string.h>
+typedef struct { uint64_t x[32], pc; uint8_t nzcv[4]; int halted; uint64_t v[32][2]; uint8_t rest[864 - 784]; } Ctx;
+uint8_t a64_dirty[4096 + 16];
+uint8_t a64_gpu_pages[4096 / 8];
+void f_80001000(Ctx *);
+void f_80002000(Ctx *);
+static int set(void) { int n = 0; for (int i = 0; i < 4096 + 16; i++) n += a64_dirty[i] != 0; return n; }
+int main(void) {
+    Ctx c;
+    memset(&c, 0, sizeof c);
+    memset(a64_gpu_pages, 0xff, sizeof a64_gpu_pages);   /* (with the bitmap: every page a GPU page; unread without it) */
+    c.x[0] = 0x1ff010;   /* (8 bytes in page 0x1ff, group 1) */
+    f_80001000(&c);
+    if (!(a64_dirty[0x1ff] && a64_dirty[4096 + 1] && set() == 2)) return 1;
+    memset(a64_dirty, 0, sizeof a64_dirty);
+    c.x[0] = 0x1ff800;   /* (4 KB from page 0x1ff, group 1, into 0x200, group 2's first) */
+    f_80002000(&c);
+    if (!(a64_dirty[0x1ff] && a64_dirty[0x200] && a64_dirty[4096 + 1] && !a64_dirty[4096 + 2] && set() == 3)) return 2;
+    memset(a64_dirty, 0, sizeof a64_dirty);
+    c.x[0] = 0xfff010;   /* (page 0xfff, the last: group 15's byte, the summary's last) */
+    f_80001000(&c);
+    if (!(a64_dirty[0xfff] && a64_dirty[4096 + 15] && set() == 2)) return 3;
+#if BITMAP
+    /* (the bitmap's gate: a mark of 0x1ff and 0x200 with one of them the GPU's marks both and the first page's group;
+       with neither, nothing) */
+    for (int only = 0; only < 3; only++) {
+        memset(a64_dirty, 0, sizeof a64_dirty);
+        memset(a64_gpu_pages, 0, sizeof a64_gpu_pages);
+        if (only < 2) {
+            const int page = only == 0 ? 0x1ff : 0x200;
+            a64_gpu_pages[page >> 3] |= (uint8_t)(1u << (page & 7));
+        }
+        c.x[0] = 0x1ff800;
+        f_80002000(&c);
+        if (only < 2 ? !(a64_dirty[0x1ff] && a64_dirty[0x200] && a64_dirty[4096 + 1] && set() == 3) : set() != 0) return 4 + only;
+    }
+#endif
+    return 0;
+}
+"#;
+        let dir =
+            std::env::temp_dir().join(format!("longshot-builder-llvm-summary-{}-{mark_bitmap}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("f.ll"), &text).unwrap();
+        std::fs::write(dir.join("h.c"), harness).unwrap();
+        let exe = dir.join("t");
+        let built = std::process::Command::new(clang)
+            .args(["-O1", "-Wno-override-module", "-mcx16", if mark_bitmap { "-DBITMAP=1" } else { "-DBITMAP=0" }])
+            .arg(dir.join("h.c"))
+            .arg(dir.join("f.ll"))
+            .arg("-o")
+            .arg(&exe)
+            .output()
+            .unwrap();
+        let ran = built.status.success().then(|| std::process::Command::new(&exe).status().unwrap());
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+        assert_eq!(
+            ran.and_then(|s| s.code()),
+            Some(0),
+            "the marks, then the first page's group's byte, bitmap {mark_bitmap} (exit code: which case)"
+        );
+        // (the order, which the bytes at the end do not show)
+        summary_stored_last(&text, 4096);
+    }
 }
 
 #[test]
@@ -817,6 +964,7 @@ fn the_abi_is_the_runtime_s_a64_config_h() {
     };
     assert_eq!(define("A64_HOST_BASE"), abi::MEMORY_BASE);
     assert_eq!(define("A64_DIRTY_PAGES"), abi::DIRTY_PAGES);
+    assert_eq!(define("A64_DIRTY_SUM_SHIFT"), u64::from(abi::DIRTY_SUM_SHIFT));
     assert_eq!(define("A64_MARK_BITMAP") == 1, abi::MARK_BITMAP);
     assert_eq!(define("A64_POLLING") == 1, abi::POLLS);
     assert!(Options::default().abi_differs().is_empty());
@@ -886,6 +1034,37 @@ fn either_bit(lines: &[&str], cond: &str) -> bool {
     let Some(bits) = shaped(cond, "or i1 %_, %_") else { return false };
     let (a, b) = (bitmap_loads(lines, bits[0]), bitmap_loads(lines, bits[1]));
     bits[0] != bits[1] && a.len() == 1 && b.len() == 1 && a != b
+}
+
+/// The line that defines `name` (`name = ...`), or "".
+fn def_of<'a>(lines: &[&'a str], name: &str) -> &'a str {
+    lines.iter().copied().find(|l| l.strip_prefix(name).is_some_and(|r| r.starts_with(" = "))).unwrap_or("")
+}
+
+/// The page a summary byte's index answers for (rt/a64.h A64_DIRTY_SUM: the marks' size plus the page's group), or None
+/// where `index` is not a summary byte's.
+fn summary_page<'a>(lines: &[&'a str], index: &str) -> Option<&'a str> {
+    let group = shaped(def_of(lines, index), &format!("%_ = add i64 %_, {}", Options::default().dirty_pages))?[1];
+    Some(shaped(def_of(lines, group), &format!("%_ = lshr i64 %_, {}", abi::DIRTY_SUM_SHIFT))?[1])
+}
+
+/// Of a `width`-byte mark at `addr`'s two page indices, its first byte's: the one whose address is `addr` itself, the
+/// other's `addr` plus `width - 1` (a page index is `and i64 (lshr i64 <address>, 12), <pages - 1>`).
+fn first_page<'a>(lines: &[&'a str], a: &'a str, b: &'a str, width: u64, addr: &str) -> Option<&'a str> {
+    let mask = Options::default().dirty_pages - 1;
+    let address = |p: &str| {
+        let x = shaped(def_of(lines, p), &format!("%_ = and i64 %_, {mask}"))?[1];
+        Some(shaped(def_of(lines, x), "%_ = lshr i64 %_, 12")?[1])
+    };
+    let (at_a, at_b) = (address(a)?, address(b)?);
+    let adds = |last: &str| shaped(def_of(lines, last), &format!("%_ = add i64 {addr}, {}", width - 1)).is_some();
+    if at_a == addr && adds(at_b) {
+        Some(a)
+    } else if at_b == addr && adds(at_a) {
+        Some(b)
+    } else {
+        None
+    }
 }
 
 fn shaped<'a>(line: &'a str, shape: &str) -> Option<Vec<&'a str>> {
@@ -985,7 +1164,7 @@ fn each_ordered_op_is_written_with_its_ordering() {
     }
     // (last: a mark may branch, on the GPU's pages)
     f.push(b, Op::Mark { addr: at, bytes: 8 });
-    let marks = 2;
+    let marks = 3; // (a mark's two pages' stores, then its group's summary byte's: rt/a64.h A64_DIRTY_SUM)
     f.terminate(b, Term::Return);
     f.verify().unwrap();
     let opts = Options::default();
@@ -1060,8 +1239,15 @@ fn each_ordered_op_is_written_with_its_ordering() {
         pages.push(page.unwrap_or_else(|| panic!("{p}: not into the dirty-page table:\n{text}")));
     }
     assert_eq!(plain_marks(&lines), Vec::<&str>::new(), "{text}");
-    // (its first byte's page and its last's: two indices)
-    assert!(pages.len() == 2 && pages[0] != pages[1], "{pages:?}: one page marked twice:\n{text}");
+    // (its first byte's page and its last's: two page indices; then the marks' summary's byte, the first page's group's,
+    // past the marks (rt/a64.h A64_DIRTY_SUM), after both)
+    let (sums, marked): (Vec<usize>, Vec<usize>) =
+        (0..pages.len()).partition(|&k| summary_page(&lines, pages[k]).is_some());
+    assert!(marked.len() == 2 && sums.len() == 1, "{pages:?}: not two pages and their summary:\n{text}");
+    let first = first_page(&lines, pages[marked[0]], pages[marked[1]], 8, &n(at));
+    assert!(first.is_some(), "{pages:?}: not a mark's first page and its last:\n{text}");
+    assert_eq!(summary_page(&lines, pages[sums[0]]), first, "not the summary byte of the first page's group:\n{text}");
+    assert!(sums[0] > marked[1], "the summary's byte before a page's mark:\n{text}");
     assert!(Options::default().mark_bitmap, "the bitmap's branch is checked below");
     let branch =
         (last..named[wants.len()]).find_map(|i| shaped(lines[i], "br i1 %_, label %_, label %_").map(|n| (i, n)));
@@ -1187,11 +1373,25 @@ fn each_ordered_op_is_written_with_its_ordering() {
                 .collect();
             let ok = into.len() == n && into.iter().all(Option::is_some);
             assert!(ok, "a mark's store not into @a64_dirty:\n{text}");
-            let mut pages: Vec<&str> = into.into_iter().flatten().collect();
+            // (and the summary's byte, the first page's group's, after both: one more store, not a page)
+            let width = widths[branches];
+            let indices: Vec<&str> = into.into_iter().flatten().collect();
+            let (sums, mut pages): (Vec<&str>, Vec<&str>) =
+                indices.iter().partition(|i| summary_page(&lines, i).is_some());
+            let addr = format!("%v{}", at.0);
+            let first =
+                (pages.len() == 2).then(|| first_page(&lines, pages[0], pages[1], width as u64, &addr)).flatten();
+            assert!(first.is_some(), "a {width}-byte mark without its first page and its last:\n{text}");
+            let sum_last = indices.last().is_some_and(|i| sums.contains(i));
+            // (one group's byte answers for a mark of two pages at most: the marks pass's shared marks span 4 KB at most
+            // (passes/src/marks.rs SPAN); a wider one, which no pass makes, is only checked for its stores above)
+            assert!(
+                width > 4096 || (sums.len() == 1 && summary_page(&lines, sums[0]) == first && sum_last),
+                "a {width}-byte mark without its first page's summary byte after its pages:\n{text}"
+            );
             pages.sort_unstable();
             pages.dedup();
-            let width = widths[branches];
-            assert!(width == 1 || pages.len() >= 2, "a {width}-byte mark of one page:\n{text}");
+            assert!(pages.len() == 2, "a {width}-byte mark of one page:\n{text}");
             (in_blocks, from, last_join, branches) = (in_blocks + n, join, join, branches + 1);
         }
         assert_eq!(branches, widths.len(), "a mark without its branch (and its stores):\n{text}");

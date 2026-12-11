@@ -95,6 +95,11 @@ import tempfile
 RUN_ALL_ARGS = ["--cargo", "{cargo}", "--cxx", "{cxx}"]
 RUN_ALL_MODULES = ["unicorn"]
 RUN_ALL_SKIP = {"windows": "maps a page at a fixed host address (POSIX mmap): checked on Linux"}
+# (the lifter it builds and runs, which it names by no file: run_all.py --changed, and so a ready pull request's Full)
+RUN_ALL_READS = ["builder/crates/a64/**", "builder/crates/lift/**", "builder/crates/mir/**", "builder/crates/sem/**",
+                 "builder/crates/passes/**", "builder/crates/llvm/**",
+                 # (the command it runs, `longshot-builder dev words`, and its dispatch)
+                 "builder/crates/longshot-builder/src/dev/words.rs", "builder/crates/longshot-builder/src/dev/mod.rs"]
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CODE = 0x80000000          # (the words' addresses: f_<CODE + 4 i>)
@@ -115,6 +120,10 @@ FPSR_AT = 808
 FPSR_QC = 1 << 27
 FPCR_FZ, FPCR_DN = 1 << 24, 1 << 25
 DIRTY_FIRST, DIRTY_PAGES = PAGE >> 12, PAGE_SIZE >> 12   # (the window's entries in the runtime's a64_dirty)
+# (the window's group in the marks' summary after them, a byte per 256 pages: rt/a64.h A64_DIRTY_SUM; the window is
+# one group's, and a lifted store sets its first page's group's byte)
+DIRTY_SUM_AT = (1 << 27) + (DIRTY_FIRST >> 8)
+assert DIRTY_FIRST >> 8 == (DIRTY_FIRST + DIRTY_PAGES - 1) >> 8
 
 # (mask, value) of the encoding groups the words are drawn from: as tests of the decoder (builder/crates/a64/tests)
 GROUPS = [
@@ -488,13 +497,21 @@ def compile_flags(a):
     return flags + (["-march=" + a.march] if a.march else [])
 
 
+def release_builder(a):
+    """The release longshot-builder: LONGSHOT_BUILDER_RELEASE (one built already, as CI's build job hands the checks),
+    else built here with cargo (a no-op when it is current)"""
+    if os.environ.get("LONGSHOT_BUILDER_RELEASE"):
+        return os.environ["LONGSHOT_BUILDER_RELEASE"]
+    subprocess.run([a.cargo, "build", "--locked", "--release", "-q", "-p", "longshot-builder"],
+                   cwd=os.path.join(ROOT, "builder"), check=True)
+    return os.path.join(os.environ.get("CARGO_TARGET_DIR", os.path.join(ROOT, "target")), "release", "longshot-builder")
+
+
 def build(a, tmp, word_list, seq_words, flags=(), name="words", pc=CODE):
     """The module of `word_list` (from `pc`) and `seq_words` (from SEQ_CODE), lifted with `dev words`'s `flags`
     (and --hot-split's), compiled (compile_flags) and loaded; the count of fast paths given a middle path, and of those
     left without their check (each None: not asked)"""
-    lifter = os.path.join(ROOT, "builder")
-    subprocess.run([a.cargo, "build", "--locked", "--release", "-q", "-p", "longshot-builder"], cwd=lifter, check=True)
-    exe = os.path.join(os.environ.get("CARGO_TARGET_DIR", os.path.join(ROOT, "target")), "release", "longshot-builder")
+    exe = release_builder(a)
     words_in, seq_in, ll, listing = (os.path.join(tmp, name + n) for n in (".txt", ".seq.txt", ".ll", ".list.txt"))
     with open(words_in, "w") as f:
         f.write("".join("%08x\n" % w for w in word_list))
@@ -530,9 +547,7 @@ def build(a, tmp, word_list, seq_words, flags=(), name="words", pc=CODE):
 
 def lift_listing(a, tmp, word_list):
     """The listing of `dev words` for `word_list` alone: which words lift, and their operands"""
-    exe = os.path.join(os.environ.get("CARGO_TARGET_DIR", os.path.join(ROOT, "target")), "release", "longshot-builder")
-    subprocess.run([a.cargo, "build", "--locked", "--release", "-q", "-p", "longshot-builder"],
-                   cwd=os.path.join(ROOT, "builder"), check=True)
+    exe = release_builder(a)
     words_in, ll, listing = (os.path.join(tmp, n) for n in ("words.txt", "listing.ll", "list.txt"))
     with open(words_in, "w") as f:
         f.write("".join("%08x\n" % w for w in word_list))
@@ -582,7 +597,7 @@ class Checker:
         self.checks = ctypes.c_uint64.in_dll(lib, "lifter_fast_checks")
         self.slow_checks = ctypes.c_uint64.in_dll(lib, "lifter_slow_checks")
         self.mid_checks = ctypes.c_uint64.in_dll(lib, "lifter_mid_checks")
-        self.dirty = (ctypes.c_uint8 * (1 << 27)).in_dll(lib, "a64_dirty")
+        self.dirty = (ctypes.c_uint8 * ((1 << 27) + (1 << 19))).in_dll(lib, "a64_dirty")
         self.outside = False   # (set by the watch: an access left the page)
         self.watch = None
 
@@ -638,6 +653,7 @@ class Checker:
         lib.window_write(ctypes.c_uint64(PAGE), st["page"], ctypes.c_uint64(PAGE_SIZE))
         ctypes.c_int.in_dll(lib, "trapped").value = 0
         ctypes.memset(ctypes.addressof(self.dirty) + DIRTY_FIRST, 0, DIRTY_PAGES)
+        self.dirty[DIRTY_SUM_AT] = 0
         self.checks.value = self.slow_checks.value = self.mid_checks.value = 0
         self.call(fn, ctypes.addressof(ctx), st["fpcr"], int(self.native))
         f = struct.unpack_from("<4B", ctx, NZCV_AT)
@@ -648,7 +664,7 @@ class Checker:
                 "v": [lo | hi << 64 for lo, hi in (struct.unpack_from("<QQ", ctx, VREG_AT + 16 * n) for n in range(32))],
                 "qc": struct.unpack_from("<Q", ctx, FPSR_AT)[0] & FPSR_QC,
                 "tpidr": struct.unpack_from("<Q", ctx, TPIDR_AT)[0], "page": page.raw,
-                "marked": bytes(self.dirty[DIRTY_FIRST:DIRTY_FIRST + DIRTY_PAGES]),
+                "marked": bytes(self.dirty[DIRTY_FIRST:DIRTY_FIRST + DIRTY_PAGES]), "summary": self.dirty[DIRTY_SUM_AT],
                 "runs": self.checks.value, "slow": self.slow_checks.value, "mid": self.mid_checks.value}
 
 
@@ -678,6 +694,8 @@ def differences(st, ours, theirs, check_marks, nan_bits=None):
         unmarked = sorted(changed_pages(st["page"], ours["page"]) - {k for k in range(DIRTY_PAGES) if ours["marked"][k]})
         if unmarked:
             diffs.append("page %#x written, not marked" % (PAGE + (unmarked[0] << 12)))
+        elif any(ours["marked"]) and not ours["summary"]:
+            diffs.append("pages marked, their group's summary byte not set (the host's walk would not read them)")
     return diffs
 
 

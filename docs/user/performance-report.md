@@ -4,6 +4,16 @@ If the game runs slowly, stutters or hitches, a normal bug report often isn't en
 page shows how to have the game measure itself while it is slow. You only add a few lines to a text file: you don't need
 to build anything again or install any tools.
 
+## Before you start: run the benchmark
+
+Run the built-in benchmark once: **F1 → Graphics → Benchmark → Run benchmark**
+([the benchmark](graphics-and-controls.md#the-benchmark)). It measures the same three places the same way on every PC, so
+the team can compare your numbers with theirs. Pick **1080p** in **Benchmark settings** to compare PCs, or **Your
+settings** to measure what you play with. When its results show, press **Copy** and paste them into your report: they
+already say your settings, graphics card, driver, CPU and Longshot version. **Last results** shows them again later.
+
+If the benchmark runs well but the game is slow somewhere else, the profiling run below shows why.
+
 ## 1. Turn on the profiling mode
 
 In your profile's folder (`%LOCALAPPDATA%\Longshot\data\profiles\<profile>` on Windows,
@@ -35,6 +45,7 @@ File name extensions**.
 
 Send the team, on [Discord](https://discord.gg/magicbean) or with a [report](https://git.magicbean.dev/MagicBeanDev/Longshot/issues/new):
 
+- the **benchmark's results** (its **Copy** button), if you ran it;
 - the **bug report folder** from step 3, and `longshot_log.txt` from that run, in the game folder's `diagnostics/logs`
   folder. With the profiling mode on, the log also records the busiest threads and each thread's share of the CPU every
   5 seconds, the GPU time of each part of a frame, and the times of every frame over 50 ms;

@@ -289,6 +289,24 @@ fn download_checked(
     sha256: &str,
     progress: &mut dyn FnMut(u64),
 ) -> Result<(), FetchError> {
+    let checked = download_once(forge, url, to, size, sha256, progress);
+    // (a mirror copy that is stale or damaged, its download whole: the forge's, checked the same way)
+    match (checked, crate::forge::forge_of(url)) {
+        (Err(e), Some(forge_url)) if e.code == "download_failed" => {
+            download_once(forge, &forge_url, to, size, sha256, progress)
+        }
+        (got, _) => got,
+    }
+}
+
+fn download_once(
+    forge: &Forge<'_>,
+    url: &str,
+    to: &Path,
+    size: u64,
+    sha256: &str,
+    progress: &mut dyn FnMut(u64),
+) -> Result<(), FetchError> {
     forge.net().download(url, to, size, progress).map_err(|e| {
         if e.cancelled {
             FetchError::cancelled()
@@ -323,6 +341,7 @@ pub fn fetch(
     let list = forge.list()?;
     let listed = find_release(forge, &list, &req.want)?;
     let tag = listed.tag.clone();
+    forge.still_published(&tag)?;
     let release = forge.verified(&listed)?;
     (tell.progress)(Progress { step: "manifest", hop: 0, hops: 0, bytes: 0, total: 0 });
     let manifest = manifest_of(forge, &release, p)?.ok_or_else(|| {

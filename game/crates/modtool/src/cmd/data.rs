@@ -12,10 +12,12 @@
 //!
 //! The JSON (lib/game-data.js's, unchanged): `{"data": 1, "notice", "longshot", "made", "game": {"language",
 //! "languages"}, "lists": {name: [rows]}}`, each row an object with a `"name"`, each list sorted by name (then file,
-//! then kind), so two runs on one game give the same lists. A list the game has nothing for is empty. With
+//! then kind), so two runs on one game give the same lists. The game's files name its flags by hash only: a flag's
+//! row is named from Longshot's name list ([`FLAG_NAMES`]) when the list has its hash (with its `category` and
+//! `meaning`), else by the hash, and its `hash` is always there. A list the game has nothing for is empty. With
 //! `--output json` the document is the command's `result` when `--json` is given, else `{"file", "counts"}`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
@@ -103,17 +105,26 @@ pub(crate) fn run(args: &[OsString], cx: &BuilderCx<'_>, out: &mut Out) -> Resul
     Ok(())
 }
 
-/// The game's files: the version folder's romfs index, else its `romfs/`, else the game input's dump folder (`mod
-/// types --game` and `mod skeleton` read them too).
+/// The game's files: the profile's build's romfs index, else its `romfs/`, else the same at the version folder's top
+/// (a flat layout), else the game input's dump folder (`mod types --game` and `mod skeleton` read them too).
 pub(crate) fn open_romfs(cx: &BuilderCx<'_>) -> Result<Box<dyn Romfs>> {
     let failed = |e: build_core::Error| Error::Failed(format!("the game's files: {e}"));
     if let Some(v) = &cx.version_dir {
-        let idx = v.join(game_files::romfs::INDEX_FILE);
-        if idx.is_file() {
-            return Ok(Box::new(Indexed(game_files::romfs::Index::open(&idx).map_err(failed)?)));
-        }
-        if v.join("romfs").is_dir() {
-            return Ok(Box::new(Folder::new(&v.join("romfs")).map_err(failed)?));
+        // the profile's game folder first (`builds/<stamp>`, else `builds/default`), as its next start plays it
+        // (`mods_state::Places`, the builder's play's rule): a launcher's version keeps the game's files there, the
+        // index of a `.nup` in its data folder, an unpacked dump's romfs linked in it. Files left at the version
+        // folder's top are read only without them: a stale one there must not stand for the build played
+        let game = crate::mods_state::Places::of(cx, cx.profile_dir.clone()).game_dir;
+        for (idx, romfs) in [
+            (build_core::game_layout::data(&game).join(game_files::romfs::INDEX_FILE), game.join("romfs")),
+            (v.join(game_files::romfs::INDEX_FILE), v.join("romfs")),
+        ] {
+            if idx.is_file() {
+                return Ok(Box::new(Indexed(game_files::romfs::Index::open(&idx).map_err(failed)?)));
+            }
+            if romfs.is_dir() {
+                return Ok(Box::new(Folder::new(&romfs).map_err(failed)?));
+            }
         }
     }
     if let Some(input) = cx.game_input.as_deref().filter(|p| p.is_dir()) {
@@ -248,6 +259,23 @@ fn root_count(b: &[u8]) -> Option<u32> {
     let root = rd(12, 4) as usize;
     (root != 0 && root.checked_add(4).is_some_and(|e| e <= b.len()) && matches!(b[root], 0xC0 | 0xC1))
         .then(|| rd(root + 1, 3))
+}
+
+/// Longshot's flag name list (Modding API spec 9.2, docs/modding/flag-names.md): the names found for the game's flag
+/// hashes, which the game's files do not name. Names only, so it ships in the SDK; the player's game says which it has.
+const FLAG_NAMES: &str = include_str!("../../../../modapi/flag-names.tsv");
+
+/// The name list by hash: each line's name, category and meaning (its `#` lines and its header left out).
+fn flag_names() -> HashMap<u32, (&'static str, &'static str, &'static str)> {
+    FLAG_NAMES
+        .lines()
+        .filter(|l| !l.starts_with('#') && !l.starts_with("name\t"))
+        .filter_map(|l| {
+            let mut c = l.split('\t');
+            let (name, _kind, category) = (c.next()?, c.next()?, c.next()?);
+            Some((game_core::flags::hash(name.as_bytes()), (name, category, c.next().unwrap_or(""))))
+        })
+        .collect()
 }
 
 fn obj(pairs: &[(&str, Value)]) -> Row {
@@ -488,6 +516,7 @@ impl<'r> Reader<'r> {
         };
         let doc = self.byml(&rel)?;
         let data = doc.get("Data").and_then(Value::as_object).cloned().unwrap_or_default();
+        let names = flag_names();
         let mut rows = Vec::new();
         for (list, entries) in data {
             let Value::Array(entries) = entries else { continue };
@@ -502,8 +531,17 @@ impl<'r> Reader<'r> {
             };
             for e in entries {
                 let Some(h) = e.get("Hash").and_then(big).filter(|h| *h >= 0) else { continue };
-                let name = if h > 0xFFFF_FFFF { format!("0x{h:016x}") } else { format!("0x{h:08x}") };
-                let mut row = obj(&[("name", json!(name)), ("kind", json!(kind))]);
+                let hash = if h > 0xFFFF_FFFF { format!("0x{h:016x}") } else { format!("0x{h:08x}") };
+                // (named from Longshot's list when it has the hash, else by the hash)
+                let known = u32::try_from(h).ok().and_then(|h| names.get(&h));
+                let name = known.map_or(hash.as_str(), |&(n, _, _)| n);
+                let mut row = obj(&[("name", json!(name)), ("hash", json!(hash)), ("kind", json!(kind))]);
+                if let Some(&(_, category, meaning)) = known {
+                    row.insert("category".into(), json!(category));
+                    if !meaning.is_empty() {
+                        row.insert("meaning".into(), json!(meaning));
+                    }
+                }
                 if let Some(d) = e.get("DefaultValue") {
                     row.insert("default".into(), d.clone());
                 }
@@ -660,7 +698,9 @@ mod tests {
             ("DefaultValue", Node::Bool(true)),
             ("SaveFileIndex", Node::Int(0)),
         ]);
-        let doc = dict(vec![("Data", dict(vec![("Bool", Node::Array(vec![flag]))]))]);
+        // (a flag whose hash Longshot's name list names)
+        let life = dict(vec![("Hash", Node::UInt(game_core::flags::hash(b"PlayerStatus.Life")))]);
+        let doc = dict(vec![("Data", dict(vec![("Bool", Node::Array(vec![flag])), ("Int", Node::Array(vec![life]))]))]);
         v.write("romfs/GameData/GameDataList.Product.110.byml.zs", zs(&byml(doc)));
         let names = msbt(&[("Npc_Fake_Name", "Fakey"), ("Item_Stone_Name", "A Stone")]);
         let places = msbt(&[("FakeField", "The Fake Field")]);
@@ -697,7 +737,19 @@ mod tests {
             json!({"name": "Npc_Fake", "category": "Npc", "displayName": "Fakey", "model": "FakeModel"})
         );
         assert_eq!(l["items"][0], json!({"name": "Item_Stone", "displayName": "A Stone", "pouch": "Material"}));
-        assert_eq!(l["flags"][0], json!({"name": "0x00001234", "kind": "bool", "default": true, "saved": true}));
+        assert_eq!(
+            l["flags"][0],
+            json!({"name": "0x00001234", "hash": "0x00001234", "kind": "bool", "default": true, "saved": true})
+        );
+        let hash = game_core::flags::hash(b"PlayerStatus.Life");
+        let (_, category, meaning) = super::flag_names()[&hash];
+        assert!(!meaning.is_empty(), "a line with a meaning");
+        assert_eq!(
+            l["flags"][1],
+            json!({"name": "PlayerStatus.Life", "hash": format!("0x{hash:08x}"), "kind": "int", "category": category,
+                   "meaning": meaning}),
+            "named from the list"
+        );
         assert_eq!(l["maps"][0]["name"], "FakeField_Adult");
         assert_eq!(l["maps"][0]["versions"], json!(["Child", "Adult"]));
         assert_eq!(l["maps"][0]["displayName"], "The Fake Field");
@@ -709,6 +761,47 @@ mod tests {
             json!({"name": "ActorInfo", "rows": 2, "file": "RSDB/ActorInfo.Product.110.rstbl.byml.zs"})
         );
         assert_eq!(l["messages"].as_array().map(Vec::len), Some(3));
+    }
+
+    /// A version the launcher manages: its game's files are not at the version folder's top but in the game folder its
+    /// builds make (`builds/default` with no code mod), a `.nup`'s index in its data folder, a dump's romfs in it.
+    #[test]
+    fn the_game_files_of_a_launchers_version_are_read_from_its_build() {
+        let v = Scratch::new("data-built");
+        let mut b = FakeBuilder::new("data-built");
+        b.version_dir = Some(v.path().to_path_buf());
+        b.output = OutputMode::Json;
+        // (an unpacked dump: its romfs in the game folder, none at the version folder's top)
+        fake_game(&v);
+        let game = v.path().join("builds").join("default");
+        std::fs::create_dir_all(&game).unwrap();
+        std::fs::rename(v.path().join("romfs"), game.join("romfs")).unwrap();
+        let (r, text) = b.run(&["data", "--json", "--language", "en-US", "--lists", "maps"]);
+        assert!(r.is_ok(), "{text}");
+        assert!(text.contains("FakeField_Adult"), "{text}");
+        // (a `.nup`'s build: its index in the organized game folder's data/, read rather than a dump's folder)
+        std::fs::remove_dir_all(game.join("romfs")).unwrap();
+        v.write("builds/default/data/image.bin", "x");
+        v.write("builds/default/data/longshot_romfs.idx", "not an index");
+        let (r, text) = b.run(&["data", "--lists", "maps"]);
+        assert!(r.is_err());
+        assert!(!text.contains("no game's files"), "the build's index is the one read: {text}");
+        // (both: a stale index left at the version folder's top, the build's own files: the build's are read)
+        std::fs::remove_dir_all(game.join("data")).unwrap();
+        fake_game(&v);
+        std::fs::rename(v.path().join("romfs"), game.join("romfs")).unwrap();
+        v.write("longshot_romfs.idx", "not an index");
+        let (r, text) = b.run(&["data", "--json", "--language", "en-US", "--lists", "maps"]);
+        assert!(r.is_ok(), "the build's files, not the stale index: {text}");
+        assert!(text.contains("FakeField_Adult"), "{text}");
+    }
+
+    #[test]
+    fn the_name_list_gives_each_line_its_own_hash() {
+        // (two names of one hash would be a collision: only one of them can be the game's)
+        let lines = super::FLAG_NAMES.lines().filter(|l| !l.starts_with('#') && !l.starts_with("name\t")).count();
+        assert!(lines > 10_000, "{lines}");
+        assert_eq!(super::flag_names().len(), lines);
     }
 
     #[test]

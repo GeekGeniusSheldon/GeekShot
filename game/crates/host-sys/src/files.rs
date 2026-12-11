@@ -167,23 +167,39 @@ pub fn atomic_write(path: &Path, data: &[u8]) -> bool {
     }
 }
 
-/// A change of the trust file (`trust.json`) asked of the builder, for a confined game that
-/// cannot write it: `Some(true)` kept, `Some(false)` refused or failed (the builder keeps only a narrowing, a grant
-/// taken back), `None` no builder (the game writes the file itself). Waits for the answer, at most 5 s.
+/// What the builder made of a change of the trust file ([`trust_set`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrustSet {
+    /// Kept.
+    Kept,
+    /// Refused or failed (the builder keeps only a narrowing, a grant taken back), or the profile has no copy of the mod.
+    Not,
+    /// Not made: the builder finds another copy of the mod in the profile than the one named (the mod was replaced
+    /// since), and left the file as it is.
+    Replaced,
+}
+
+/// A change of the trust file (`trust.json`) asked of the builder, for a confined game that cannot write it, in the
+/// entry of the mod's copy `from` (its `"from"`, the one the loader found): what came of it, `None` no builder (the
+/// game writes the file itself). The builder binds it to the copy it finds itself, and makes it only when that is
+/// `from`. Waits for the answer about 5 s from when the request is sent (`builder_link`'s `TRUST_CALL_WAIT`): a reply
+/// already queued when the wait wakes is taken, even one queued just past the 5 s.
 #[must_use]
-pub fn trust_set(id: &str, key: &str, value: &str) -> Option<bool> {
+pub fn trust_set(id: &str, key: &str, value: &str, from: &str) -> Option<TrustSet> {
     #[cfg(not(feature = "fake"))]
     {
-        let (i, k, v) = (crate::c_string(id), crate::c_string(key), crate::c_string(value));
-        // SAFETY: three NUL-terminated strings that outlive the call.
-        match unsafe { crate::ffi::hos_trust_set(i.as_ptr(), k.as_ptr(), v.as_ptr()) } {
+        let (i, k, v, f) = (crate::c_string(id), crate::c_string(key), crate::c_string(value), crate::c_string(from));
+        // SAFETY: four NUL-terminated strings that outlive the call.
+        match unsafe { crate::ffi::hos_trust_set(i.as_ptr(), k.as_ptr(), v.as_ptr(), f.as_ptr()) } {
             r if r < 0 => None,
-            r => Some(r == 1),
+            1 => Some(TrustSet::Kept),
+            2 => Some(TrustSet::Replaced),
+            _ => Some(TrustSet::Not),
         }
     }
     #[cfg(feature = "fake")]
     {
-        let _ = (id, key, value);
+        let _ = (id, key, value, from);
         None
     }
 }

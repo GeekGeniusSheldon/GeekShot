@@ -1049,5 +1049,21 @@
  "Sharper: a good floor at 1440p and above.": "Più nitido: un buon minimo da 1440p in su.",
  "Lets the renderer adjust the 3D resolution automatically between the configured minimum (50% by default) and 100% (92% with DLSS, FSR 4 and XeSS, whose 100% is their Native AA) when the GPU is busy, including with frame generation.": "Consente al renderer di regolare automaticamente la risoluzione 3D tra il minimo impostato (50% di default) e il 100% (92% con DLSS, FSR 4 e XeSS, il cui 100% è il loro Native AA) quando la GPU è sotto carico, anche con la generazione di frame.",
  "The frame rate Dynamic resolution holds, frame generation's frames not counted, never above the Game frame rate cap. Auto: the cap (with V-Sync, no higher than the display's refresh), or the display's refresh when Uncapped.": "Il frame rate che la risoluzione dinamica mantiene, senza contare i frame della generazione di frame, mai sopra il limite di frame rate del gioco. Auto: il limite (con V-Sync, non oltre la frequenza dello schermo), o senza limite la frequenza dello schermo.",
- "Game's own goes no lower than 50%, so Dynamic resolution stops at 50% here. 33% works with the other upscalers, 42% with all but NVIDIA DLSS.": "Quello del gioco non scende sotto il 50%, quindi la risoluzione dinamica qui si ferma al 50%. 33% funziona con gli altri upscaler, 42% con tutti tranne NVIDIA DLSS."
+ "Game's own goes no lower than 50%, so Dynamic resolution stops at 50% here. 33% works with the other upscalers, 42% with all but NVIDIA DLSS.": "Quello del gioco non scende sotto il 50%, quindi la risoluzione dinamica qui si ferma al 50%. 33% funziona con gli altri upscaler, 42% con tutti tranne NVIDIA DLSS.",
+ "Benchmark": "Benchmark",
+ "Benchmark settings": "Impostazioni del benchmark",
+ "Your settings": "Le tue impostazioni",
+ "Your own graphics settings, as they are now (V-Sync off and no frame rate cap, as for every benchmark).": "Le tue impostazioni grafiche, così come sono ora (V-Sync disattivato e nessun limite di fotogrammi, come per ogni benchmark).",
+ "The settings Run benchmark measures with: yours, or one of the presets for comparing PCs. A preset holds for the benchmark alone; every benchmark runs with V-Sync off and no frame rate cap.": "Le impostazioni con cui Avvia benchmark misura: le tue o uno dei preset per confrontare PC. Un preset vale solo per il benchmark; ogni benchmark gira con V-Sync disattivato e senza limite di fotogrammi.",
+ "Run benchmark": "Avvia benchmark",
+ "Run": "Avvia",
+ "The game starts again into a new game of its own (your saves are not opened), runs through the Market, Hyrule Field and Zora's Domain, then starts again into your game and shows the results. About three minutes.": "Il gioco riparte in una nuova partita a sé (i tuoi salvataggi non vengono aperti), attraversa la Piazza del Mercato, la Piana di Hyrule e il Dominio degli Zora, poi riparte nella tua partita e mostra i risultati. Circa tre minuti.",
+ "The game starts again into the benchmark, then back into your game. Unsaved progress is lost. Run it?": "Il gioco riparte nel benchmark, poi torna alla tua partita. I progressi non salvati andranno persi. Avviarlo?",
+ "Last results": "Ultimi risultati",
+ "Show": "Mostra",
+ "Shows the results of the last benchmark.": "Mostra i risultati dell'ultimo benchmark.",
+ "1280x720, with no upscaler and no frame generation. Your own settings are not changed.": "1280x720, senza upscaler e senza generazione di fotogrammi. Le tue impostazioni non cambiano.",
+ "1920x1080, with no upscaler and no frame generation. Your own settings are not changed.": "1920x1080, senza upscaler e senza generazione di fotogrammi. Le tue impostazioni non cambiano.",
+ "2560x1440, with no upscaler and no frame generation. Your own settings are not changed.": "2560x1440, senza upscaler e senza generazione di fotogrammi. Le tue impostazioni non cambiano.",
+ "3840x2160, with no upscaler and no frame generation. Your own settings are not changed.": "3840x2160, senza upscaler e senza generazione di fotogrammi. Le tue impostazioni non cambiano."
 }

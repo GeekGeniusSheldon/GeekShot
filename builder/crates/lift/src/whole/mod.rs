@@ -301,6 +301,109 @@ pub fn hot_split_of(gen_dir: &Path) -> Option<Option<BTreeSet<u64>>> {
     )
 }
 
+/// The preprocessor's spaces within a directive (and a CRLF line's carriage return).
+fn pp_space(c: char) -> bool {
+    matches!(c, ' ' | '\t' | '\x0b' | '\x0c' | '\r')
+}
+
+/// A C header as the preprocessor's first phases leave it (Clang's, which compiles it): a UTF-8 byte order mark at its
+/// start dropped; each line end one LF, read left to right as Clang reads the one after a splice's backslash (a CR and an
+/// LF together, either first, one line end; any other CR or LF one alone); line splices (a backslash, any spaces or tabs after it, then the line's end, LF or CRLF) joined in one
+/// pass (a backslash a splice leaves before a line's end is not spliced again); each comment (`/* */`, over as many lines
+/// as it spans, and `//`) a space; string and character literals as written.
+fn c_code(text: &str) -> String {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let mut ends = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\r' || c == '\n' {
+            chars.next_if(|&d| (d == '\r' || d == '\n') && d != c); // (a pair's second half: the same line end)
+            ends.push('\n');
+        } else {
+            ends.push(c);
+        }
+    }
+    let text = ends;
+    let mut spliced = String::with_capacity(text.len());
+    let mut rest = text.as_str();
+    while let Some(at) = rest.find('\\') {
+        spliced.push_str(&rest[..at]);
+        let after = &rest[at + 1..];
+        let line_end = after.trim_start_matches([' ', '\t', '\x0b', '\x0c']);
+        rest = match line_end.strip_prefix("\r\n").or_else(|| line_end.strip_prefix('\n')) {
+            Some(next) => next,
+            None => {
+                spliced.push('\\');
+                after
+            }
+        };
+    }
+    spliced.push_str(rest);
+    let text = spliced;
+    let (b, mut out, mut i) = (text.as_bytes(), Vec::new(), 0);
+    while i < b.len() {
+        match b[i] {
+            q @ (b'"' | b'\'') => {
+                let from = i;
+                i += 1;
+                while i < b.len() && b[i] != q && b[i] != b'\n' {
+                    i += if b[i] == b'\\' { 2 } else { 1 };
+                }
+                i = (i + 1).min(b.len());
+                out.extend_from_slice(&b[from..i]);
+            }
+            b'/' if b.get(i + 1) == Some(&b'*') => {
+                i = text[i + 2..].find("*/").map_or(b.len(), |e| i + 2 + e + 2);
+                out.push(b' ');
+            }
+            b'/' if b.get(i + 1) == Some(&b'/') => {
+                while i < b.len() && b[i] != b'\n' {
+                    i += 1;
+                }
+                out.push(b' ');
+            }
+            c => {
+                out.push(c);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8(out).unwrap_or_default()
+}
+
+/// The game module's ABI a runtime header speaks (rt/a64.h), read as the preprocessor's first phases leave it
+/// ([`c_code`]; its comments may name it): the name A64_MODULE_ABI used once in its code, by its one definition,
+/// `#define A64_MODULE_ABI <n>` (`#` or its digraph `%:`, the spaces a directive allows around it, `define` and the name),
+/// `<n>` a plain decimal number (no leading 0, which C reads as octal). None for anything else: no such definition, the
+/// name used anywhere else in the header's code (a second definition, in any branch, an `#undef`, a condition on it), or a
+/// value that is not a plain decimal number (an expression such as `3 - 1`, a suffix, parentheses), so that a check
+/// refuses the header rather than misread it.
+pub fn module_abi(a64_h: &str) -> Option<u32> {
+    const NAME: &str = "A64_MODULE_ABI";
+    let code = c_code(a64_h);
+    let ident = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
+    let mut uses = code
+        .match_indices(NAME)
+        .map(|(at, _)| at)
+        .filter(|&at| !ident(code[..at].chars().next_back()) && !ident(code[at + NAME.len()..].chars().next()));
+    let at = uses.next()?;
+    if uses.next().is_some() {
+        return None;
+    }
+    let line = &code[code[..at].rfind('\n').map_or(0, |n| n + 1)..code[at..].find('\n').map_or(code.len(), |e| at + e)];
+    let l = line.trim_start_matches(pp_space);
+    let l = l.strip_prefix('#').or_else(|| l.strip_prefix("%:"))?.trim_start_matches(pp_space);
+    let l = l.strip_prefix("define")?.strip_prefix(pp_space)?.trim_start_matches(pp_space);
+    let v = l.strip_prefix(NAME)?.strip_prefix(pp_space)?.trim_matches(pp_space);
+    (v.bytes().all(|c| c.is_ascii_digit()) && !v.starts_with('0')).then(|| v.parse().ok())?
+}
+
+/// The game module's ABI this builder's lift writes (its own rt/a64.h, [`files::RUNTIME`]).
+pub fn module_abi_here() -> u32 {
+    let h = files::RUNTIME.iter().find(|(n, _)| *n == "a64.h").map(|(_, t)| *t).unwrap_or_default();
+    module_abi(h).expect("rt/a64.h defines A64_MODULE_ABI")
+}
+
 /// The gen/ files a lift writes besides the units.
 const OTHER_FILES: &[&str] = &[
     "table.c",
@@ -984,17 +1087,23 @@ pub fn run(o: &LiftOptions, r: &Reporter) -> Result<LiftOutcome> {
     run_with(o, r).map(|(out, _)| out)
 }
 
+/// The game's image the lift reads, in `image`: its two files there, or the player told it is missing.
+pub fn image_there(image: &Path) -> Result<()> {
+    if !image.join("image.bin").is_file() || !image.join("image.json").is_file() {
+        return Err(Error::player(
+            "image_missing",
+            format!("The game's image is missing from {} (image.bin, image.json).", image.display()),
+        ));
+    }
+    Ok(())
+}
+
 /// The whole lift, and its [`Session`] when it was worked out (a lift done now; not one unchanged or restored), for
 /// [`Texts`].
 pub fn run_with(o: &LiftOptions, r: &Reporter) -> Result<(LiftOutcome, Option<Arc<Session>>)> {
     let t0 = Instant::now();
     r.stage(Stage::Lift, "Translating the game's code");
-    if !o.image.join("image.bin").is_file() || !o.image.join("image.json").is_file() {
-        return Err(Error::player(
-            "image_missing",
-            format!("The game's image is missing from {} (image.bin, image.json).", o.image.display()),
-        ));
-    }
+    image_there(&o.image)?;
     let differs = o.codegen.abi_differs();
     if !differs.is_empty() {
         // (a game module's IR has the runtime's fixed choices: builder/rt/a64_config.h)
@@ -1031,7 +1140,13 @@ pub fn run_with(o: &LiftOptions, r: &Reporter) -> Result<(LiftOutcome, Option<Ar
         r.log(format!("lift: taken from the store (key {})", &key[..12]));
         return Ok((described(&o.gen_dir, key, How::Restored, t0), None));
     }
-    let _ = std::fs::remove_file(o.gen_dir.join(KEY_FILE)); // (written last again: a lift that stops leaves none)
+    // (written last again: a lift that stops leaves none. One that cannot be taken out stops the lift here, before the
+    // header or a unit is touched: the last lift's key over this one's units would take them for the last lift's)
+    fsx::remove_file(&o.gen_dir.join(KEY_FILE))?;
+    // (and the runtime header, the module's ABI the compile checks, written after units.txt: a lift that stops before
+    // leaves none, never the last lift's header over the units this one has begun to replace. One that cannot be taken
+    // out stops the lift here, before a unit is written)
+    fsx::remove_file(&o.gen_dir.join("rt").join("a64.h"))?;
 
     let session = Session::new(o, image, &host, base, key.clone(), r)?;
     let s = &session;
@@ -1147,7 +1262,6 @@ pub fn run_with(o: &LiftOptions, r: &Reporter) -> Result<(LiftOutcome, Option<Ar
         ("functions.txt".into(), functions_text),
         (EDITS_FILE.into(), s.edits.list_text()),
     ];
-    out.extend(files::RUNTIME.iter().map(|(n, t)| (format!("rt/{n}"), (*t).to_string())));
     match &o.npdm {
         Some(p) => {
             let npdm =
@@ -1165,6 +1279,10 @@ pub fn run_with(o: &LiftOptions, r: &Reporter) -> Result<(LiftOutcome, Option<Ar
         fsx::remove_file(&o.gen_dir.join("profile_map.txt"))?;
     }
     out.push((UNITS_FILE.into(), units::list_text(&all)));
+    // (the runtime's files last, after units.txt: their a64.h says the module's ABI the compile checks the tree against
+    // (build-driver check_module_abi), so a lift stopped before the end leaves the last lift's header with the last
+    // lift's units, refused as a whole where the ABI changed, never this lift's header over the units of another ABI)
+    out.extend(files::RUNTIME.iter().map(|(n, t)| (format!("rt/{n}"), (*t).to_string())));
     mod_sites::write(&o.gen_dir, s.edits.mod_list.as_deref())?;
     for (name, text) in &out {
         fsx::write_if_changed(&o.gen_dir.join(name), text.as_bytes())?;

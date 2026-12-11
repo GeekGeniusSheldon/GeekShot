@@ -78,8 +78,10 @@ impl Toolchain {
     }
 
     /// `cargo <its arguments to be added>` in `dir` with this toolchain's environment and none of the PC's settings;
-    /// `flags` rustc's flags for the target (build scripts and proc macros get none, as `--target` is always given),
-    /// each one whole: `CARGO_ENCODED_RUSTFLAGS`, not `RUSTFLAGS`, which cargo splits at every space.
+    /// `flags` rustc's flags for the target (build scripts and proc macros are compiled with none, as `--target` is
+    /// always given, though a build script reads them in its `CARGO_ENCODED_RUSTFLAGS`: a `-Ctarget-cpu` there is the
+    /// cloth's kernels' CPU level), each one whole: `CARGO_ENCODED_RUSTFLAGS`, not `RUSTFLAGS`, which cargo splits at
+    /// every space.
     pub fn cargo(&self, dir: &Path, flags: &[String]) -> Command {
         let mut c = Command::new(self.rust.join("bin").join(exe("cargo")));
         c.current_dir(dir);

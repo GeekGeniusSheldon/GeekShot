@@ -1,7 +1,7 @@
 """Whether the pipeline cache's file is read at the start (gpu/vk/pcache_load.h, used by vk_draw.cpp's pcache_load_off), issue
-388: not read by default on Linux with NVIDIA's own driver, 20 GB of RAM or less and programs loaded at their create calls,
+388: not read by default on Linux with NVIDIA's own driver, no room for it in the RAM (ram_budget.h) and programs loaded at their create calls,
 where NVIDIA's own shader cache is on and its folder holds 512 MB or more; on Windows with NVIDIA's own driver and programs
-loaded at create, 20 GB of RAM or less, where %LOCALAPPDATA%/NVIDIA/GLCache holds 512 MB or more; read as before elsewhere;
+loaded at create, no room for it in the RAM, where %LOCALAPPDATA%/NVIDIA/GLCache holds 512 MB or more; read as before elsewhere;
 RX_VK_PCACHE_LOAD says either way. Read, too, where NVIDIA's cache may not grow to 4 GB (gpu/vk/nvidia_cache_limit.h: Windows'
 Shader Cache Size, 1 GB on the players' PCs whose caches sat at 1025 MB, or a smaller __GL_SHADER_DISK_CACHE_SIZE on Linux): a
 "warm" 1 GB cache drops the pipelines a start builds as it fills, and cannot answer them.
@@ -43,10 +43,11 @@ int main() {
     // the small PC: not read
     Choice c = choose(-1, false, true, true, pc16, M, 1200);
     NEED(!c.load && c.why == Why::kSmallPc, "16 GB, Linux NVIDIA, create, warm driver cache: not read");
-    NEED(!choose(-1, false, true, true, kSmallRamMb, M, kWarmMb).load, "at the limits: not read");
+    NEED(!choose(-1, false, true, true, 16384, M, kWarmMb).load, "16 GB, a warm cache: not read");
     NEED(needs_cache(-1, false, true, true, pc16), "the small PC looks at NVIDIA's cache");
     // read as before everywhere else
-    NEED(choose(-1, false, true, true, kSmallRamMb + 1, M, 1200).why == Why::kRam, "over 20 GB: read");
+    NEED(choose(-1, false, true, true, 24576, M, 1200).why == Why::kRam, "24 GB has room for it: read");
+    NEED(choose(-1, false, true, true, 16384, M, 1200, false, 0, 300).why == Why::kRam, "16 GB, a small file: read");
     NEED(choose(-1, false, true, true, 0, M, 1200).why == Why::kRam, "RAM not known: read");
     NEED(choose(-1, false, true, false, pc16, M, 1200).why == Why::kNotLinuxNvidia, "Windows, AMD, Intel, NVK: read");
     NEED(choose(-1, false, false, true, pc16, M, 1200).why == Why::kStart, "programs loaded before the title: read");
@@ -68,7 +69,7 @@ int main() {
     // Windows with NVIDIA's own driver: not read on a small PC where its GLCache folder is warm (Linux's RAM rule)
     c = choose(-1, false, true, false, pc16, M, 1200, true);
     NEED(!c.load && c.why == Why::kWindowsNvidia, "Windows NVIDIA, 16 GB, create, warm GLCache: not read");
-    NEED(!choose(-1, false, true, false, kSmallRamMb, M, kWarmMb, true).load, "Windows NVIDIA at the limits: not read");
+    NEED(!choose(-1, false, true, false, 16384, M, kWarmMb, true).load, "Windows NVIDIA, 16 GB, a warm cache: not read");
     NEED(choose(-1, false, true, false, 32000, M, 1200, true).why == Why::kRam, "Windows NVIDIA with 32 GB: read");
     NEED(choose(-1, false, true, false, 0, M, 1200, true).why == Why::kRam, "Windows NVIDIA, RAM not known: read");
     NEED(needs_cache(-1, false, true, false, pc16, true) && !needs_cache(-1, false, true, false, 32000, true) &&
@@ -104,6 +105,9 @@ int main() {
 ADAPTER = r'''
 #include "pcache_load.h"
 #include "nvidia_cache_limit.h"
+#include "pipeline_cache_file.h"
+using mkwvk::PipelineCacheFile;
+#include <algorithm>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
@@ -158,6 +162,10 @@ void logf(const char* fmt, ...) {
     va_end(a);
     std::printf("\n");
 }
+#include "ram_total_mb.inc"
+// (the cache folder: c/ in the case's folder; the file's size read by the real PipelineCacheFile::size_of)
+static std::string cache_path(const char* name) { return std::string("c/") + name; }
+#include "pcache_file_mb.inc"
 #include "pcache_load_off.inc"
 int main() {
     if (const char* d = getenv("FAKE_DRIVER"); d && !std::strcmp(d, "nvk")) dev.driver_id = VK_DRIVER_ID_MESA_NVK;
@@ -183,8 +191,11 @@ def check_source(src):
             ('#include "pcache_load.h"', "vk_draw.cpp does not include pcache_load.h"),
             ("dev.driver_id == VK_DRIVER_ID_NVIDIA_PROPRIETARY", "NVIDIA's own driver is not told apart (NVK has Mesa's cache)"),
             ("pcache_load::choose(sw, preparing, at_create, linux_nvidia, ram_mb, cache.cache,\n"
-             "                                                               cache.bytes >> 20, windows_nvidia, limit_mb)",
-             "pcache_load_off does not decide through the rule (with Windows NVIDIA's arm and NVIDIA's cache limit)"),
+             "                                                               cache.bytes >> 20, windows_nvidia, limit_mb, file_mb)",
+             "pcache_load_off does not decide through the rule (with Windows NVIDIA's arm, NVIDIA's cache limit and the file's size)"),
+            ("pcache_load::needs_cache(sw, preparing, at_create, linux_nvidia, ram_mb, windows_nvidia, file_mb)",
+             "pcache_load_off does not ask whether to look at NVIDIA's cache with the file's own size"),
+            ("pcache_file_mb()", "pcache_load_off does not measure the file (the review of #3370: not kFileMb always)"),
             ("looked ? nvidia_limit()", "pcache_load_off does not ask for NVIDIA's cache limit where it looks at the cache"),
             ('pcache_load::nvidia_cache_windows(getenv("LOCALAPPDATA")', "Windows does not look at NVIDIA's GLCache folder"),
             ("return !choice.load;", "pcache_load_off does not return the rule's answer"),
@@ -245,9 +256,14 @@ def cases():
         ("larger-parent", dict(HOME="h", FAKE_RAM_MB="15757", FAKE_CGROUP_MB="32768"),
          {"h/" + nv: MB600}, [], 10, ["not read", "15757 MB"], []),
         ("plenty-of-capacity", dict(HOME="h", FAKE_RAM_MB="32000", FAKE_CGROUP_MB="30000"),
-         {"h/" + nv: MB600}, [], 11, ["30000 MB", "more than 20 GB"], ["MB in"]),
+         {"h/" + nv: MB600}, [], 11, ["30000 MB", "has room for it"], ["MB in"]),
         ("limited-forced", dict(HOME="h", FAKE_RAM_MB="32000", FAKE_CGROUP_MB="9216", RX_VK_PCACHE_LOAD="1"),
          {"h/" + nv: MB600}, [], 11, ["RX_VK_PCACHE_LOAD=1"], ["MB in"]),
+        ("file-fits", dict(HOME="h", FAKE_RAM_MB="18000"), {"h/" + nv: MB600, "c/longshot_vk_pipelines.bin": MB600}, [], 11,
+         ["read", "has room for it", "the file 600 MB"], ["not read", "MB in"]),
+        ("file-big", dict(HOME="h", FAKE_RAM_MB="18000"), {"h/" + nv: MB600, "c/longshot_vk_pipelines.bin": 1000 << 20}, [], 10,
+         ["not read", "the file 1000 MB"], []),
+        ("no-file", dict(HOME="h", FAKE_RAM_MB="18000"), {"h/" + nv: MB600}, [], 10, ["not read", "no file"], []),
         ("start", dict(small, HOME="h", FAKE_AT_CREATE="0"), {"h/" + nv: MB600}, [], 11, ["before the title"], ["MB in"]),
         ("prepare", dict(small, HOME="h", LONGSHOT_PREPARE_ONLY="1"), {"h/" + nv: MB600}, [], 11, ["--prepare-shaders"], ["MB in"]),
         ("switch-on", dict(small, HOME="h", RX_VK_PCACHE_LOAD="1"), {"h/" + nv: MB600}, [], 11, ["RX_VK_PCACHE_LOAD=1"],
@@ -270,7 +286,7 @@ def windows_cases():
         ("win-10gb", dict(small, LOCALAPPDATA="l", FAKE_LIMIT_MB="10240"), {"l/" + gl: MB600}, [], 10,
          ["not read", "up to 10240 MB"], []),
         ("win-32gb", dict(LOCALAPPDATA="l", FAKE_RAM_MB="32000"), {"l/" + gl: MB600}, [], 11,
-         ["read", "more than 20 GB", "32000 MB of RAM"], ["MB in"]),
+         ["read", "has room for it", "32000 MB of RAM"], ["MB in"]),
         ("win-ram-unknown", dict(LOCALAPPDATA="l"), {"l/" + gl: MB600}, [], 11, ["read", "RAM not known"], ["MB in"]),
         ("win-cold", dict(small, LOCALAPPDATA="l"), {"l/" + gl: 64 << 20}, [], 11, ["read", "nearly empty", "64 MB in"], []),
         ("win-none", dict(small, LOCALAPPDATA="l"), {}, ["l"], 11, ["nearly empty", "0 MB in"], []),
@@ -290,6 +306,13 @@ def windows_cases():
          ["RX_VK_PCACHE_LOAD=1"], ["MB in"]),
         ("win-switch-off", dict(LOCALAPPDATA="l", FAKE_RAM_MB="32000", RX_VK_PCACHE_LOAD="0"), {}, ["l"], 10,
          ["not read", "RX_VK_PCACHE_LOAD=0"], ["MB in", "reads it"]),
+        # (the file's own size: 18000 MB of RAM leaves 848 MB for it after the modules (ram_budget.h); with no file there,
+        # what a preparation leaves, 1400 MB)
+        ("win-file-fits", dict(LOCALAPPDATA="l", FAKE_RAM_MB="18000"), {"l/" + gl: MB600, "c/longshot_vk_pipelines.bin": MB600}, [], 11,
+         ["read", "has room for it", "the file 600 MB"], ["not read", "MB in"]),
+        ("win-file-big", dict(LOCALAPPDATA="l", FAKE_RAM_MB="18000"), {"l/" + gl: MB600, "c/longshot_vk_pipelines.bin": 1000 << 20}, [], 10,
+         ["not read", "the file 1000 MB"], []),
+        ("win-no-file", dict(LOCALAPPDATA="l", FAKE_RAM_MB="18000"), {"l/" + gl: MB600}, [], 10, ["not read", "no file"], []),
     ]
 
 
@@ -380,6 +403,12 @@ def main():
         subprocess.run([args.cxx, *flags, str(cpp), "-o", str(exe)], check=True)
         subprocess.run([str(exe)], check=True)
         (tmp / "pcache_load_off.inc").write_text(fn, encoding="utf-8")
+        (tmp / "pcache_file_mb.inc").write_text(
+            function((ROOT / "gpu/vk/vk_draw.cpp").read_text(encoding="utf-8"), "static uint32_t pcache_file_mb() {"),
+            encoding="utf-8")
+        # (the RAM as every RAM rule reads it: vk_programs.cpp's ram_total_mb, with the same stand-ins)
+        progs = (ROOT / "gpu/vk/vk_programs.cpp").read_text(encoding="utf-8")
+        (tmp / "ram_total_mb.inc").write_text(function(progs, "uint32_t ram_total_mb() {"), encoding="utf-8")
         cpp, exe = tmp / "adapter.cpp", tmp / "adapter.exe"
         cpp.write_text(ADAPTER, encoding="utf-8")
         subprocess.run([args.cxx, *flags, "-I", str(tmp), "-include", str(ROOT / "gpu/vk/compat/longshot_env.h"), str(cpp),

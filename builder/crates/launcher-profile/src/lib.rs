@@ -30,7 +30,7 @@ mod mods;
 pub use edit::{EDIT_LOCK, EditGuard, LockError, WAIT as EDIT_WAIT, edit_lock};
 pub use mods::{ModsError, UNSAFE_TIER, set_mods};
 
-pub use file::{Error, FILE_MAX, Profile, Upscaler, VERSION, write_in_place};
+pub use file::{Error, FILE_MAX, Profile, Upscaler, VERSION, write_in_place, write_in_place_if};
 pub use in_place::{InPlace, KEPT_MAX, open_in_place, replace_in_place, write_file_in_place, write_file_in_place_by};
 /// A value as the file has it ([`Profile::raw`], [`Profile::put`]).
 pub use serde_json::value::RawValue;

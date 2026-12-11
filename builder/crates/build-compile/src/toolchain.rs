@@ -237,20 +237,22 @@ fn missing_v3_of_cpuinfo() -> Vec<&'static str> {
     missing_v3(true, |f| flags.contains(&f))
 }
 
-/// Whether the CPU this program runs on has every feature of [`V3`] its OS has enabled (cpuid and XCR0, as Rust's
-/// `is_x86_feature_detected!` reads them; LAHF-SAHF, which it cannot ask, is taken as there): `from-source` makes no
-/// x86-64-v3 third-party set for a CPU that could not use it.
+/// Whether the CPU this program runs on has every feature of [`V3`] its OS has enabled ([`this_cpu_level`]):
+/// `from-source` makes no x86-64-v3 third-party set for a CPU that could not use it.
 pub fn this_cpu_has_v3() -> bool {
+    this_cpu_level() == "x86-64-v3"
+}
+
+/// The x86-64 level of the CPU this program runs on, as its OS has enabled it (cpuid and XCR0, as Rust's
+/// `is_x86_feature_detected!` reads them; LAHF-SAHF, which it cannot ask, is taken as there), capped at x86-64-v3:
+/// `x86-64-v3` with every feature of [`V3`], else `x86-64-v2` with every one of its first [`V2_LEN`], else `x86-64`.
+/// A level by name, never `native`: `from-source` compiles the cloth's kernels for it, and the name keys that build.
+pub fn this_cpu_level() -> &'static str {
     #[cfg(target_arch = "x86_64")]
     {
         use std::arch::is_x86_feature_detected as d;
-        d!("cmpxchg16b")
-            && d!("popcnt")
-            && d!("sse3")
-            && d!("sse4.1")
-            && d!("sse4.2")
-            && d!("ssse3")
-            && d!("avx")
+        let v2 = d!("cmpxchg16b") && d!("popcnt") && d!("sse3") && d!("sse4.1") && d!("sse4.2") && d!("ssse3");
+        let v3 = d!("avx")
             && d!("avx2")
             && d!("bmi1")
             && d!("bmi2")
@@ -258,11 +260,18 @@ pub fn this_cpu_has_v3() -> bool {
             && d!("fma")
             && d!("lzcnt")
             && d!("movbe")
-            && d!("xsave")
+            && d!("xsave");
+        if v2 && v3 {
+            "x86-64-v3"
+        } else if v2 {
+            "x86-64-v2"
+        } else {
+            "x86-64"
+        }
     }
     #[cfg(not(target_arch = "x86_64"))]
     {
-        false
+        "x86-64"
     }
 }
 

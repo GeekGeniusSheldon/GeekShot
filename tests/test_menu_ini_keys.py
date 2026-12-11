@@ -26,6 +26,8 @@ FROZEN = {   # (a key: the value its row saves, as players' files hold them)
     "astc_as_rgba8": "&opts.astc_rgba8",
     "audio_output": "&opts.audio_output",
     "autosave:": "&opts.transition_autosave",
+    "benchmark_has_results": "game:BENCHMARK",   # (#2501: hidden, whether Last results shows)
+    "benchmark_preset": "game:BENCHMARK",   # (#2501: the Benchmark system mod's settings for Run benchmark)
     "button_prompts": "&opts.prompts",
     "camera_speed": "&opts.camera_speed",
     "colour_vision": "&opts.colour_vision",
@@ -480,6 +482,8 @@ RETIRED = {
     # The old Rayleigh keys did not drive the combined scattering control.
     "fog_ground_rayleigh": FROZEN["fog_ground_rayleigh"],   # (a key a line: longshot-game's settings_now test reads them)
     "fog_sky_rayleigh": FROZEN["fog_sky_rayleigh"],
+    # #2843's fixed render target hold, replaced by the dynamic hold (RX_VK_DYNAMIC_TARGET_POOL_HOLD, a switch)
+    "target_pool_hold": FROZEN["target_pool_hold"],
 }
 # (the system mods' rows that save no line: the cheats mod's rows, which hold for the run only (game/mods/cheats
 # settings.rs PER_RUN), and the HUD's Reset button)

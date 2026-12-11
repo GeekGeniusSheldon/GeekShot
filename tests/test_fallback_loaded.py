@@ -35,7 +35,7 @@ def check_source():
     # (both starts ask for the fallback programs, and make the compute pipelines of what they are given)
     draw = (ROOT / "gpu/vk/vk_draw.cpp").read_text(encoding="utf-8")
     for head, call in (("void precompile_at_create(void (*progress)(size_t done, size_t total)) {", "}, false, true);"),
-                       ("void precompile_run(void (*progress)(size_t done, size_t total)) {", "}, plan.all, true);")):
+                       ("void precompile_run(void (*progress)(size_t done, size_t total)) {", "}, plan.all, true, programs_start_over);")):
         at = draw.index(head)
         body = draw[at:draw.index("\n}\n", at)]
         if call not in body or "fallbacks.push_back(&p);" not in body or "fallback_compute_pipelines(" not in body:

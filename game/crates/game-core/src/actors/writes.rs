@@ -69,8 +69,10 @@ impl WriteKinds {
     /// Link's air peak set to his y (`crate::player::reset_air_peak_of`): his, by his address only; a separate request
     /// as a hit is, never merged with a setter or another reset.
     pub const AIR_PEAK: Self = Self(1 << 6);
+    /// The position set exactly (with POS): the actor's own direct set, no sweep, shown from its second update on.
+    pub const EXACT: Self = Self(1 << 7);
     /// Every kind.
-    pub const ALL: Self = Self(0x7f);
+    pub const ALL: Self = Self(0xff);
 
     /// The bits.
     #[must_use]
@@ -148,6 +150,9 @@ pub struct ActorWrite {
     pub shown: Option<bool>,
     /// Link's air peak set to his y: for his address only.
     pub air_peak: bool,
+    /// The position set exactly: the actor's own direct set (no sweep, no collision, its velocity kept), shown from its
+    /// second update on; with `pos` only.
+    pub exact: bool,
     /// Who asked for a hit (0: no one in particular): [`WriteQueue::cancel_hits`] takes back only that one's.
     pub tag: u32,
 }
@@ -156,7 +161,18 @@ impl ActorWrite {
     /// A write of nothing yet, to `target`.
     #[must_use]
     pub const fn new(target: WriteTarget) -> Self {
-        Self { target, life: None, damage: None, pos: None, rot: None, vel: None, shown: None, air_peak: false, tag: 0 }
+        Self {
+            target,
+            life: None,
+            damage: None,
+            pos: None,
+            rot: None,
+            vel: None,
+            shown: None,
+            air_peak: false,
+            exact: false,
+            tag: 0,
+        }
     }
 
     /// The fields it sets.
@@ -175,6 +191,7 @@ impl ActorWrite {
         set(self.shown.is_some(), WriteKinds::SHOWN);
         set(self.damage.is_some(), WriteKinds::DAMAGE);
         set(self.air_peak, WriteKinds::AIR_PEAK);
+        set(self.exact && self.pos.is_some(), WriteKinds::EXACT);
         k
     }
 }
@@ -673,6 +690,10 @@ impl WriteQueue {
         };
         let e = &mut self.pending[slot].e;
         e.what |= what.bits();
+        if w.pos.is_some() {
+            // (how the position is set is the latest position write's: an ordinary move after an exact one is a move)
+            e.what = (e.what & !WriteKinds::EXACT.bits()) | (what.bits() & WriteKinds::EXACT.bits());
+        }
         if let Some(v) = w.life {
             e.value = v;
         }
@@ -727,6 +748,11 @@ impl ActorList {
         let whole = a.pos.is_some() && a.rot.is_some() && super::has(Location::actors_bodySetTransform);
         if what.contains(WriteKinds::POS)
             && !(features.contains(Features::WRITE_POS) && (controller.is_some() || (body.is_some() && whole)))
+        {
+            return false;
+        }
+        if what.contains(WriteKinds::EXACT)
+            && !(what.contains(WriteKinds::POS) && features.contains(Features::WRITE_POS_EXACT) && controller.is_some())
         {
             return false;
         }
@@ -917,6 +943,10 @@ fn turner(actor: u64) -> Option<u64> {
 /// the main rigid body's transform with its own rotation now, or with the rotation of the same write (one call, made
 /// by [`write_rot`]).
 fn write_pos(g: &mut GuestCtx<'_>, e: &WriteEntry) -> bool {
+    if WriteKinds(e.what).contains(WriteKinds::EXACT) {
+        let Some(arg) = below_stack(g, &[e.pos[0], e.pos[1], e.pos[2], 0.0]) else { return false };
+        return call::actors::set_position_direct(g, e.actor, arg).is_ok();
+    }
     if let Some(c) = super::controller(e.actor) {
         let Some(arg) = below_stack(g, &[e.pos[0], e.pos[1], e.pos[2], 0.0]) else { return false };
         return call::actors::cct_change_position(g, c, arg).is_ok();
@@ -1107,6 +1137,17 @@ mod tests {
     }
 
     #[test]
+    fn an_exact_position_is_its_own_kind_and_only_with_a_position() {
+        let h = Handle { id: 1, generation: 1 };
+        let exact = ActorWrite { pos: Some([1.0, 2.0, 3.0]), exact: true, ..ActorWrite::new(WriteTarget::Listed(h)) };
+        assert_eq!(exact.kinds(), WriteKinds::POS | WriteKinds::EXACT);
+        let alone = ActorWrite { exact: true, ..ActorWrite::new(WriteTarget::Listed(h)) };
+        assert!(alone.kinds().is_empty(), "exact without a position is nothing");
+        let moved = ActorWrite { pos: Some([1.0, 2.0, 3.0]), ..ActorWrite::new(WriteTarget::Listed(h)) };
+        assert_eq!(moved.kinds(), WriteKinds::POS, "left out: the controller's move");
+    }
+
+    #[test]
     fn a_life_write_is_made_at_its_actors_update_held_to_the_maximum() {
         world();
         put_actor(0, 1);
@@ -1213,6 +1254,35 @@ mod tests {
     fn peak_sampled(k: u64) -> Option<f32> {
         crate::player::seen(actor(k));
         crate::player::air_peak(actor(k))
+    }
+
+    /// Two position writes before the actor's update: how it is set is the latest's (exact then ordinary: a move;
+    /// ordinary then exact: exact), and the position the latest's.
+    #[test]
+    fn the_latest_position_write_says_whether_it_is_exact() {
+        link_with_air_peak();
+        let list = listed(&[0]);
+        let link = WriteTarget::Address(actor(0));
+        let exact = ActorWrite { pos: Some([1.0, 2.0, 3.0]), exact: true, ..ActorWrite::new(link) };
+        let moved = ActorWrite { pos: Some([4.0, 5.0, 6.0]), ..ActorWrite::new(link) };
+        for (writes, want, pos) in [
+            ([exact, moved], WriteKinds::POS, [4.0, 5.0, 6.0]),
+            ([moved, exact], WriteKinds::POS | WriteKinds::EXACT, [1.0, 2.0, 3.0]),
+        ] {
+            let mut q = queue();
+            let mut published = Published::default();
+            assert_eq!(
+                q.writes(&list, features(), &writes, &mut |t| {
+                    published.0.push(t);
+                    true
+                }),
+                2
+            );
+            let table = published.0[0].as_deref().unwrap();
+            assert_eq!(table.n, 1, "merged into one write");
+            let e = table.entries()[0];
+            assert_eq!((WriteKinds(e.what), e.pos), (want, pos));
+        }
     }
 
     /// A reset accepted while a move for Link is published, and his update takes the move from that table before the

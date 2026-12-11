@@ -33,8 +33,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # (python -I leaves the check's own folder off the path)
 from srccut import between, block  # noqa: E402
+import check_libs  # noqa: E402
 
-RUN_ALL_ARGS = ["--cxx", "{cxx}", "--headers", "{spirv_headers}", "--spirv-val", "{spirv_val}"]
+RUN_ALL_ARGS = ["--cxx", "{cxx}", "--headers", "{spirv_headers}", "--spirv-val", "{spirv_val}", "--lib", "{lib:sirit}"]
 # (spirv-val: SPIRV-Tools comes with the Linux runner's packages, not on Windows)
 RUN_ALL_SKIP = {"windows": "needs spirv-val: checked on Linux"}
 
@@ -435,7 +436,10 @@ def emitted(a, src, tmp):
     sirit = src / "gpu/vk/sirit"
     inc = [f"-I{sirit / 'include'}", f"-I{sirit / 'src'}", f"-I{a.headers}", f"-I{(src / HEADER).parent}"]
     objects = []
-    for k, unit in enumerate(sorted((sirit / "src").rglob("*.cpp"))):
+    for k, unit in enumerate(check_libs.inputs("sirit", a.cxx, a.headers, given=a.lib, tree=src)):
+        if not unit.endswith(".cpp"):   # (the library, tests/check_libs.py's)
+            objects.append(Path(unit))
+            continue
         objects.append(tmp / f"sirit{k}.o")
         subprocess.run([a.cxx, "-std=c++20", "-O1", "-c", *inc, str(unit), "-o", str(objects[-1])], check=True)
     exes = {}
@@ -503,6 +507,7 @@ def main():
                     help="SPIRV-Headers' include folder (spirv/unified1/spirv.hpp11)")
     ap.add_argument("--spirv-val", default="spirv-val")
     ap.add_argument("--source", type=Path, default=ROOT)
+    ap.add_argument("--lib", help="libsirit.a for this checkout (tests/check_libs.py; built here when not given)")
     a = ap.parse_args()
     src = a.source
     emitter = (src / EMITTER).read_text(encoding="utf-8")

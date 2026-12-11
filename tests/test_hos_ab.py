@@ -185,6 +185,7 @@ static void parser(void) {
     const int lines = loglines;
     CHECK(!hos_ab_setup(NULL, T0) && !hos_ab_setup("", T0) && loglines == lines);   /* (unset: nothing said) */
     CHECK(!hos_ab_setup("HOS_X=1,0", T0) && hos_ab_side() == -1 && hos_ab_frame(T0, T0 + S(30)) == -1);
+    CHECK(!hos_ab_setup("HOS_X=off", T0) && !hos_ab_names("HOS_X", 0));   /* (a plan refused names nothing) */
     CHECK(hos_ab_tick(T0 + S(30)) == INT64_MAX && hos_ab_side() == -1);
 }
 
@@ -193,6 +194,13 @@ static void schedule(void) {
     ab_reset();
     CHECK(hos_ab_setup("HOS_COLLECT_WIDE=0,3,20", T0) && strstr(logbuf, "HOS_COLLECT_WIDE alternates every 3.0 s"));
     CHECK(hos_ab_side() == -1);
+    int named_value = -1;
+    CHECK(hos_ab_names("HOS_COLLECT_WIDE", &named_value) && named_value == 0 && !hos_ab_names("HOS_COLLECT_WID", 0) &&
+          !hos_ab_names("HOS_COLLECT_WIDER", 0));
+    /* (the plan kept, its thread not started: hos_ab_start clears on, and no A/B runs) */
+    __atomic_store_n(&ab.on, 0, __ATOMIC_RELEASE);
+    CHECK(!hos_ab_names("HOS_COLLECT_WIDE", 0));
+    __atomic_store_n(&ab.on, 1, __ATOMIC_RELEASE);
     fake_now = T0;
     CHECK(hos_ab_tick(T0) == T0 + S(20));
     CHECK(hos_ab_tick(T0 + S(19.999)) == T0 + S(20) && hos_ab_side() == -1);
@@ -343,6 +351,10 @@ BROKEN_C = [
 ]
 # (the switches wired to hos_ab_value, one a line in name order, each with why a flip between two of its reads is safe)
 WIRED = {
+    # (read at each walk of the write marks: every page marked before the walk is found, in the same order, either way, and
+    # no mark is lost; the writers set the groups' bytes whatever it is, so a walk with it on after walks without it reads
+    # the groups those left set once, for nothing: tests/test_collect_summary.py)
+    "HOS_COLLECT_SUMMARY": "host/rx_backend.c",
     # (read at each walk of the write marks; the pages found, their order and the marks cleared are the same either way)
     "HOS_COLLECT_WIDE": "host/rx_backend.c",
     # (read at each barrier sleep and each OR's wake; the game's loop looks at its masks again after a wait or a sleep alike,

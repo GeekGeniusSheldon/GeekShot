@@ -83,6 +83,7 @@ void make_dummies() {}
 void make_depth_dummies() {}
 void tex_desc_memo_begin_recording() {}   // (vk_draw.cpp: the memos a recording begins afresh, none kept here)
 void pipe_fast_begin_recording() {}
+void pipelines_undrawn_tick() {}
 void cmd_fast_begin_recording() {}
 void desc_span_fast_begin_recording() {}
 void ubo_ssbo_fast_begin_recording() {}

@@ -168,5 +168,11 @@
  "unsafe": "небезопасный",
  "Loads last": "Загружается последним",
  "Your mods load top to bottom, after the built-in ones. A lower mod wins a file two mods have.": "Ваши моды загружаются сверху вниз, после встроенных. Если файл есть у двух модов, побеждает нижний.",
- "Mods marked Loads last stay at the bottom.": "Моды с пометкой «Загружается последним» остаются внизу."
+ "Mods marked Loads last stay at the bottom.": "Моды с пометкой «Загружается последним» остаются внизу.",
+ "Can restart the game into Longshot's benchmark and end the benchmark's run": "Может перезапустить игру в бенчмарк Longshot и завершить его прогон",
+ "Previous page": "Предыдущая страница",
+ "Next page": "Следующая страница",
+ "Page {n} of {all}": "Страница {n} из {all}",
+ "1 mod did not load. See why in the Mods tab.": "Не загрузился 1 мод. Причина на вкладке «Моды».",
+ "{n} mods did not load. See why in the Mods tab.": "Не загрузились моды: {n}. Причина на вкладке «Моды»."
 }

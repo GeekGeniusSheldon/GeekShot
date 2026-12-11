@@ -168,5 +168,11 @@
  "unsafe": "niebezpieczne",
  "Loads last": "Ładowany na końcu",
  "Your mods load top to bottom, after the built-in ones. A lower mod wins a file two mods have.": "Twoje mody ładują się od góry do dołu, po wbudowanych. Gdy dwa mody mają ten sam plik, wygrywa ten niżej.",
- "Mods marked Loads last stay at the bottom.": "Mody oznaczone „Ładowany na końcu” zostają na dole."
+ "Mods marked Loads last stay at the bottom.": "Mody oznaczone „Ładowany na końcu” zostają na dole.",
+ "Can restart the game into Longshot's benchmark and end the benchmark's run": "Może ponownie uruchomić grę w benchmarku Longshot i zakończyć jego przebieg",
+ "Previous page": "Poprzednia strona",
+ "Next page": "Następna strona",
+ "Page {n} of {all}": "Strona {n} z {all}",
+ "1 mod did not load. See why in the Mods tab.": "Nie wczytano 1 moda. Powód: karta Mody.",
+ "{n} mods did not load. See why in the Mods tab.": "Nie wczytano modów: {n}. Powód: karta Mody."
 }

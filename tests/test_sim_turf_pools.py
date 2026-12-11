@@ -4,7 +4,6 @@ python -I -B tests/test_sim_turf_pools.py [--cxx clang++]
 """
 # SPDX-License-Identifier: GPL-3.0-or-later
 import argparse
-import concurrent.futures
 import os
 import subprocess
 import sys
@@ -13,8 +12,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # (python -I leaves the check's own folder off the path)
 from srccut import block  # noqa: E402
+import check_libs  # noqa: E402
+import fixture_build  # noqa: E402
 
-RUN_ALL_ARGS = ["--cxx", "{cxx}"]
+RUN_ALL_ARGS = ["--cxx", "{cxx}", "--lib", "{lib:recompiler_ir}"]
 
 ROOT = Path(__file__).resolve().parents[1]
 VK = ROOT / "gpu" / "vk"
@@ -30,22 +31,18 @@ def cut_switch(folder):
     (folder / "sim_turf_pools_cut.inc").write_text(text, encoding="utf-8")
 
 
-def build_and_run(cxx):
-    sources = sorted((VK / "eden" / "shader_recompiler" / "frontend" / "ir").glob("*.cpp"))
+def build_and_run(cxx, lib=None):
     flags = ["-std=c++20", "-include", ENV_ON_H, "-O1", "-D_CRT_SECURE_NO_WARNINGS", "-DMKWVK_INCLUDES=2"]
     for header in ("algorithm", "cstdio", "cstdlib", "cstring", "functional", "string", "vector"):
         flags += ["-include", header]
-    flags += ["-I" + str(p) for p in (VK / "compat", ROOT / "gpu" / "compat", VK / "eden", ROOT / "gpu" / "third_party" / "suyu")]
+    flags += ["-I" + str(p) for p in (VK / "compat", ROOT / "gpu" / "compat", VK / "eden")]
     with tempfile.TemporaryDirectory(prefix="sim-turf-pools-") as temp:
         folder = Path(temp)
         cut_switch(folder)
-        sources = [ROOT / "tests" / "sim_turf_pools_ir.cpp", *sources]
-        objs = [folder / ("%03d.o" % i) for i in range(len(sources))]
-        with concurrent.futures.ThreadPoolExecutor(os.cpu_count() or 2) as pool:
-            list(pool.map(lambda job: subprocess.run([cxx, *flags, "-I" + str(folder), "-c", str(job[0]), "-o", str(job[1])],
-                                                     check=True), zip(sources, objs)))
         exe = folder / "fixture.exe"
-        subprocess.run([cxx, *map(str, objs), "-o", str(exe)], check=True)
+        lib = check_libs.inputs("recompiler_ir", cxx, given=lib)
+        fixture_build.build_fixture(cxx, [*flags, "-I" + str(folder)], [ROOT / "tests" / "sim_turf_pools_ir.cpp"], exe,
+                                    libs=lib)
         for mode, value in (("stock", None), ("on", None), ("off", "0"), ("no-push", None), ("too-few-push", None)):
             env = {k: v for k, v in os.environ.items() if k != "RX_VK_SIM_TURF_POOLS"}
             env["PATH"] = str(Path(cxx).resolve().parent) + os.pathsep + env.get("PATH", "")
@@ -101,9 +98,10 @@ def wiring():
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--cxx", default="clang++")
+    p.add_argument("--lib", help="librecompiler_ir.a (tests/check_libs.py; built here when not given)")
     a = p.parse_args()
     wiring()
-    build_and_run(a.cxx)
+    build_and_run(a.cxx, a.lib)
     print("PASS: simulated turf's lists made larger")
 
 

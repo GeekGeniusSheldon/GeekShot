@@ -76,7 +76,7 @@ def mark_macro():
     start = header.index("#define A64_DIRTY_AT(a)")
     end = header.index("#endif", header.index("#else\n#define A64_MARK(a, n)", start)) + len("#endif")
     # (the marks by the name the lift runtime's own C gives them: the fixture defines a64_dirty)
-    return "extern uint8_t a64_dirty[A64_DIRTY_PAGES];\n#define A64_DIRTY a64_dirty\n" + header[start:end]
+    return "extern uint8_t a64_dirty[];\n#define A64_DIRTY a64_dirty\n" + header[start:end]
 
 
 HOS_H = r'''
@@ -89,6 +89,7 @@ typedef struct { uint64_t x[32]; } Ctx;
 extern uint8_t *A64_MEM;
 #define A64_PTR(a) (A64_MEM + (uint64_t)(a))
 #define A64_DIRTY_PAGES (WINDOW >> 12)
+#define A64_DIRTY_SUM_SHIFT 8   /* (the marks' summary after them: builder/rt/a64_config.h's) */
 #define HOS_GUEST_SPACE WINDOW
 #define HOS_SPACE_END WINDOW
 @MARK@
@@ -115,7 +116,7 @@ FIXTURE = r'''
 #include <string.h>
 #include "hos.h"
 uint8_t *A64_MEM;
-uint8_t a64_dirty[A64_DIRTY_PAGES];
+uint8_t a64_dirty[A64_DIRTY_BYTES];   /* (the marks, then their summary) */
 long polls;
 @MARK_WRITTEN@
 #include "nn_libc.c"
@@ -165,7 +166,7 @@ enum { MEMCPY, MEMMOVE, MEMSET, MEMCMP, STRLEN, STRCMP };
 static const char *const NAME[] = {"memcpy", "memmove", "memset", "memcmp", "strlen", "strcmp"};
 static int (*const HOOK[])(Ctx *) = {entry_sym_memcpy, entry_sym_memmove, entry_sym_memset, entry_sym_memcmp, entry_sym_strlen,
                                      entry_sym_strcmp};
-static uint8_t *before, *after_model, dirty_model[A64_DIRTY_PAGES];
+static uint8_t *before, *after_model, dirty_model[A64_DIRTY_BYTES];
 static long cases;
 
 /* One call: the hook on the window as it is, against the model on a copy of it. The window, its marks and x0 must match.

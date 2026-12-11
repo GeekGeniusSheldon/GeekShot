@@ -165,6 +165,11 @@ pub mod high_fps {
     /// The one-frame cues' module (its vt+0x30 is f_80ac6780, which starts the cues the game queues for a frame: the
     /// Lens of Truth's on and off, the day's and night's start).
     pub const EVENT_CUE_VTABLE: u64 = 0x84bf_6cb0;
+    /// The sound system's engine's slot: the object f_80435860 calls after the update, the one the sound system's
+    /// getter (f_80894fe0) returns; the effects' system has its own (0x84ea40d8).
+    pub const SOUND_ENGINE_SLOT: u64 = 0x84ea_4120;
+    /// The sound system's call count (f_8012f9c0 adds 1 at its end).
+    pub const SOUND_COUNT: Field<u32> = Field::new(0x998);
     /// The music manager's change flags byte (x26 + 0x898; [[0x84c9dda0]]+0x4898 as the battle manager writes it).
     pub const BGM_FLAGS: u64 = 0x898;
     /// music.time: the time object's step beside the loaded seconds (x8 + 16).
@@ -209,6 +214,12 @@ pub mod high_fps {
     pub const SOUND_STEP_VREG: usize = 0;
     /// sound.moduleUpdate*: the module (x0).
     pub const SOUND_MODULE_REG: usize = 0;
+    /// sound.systemHeld: the system (x19).
+    pub const SOUND_SYSTEM_REG: usize = 19;
+    /// sound.systemHeld: its engine (x21).
+    pub const SOUND_ENGINE_REG: usize = 21;
+    /// sound.systemHeld: the epilogue's count before its add (w8).
+    pub const SOUND_COUNT_REG: usize = 8;
     /// music.time: the step (s8).
     pub const MUSIC_STEP_VREG: usize = 8;
     /// ... the seconds (s9).
@@ -249,6 +260,8 @@ pub mod high_fps {
     pub const NAVI_HEADING_VREGS: [usize; 3] = [0, 1, 2];
     /// ... her up vector (s8, s9, s10).
     pub const NAVI_UP_VREGS: [usize; 3] = [8, 9, 10];
+    /// camera.followSpeed: the distance Link moved since the camera's last update (s0).
+    pub const FOLLOW_DIST_VREG: usize = 0;
 }
 
 /// The texture heap's compaction ([`crate::fixes::tex_compact`]).
