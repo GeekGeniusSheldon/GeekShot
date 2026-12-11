@@ -444,7 +444,7 @@ With `--output json` these are stable: keys are only ever added. `null` is a val
   have counts as `unsafe`), `unsafe` (bool), `replaces_game_files` (bool: it ships `romfs/`). Its **fit**: `fits`
   (bool, or `null` for a 0.x API release that gives no `api_minor`), by the loader's rule against `game_api`.
 - `search`: `{"mods": [{"id", "name", "summary", "description", "source_code", "tags", "categories", "icon", "source", "from_repo", "latest": {"version",
-  "api", "sha256"}, "installed", "clash", "risk", "unsafe", "replaces_game_files", "fits", "licence"}], "total", ...}`, the
+  "api", "sha256", "size"}, "installed", "clash", "risk", "unsafe", "replaces_game_files", "fits", "licence"}], "total", ...}`, the
   tier, fit and licence the newest release's.
 - `details`: the mod's `id`, `name`, `summary`, `description`, `source_code`, `manifest`, `readme`, `icon`, `screenshots`, `source`, `from_repo`,
   `licences`, `vendored`, `clash`, `categories`, `game_api`, the newest release's `risk`, `unsafe`,
@@ -515,7 +515,7 @@ fails with the code `no_game` (exit status 1).
   (`mods.json`, `longshot_mods.txt`), which neither the game nor the build reads. `skipped`: the entries of `mods/` left
   out by name (a `-` or `_` first), `[{"path", "why"}]`. Each mod: `{"id", "name", "version", "kind", "system",
   "native", "required", "on", "live", "folder", "state", "why", "load_order", "manifest", "manifest_problem",
-  "code_hash", "trust", "warning", "build", "content", "in_profile", "sha256", "source", "pinned", "update", "path"}`.
+  "code_hash", "trust", "warning", "build", "content", "in_profile", "sha256", "source", "pinned", "update" (`{"version", "sha256", "size"}` or `null`), "path"}`.
   - `system`: one of Longshot's built-in mods. `required`: a built-in mod the player cannot switch off (a launcher
     shows its switch on and locked; switching it off answers `system_required`). Every other built-in mod switches as
     the player's own do, its switch kept in `profile.json`, and `on` is that switch.

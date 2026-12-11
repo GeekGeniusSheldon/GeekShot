@@ -441,8 +441,12 @@ fn update_and_remove() {
     let (one, two) = (mod_files("a/hud", "1.0.0", ""), mod_files("a/hud", "1.1.0", ""));
     w.net.serve("https://cdn.example/1.lsmod", lsmod(&borrowed(&one)));
     w.net.serve("https://cdn.example/2.lsmod", lsmod(&borrowed(&two)));
-    let mods = json!([{"id": "a/hud", "releases": [release("1.0.0", &hash(&one), "https://cdn.example/1.lsmod"),
-                                                   release("1.1.0", &hash(&two), "https://cdn.example/2.lsmod")]}]);
+    let (mut first, mut second) = (
+        release("1.0.0", &hash(&one), "https://cdn.example/1.lsmod"),
+        release("1.1.0", &hash(&two), "https://cdn.example/2.lsmod"),
+    );
+    (first["size"], second["size"]) = (json!(1_000), json!(2_000));
+    let mods = json!([{"id": "a/hud", "releases": [first, second]}]);
     w.serve_repo("https://site.example/longshot-repo.json", 1, &mods);
     w.add("https://site.example/longshot-repo.json");
     w.cli(Op::Install(Pick {
@@ -454,6 +458,7 @@ fn update_and_remove() {
     }));
     let inst = w.cli(Op::Installed(InstalledArgs::default()));
     assert_eq!(hud(&inst)["update"]["version"], "1.1.0");
+    assert_eq!(hud(&inst)["update"]["size"], 2_000, "the update's size, not the installed one's");
     assert_eq!(hud(&inst)["source"], "https://site.example/longshot-repo.json");
     let r = w.cli(Op::Update(Pick { id: "a/hud".into(), source: None, version: None, sha256: None, plan: false }));
     assert_eq!((r["from"].as_str(), r["to"].as_str()), (Some("1.0.0"), Some("1.1.0")));
@@ -781,13 +786,16 @@ fn a_withdrawn_release_is_never_the_newest_and_releases_say_their_licence() {
     let w = World::new("withdrawn");
     let mut bad = release("1.1.0", &"5".repeat(64), "https://cdn.example/bad.lsmod");
     bad["withdrawn"] = json!(true);
+    bad["size"] = json!(2_222);
     let mut good = release("1.0.0", &"6".repeat(64), "https://cdn.example/good.lsmod");
+    good["size"] = json!(1_111);
     good["licence"] = json!("MIT");
     let mods = json!([{"id": "a/hud", "categories": ["ui"], "tags": ["hud"], "releases": [good, bad]}]);
     w.serve_repo("https://site.example/longshot-repo.json", 1, &mods);
     w.add("https://site.example/longshot-repo.json");
     let r = w.cli(Op::Search(SearchArgs::default()));
     assert_eq!(r["mods"][0]["latest"]["version"], "1.0.0", "the withdrawn 1.1.0 is not offered");
+    assert_eq!(r["mods"][0]["latest"]["size"], 1_111, "the offered release's size, not the withdrawn one's");
     assert_eq!((r["mods"][0]["licence"].as_str(), r["mods"][0]["categories"][0].as_str()), (Some("MIT"), Some("ui")));
     let d = w.cli(Op::Details(DetailsArgs { id: "a/hud".into(), source: None }));
     assert_eq!(d["versions"][1]["withdrawn"], true);
@@ -963,6 +971,73 @@ fn a_zip_is_added_or_imported_through_the_archive_readers_rules() {
         w.op(Caller::Cli, Op::Import(PathArgs { path: z.to_string_lossy().into_owned(), ..PathArgs::default() }))
             .is_err()
     );
+}
+
+/// The player's own zip of an emulator mod imports under the import's limits, its files copied; a zip
+/// bomb (an entry far past the archive reader's ratio) is still refused.
+#[test]
+fn a_large_emulator_zip_imports_and_a_zip_bomb_does_not() {
+    let w = World::new("zips-large");
+    let dir = w.b.profile_dir.clone().unwrap();
+    let src = Scratch::new("zips-large-src");
+    // (a zip over the archive reader's default 50,000 entries passes the import's reading of it; unpacking that many
+    // files takes minutes in a debug build, so it stops there)
+    let names: Vec<String> = (0..=content::archive::MAX_ENTRIES).map(|i| format!("romfs/{i}")).collect();
+    let many: Vec<(&str, &[u8])> = names.iter().map(|n| (n.as_str(), &b""[..])).collect();
+    let z = src.write("Many.zip", lsmod(&many));
+    assert!(content::archive::Archive::open(&z, None).is_err(), "over the default");
+    let a = super::open_import_zip(&z).unwrap();
+    assert_eq!(a.count(), names.len());
+    let z = src.write("Randomizer.zip", lsmod(&[("romfs/a.bin", &b"r"[..])]));
+    let r = w.cli(Op::Import(PathArgs { path: z.to_string_lossy().into_owned(), ..PathArgs::default() }));
+    assert_eq!(r[0]["id"], "local/randomizer");
+    // (8 MiB of zeros deflated to a few KiB: past the ratio of 200)
+    let z = src.write("bomb.zip", deflated_zip("romfs/a.bin", &vec![0u8; 8 << 20]));
+    let e = w.op(Caller::Cli, Op::Import(PathArgs { path: z.to_string_lossy().into_owned(), ..PathArgs::default() }));
+    assert!(e.is_err(), "a zip bomb is refused");
+    assert!(!dir.join("mods/local~bomb").exists());
+}
+
+/// A zip of one deflated file.
+fn deflated_zip(name: &str, data: &[u8]) -> Vec<u8> {
+    let body = miniz_oxide::deflate::compress_to_vec(data, 9);
+    let n = |v: usize| u32::try_from(v).expect("small");
+    let crc = content::assets::png::crc32(data);
+    let head = |sig: u32, out: &mut Vec<u8>, central: bool| {
+        out.extend_from_slice(&sig.to_le_bytes());
+        if central {
+            out.extend_from_slice(&20u16.to_le_bytes());
+        }
+        for v in [20u16, 0x0800, 8, 0, 0x21] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        for v in [crc, n(body.len()), n(data.len())] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        out.extend_from_slice(&u16::try_from(name.len()).expect("short").to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        if central {
+            out.extend_from_slice(&[0u8; 6]);
+            out.extend_from_slice(&(0o100_644u32 << 16).to_le_bytes());
+            out.extend_from_slice(&0u32.to_le_bytes());
+        }
+        out.extend_from_slice(name.as_bytes());
+    };
+    let mut out = Vec::new();
+    head(0x0403_4b50, &mut out, false);
+    out.extend_from_slice(&body);
+    let mut central = Vec::new();
+    head(0x0201_4b50, &mut central, true);
+    let cd_offset = n(out.len());
+    out.extend_from_slice(&central);
+    out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
+    out.extend_from_slice(&[0u8; 4]);
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&n(central.len()).to_le_bytes());
+    out.extend_from_slice(&cd_offset.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out
 }
 
 #[test]

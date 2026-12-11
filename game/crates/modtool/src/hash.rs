@@ -16,15 +16,34 @@ pub fn of_files<'a>(files: impl IntoIterator<Item = (&'a str, &'a [u8])>) -> Str
     mods_stamp::tree_hash(files)
 }
 
-/// The content hash of the mod at `dir` (its shipped files).
+/// The content hash of the mod at `dir` (its shipped files), each file read in parts: a large imported mod is never
+/// held in memory.
 pub fn of_dir(dir: &Path) -> Result<String> {
     let shipped = files::shipped(dir)?;
-    let mut read = Vec::with_capacity(shipped.len());
-    for f in shipped {
-        let data = std::fs::read(&f.path).map_err(|e| Error::io(&f.path, e))?;
-        read.push((f.rel, data));
+    let mut digests = Vec::with_capacity(shipped.len());
+    // (one buffer for every file: a mod may have 500,000)
+    let mut buf = vec![0u8; 1 << 16];
+    for f in &shipped {
+        digests.push(of_file(&f.path, &mut buf)?);
     }
-    Ok(of_files(read.iter().map(|(r, d)| (r.as_str(), d.as_slice()))))
+    Ok(mods_stamp::tree_hash_of_digests(shipped.iter().map(|f| f.rel.as_str()).zip(digests.iter().map(String::as_str))))
+}
+
+/// A file's SHA-256 (lower-case hex), read in parts.
+fn of_file(path: &Path, buf: &mut [u8]) -> Result<String> {
+    use content::archive::Digest as _;
+    use std::io::Read as _;
+    let mut file = std::fs::File::open(path).map_err(|e| Error::io(path, e))?;
+    let mut h = content::archive::Sha256::new();
+    loop {
+        match file.read(buf) {
+            Ok(0) => break,
+            Ok(n) => h.update(&buf[..n]),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(Error::io(path, e)),
+        }
+    }
+    Ok(format!("{:x}", h.finalize()))
 }
 
 #[cfg(test)]
