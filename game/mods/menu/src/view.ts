@@ -303,8 +303,13 @@ export function tabShown(chosen: string, prompt: boolean): string {
 }
 /** That slot's name. */
 export const MODS_SLOT = "mods";
-/** The most options a Choice takes (the UI channel's cap). */
+/** The most values a slider's row shows as a Slider of texts, and a range's row as a Choice: more make a plain slider. */
 export const CHOICES = 64;
+/** The most options a choice's row takes as a Choice (the UI's cap, game/crates/ui caps.rs OPTIONS, which is a
+ *  manifest's OPTIONS_MAX): each of a mod's options reachable by its label. */
+export const CHOICE_OPTIONS = 1024;
+/** The most values the row of `d` shows as a Choice: a choice's every option, a range's CHOICES. */
+export const choiceMost = (d: { readonly kind: string }): number => d.kind === "choice" ? CHOICE_OPTIONS : CHOICES;
 
 /** A binding's slots and values (settings_host bind: host-sys bindings::slot). */
 export const BIND = { pad: [0, 1], keys: [2, 3], toggle: 4 } as const;

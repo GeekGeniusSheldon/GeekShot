@@ -16,7 +16,7 @@ doc = """The action of one of the mod's keybind settings (mod.toml's `settings`:
 buttons, `pad`, are one button or a chord joined with `+`, by `PadButton`'s names in any case (`"L+R"`). It is held \
 while the key is down or every button of the chord is, and fires `pressed` and `released` at the frame's serial point. \
 It needs `input.read`, as it reads a key of the keyboard (spec 9.9 has actions need nothing; a key read is a read of \
-the player's input). A mod has at most 16 actions at once. Asking twice for one setting gives two handles of one \
+the player's input). A mod has at most 128 actions at once. Asking twice for one setting gives two handles of one \
 action."""
 params = [
   { name = "setting", type = "string", doc = "The keybind setting's id, as mod.toml declares it." },

@@ -170,6 +170,9 @@
  "Your mods load top to bottom, after the built-in ones. A lower mod wins a file two mods have.": "あなたのModは内蔵Modの後に、上から下の順で読み込まれます。2つのModが同じファイルを持つ場合は、下のModが優先されます。",
  "Mods marked Loads last stay at the bottom.": "「最後に読み込み」のModは一番下に置かれます。",
  "Can restart the game into Longshot's benchmark and end the benchmark's run": "ゲームをLongshotのベンチマークで再起動し、その実行を終了できます",
+ "Previous page": "前のページ",
+ "Next page": "次のページ",
+ "Page {n} of {all}": "{n} / {all} ページ",
  "1 mod did not load. See why in the Mods tab.": "1個のMODを読み込めませんでした。理由は「MOD」タブへ。",
  "{n} mods did not load. See why in the Mods tab.": "{n}個のMODを読み込めませんでした。理由は「MOD」タブへ。"
 }

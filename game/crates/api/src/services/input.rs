@@ -25,9 +25,11 @@ use super::Services;
 use super::slots::Slots;
 
 /// Actions of all mods at once.
-pub const ACTIONS: usize = 64;
+pub const ACTIONS: usize = 1024;
 /// Actions of one mod at once.
-pub const ACTIONS_A_MOD: usize = 16;
+pub const ACTIONS_A_MOD: usize = 128;
+/// Pointer captures of all mods at once (its own pool: not the actions').
+pub const CAPTURES: usize = 64;
 /// Presses held at once, all mods together.
 pub const PRESS_RECORDS: usize = 256;
 /// `input.press` calls of one mod in one frame.
@@ -96,7 +98,7 @@ impl Default for InputService {
     fn default() -> Self {
         Self {
             actions: Slots::new(HandleType::Action, ACTIONS),
-            captures: Slots::new(HandleType::PointerCapture, ACTIONS),
+            captures: Slots::new(HandleType::PointerCapture, CAPTURES),
             presses: Vec::new(),
             counts: BTreeMap::new(),
             pad_watching: false,
@@ -648,7 +650,7 @@ impl InputPointerApi for Services {
             }
             i.captures
                 .insert(&id, LiveKey::default())
-                .ok_or_else(|| ApiError::limit(format!("the mods have {ACTIONS} pointer captures at once already")))?
+                .ok_or_else(|| ApiError::limit(format!("the mods have {CAPTURES} pointer captures at once already")))?
         };
         let owner = id.clone();
         let live = self.live_add(main, &id, "a pointer capture".into(), move |s, _| {

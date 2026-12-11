@@ -11,7 +11,7 @@ use crate::json;
 use crate::settings::{Codec, NativeUse, Reader, Section, Store};
 
 /// Settings one mod declares, at most.
-pub const SETTINGS_MAX: usize = 64;
+pub const SETTINGS_MAX: usize = 512;
 /// The most bytes of a setting's id.
 pub const ID_MAX: usize = 64;
 /// The most bytes of a label, and of each choice's option.
@@ -19,7 +19,7 @@ pub const LABEL_MAX: usize = 128;
 /// The most bytes of a help text.
 pub const HELP_MAX: usize = 1024;
 /// A choice's options, at most.
-pub const OPTIONS_MAX: usize = 64;
+pub const OPTIONS_MAX: usize = 1024;
 /// The most bytes of a slider's or a number's unit.
 pub const UNIT_MAX: usize = 16;
 /// A text's `maxLength`, at most.

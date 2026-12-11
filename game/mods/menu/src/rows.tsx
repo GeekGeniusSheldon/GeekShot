@@ -10,7 +10,7 @@ import * as host from "longshot/settings-host";
 import type { SettingsHostDecl, SettingsHostRow } from "longshot/settings-host";
 import { keptRow, useDecls, useRow, useRows, useStatus, useStatusOf } from "longshot/settings-host/store";
 import { t } from "longshot/i18n";
-import { BIND, CHOICES, CUSTOM_OUTPUT_SIZE, FIXED_RESOLUTION_DEFAULT, OUTPUT_RES, RECORDING_ROWS, UPSCALER, askingOf,
+import { BIND, CHOICES, CHOICE_OPTIONS, choiceMost, CUSTOM_OUTPUT_SIZE, FIXED_RESOLUTION_DEFAULT, OUTPUT_RES, RECORDING_ROWS, UPSCALER, askingOf,
   bindValue,
   countPageOf, fitHelp, helpOf, isFullScaleUpscaler, micTexts, nativeUpscalerOf, ownedOf, pageKeys, pageLines, pickPage,
   resolutionChoices, resolutionStopValues, rowState, shownOrder, snapRenderResolution, swapOf, upscalerEngine,
@@ -187,7 +187,7 @@ function OutputResRow({ d, s, style, focus, custom, customFocus }: RowProps) {
 }
 
 function ChoiceRow({ d, s, style, focus }: RowProps) {
-  const values = valuesOf(d, CHOICES, s.value);
+  const values = valuesOf(d, choiceMost(d), s.value);
   const help = helpOf(d, s);
   const disabled = s.fixed || s.locked !== "";
   if (!values) {
@@ -479,7 +479,7 @@ export function ChecklistRows({ decls, page, target }: { decls: readonly Setting
     else if (d.kind === "slider")
       items.push({ ...common, kind: "count", value: s.value, min: d.lo, max: d.hi, step: Math.max(d.step, 1) });
     else if (d.kind === "choice") {
-      const values = valuesOf(d, CHOICES, s.value) ?? [];
+      const values = valuesOf(d, CHOICE_OPTIONS, s.value) ?? [];
       items.push({ ...common, kind: "level", value: Math.max(values.indexOf(s.value), 0), levels: textsOf(d, values) });
     }
   }

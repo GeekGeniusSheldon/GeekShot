@@ -35,7 +35,7 @@ pub use setting::{SettingScope, SettingSpec, SettingType};
 pub use version::{Dep, DepKind, DepOp, Version, id_valid};
 
 /// Names in `"exports"`, at most.
-pub const EXPORTS_MAX: usize = 256;
+pub const EXPORTS_MAX: usize = 1024;
 /// Origins in `"net"` (and `net:` permissions together), at most.
 pub const NET_MAX: usize = 64;
 /// Other mods' settings in `"reads"`, at most.

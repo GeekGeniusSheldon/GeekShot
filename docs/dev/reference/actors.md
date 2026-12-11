@@ -185,7 +185,7 @@ other. With nothing published the site is one relaxed load. How long a fuse has 
 ## Answers
 
 `actors.answer` answers a question an actor's behaviour tree asks the game, in place of the game's answer, for the
-actors its filter names. Each query has a table (at most 256 answers), built whole by the main thread and published
+actors its filter names. Each query has a table (at most 4,096 answers: every hook's 32), built whole by the main thread and published
 with one exchange; the site of each, an inline table rule just before the query stores its answer, finds the node's
 actor (node +8, +8, +0x1f0) and answers the mod's value, the game's for every other actor. No mod code runs on the
 game's thread: the table holds what the mods answered at the frame's serial point.

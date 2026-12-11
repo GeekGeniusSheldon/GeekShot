@@ -536,9 +536,9 @@ pub fn text(v: &Value, what: &str, max: usize) -> R<Arc<str>> {
     }
 }
 
-fn texts(v: &Value, what: &str) -> R<Arc<[Arc<str>]>> {
-    let Some(a) = v.as_array().filter(|a| a.len() <= caps::OPTIONS) else {
-        return Err(format!("{what} is an array of at most {} texts", caps::OPTIONS));
+fn texts(v: &Value, what: &str, most: usize) -> R<Arc<[Arc<str>]>> {
+    let Some(a) = v.as_array().filter(|a| a.len() <= most) else {
+        return Err(format!("{what} is an array of at most {most} texts"));
     };
     a.iter().enumerate().map(|(i, x)| text(x, &format!("{what}[{i}]"), caps::OPTION_BYTES)).collect()
 }
@@ -959,7 +959,8 @@ impl NodeProps {
                 }
                 "options" | "titles" => {
                     only(if k == "options" { &[K::Choice, K::Slider] } else { &[K::Tabs] })?;
-                    self.options = if off { Arc::from([]) } else { texts(v, k)? };
+                    let most = if k == "options" { caps::OPTIONS } else { caps::TITLES };
+                    self.options = if off { Arc::from([]) } else { texts(v, k, most)? };
                 }
                 "pad" => {
                     only(&[K::Keybind])?;
@@ -1093,14 +1094,16 @@ impl NodeProps {
         if kind == Kind::Slider && self.max < self.min {
             return Err("a Slider's max is at least its min".into());
         }
-        self.bytes = self.weigh();
+        self.bytes = self.weigh(kind);
         if self.bytes > caps::PROPS_BYTES {
             return Err(format!("its props are more than {} bytes", caps::PROPS_BYTES));
         }
         Ok(())
     }
 
-    fn weigh(&self) -> usize {
+    /// Its props' bytes as [`caps::PROPS_BYTES`] counts them: a Tabs' titles among them, a Choice's or a Slider's
+    /// options not (theirs is [`caps::OPTIONS`], each at most [`caps::OPTION_BYTES`]).
+    fn weigh(&self, kind: Kind) -> usize {
         let s = |o: &Option<Arc<str>>| o.as_ref().map_or(0, |s| s.len() + 16);
         s(&self.help)
             + s(&self.focus_key)
@@ -1111,7 +1114,7 @@ impl NodeProps {
             + s(&self.key_name)
             + s(&self.title)
             + s(&self.close_on)
-            + self.options.iter().map(|o| o.len() + 16).sum::<usize>()
+            + if kind == Kind::Tabs { self.options.iter().map(|o| o.len() + 16).sum::<usize>() } else { 0 }
             + self.style.as_ref().map_or(0, |l| 16 + 4 * l.len())
             + 16 * 8
     }
@@ -1444,6 +1447,23 @@ mod tests {
         assert!(e.why.contains("no kind"));
         assert!(parse(&json!([["mount", 1, "window", {"region": "top"}]])).is_err());
         assert!(parse(&json!([["text", 1]])).is_err());
+    }
+
+    #[test]
+    fn a_choice_takes_a_manifests_every_option_and_tabs_keep_their_cap() {
+        let long = |n: usize| (0..n).map(|i| format!("{i:0>128}")).collect::<Vec<_>>();
+        let mut c = NodeProps::default();
+        c.apply(Kind::Choice, json!({"options": long(caps::OPTIONS)}).as_object().unwrap(), &no_src).unwrap();
+        assert_eq!(c.options.len(), caps::OPTIONS, "options of the most bytes, apart from the props' cap");
+        let e = c.apply(Kind::Choice, json!({"options": long(caps::OPTIONS + 1)}).as_object().unwrap(), &no_src);
+        assert!(e.unwrap_err().contains(&format!("at most {} texts", caps::OPTIONS)));
+        let mut t = NodeProps::default();
+        let titles = (0..=caps::TITLES).map(|i| i.to_string()).collect::<Vec<_>>();
+        assert!(t.apply(Kind::Tabs, json!({"titles": titles}).as_object().unwrap(), &no_src).is_err());
+        assert!(
+            t.apply(Kind::Tabs, json!({"titles": long(caps::TITLES)}).as_object().unwrap(), &no_src).is_err(),
+            "a Tabs' titles count among its props' bytes"
+        );
     }
 
     #[test]

@@ -20,7 +20,7 @@ doc = """Adds a price: every shop's offer the rule's `where` matches asks `price
 next frame (the prices are handed to the game at the frame's serial point, after `update`) until it is removed or the \
 mod stops. The first price takes the claim `items.prices` for the mod, and the last one removed gives it back. When \
 several match an offer, one naming the shopkeeper wins over one naming the item, which wins over one naming the map \
-only; among equals the later. A mod has at most 4,096 prices at once."""
+only; among equals the later. A mod has at most 4,096 prices at once, the mods together 4,096."""
 params = [{ name = "rule", type = "PriceRule", doc = "The price: which offers, and what they ask." }]
 returns = { type = "Rule", doc = "The price, to remove later (`remove()` of `longshot/rules`, or `using`)." }
 throws = ["ArgumentError", "LimitError", "ClaimError"]

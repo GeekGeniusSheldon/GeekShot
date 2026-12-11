@@ -260,7 +260,7 @@
       "else": {
         "properties": {
           "settings": {
-            "maxItems": 64
+            "maxItems": 512
           }
         }
       },
@@ -514,7 +514,7 @@
       "type": "string"
     },
     "exports": {
-      "description": "The names of the entry module's functions other mods may call: JavaScript names (letters, digits, _, $, not starting with a digit), not default, at most 256. Only with runtime",
+      "description": "The names of the entry module's functions other mods may call: JavaScript names (letters, digits, _, $, not starting with a digit), not default, at most 1024. Only with runtime",
       "items": {
         "maxLength": 64,
         "not": {
@@ -523,7 +523,7 @@
         "pattern": "^[A-Za-z_$][A-Za-z0-9_$]*$",
         "type": "string"
       },
-      "maxItems": 256,
+      "maxItems": 1024,
       "type": "array",
       "uniqueItems": true
     },
@@ -1254,7 +1254,7 @@
       ]
     },
     "settings": {
-      "description": "Declared settings, at most 64, each checked as the settings guide says",
+      "description": "Declared settings, at most 512 (a system mod's not counted), each checked as the settings guide says",
       "items": {
         "allOf": [
           {
@@ -1959,7 +1959,7 @@
               ],
               "type": "object"
             },
-            "maxItems": 64,
+            "maxItems": 1024,
             "minItems": 1,
             "type": "array"
           },
@@ -2025,7 +2025,7 @@
               "pattern": "^[^\\x00-\\x1f\\x7f]*$",
               "type": "string"
             },
-            "maxItems": 64,
+            "maxItems": 1024,
             "type": "array"
           },
           "id": {
@@ -2212,7 +2212,7 @@
             "type": "array"
           },
           "options": {
-            "description": "(choice) 1 to 64 labels, none twice; the value is an option's index",
+            "description": "(choice) 1 to 1024 labels, none twice; the value is an option's index",
             "items": {
               "description": "An option's label",
               "maxLength": 128,
@@ -2220,7 +2220,7 @@
               "pattern": "^[^\\x00-\\x1f\\x7f]*$",
               "type": "string"
             },
-            "maxItems": 64,
+            "maxItems": 1024,
             "minItems": 1,
             "type": "array",
             "uniqueItems": true
@@ -2357,7 +2357,7 @@
             "items": {
               "type": "integer"
             },
-            "maxItems": 64,
+            "maxItems": 1024,
             "minItems": 1,
             "type": "array"
           },

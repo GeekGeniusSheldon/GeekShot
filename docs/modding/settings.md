@@ -72,7 +72,7 @@ default = { key = "F7", pad = "Minus" }
 scope = "global"
 ```
 
-At most 64 settings. Every setting has:
+At most 512 settings. Every setting has:
 
 | Field | Required | What it is |
 |---|---|---|
@@ -101,7 +101,7 @@ not know are kept for later versions):
 | Type | Its value | Its fields | Default when none |
 |---|---|---|---|
 | `toggle` | `true` or `false` | | `false` |
-| `choice` | the index of an option, `0` to `options.length - 1` | `options`: 1 to 64 labels, none twice | `0` |
+| `choice` | the index of an option, `0` to `options.length - 1` | `options`: 1 to 1024 labels, none twice | `0` |
 | `slider` | a number from `min` to `max`, on a step from `min` | `min`, `max` (both required, `min` < `max`), `step` (> 0, default 1, at most 10000 steps), `unit` | `min` |
 | `number` | a number, within `min` and `max` when given, on a step from `min` (or 0) when `step` is given | `min`, `max`, `step`, `unit` (up to 16 bytes) | `min`, or `0` |
 | `text` | a string of at most `maxLength` bytes, no control character (no line break) | `maxLength` (1 to 4096, default 256), `secret` | `""` |

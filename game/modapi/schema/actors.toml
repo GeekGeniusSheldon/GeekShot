@@ -547,7 +547,7 @@ serial point after the update listeners, with its snapshot; it returns true or f
 the game's own answer. Its answer stands for the actor's trees from the next frame until the next call. `fn` must \
 return at once: each call has 1 ms; one that throws, runs over, or returns anything else gives no answer that frame (the \
 game's stands) and counts as a fault of the mod's. Where two mods answer for the same actor, the first in load order \
-wins. The filter must name a type, a type prefix, a file or a key. A mod has at most 8 hooks at once, all mods together 64. \
+wins. The filter must name a type, a type prefix, a file or a key. A mod has at most 16 hooks at once, all mods together 128. \
 With no hook, nothing is read or called: the game's query costs one load more than it did. What a game run must \
 confirm: docs/dev/reference/actors.md."""
 params = [

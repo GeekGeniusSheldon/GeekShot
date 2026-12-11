@@ -73,6 +73,7 @@ pub mod mods_host;
 pub mod native;
 pub mod nav;
 pub mod net;
+mod nfd_fold;
 pub mod notices;
 pub mod ogg;
 pub mod output;

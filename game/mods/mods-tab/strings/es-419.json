@@ -170,6 +170,9 @@
  "Your mods load top to bottom, after the built-in ones. A lower mod wins a file two mods have.": "Tus mods se cargan de arriba abajo, después de los integrados. Si dos mods tienen un archivo, gana el de más abajo.",
  "Mods marked Loads last stay at the bottom.": "Los mods marcados \"Se carga al final\" se quedan abajo.",
  "Can restart the game into Longshot's benchmark and end the benchmark's run": "Puede reiniciar el juego en la prueba de rendimiento de Longshot y terminar su ejecución",
+ "Previous page": "Página anterior",
+ "Next page": "Página siguiente",
+ "Page {n} of {all}": "Página {n} de {all}",
  "1 mod did not load. See why in the Mods tab.": "No se cargó 1 mod. Mira por qué en Mods.",
  "{n} mods did not load. See why in the Mods tab.": "No se cargaron {n} mods. Mira por qué en Mods."
 }

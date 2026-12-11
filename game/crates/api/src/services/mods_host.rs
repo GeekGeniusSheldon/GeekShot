@@ -19,7 +19,7 @@ use serde_json::{Value as J, json};
 use crate::bindings::{ModsHostApi, ModsHostProfileChanged, ModsHostStateChanged, Permission};
 use crate::call::{CallCx, Promise};
 use crate::error::{ApiError, ApiResult};
-use crate::loader::{ACCEPT_ELSEWHERE, Edit, PageStatus, TabRow, TabSnapshot};
+use crate::loader::{ACCEPT_ELSEWHERE, Edit, Page, PageStatus, TabRow, TabSnapshot};
 use crate::manifest::SettingType;
 use crate::perms::{PermissionRow, PromptKind};
 use crate::script::ScriptHost;
@@ -83,30 +83,239 @@ pub fn status_name(s: PageStatus) -> &'static str {
 pub fn setting_json(r: &SettingRow) -> J {
     let s = &r.spec;
     let value: J = serde_json::from_str(&r.value).unwrap_or(J::Null);
-    let (ty, options, min, max, step, unit, max_length, secret) = match &s.kind {
-        SettingType::Toggle => ("toggle", Vec::new(), None, None, None, None, None, false),
-        SettingType::Choice { options } => ("choice", options.clone(), None, None, None, None, None, false),
+    let (ty, count, min, max, step, unit, max_length, secret) = match &s.kind {
+        SettingType::Toggle => ("toggle", 0, None, None, None, None, None, false),
+        SettingType::Choice { options } => ("choice", options.len(), None, None, None, None, None, false),
         SettingType::Slider { min, max, step, unit } => {
-            ("slider", Vec::new(), Some(*min), Some(*max), Some(*step), unit.clone(), None, false)
+            ("slider", 0, Some(*min), Some(*max), Some(*step), unit.clone(), None, false)
         }
         SettingType::Number { min, max, step, unit } => {
-            ("number", Vec::new(), *min, *max, Some(*step), unit.clone(), None, false)
+            ("number", 0, *min, *max, Some(*step), unit.clone(), None, false)
         }
-        SettingType::Text { max_length, secret } => {
-            ("text", Vec::new(), None, None, None, None, Some(*max_length), *secret)
-        }
-        SettingType::Color => ("color", Vec::new(), None, None, None, None, None, false),
-        SettingType::Keybind => ("keybind", Vec::new(), None, None, None, None, None, false),
-        SettingType::Button => ("button", Vec::new(), None, None, None, None, None, false),
-        SettingType::Binding { .. } => ("binding", Vec::new(), None, None, None, None, None, false),
+        SettingType::Text { max_length, secret } => ("text", 0, None, None, None, None, Some(*max_length), *secret),
+        SettingType::Color => ("color", 0, None, None, None, None, None, false),
+        SettingType::Keybind => ("keybind", 0, None, None, None, None, None, false),
+        SettingType::Button => ("button", 0, None, None, None, None, None, false),
+        SettingType::Binding { .. } => ("binding", 0, None, None, None, None, None, false),
     };
     // (a secret's value never leaves: the page shows it empty)
     let value = if secret { J::String(String::new()) } else { value };
+    // (a choice's labels are never in it: `options()` reads them for the rows shown)
     json!({
-        "id": s.id, "label": s.label, "help": s.help, "type": ty, "options": options, "min": min, "max": max,
+        "id": s.id, "label": s.label, "help": s.help, "type": ty, "options": [], "optionCount": count, "min": min,
+        "max": max,
         "step": step, "unit": unit, "maxLength": max_length, "secret": secret, "value": value,
         "isDefault": r.is_default, "editable": r.editable,
     })
+}
+
+/// The options of choice `setting` of the mod of row `id` in `snap` (`options()`), `None` for none.
+fn choice_options(snap: &TabSnapshot, id: &str, setting: &str) -> Option<Vec<String>> {
+    let page = snap.rows.iter().find(|m| m.id == id)?.page.as_ref()?;
+    let row = page.settings.iter().chain(page.debug_key.as_ref()).find(|r| r.spec.id == setting)?;
+    match &row.spec.kind {
+        SettingType::Choice { options } => Some(options.clone()),
+        _ => None,
+    }
+}
+
+/// A mod page's settings shown at once, at most (a part: `settings()`).
+pub const SETTINGS_A_PART: usize = 48;
+/// The bytes of choices' options one part holds at most (its first row whatever its own: a choice's 1,024 of 128
+/// bytes are about 134 KiB), so the part's options read for it and its batch of the UI stay bounded.
+pub const OPTION_BYTES_A_PART: usize = 256 * 1024;
+/// The most settings `find()` gives.
+pub const FOUND_MAX: usize = 64;
+/// The most rows `find()` is told to skip.
+pub const FIND_SKIP_MAX: usize = 65_536;
+
+/// A page's settings in the order the page lists them: its own, then its debug page's key.
+fn page_rows(page: &Page) -> impl Iterator<Item = &SettingRow> {
+    page.settings.iter().chain(page.debug_key.as_ref())
+}
+
+/// A row's options' bytes, as a part counts them (each with its quotes and comma).
+fn option_bytes(r: &SettingRow) -> usize {
+    match &r.spec.kind {
+        SettingType::Choice { options } => options.iter().map(|o| o.len() + 3).sum(),
+        _ => 0,
+    }
+}
+
+/// Where each part of `rows` starts: a new part after SETTINGS_A_PART rows, or before a row that would take its
+/// options' bytes past OPTION_BYTES_A_PART.
+#[must_use]
+pub fn part_starts(rows: &[&SettingRow]) -> Vec<usize> {
+    let mut starts = vec![0];
+    let (mut n, mut bytes) = (0, 0);
+    for (i, r) in rows.iter().enumerate() {
+        let w = option_bytes(r);
+        if n > 0 && (n == SETTINGS_A_PART || bytes + w > OPTION_BYTES_A_PART) {
+            starts.push(i);
+            n = 0;
+            bytes = 0;
+        }
+        n += 1;
+        bytes += w;
+    }
+    starts
+}
+
+/// `settings()`'s answer: part `part` (held to the parts there are) of the page of the mod of row `id`, or the part
+/// holding setting `setting` when it names one of them.
+#[must_use]
+pub fn settings_part_json(snap: &TabSnapshot, id: &str, part: i64, setting: &str) -> J {
+    let page = snap.rows.iter().find(|m| m.id == id).and_then(|r| r.page.as_ref());
+    let rows: Vec<&SettingRow> = page.map(|p| page_rows(p).collect()).unwrap_or_default();
+    let starts = part_starts(&rows);
+    // (the whole id first, a setting's id may hold colons; then without a controller box's `:pad`)
+    let at_setting = (!setting.is_empty())
+        .then(|| {
+            rows.iter().position(|r| r.spec.id == setting).or_else(|| {
+                let bare = setting.strip_suffix(":pad")?;
+                rows.iter().position(|r| r.spec.id == bare)
+            })
+        })
+        .flatten()
+        .map(|i| starts.iter().rposition(|&s| s <= i).unwrap_or(0));
+    let last = starts.len() - 1;
+    let at = at_setting.unwrap_or_else(|| usize::try_from(part.max(0)).unwrap_or(0).min(last));
+    let from = starts[at];
+    let to = starts.get(at + 1).copied().unwrap_or(rows.len());
+    json!({
+        "settings": rows[from..to].iter().map(|r| setting_json(r)).collect::<Vec<_>>(),
+        "part": at, "parts": starts.len(), "from": from, "count": rows.len(),
+    })
+}
+
+/// A text as a search compares it, the UI kit's `searchItems`' folding exactly: lower case, hyphens dropped, then (for
+/// a text not all ASCII) its NFD with the combining accents U+0300 to U+036F dropped and ł ø đ ß æ œ made plain.
+#[must_use]
+pub fn folded(text: &str) -> String {
+    let low = text.to_lowercase().replace('-', "");
+    if low.is_ascii() {
+        return low;
+    }
+    use super::nfd_fold::{NFD_FOLD, NFD_MARK_RANK};
+    // (each character decomposed; the table's own have their U+0300..U+036F off already, marks that never stop a
+    // reordering, while the text's own stay until the marks are in order: U+034F, of class 0, stops one)
+    let mut chars = Vec::with_capacity(low.len());
+    for c in low.chars() {
+        let n = u32::from(c);
+        if (0xac00..=0xd7a3).contains(&n) {
+            // (a Hangul syllable: its jamo, by Unicode's formula, as NFD makes them)
+            let s = n - 0xac00;
+            chars.extend([0x1100 + s / 588, 0x1161 + (s % 588) / 28].into_iter().filter_map(char::from_u32));
+            if s % 28 != 0 {
+                chars.extend(char::from_u32(0x11a7 + s % 28));
+            }
+        } else if let Ok(i) = NFD_FOLD.binary_search_by_key(&n, |e| e.0) {
+            chars.extend(NFD_FOLD[i].1.chars());
+        } else {
+            chars.push(c);
+        }
+    }
+    // (NFD's canonical order: each run of combining marks sorted, stably, by its class, so marks typed in either
+    // order fold alike, as the kit's `normalize("NFD")` makes them)
+    let rank = |c: char| NFD_MARK_RANK.binary_search_by_key(&u32::from(c), |e| e.0).map_or(0, |i| NFD_MARK_RANK[i].1);
+    let mut start = 0;
+    while start < chars.len() {
+        if rank(chars[start]) == 0 {
+            start += 1;
+            continue;
+        }
+        let end = chars[start..].iter().position(|&c| rank(c) == 0).map_or(chars.len(), |p| start + p);
+        chars[start..end].sort_by_key(|&c| rank(c));
+        start = end;
+    }
+    let out: String = chars.into_iter().filter(|&c| !(0x300..=0x36f).contains(&u32::from(c))).collect();
+    out.chars().fold(String::with_capacity(out.len()), |mut o, c| {
+        match c {
+            'ł' => o.push('l'),
+            'ø' => o.push('o'),
+            'đ' => o.push('d'),
+            'ß' => o.push_str("ss"),
+            'æ' => o.push_str("ae"),
+            'œ' => o.push_str("oe"),
+            c => o.push(c),
+        }
+        o
+    })
+}
+
+/// An id's words beside the id itself, so either finds it (the menu's search's `words`).
+fn id_words(id: &str) -> String {
+    let spaced: String = id.chars().map(|c| if matches!(c, '_' | '/' | ':' | '.' | '-') { ' ' } else { c }).collect();
+    format!("{id} {spaced}")
+}
+
+/// `find()`'s answer: the settings of every mod's page whose label, id or help has every word of `query` (the UI
+/// kit's searchItems' rule and order: label starting with it, label, label and id, then with help), but those `skip`
+/// names (`<page>:<setting>`: a row of the menu's) and, unless `system`, Longshot's own mods'; the first `most` (at most
+/// FOUND_MAX) and how many more of them. Searched here, so the script never holds every mod's settings; only the rows
+/// given are made into objects.
+#[must_use]
+pub fn find_json(
+    snap: &TabSnapshot,
+    query: &str,
+    most: i64,
+    skip: &std::collections::HashSet<String>,
+    system: bool,
+) -> J {
+    let whole = folded(query).trim().to_owned();
+    let words: Vec<&str> = whole.split_whitespace().collect();
+    let most = usize::try_from(most.max(0)).unwrap_or(0).min(FOUND_MAX);
+    let mut ranks: [Vec<(&TabRow, &Page, &SettingRow)>; 4] = Default::default();
+    let mut matched = 0usize;
+    if !words.is_empty() {
+        let has = |t: &str| words.iter().all(|w| t.contains(w));
+        for r in snap.rows.iter().filter(|r| system || !r.system) {
+            let Some(p) = &r.page else { continue };
+            for s in page_rows(p) {
+                let spec = &s.spec;
+                // (no input on the page: a button, a binding; Longshot's own mods' debug keys are not listed)
+                let own_debug = r.system && p.debug_key.as_ref().is_some_and(|d| std::ptr::eq(d, s));
+                if matches!(spec.kind, SettingType::Button | SettingType::Binding { .. })
+                    || own_debug
+                    || skip.contains(&format!("{}:{}", p.id, spec.id))
+                {
+                    continue;
+                }
+                let label = folded(&spec.label);
+                let named = format!("{label} {}", folded(&id_words(&spec.id)));
+                let all = format!("{named} {}", folded(spec.help.as_deref().unwrap_or("")));
+                if !has(&all) {
+                    continue;
+                }
+                matched += 1;
+                let rank = if label.starts_with(&whole) {
+                    0
+                } else if has(&label) {
+                    1
+                } else if has(&named) {
+                    2
+                } else {
+                    3
+                };
+                // (no rank keeps more than are given: the best `most` are among them)
+                if ranks[rank].len() < most {
+                    ranks[rank].push((r, p, s));
+                }
+            }
+        }
+    }
+    let found: Vec<J> = ranks
+        .iter()
+        .flatten()
+        .take(most)
+        .map(|(r, p, s)| {
+            json!({ "id": r.id, "page": p.id, "setting": s.spec.id, "label": s.spec.label,
+                "help": s.spec.help.as_deref().unwrap_or(""), "system": r.system,
+                "keybind": matches!(s.spec.kind, SettingType::Keybind) })
+        })
+        .collect();
+    let more = matched - found.len();
+    json!({ "found": found, "more": more })
 }
 
 fn permission_json(p: &PermissionRow) -> J {
@@ -121,7 +330,10 @@ pub fn row_json(r: &TabRow) -> J {
         json!({
             "id": p.id, "name": p.name, "version": p.version, "author": p.author, "state": p.state,
             "status": status_name(p.status), "live": p.live, "canRestart": p.can_restart,
-            "settings": p.settings.iter().map(setting_json).collect::<Vec<_>>(),
+            // (its settings are read a part at a time, `settings()`: every mod's labels and help together would be
+            // past the script's heap)
+            "settings": [],
+            "settingCount": p.settings.len() + usize::from(p.debug_key.is_some()),
             "debugKey": p.debug_key.as_ref().map(setting_json),
             "permissions": p.permissions.iter().map(permission_json).collect::<Vec<_>>(),
             "changes": p.changes,
@@ -271,7 +483,7 @@ fn effects_in(list: &[host_sys::settings_link::LsEffectStatus]) -> Vec<J> {
 }
 
 /// The ops an open channel takes.
-pub const OPS: [&str; 4] = ["tab", "setMods", "edit", "restartToApply"];
+pub const OPS: [&str; 7] = ["tab", "settings", "options", "find", "setMods", "edit", "restartToApply"];
 
 /// Why the tab is read-only now (`None`: it is not): a Safe start, or no host.
 fn read_only_why(host: Option<&Arc<dyn ModsTabHost>>) -> Option<&'static str> {
@@ -432,7 +644,9 @@ impl Services {
                 }
             }
         }
-        let out = Json::from_value(&t)?;
+        // (kept as its tree, the large answer's path (`Json::tree`): every mod's settings and their options together
+        // may be far past a value's VALUE_BYTES, and the script reads the tree as it is)
+        let out = Json::tree(t)?;
         sv.tab = Some(TabMemo { snap, builder, safe_start, cheats, base, pages, effects, out: out.clone() });
         Ok(out)
     }
@@ -487,7 +701,7 @@ impl ModsHostApi for Services {
         let why = read_only_why(host.as_ref());
         let ops: &[&str] = match (&host, why) {
             (None, _) => &[],
-            (Some(_), Some(_)) => &["tab", "restartToApply"],
+            (Some(_), Some(_)) => &["tab", "settings", "options", "find", "restartToApply"],
             (Some(_), None) => &OPS,
         };
         Json::from_value(&json!({ "channel": why.is_none(), "why": why, "ops": ops }))
@@ -495,6 +709,41 @@ impl ModsHostApi for Services {
 
     fn tab(&self, _cx: &mut CallCx<'_>) -> ApiResult<Json> {
         self.mods_tab_json()
+    }
+
+    fn settings(&self, _cx: &mut CallCx<'_>, id: &str, part: i64, setting: &str) -> ApiResult<Json> {
+        let snap = self.mods_tab_host().map(|h| h.snapshot(host_sys::settings_link::menu_open()));
+        Json::tree(snap.map_or_else(
+            || settings_part_json(&TabSnapshot::default(), id, part, setting),
+            |s| settings_part_json(&s, id, part, setting),
+        ))
+    }
+
+    fn find(&self, _cx: &mut CallCx<'_>, query: &str, most: i64, skip: &Json, system: bool) -> ApiResult<Json> {
+        let skip: std::collections::HashSet<String> = match skip.to_value()? {
+            J::Array(a) if a.len() <= FIND_SKIP_MAX => {
+                a.into_iter().filter_map(|v| v.as_str().map(str::to_owned)).collect()
+            }
+            J::Null => std::collections::HashSet::new(),
+            _ => {
+                return Err(ApiError::argument(format!(
+                    "skip: a list of \"<page>:<setting>\", at most {FIND_SKIP_MAX}"
+                )));
+            }
+        };
+        let Some(snap) = self.mods_tab_host().map(|h| h.snapshot(host_sys::settings_link::menu_open())) else {
+            return Json::tree(find_json(&TabSnapshot::default(), query, most, &skip, system));
+        };
+        Json::tree(find_json(&snap, query, most, &skip, system))
+    }
+
+    fn options(&self, _cx: &mut CallCx<'_>, id: &str, setting: &str) -> ApiResult<Json> {
+        let options = self
+            .mods_tab_host()
+            .map(|h| h.snapshot(host_sys::settings_link::menu_open()))
+            .and_then(|snap| choice_options(&snap, id, setting))
+            .unwrap_or_default();
+        Json::tree(J::Array(options.into_iter().map(J::String).collect()))
     }
 
     fn startup_failed(&self, _cx: &mut CallCx<'_>) -> ApiResult<Option<i64>> {
@@ -650,6 +899,62 @@ mod tests {
         assert_eq!(got[3][1]["why"], "faulted");
         assert!(effects_all(&[None, None]).iter().all(Vec::is_empty), "no read with no page");
         fake_set_effects(Vec::new());
+    }
+
+    fn row(v: serde_json::Value) -> SettingRow {
+        let spec = crate::manifest::setting::read(&v, true).expect("a setting");
+        SettingRow { spec, value: "null".into(), is_default: true, editable: true }
+    }
+
+    #[test]
+    fn a_pages_settings_are_cut_into_parts_by_rows_and_options_bytes() {
+        let toggles: Vec<SettingRow> =
+            (0..100).map(|i| row(json!({"id": format!("s{i}"), "type": "toggle", "label": "S"}))).collect();
+        let refs: Vec<&SettingRow> = toggles.iter().collect();
+        assert_eq!(part_starts(&refs), [0, SETTINGS_A_PART, 2 * SETTINGS_A_PART]);
+        assert_eq!(part_starts(&[]), [0], "one part, empty");
+        let big = |id: &str| {
+            let options: Vec<String> = (0..1024).map(|i| format!("{i:0>128}")).collect();
+            row(json!({"id": id, "type": "choice", "label": "C", "options": options}))
+        };
+        let (a, b, c) = (big("a"), big("b"), big("c"));
+        assert_eq!(part_starts(&[&a, &b, &c]), [0, 1, 2], "a choice of 1,024 options of 128 bytes is a part");
+    }
+
+    #[test]
+    fn a_search_folds_as_the_kit_does() {
+        assert_eq!(folded("Anti-Aliasing Élan Łódź ß"), "antialiasing elan lodz ss");
+        assert_eq!(folded("e\u{301}"), "e", "a combining accent off");
+        // (the kit's NFD, beyond Latin: what `"Chế độ".toLowerCase().normalize("NFD")` less U+0300..U+036F gives)
+        assert_eq!(folded("Chế độ"), "che do", "Vietnamese: the kit finds `che do` in it");
+        assert_eq!(folded(&folded("CHE DO")), folded("che do"));
+        assert_eq!(
+            folded("Tiếng Việt: Đường phố Hà Nội"),
+            "tieng viet: duong pho ha noi",
+            "Vietnamese, two marks a letter"
+        );
+        assert_eq!(folded("Ê\u{301}"), "e", "a decomposed capital with its accent");
+        assert_eq!(folded("\u{105c9}"), "\u{105d2}", "a Unicode 16 letter, as the game's QuickJS-ng decomposes it");
+        assert_eq!(
+            folded("\u{16d68}"),
+            "\u{16d67}\u{16d67}",
+            "a Unicode 17 letter, as the game's QuickJS-ng decomposes it"
+        );
+        // (marks in either order fold alike: NFD sorts a run of marks by class, as the kit's normalize does)
+        assert_eq!(folded("a\u{323}\u{302}"), "a", "ậ, its marks one way");
+        assert_eq!(folded("a\u{302}\u{323}"), "a", "ậ, its marks the other way");
+        assert_eq!(folded("\u{5d0}\u{591}\u{5b0}"), "\u{5d0}\u{5b0}\u{591}", "kept marks, class 220 typed first");
+        assert_eq!(folded("\u{5d0}\u{5b0}\u{591}"), "\u{5d0}\u{5b0}\u{591}", "kept marks, class 10 typed first");
+        assert_eq!(folded("ậ\u{591}\u{5b0}"), "a\u{5b0}\u{591}", "kept marks after a decomposed letter");
+        assert_eq!(
+            folded("\u{5d0}\u{591}\u{34f}\u{5b0}"),
+            "\u{5d0}\u{591}\u{5b0}",
+            "U+034F stops the reordering, then goes"
+        );
+        assert_eq!(folded("Άλφα ΏΡΑ"), "αλφα ωρα", "Greek");
+        assert_eq!(folded("Ёлка й"), "елка и", "Cyrillic");
+        assert_eq!(folded("한"), "\u{1112}\u{1161}\u{11ab}", "a Hangul syllable as its jamo");
+        assert_eq!(folded("ﬁ"), "ﬁ", "a compatibility ligature kept (NFD, not NFKD)");
     }
 
     #[test]

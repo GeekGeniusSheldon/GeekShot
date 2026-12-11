@@ -170,6 +170,9 @@
  "Your mods load top to bottom, after the built-in ones. A lower mod wins a file two mods have.": "你的模組在內建模組之後依由上到下的順序載入。兩個模組有同一檔案時，以下面的為準。",
  "Mods marked Loads last stay at the bottom.": "標有「最後載入」的模組一律排在底部。",
  "Can restart the game into Longshot's benchmark and end the benchmark's run": "可以將遊戲重新啟動進入 Longshot 的基準測試，並結束該測試",
+ "Previous page": "上一頁",
+ "Next page": "下一頁",
+ "Page {n} of {all}": "第 {n} 頁，共 {all} 頁",
  "1 mod did not load. See why in the Mods tab.": "有 1 個模組未能載入。原因請見「模組」分頁。",
  "{n} mods did not load. See why in the Mods tab.": "有 {n} 個模組未能載入。原因請見「模組」分頁。"
 }

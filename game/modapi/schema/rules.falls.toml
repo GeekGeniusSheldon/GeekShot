@@ -13,8 +13,8 @@ since = "0.1"
 permission = "state.write"
 contexts = ["mod"]
 doc = """Adds a rule: from the next frame until it is removed or the mod stops, a fall's damage is multiplied by \
-`scale` (every running rule's), rounded to the nearest quarter heart; 0 makes falls harmless. A mod has at most 64 rules \
-of these kinds (heals, falls, rupees) at once."""
+`scale` (every running rule's), rounded to the nearest quarter heart; 0 makes falls harmless. Heal, fall and rupee rules share \
+one pool: a mod has at most 256 of them at once, and the mods together 256."""
 params = [{ name = "rule", type = "ScaleRule", doc = "The rule: how much more, or less." }]
 returns = { type = "Rule", doc = "The rule, to remove later (`remove()` of `longshot/rules`, or `using`)." }
 throws = ["ArgumentError", "LimitError"]

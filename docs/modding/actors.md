@@ -658,7 +658,8 @@ const hook = answer("isDead", { type: "Enemy_Keese" }, (keese) => {
   frame** until the next call. It is synchronous and must return at once: each call has **1 ms**. A call that throws,
   runs over, or returns anything else gives no answer that frame (the game's stands) and counts as a fault of the mod's.
 - **Arbitration**: where two mods answer for the same actor, the first in load order wins; within a mod, its first hook.
-- **Limits**: a mod has at most **8** hooks at once, all mods together **64** (LimitError past either).
+- **Limits**: a mod has at most **16** hooks at once, all mods together **128** (LimitError past either). The game's
+  table of a query's answers holds every hook's 32 (4,096), so every hook is asked each frame.
 - **Cost**: with no hook, nothing is read or called, and the game's question costs one load more than it did.
 - **Seeing it work**: while a hook answers, the mod's own log says, at most every 120 frames, how often the game's trees
   asked the query of an answered actor and took an answer that was not the game's (`answers: isDead: the game's trees

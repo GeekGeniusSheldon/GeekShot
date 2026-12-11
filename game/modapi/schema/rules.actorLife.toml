@@ -21,7 +21,8 @@ until it is removed or the mod stops, every actor the game sets up that the rule
 life changed so. The rules that match combine as the damage rules do (docs/modding/rules.md): every `scale` \
 multiplies the game's maximum in the mods' load order, rounded to a quarter heart, then every `add` is added, then it \
 is held to at least the largest `min` and at most the smallest `max`, and never below 1. An actor the placement gives a \
-life of its own below its maximum keeps it, held to the new maximum. A mod has at most 64 rules of all kinds at once."""
+life of its own below its maximum keeps it, held to the new maximum. Actor life, damage taken and damage dealt rules \
+share one pool: a mod has at most 512 of them at once, the mods together 1,024."""
 params = [{ name = "rule", type = "ActorLifeRule", doc = "The rule: what it does to the maximum life, and which actors." }]
 returns = { type = "Rule", doc = "The rule, to remove later (`remove()` of `longshot/rules`, or `using`)." }
 throws = ["LimitError"]

@@ -40,7 +40,7 @@ if (turbo.held()) { /* ... */ }
 - The key is the setting's value: what the player picks in the mod's settings page (the `Keybind` element's names: `F6`,
   `A`, `Num1`, `Space`...), or the `default`. `pad` is a controller button or a chord, `PadButton` names joined with `+`
   (`"l+r"`, `"minus+rs"`, in any case); the action is held while the key is down or every button of the chord is. A mod
-  has at most 16 actions at once, and the mods 64 together (`LimitError`).
+  has at most 128 actions at once, and the mods 1,024 together (`LimitError`).
 - `pressed` and `released` fire once a frame at the most, after `update`, on the frame the action changed.
 - `action("turbo", { consume: true })` (needs `input.write`) keeps the chord's buttons from the game while the chord
   holds the action, so ZL+ZR for turbo does not also make Link do something. The key never reaches the game either way: Longshot's

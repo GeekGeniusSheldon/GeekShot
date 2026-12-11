@@ -195,7 +195,7 @@ markers.changed.on(() => redraw());
   mod's. A mod's registry exists once that mod adds to it or watches it: adding to another mod's registry before then is
   `ArgumentError` ("no such registry"). Any mod can add to a registry that exists, and to Longshot's own.
 - `changed` is heard at the next serial phase after an entry was added or removed.
-- Limits: a mod makes at most 16 registries of its own; it has at most 256 entries in one registry and 1 MB of entries in
+- Limits: a mod makes at most 64 registries of its own; it has at most 256 entries in one registry and 1 MB of entries in
   all registries together (`LimitError` past each).
 
 ### Longshot's own registries

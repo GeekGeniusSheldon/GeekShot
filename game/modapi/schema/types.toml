@@ -2169,7 +2169,8 @@ since = "0.1"
 permission = "state.write"
 contexts = ["mod"]
 doc = """Adds a rule on this side. It applies from the next frame (the rules are handed to the game at the frame's serial \
-point, after `update`) until it is removed or the mod stops. A mod has at most 64 rules at once."""
+point, after `update`) until it is removed or the mod stops. Damage taken, damage dealt and actor life rules share \
+one pool: a mod has at most 512 of them at once, the mods together 1,024."""
 params = [{ name = "rule", type = "DamageRule", doc = "The rule: what it does to a hit, and which hits." }]
 returns = { type = "Rule", doc = "The rule, to remove later (`remove()`, or `using`)." }
 throws = ["LimitError"]

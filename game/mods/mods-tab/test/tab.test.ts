@@ -430,6 +430,44 @@ export default {
     assert.equal(all(game, { focusKey: "@debug-page" }).length, 0, "not running: no line");
   },
 
+  "a long list in parts: a mod's settings and the Keybinds page, Next page and Previous page": async (game: Game, assert: Assert) => {
+    const settings = Array.from({ length: 100 }, (_, i) => ({ kind: "toggle", key: `s${i}`, label: `S${i}` }));
+    await start(game, { mods: [{ id: "local/many", name: "Many", page: { settings } }],
+      keybinds: Array.from({ length: 60 }, (_, i) => ({ modId: "local/many", action: `a${i}`, label: `A${i}`, key: null,
+        pad: null, clashes: [], setting: false })) });
+    await press(game, "local/many");
+    const shown = () => keys(game).filter((k) => k.startsWith("@setting:"));
+    assert.equal(shown().length, 48, "the first part");
+    assert.equal(shown()[0], "@setting:s0");
+    assert.ok(key(game, "@part-previous").props.disabled, "nothing before the first");
+    await press(game, "@part-next");
+    assert.deepEqual([shown()[0], shown().length], ["@setting:s48", 48], "the second part");
+    await press(game, "@part-next");
+    assert.deepEqual([shown()[0], shown().length], ["@setting:s96", 4], "the last part");
+    assert.ok(key(game, "@part-next").props.disabled, "nothing after the last");
+    await press(game, "@part-previous");
+    assert.equal(shown()[0], "@setting:s48");
+    await press(game, "@back");
+    await press(game, "@keybinds");
+    assert.equal(all(game, /: A\d+$/).length, 48, "the Keybinds page in parts too");
+    await press(game, "@part-next");
+    assert.equal(all(game, /: A\d+$/).length, 12);
+  },
+
+  "a choice's every option, and long options in parts of a bounded size": async (game: Game, assert: Assert) => {
+    const long = (c: string) => Array.from({ length: 1024 }, (_, i) => `${c}${String(i).padStart(99, "0")}`);
+    const settings = ["a", "b", "c"].map((c) => ({ kind: "choice", key: c, label: c.toUpperCase(), choices: long(c) }));
+    await start(game, { mods: [{ id: "local/big", name: "Big", page: { settings } }] });
+    await press(game, "local/big");
+    const shown = () => keys(game).filter((k) => k.startsWith("@setting:"));
+    assert.deepEqual(shown(), ["@setting:a", "@setting:b"], "two choices' options fill a part (the game's parts)");
+    assert.equal(key(game, "@setting:a").props.options.length, 1024, "every option, not the first 64");
+    assert.equal(key(game, "@setting:a").props.options[1023], `a${String(1023).padStart(99, "0")}`,
+      "read with options(): the tab holds none");
+    await press(game, "@part-next");
+    assert.deepEqual(shown(), ["@setting:c"]);
+  },
+
   "mods that did not load are told once, in one notice of ten seconds, as play begins": async (game: Game, assert: Assert) => {
     const said = ["3 mods did not load. See why in the Mods tab."];
     game.modsTab.put({});
