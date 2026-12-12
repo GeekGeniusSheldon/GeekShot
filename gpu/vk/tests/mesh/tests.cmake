@@ -28,3 +28,6 @@ ls_test(turf_budget SOURCES turf_budget.cpp CUTS turf_constants turf_shader_fns 
 ls_test(turf_layouts SOURCES turf_layouts.cpp CUTS turf_record_loop turf_layout_read FLAGS -Wall -Wextra)
 # (batch 40: simulated turf's adaptive capacity)
 ls_test(sim_turf_capacity SOURCES sim_turf_capacity.cpp)
+# (a mesh stage's per-primitive outputs, named in its own area: the Phantom Ganon paintings' strokes, drawn black)
+ls_test(mesh_primitive_header SOURCES mesh_primitive_header.cpp CUTS mesh_primitive_header_parse mesh_primitive_header_given
+        FLAGS -Wall -Wextra)

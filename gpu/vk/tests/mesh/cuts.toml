@@ -141,3 +141,30 @@ replace = [["j.turf_actor = capture_turf_actor()", "j.turf_actor = TurfActorSnap
 source = "gpu/vk/vk_draw.cpp"
 parts = [{block = "bool turf_select_blade_writer("}, {block = "TurfActorSnapshot turf_blade_writer("}, {block = "bool turf_mesh_uses_actor("},
          {block = "void turf_note_pool_writer("}]
+
+# (mesh_primitive_header: a mesh stage's per-primitive output map, which its control section points at in its own area)
+[mesh_primitive_header_parse]
+source = "gpu/vk/vk_shader.cpp"
+between = ["    c.early_fragment_tests = st == 1 && ctl[0x5b] != 0;", "    using Shader::Ampere::Instruction;"]
+
+[mesh_primitive_header_given]
+source = "gpu/vk/vk_shader.cpp"
+between = ["        Env menv{s, mesh, Shader::Stage::Mesh};", "        auto mesh_t = translate(menv, true, true);"]
+
+[[mesh_primitive_header_given.mutant]]
+name = "the mesh stage's own per-primitive header not given to its translation"
+replace = [["prim ? prim->sph : mesh.has_primitive_header ? mesh.primitive_header : nullptr", "prim ? prim->sph : nullptr"]]
+
+[[mesh_primitive_header_parse.mutant]]
+name = "a per-primitive header whose declared size runs past the stage's area read"
+replace = [["area.size() - prim_at >= prim_size &&", "area.size() - prim_at >= sizeof c.primitive_header &&"]]
+output = "declared size runs past the stage's area"
+
+[[mesh_primitive_header_parse.mutant]]
+name = "any bytes where the control section points read as the per-primitive header"
+replace = [["(prim_word & 0x1f) == 1 && ((prim_word >> 10) & 0xf) == 4", "true"]]
+
+[[mesh_primitive_header_parse.mutant]]
+name = "a task stage's fields there read as a per-primitive header"
+replace = [["if (st == 7 && prim_size", "if (prim_size"]]
+output = "a task stage's and a compute stage's fields there are not a header"

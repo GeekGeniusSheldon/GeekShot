@@ -194,6 +194,13 @@ struct Code {
     // control section +0x5b. Set only in programs that write no depth (+0x58, +0x59 and +0x5f are set in those that do)
     bool early_fragment_tests = false;
     uint8_t sph[sizeof(Shader::ProgramHeader)]{};
+    // (longshot) a mesh stage: the VTG header whose output map lists its per-primitive outputs (the console's driver binds it
+    // as the pass-through geometry program's), in the stage's own area where its control section points: +0x64 its offset,
+    // +0x68 its size (0x80; both 0 in a mesh stage with none). The game binds no header-only stage for it: read only from
+    // one, the translation had no per-primitive outputs and a fragment stage reading one got (0, 0, 0, 1): the Phantom
+    // Ganon paintings' strokes and blots, coloured per primitive, were drawn black
+    bool has_primitive_header = false;
+    uint8_t primitive_header[sizeof(Shader::ProgramHeader)]{};
     std::array<uint8_t, kControlSize> control{};   // (longshot) the control section lower_stage lowered it from (kept_control)
     bool ok = false;
     std::string why;   // (longshot) not ok: why, for the log ("1 failed" alone said nothing of which program, or why)
@@ -290,6 +297,14 @@ Code parse_code(const uint8_t* ctl, const std::vector<uint8_t>& area, uint64_t k
         c.mesh_threads = w58 & 0xFFFF, c.payload_bytes = w58 >> 16;
         c.max_primitives = w60 & 0xFFFF, c.max_vertices = w60 >> 16;
         c.topology = ctl[0x5f];
+        uint32_t prim_at, prim_size, prim_word;
+        std::memcpy(&prim_at, ctl + 0x64, 4), std::memcpy(&prim_size, ctl + 0x68, 4);
+        // (and only a VTG header of a geometry program, sph type 1 and shader type 4, as the game's four are: other bytes
+        // read as one could name outputs past the generics, which fail the program's translation)
+        if (st == 7 && prim_size >= sizeof c.primitive_header && prim_at <= area.size() &&
+            area.size() - prim_at >= prim_size &&
+            (std::memcpy(&prim_word, area.data() + prim_at, 4), (prim_word & 0x1f) == 1 && ((prim_word >> 10) & 0xf) == 4))
+            std::memcpy(c.primitive_header, area.data() + prim_at, sizeof c.primitive_header), c.has_primitive_header = true;
     }
     const bool graphics = st != 5;
     const uint32_t hdr = graphics ? kAmpereHeader : 0;
@@ -640,9 +655,9 @@ public:
         }
     }
     void Dump(u64, u64) override {}
-    /// A task or mesh program's SET_MESH_SHADER_A / B and SET_MESH_INIT_SHADER, and (mesh) the header-only stage whose
-    /// output map lists its per-primitive outputs (Eden's GraphicsEnvironment reads the pass-through geometry
-    /// program's header for that)
+    /// A task or mesh program's SET_MESH_SHADER_A / B and SET_MESH_INIT_SHADER, and (mesh) the header whose output map
+    /// lists its per-primitive outputs: a header-only stage's, or the one in the mesh stage's own area (Code's
+    /// primitive_header; Eden's GraphicsEnvironment reads the pass-through geometry program's header for that)
     void set_mesh(const std::array<u32, 3>& registers, const uint8_t* primitive_sph) {
         mesh_registers = registers;
         if (primitive_sph) std::memcpy(&mesh_primitive_header, primitive_sph, sizeof mesh_primitive_header);
@@ -2055,7 +2070,7 @@ void translate_mesh_into(Program& p, const NvnState& s, const Code* task, const 
             p.stages.push_back(std::move(st));
         }
         Env menv{s, mesh, Shader::Stage::Mesh};
-        menv.set_mesh(mesh_regs, prim ? prim->sph : nullptr);
+        menv.set_mesh(mesh_regs, prim ? prim->sph : mesh.has_primitive_header ? mesh.primitive_header : nullptr);
         auto mesh_t = translate(menv, true, true);
         sim_turf_pools(mesh_t->program, mesh.key, actor_turf);
         dump_ir(p, "mesh", mesh_t->program, mesh.key);
