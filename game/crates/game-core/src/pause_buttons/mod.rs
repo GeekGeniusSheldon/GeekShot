@@ -775,6 +775,28 @@ mod tests {
     }
 
     #[test]
+    fn a_button_added_again_on_a_made_page_shows_at_once() {
+        let _one = two_on_a_page();
+        host_sys::fake::map(0x80_0000, 0x100);
+        host_sys::fake::write_u32(0x80_0000 + PANE_FLAGS, 0x4b);
+        {
+            let mut s = state();
+            s.page.panes = [0x80_0000, 0];
+            s.page.objects = [0x80_4000, 0];
+        }
+        remove(5);
+        assert_eq!(mem::read::<u32>(0x80_0000, PANE_FLAGS), Some(0x4a), "hidden as it is taken out");
+        assert!(add(9, "Nine"));
+        assert_eq!(mem::read::<u32>(0x80_0000, PANE_FLAGS), Some(0x4b), "shown again with the new key");
+        assert_eq!(state().page.keys[0], 9);
+        assert!(state().page.relabel, "its text is given again");
+        show(9, false);
+        assert_eq!(mem::read::<u32>(0x80_0000, PANE_FLAGS), Some(0x4a), "its own setting hides it");
+        show(9, true);
+        assert_eq!(mem::read::<u32>(0x80_0000, PANE_FLAGS), Some(0x4b), "and shows it");
+    }
+
+    #[test]
     fn a_removed_button_is_not_pressed() {
         let _one = two_on_a_page();
         note(0x10, true);
