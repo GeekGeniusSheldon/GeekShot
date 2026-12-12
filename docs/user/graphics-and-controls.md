@@ -701,7 +701,8 @@ With **DualSense game-aware triggers** (also on) R2 follows the item on ZR.
 
 **The supported console's Pro Controller over USB or Bluetooth (Windows):** the game reads it itself, with its motion
 sensor and rumble. Choose its own Layout preset for its buttons and icons; its Home button opens this menu (**Controller
-menu button**). Close Steam and any bridge program first: only one program can have the controller. Over Bluetooth
+menu button**). On the **Controller** page, choose **GL** or **GR** for a control with a gamepad input slot.
+Close Steam and any bridge program first: only one program can have the controller. Over Bluetooth
 (a PC with Bluetooth LE), hold its **SYNC** button, the small one beside the USB port, with the game running until its
 lights move: the game pairs it with this PC, and from then on any button wakes it. Don't pair it in Windows' Bluetooth
 settings, which can't use it. A controller paired with a console stays the console's until you hold SYNC.

@@ -62,6 +62,8 @@ pub(crate) enum Fact {
     DynamicResolution,
     /// The controller the gamepad's inputs are named on.
     PromptFace,
+    /// Whether the controller used last is a Switch 2 Pro Controller, which names the back buttons.
+    Switch2Pro,
     /// The motion controls' gyro.
     Gyro,
     /// The controls' bindings moved (the game's own count, and the menu's binds).
@@ -129,7 +131,7 @@ pub(crate) fn row_deps(r: &MenuRow) -> RowDeps {
     use crate::settings::{facts, when::Rule};
     let mut d = RowDeps::default();
     if matches!(r.kind, crate::settings::SettingKind::Binding { .. }) {
-        d.facts.extend([Fact::PromptFace, Fact::Bindings]);
+        d.facts.extend([Fact::PromptFace, Fact::Switch2Pro, Fact::Bindings]);
         d.keys.push("button_prompts".to_owned());
     }
     if matches!(r.native.choices_from.as_deref(), Some("audioOutputs" | "monitors" | "microphones")) {
@@ -342,6 +344,7 @@ const ALL: [Fact; FACTS] = {
         FogAreaLoaded,
         DynamicResolution,
         PromptFace,
+        Switch2Pro,
         Gyro,
         Bindings,
         CapsState,

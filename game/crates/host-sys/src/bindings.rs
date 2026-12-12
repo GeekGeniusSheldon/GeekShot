@@ -60,8 +60,8 @@ pub const SPRINT: i32 = 31;
 
 /// The gamepad's inputs a control can take (`HOS_PAD_N`): 0 to `PAD_N - 1`.
 pub const PAD_N: i32 = 21;
-/// The first paddle (`HOS_PAD_RPADDLE1`): from it, the inputs are named alike on every controller.
-const PADDLE: i32 = 17;
+/// The first paddle (`HOS_PAD_RPADDLE1`).
+pub const PADDLE: i32 = 17;
 /// The keyboard's prompts (`HOS_PROMPT_KEYBOARD`): no controller of its own.
 const PROMPT_KEYBOARD: i32 = 5;
 
@@ -299,10 +299,27 @@ pub fn prompt_face(prompts: i64) -> i32 {
     }
 }
 
-/// A gamepad input's name on the controller `face` ([`prompt_face`]), else by its place; `"None"` for none.
+/// Whether the controller used last is a Switch 2 Pro Controller.
 #[must_use]
-pub fn pad_name(code: i32, face: i32) -> &'static str {
+pub fn switch2_pro_used() -> bool {
+    #[cfg(not(feature = "fake"))]
+    {
+        // SAFETY: the host reads its controller snapshot under a lock.
+        unsafe { ffi::hos_sdl_pad_used_is_switch2_pro() != 0 }
+    }
+    #[cfg(feature = "fake")]
+    {
+        fake::with(|f| f.switch2_pro)
+    }
+}
+
+/// A gamepad input's name on the prompt `face` ([`prompt_face`]), else by its place; `"None"` for none.
+/// The paddles are named for the controller used last ([`switch2_pro_used`]), not for `face`.
+#[must_use]
+pub fn pad_name(code: i32, face: i32, switch2_pro: bool) -> &'static str {
     const PADDLES: [&str; 4] = ["R4", "L4", "R5", "L5"];
+    // (a Switch 2 Pro Controller's back buttons, as the Controller menu button row names them; it has no second pair)
+    const SWITCH_PADDLES: [&str; 4] = ["GR", "GL", "R5", "L5"];
     const BY: [[&str; 17]; 6] = [
         [
             "Bottom button",
@@ -423,7 +440,8 @@ pub fn pad_name(code: i32, face: i32) -> &'static str {
         return "None";
     }
     if code >= PADDLE {
-        return usize::try_from(code - PADDLE).ok().and_then(|i| PADDLES.get(i)).copied().unwrap_or("None");
+        let names = if switch2_pro { SWITCH_PADDLES } else { PADDLES };
+        return usize::try_from(code - PADDLE).ok().and_then(|i| names.get(i)).copied().unwrap_or("None");
     }
     let row = if (0..PROMPT_KEYBOARD).contains(&face) { usize::try_from(face + 1).unwrap_or(0) } else { 0 };
     usize::try_from(code).ok().and_then(|i| BY[row].get(i)).copied().unwrap_or("None")
@@ -452,6 +470,7 @@ mod ffi {
             conflicts: *mut u64,
         ) -> i32;
         pub fn hos_prompts_face() -> i32;
+        pub fn hos_sdl_pad_used_is_switch2_pro() -> i32;
         pub fn game_bind(set: i32, button: i32, slot: i32, code: i32);
     }
 }
@@ -469,6 +488,7 @@ pub mod fake {
         pub(super) binds: BTreeMap<(i32, i32, i32), i32>,
         pub(super) changed: BTreeSet<i32>,
         pub(super) generation: u32,
+        pub(super) switch2_pro: bool,
     }
 
     thread_local! {
@@ -477,6 +497,11 @@ pub mod fake {
 
     pub(super) fn with<R>(f: impl FnOnce(&mut Binds) -> R) -> R {
         BINDS.with(|b| f(&mut b.borrow_mut()))
+    }
+
+    /// The controller used last is a Switch 2 Pro Controller, or another.
+    pub fn use_switch2_pro(yes: bool) {
+        with(|b| b.switch2_pro = yes);
     }
 
     /// No control has inputs, every one at its defaults.
@@ -512,12 +537,16 @@ mod tests {
         assert_eq!(LABELS[usize::try_from(button_of("bind_ls").expect("ls")).expect("i")], "Left stick press");
         assert_eq!(button_of("bind_jump"), None);
         assert_eq!(name_of(4), Some("ls"));
-        assert_eq!(pad_name(0, -1), "Bottom button");
-        assert_eq!(pad_name(0, 0), "B", "the Switch's");
-        assert_eq!(pad_name(15, 2), "L2", "a PlayStation 4's");
-        assert_eq!(pad_name(18, 1), "L4", "a paddle, the same on all");
-        assert_eq!(pad_name(-1, 1), "None");
-        assert_eq!(pad_name(0, PROMPT_KEYBOARD), "Bottom button", "the keyboard's: by place");
+        assert_eq!(pad_name(0, -1, false), "Bottom button");
+        assert_eq!(pad_name(0, 0, true), "B", "the Switch's");
+        assert_eq!(pad_name(15, 2, false), "L2", "a PlayStation 4's");
+        assert_eq!((pad_name(17, 0, true), pad_name(18, 0, true)), ("GR", "GL"));
+        assert_eq!((pad_name(17, 1, true), pad_name(18, 1, true)), ("GR", "GL"), "Pro Controller with Xbox prompts");
+        assert_eq!((pad_name(17, 0, false), pad_name(18, 0, false)), ("R4", "L4"), "Xbox Elite with Switch prompts");
+        assert_eq!(pad_name(18, -1, false), "L4", "no controller known: a paddle's usual name");
+        assert_eq!((pad_name(19, 0, true), pad_name(20, 0, true)), ("R5", "L5"), "a second pair");
+        assert_eq!(pad_name(-1, 1, false), "None");
+        assert_eq!(pad_name(0, PROMPT_KEYBOARD, false), "Bottom button", "the keyboard's: by place");
         assert_eq!(key_name(0x76).as_deref(), Some("F7"));
         assert_eq!(key_name(0x21).as_deref(), Some("Page Up"));
         assert_eq!(key_name(0x63).as_deref(), Some("Num 3"));

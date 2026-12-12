@@ -22,8 +22,14 @@ static void step(int i, int32_t v[4]) {   /* (the rest loop alone, at the Defaul
     const int z = 20;
 #include "cut/stick_rest_loop.inc"
 }
+static void pad_used(int i, uint64_t buttons, const int32_t v[4], const int pull[2], int64_t now) {
+    (void)i, (void)buttons, (void)v, (void)pull, (void)now;   /* (which pad was used last: paddle_names) */
+}
 static void poll(int i, int16_t raw[4], int32_t output[4]) {   /* (the whole axis pipeline) */
     void *gc = raw;
+    const uint64_t sig = 0;
+    const int64_t now = 0;
+    static const int pull[2];
 #include "cut/stick_axes.inc"
     memcpy(output, v, sizeof v);
 }
