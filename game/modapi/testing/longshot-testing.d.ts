@@ -700,10 +700,12 @@ declare module "longshot/testing" {
     reorder(target: UiTarget, to: number): void;
     /** The player presses the left button on `target`'s middle (a list's handle), drags to `onto`'s and lets go. */
     drag(target: UiTarget, onto: UiTarget): void;
-    /** The window (or hosted page) with the focus and its focused control, by their ids. */
-    focused(): { window: number | null; control: number | null; pointer: boolean };
+    /** The window (or hosted page) with the focus, its focused control, and the focusEnter row entered with Confirm that
+     *  it is in, by their ids. */
+    focused(): { window: number | null; control: number | null; pointer: boolean; entered: number | null };
     /** The controls the focus reaches by Up, Down, Left and Right from where it is, as the player's keys and pad move it
-     *  (Left and Right are not tried on a Slider, a Choice, a Compare or a Tabs: they change it; nothing is pressed): every
+     *  (Left and Right are not tried on a Slider, a Choice, a Compare or a Tabs: they change it; nothing is pressed, and a
+     *  focusEnter row is entered and left as they do): every
      *  enabled Pressable, Choice, Slider, Compare, TextInput, Keybind, List and Tabs of the roots shown (a surface's
      *  alone, when given; focusKeyOnly: those with a focusKey), reached or missed. Synchronous: no frame passes. */
     reachable(options?: { surface?: string; focusKeyOnly?: boolean; maxSteps?: number }):

@@ -319,7 +319,10 @@ declare module "longshot/ui" {
   }
   /** A box: a flex (or grid) container, its look its style. */
   /** focusRow: it is the row of the control inside it (a settings row): in the keys' and the pad's mode the focus's
-   *  highlight is drawn on it whole, label and control; pointer feedback stays on the clickable part. */
+   *  highlight is drawn on it whole, label and control; pointer feedback stays on the clickable part. focusEnter (with
+   *  focusRow): its controls are one stop of Up and Down. Confirm enters it: the directions then go between them and not
+   *  out of the row, Confirm is the control's, and Back leaves it. Left and Right step no Choice there; a Slider, a
+   *  Compare and a Tabs keep them, and a List keeps Up and Down until its ends. */
   /** onOpen: at a slot filler's root, the slot it fills chosen again by its host (its `epoch` moved on: the Insert
    *  menu's Mods tab chosen again), to go back to its top. */
   /** density: at a HUD root, everything in it at this scale, 0.5 to 1 (as a Window's density). inert: the controls in it
@@ -338,7 +341,7 @@ declare module "longshot/ui" {
    *  Menu theme the player chose: for a warning or a question no mod's theme may hide. Give it a background of its own
    *  (the kit's BuiltinTheme does). */
   export function Box(props: NodeProps & ChildrenProps & {
-    focusRow?: boolean; onOpen?: () => void; density?: number; inert?: boolean; page?: string;
+    focusRow?: boolean; focusEnter?: boolean; onOpen?: () => void; density?: number; inert?: boolean; page?: string;
     part?: "track" | "thumb" | "fill" | "step" | "handle"; builtinTheme?: boolean;
     onReorder?: (move: { from: number; to: number }) => void; onGrab?: (item: number) => void; reorderSplit?: number;
     /** The label and help of the control the player is at in this root (the focused one, or with the pointer the one
@@ -690,8 +693,9 @@ declare module "longshot/ui/kit" {
     focusKey?: string; autoFocus?: boolean; onReset?: () => void; style?: StyleRef; labelled?: boolean;
   }): UiNode;
   /** One of `options` by its index `value` (-1: none): with the keys and the pad Left and Right step through them and A
-   *  opens the list; click an arrow to step or the value to open the list. */
-  export function Choice(props: InputProps & { options: readonly string[]; value: number; valueText?: string;
+   *  opens the list; click an arrow to step or the value to open the list. arrows: false, with no arrows: a click
+   *  anywhere on it opens the list (in a Field with `enter`, where Left and Right do not step it). */
+  export function Choice(props: InputProps & { options: readonly string[]; value: number; valueText?: string; arrows?: boolean;
     onChange?: (index: number) => void }): UiNode;
   /** A number along a track: its value shown at its end as its own text of the step (options) or the number and its
    *  unit; displayScale shows the number times it. commitOnRelease: onChange once, as a drag ends. */
@@ -755,8 +759,10 @@ declare module "longshot/ui/kit" {
    *  has help. */
   export function HelpLine(props: { placeholder?: string; style?: StyleRef }): UiNode;
   /** A label and a control in the menu's row; with no label, the control spans the row (labels' start to controls' end).
-   *  compact: the control as wide as it is (a checkbox, a small button), the label taking all the rest of the row. */
-  export function Field(props: { label?: string; style?: StyleRef; compact?: boolean; children?: UiNode }): UiNode;
+   *  compact: the control as wide as it is (a checkbox, a small button), the label taking all the rest of the row.
+   *  enter: for a row of several controls: one stop of Up and Down that Confirm enters (Box's focusEnter). */
+  export function Field(props: { label?: string; style?: StyleRef; compact?: boolean; enter?: boolean;
+    children?: UiNode }): UiNode;
   /** A declared setting as its standard row, bound to its value. */
   export function SettingRow(props: { id: SettingId; style?: StyleRef }): UiNode;
 }

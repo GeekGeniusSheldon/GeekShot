@@ -343,9 +343,9 @@ impl FakeUi {
             }
             "focused" => {
                 let (w, f) = with(|g| g.core.focused());
-                Ok(
-                    json!({ "window": w.map(|k| k.1), "control": f.map(|k| k.1), "pointer": with(|g| g.core.pointer_mode()) }),
-                )
+                let (pointer, entered) = with(|g| (g.core.pointer_mode(), g.core.entered()));
+                Ok(json!({ "window": w.map(|k| k.1), "control": f.map(|k| k.1), "pointer": pointer,
+                    "entered": entered.map(|k| k.1) }))
             }
             // (the pointer moved onto a node's middle (null: off every window), and what it hovers: a control's id)
             "hover" => {

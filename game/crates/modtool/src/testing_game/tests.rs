@@ -1142,6 +1142,51 @@ mount(jsx(Hearts, {}), { surface: "hud", region: "top-left" });"#,
     assert_eq!(status_of(&r, "flags").status, Status::Passed, "{r:#?}");
 }
 
+/// `game.ui.reachable()` goes into a `focusEnter` row to count its controls: a button there that takes no focus (in an
+/// inert Box) is missed though its neighbours are reached, a Slider's value and a List's item are not changed, and the row
+/// is left again.
+#[test]
+fn reachable_counts_the_controls_of_an_enter_row_the_focus_gets_to() {
+    let s = a_mod(
+        "enter-row",
+        r#"import { Box, List, Pressable, Text, Window, mount } from "longshot/ui";
+import { Choice, Field, Slider } from "longshot/ui/kit";
+import { jsx, jsxs } from "longshot/ui/jsx-runtime";
+import log from "longshot/log";
+const button = (name) => jsx(Pressable, { focusKey: name, onPress: () => log.info(name), children: jsx(Text, { children: name }) });
+const changed = () => log.info("changed");
+mount(jsxs(Window, { title: "W", children: [
+  button("over"),
+  jsx(Field, { label: "Row", enter: true, children: [
+    jsx(Choice, { focusKey: "choice", options: ["a", "b"], value: 0, onChange: changed }),
+    jsx(Slider, { focusKey: "slider", min: 0, max: 10, step: 1, value: 5, onChange: changed }),
+    jsx(List, { focusKey: "list", count: 3, itemSize: 20, selected: 0, onChange: changed, style: { size: { width: 80, height: 60 } },
+      render: (i) => jsx(Text, { children: `item ${i}` }) }),
+    jsx(Box, { inert: true, children: button("inert") }),
+    button("last"),
+  ] }),
+  button("under"),
+] }), { open: true });"#,
+        r#"export default {
+  "the row": async (game, assert) => {
+    await game.frames(3);
+    game.ui.click(game.ui.find({ focusKey: "over" }).id);   // (the window given the focus)
+    await game.frames(2);
+    const before = game.logs.length;
+    const { reached, missed } = game.ui.reachable({ focusKeyOnly: true });
+    const keys = (nodes) => nodes.map((n) => n.props.focusKey).sort();
+    assert.deepEqual([keys(reached), keys(missed)], [["choice", "last", "list", "over", "slider", "under"], ["inert"]]);
+    assert.equal(game.ui.focused().entered, null, "the row left");
+    await game.frames(2);
+    assert.equal(game.logs.length, before, "nothing pressed or changed");
+  },
+};"#,
+    );
+    s.write("mod.toml", crate::testing::toml_of(&MANIFEST.replace("\"ui.hud\"", "\"ui.window\"")));
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "the row").status, Status::Passed, "{r:#?}");
+}
+
 /// The kit's `Link` in a row starts its label where the rows beside it start theirs, in a theme whose spacing is its own
 /// too, and adds no fill to the focused row's.
 #[test]

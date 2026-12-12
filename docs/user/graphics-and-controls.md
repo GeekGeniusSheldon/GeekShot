@@ -180,7 +180,7 @@ preset.
 | | Layout preset | Auto follows the first controller. Confirm is on the right on Switch controllers and on the bottom on Xbox, PlayStation, Steam and other PC controllers. Nintendo, Xbox / PC, Swap Face and Switch 2 Pro select a fixed layout. A face-button rebind also selects a fixed layout. | Auto |
 | | Button prompts | Auto, Switch, Xbox, PlayStation 4, PlayStation 5, Steam Deck, Keyboard (on the Button mapping page; changes at once where the game allows it, else after a restart) | Auto |
 | | Keyboard | Opens the Keyboard page (on the Button mapping page): each control's two keys (Confirm, then the key; Delete puts it back), its Reset, its Toggle where it has one, and Reset to defaults | |
-| | Controller | Opens the Controller page (on the Button mapping page): each control's two gamepad inputs, its Reset, its Toggle where it has one, and Reset to defaults | |
+| | Controller | Opens the Controller page (on the Button mapping page): each control's two gamepad inputs (Delete on one puts the control's defaults back), its Toggle where it has one, and Reset to defaults | |
 | | Reset to defaults | an action, on the Keyboard and Controller pages: puts every binding back to its default, after asking first | — |
 | | Camera speed | 50% to 400%, in steps of 25 | 100% |
 | | Disable camera centering | Off, On | Off |
@@ -658,12 +658,17 @@ over any gameplay action on the same key or button.
 If saving is delayed, the game may still save once Link reaches a safe position. For example, if he's climbing, try getting off the ladder or vine. A delayed save won't restart or quit the game. Wait for the game to finish saving, then choose **Save and Restart** or **Save and Quit** again.
 
 **Change a binding** on the Controls tab's **Button mapping** page, then **Keyboard** or **Controller**: each control is a
-row, its name, then its two keys (or its two gamepad inputs), then **Reset**. On the Keyboard page choose a key's box,
-press <kbd>Enter</kbd> (or the bottom face button), then the new key; <kbd>Esc</kbd> cancels, and <kbd>Delete</kbd> on
-a box puts that control's defaults back. On the Controller page each input is a list of the gamepad's inputs. **Reset**
-restores that control's default gamepad and keyboard bindings and its Toggle's default (on for Sprint, off for the
-buttons); it is disabled when the row already matches its defaults. **Reset to defaults** at the bottom of either page
-restores all controls together. Both resets ask for confirmation. If a new binding is already in use, the menu names
+row, its name, then its two keys (or its two gamepad inputs). On the Keyboard page choose a key's box,
+press <kbd>Enter</kbd> (or the bottom face button), then the new key; <kbd>Esc</kbd> cancels. On the Controller page
+each input is a list of the gamepad's inputs: with the keys or a controller, press Confirm on a control, choose one of
+its two inputs with the arrows or the D-pad, press Confirm again to open its list, and Back to leave the control.
+
+**Reset one control** with <kbd>Delete</kbd> on one of its keys or inputs, on either page, or with the **Reset** button
+at the end of its row on the Keyboard page (disabled when the control already matches its defaults). It restores that
+control's default gamepad and keyboard bindings and its Toggle's default (on for Sprint, off for the buttons).
+**Reset to defaults** at the bottom of either page restores all controls together. Both resets ask for confirmation.
+
+If a new binding is already in use, the menu names
 the input and the affected control, and asks: Rebind removes the old assignment and applies the new one. A control's
 **Toggle** checkbox, under its row, makes a Switch button stay held from one press to the next (off by default), and
 Sprint run from a press until you stop or the next press instead of while held (on by default), when the Controls

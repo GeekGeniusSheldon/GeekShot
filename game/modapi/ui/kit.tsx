@@ -624,11 +624,14 @@ export function Checkbox(p: {
 /** One of `options`, by its index `value` (-1: none); onChange(index) as the player picks. With the keys and the pad
  *  Left and Right step through them (round at the ends) and A opens the list; click an arrow to step or the value to open the list. Its
  *  look is the kit's, over longshot/ui's ChoiceBase (its behaviour and its list over everything) */
-export function Choice(p: InputProps & { options: readonly string[]; value: number; valueText?: string;
+export function Choice(p: InputProps & { options: readonly string[]; value: number; valueText?: string; arrows?: boolean;
   onChange?: (index: number) => void }): UiNode {
-  const { valueText, ...input } = p;
+  const { valueText, arrows, ...input } = p;
+  const text = valueText ?? p.options[p.value] ?? "";
   return (
-    <ChoiceBase {...input} style={withStyle(s.choice, p.style)}><ChoiceFace text={valueText ?? p.options[p.value] ?? ""} /></ChoiceBase>
+    <ChoiceBase {...input} style={withStyle(s.choice, p.style)}>
+      {arrows === false ? <Text style={s.choiceValue} maxLines={1}>{text}</Text> : <ChoiceFace text={text} />}
+    </ChoiceBase>
   );
 }
 
@@ -715,11 +718,16 @@ export function HelpLine(p: { placeholder?: string; style?: StyleRef }): UiNode 
 
 /** A labelled row: the label at the start, the control at the end, the menu's row height. With no label, its control
  *  spans the row: from where the other rows' labels start to where their controls end */
-export function Field(p: { label?: string; style?: StyleRef; compact?: boolean; children?: UiNode }): UiNode {
+export function Field(p: { label?: string; style?: StyleRef; compact?: boolean; enter?: boolean; children?: UiNode }):
+  UiNode {
   if (p.label === undefined)
-    return <Box style={withStyle(s.field, p.style)} focusRow><Box style={s.fieldWhole}>{p.children}</Box></Box>;
+    return (
+      <Box style={withStyle(s.field, p.style)} focusRow focusEnter={p.enter}>
+        <Box style={s.fieldWhole}>{p.children}</Box>
+      </Box>
+    );
   return (
-    <Box style={withStyle(s.field, p.style)} focusRow>
+    <Box style={withStyle(s.field, p.style)} focusRow focusEnter={p.enter}>
       <Text style={s.fieldLabel} maxLines={1}>{p.label}</Text>
       <Box style={p.compact ? s.fieldCompact : s.fieldControl}>{p.children}</Box>
     </Box>

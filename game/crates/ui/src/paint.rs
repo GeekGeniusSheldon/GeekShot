@@ -74,6 +74,12 @@ impl Hit {
         })
     }
 
+    /// Up, Down, Left and Right can give it the focus.
+    #[must_use]
+    pub fn takes_focus(&self) -> bool {
+        self.kind.focusable() && !self.props.disabled || self.kind == Kind::List
+    }
+
     /// A Section's title (the kit's: its `focusKey` starts "@section:"): a page's or a tab's focus starts at its first
     /// row, not at the title over it.
     #[must_use]

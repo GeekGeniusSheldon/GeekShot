@@ -128,6 +128,204 @@ fn a_window_mounted_with_the_focus_walks_by_the_controller() {
     assert_eq!(u.core.focused().0, None, "the game has the input back");
 }
 
+/// A row of two Choices with `focusEnter` is one stop: Up and Down pass it by its first, Left and Right do nothing until
+/// Confirm enters it. The directions go between the two then, changing neither and never out of the row, Confirm opens the
+/// one's list, and Back leaves the row, not the window.
+#[test]
+fn a_focus_enter_row_is_one_stop_that_confirm_enters_and_back_leaves() {
+    let mut u = Ui::new();
+    let mut ops = vec![
+        json!(["create", 1, "Window", {"title": "W"}]),
+        json!(["style", 1, {"flexDirection": "row", "gap": 8}]),
+        json!(["style", 2, {"size": {"width": 120, "height": 40}}]),
+    ];
+    for id in [3, 6] {
+        ops.push(json!(["create", id, "Box", {"style": 1, "focusRow": true, "focusEnter": true}]));
+        for c in [id + 1, id + 2] {
+            ops.push(
+                json!(["create", c, "Choice", {"style": 2, "options": ["None", "L"], "value": 0, "onChange": true}]),
+            );
+            ops.push(json!(["insert", id, c, 0]));
+        }
+        ops.push(json!(["insert", 1, id, 0]));
+    }
+    ops.push(json!(["mount", 1, "window", {"focus": true}]));
+    u.commit(json!(ops));
+    u.tick(&Input::default());
+    let mut go = |nav: u32| {
+        u.tick(&Input { nav, ..Input::default() });
+        let changed = u.core.take_events().iter().any(|e| e.kind == Ev::Change);
+        assert!(!changed, "no value changed");
+        (u.core.focused().1.map(|k| k.1), u.core.widgets.popup.is_some())
+    };
+    assert_eq!(go(navb::DOWN), (Some(7), false), "Down: the next row's first");
+    assert_eq!(go(navb::UP), (Some(4), false), "Up: back to the first row's");
+    assert_eq!(go(navb::RIGHT), (Some(4), false), "Right before Confirm: nothing");
+    assert_eq!(go(navb::CONFIRM), (Some(4), false), "Confirm enters the row");
+    assert_eq!(go(navb::RIGHT), (Some(5), false));
+    assert_eq!(go(navb::RIGHT), (Some(5), false), "its last");
+    assert_eq!(go(navb::CONFIRM), (Some(5), true), "Confirm again: the second's list");
+    assert_eq!(go(navb::BACK), (Some(5), false), "Back shuts the list");
+    assert_eq!(go(navb::LEFT), (Some(4), false), "the row still entered");
+    assert_eq!(go(navb::DOWN), (Some(5), false), "Down: the one after, as Right");
+    assert_eq!(go(navb::DOWN), (Some(5), false), "and not out of the row");
+    assert_eq!(go(navb::UP), (Some(4), false), "Up: the one before, as Left");
+    assert_eq!(go(navb::UP), (Some(4), false));
+    assert_eq!(go(navb::RIGHT), (Some(5), false));
+    assert_eq!(go(navb::BACK), (Some(5), false), "Back leaves the row");
+    assert_eq!(go(navb::DOWN), (Some(7), false), "then Down goes to the next one's first");
+    assert_eq!(go(navb::RIGHT), (Some(7), false), "which is not entered");
+    assert_eq!(go(navb::CONFIRM), (Some(7), false));
+    assert_eq!(go(navb::BACK), (Some(7), false), "Back leaves the row, not the window");
+    go(navb::BACK);
+    assert_eq!(u.core.focused().0, None, "Back again: the window's");
+}
+
+/// A wrapped `focusEnter` row, its two buttons one over the other, is one stop all the same: Down from its first goes past
+/// the row, not to its second and back, and Up from the button under it goes to its first.
+#[test]
+fn a_wrapped_focus_enter_row_is_passed_in_one_step() {
+    let mut u = Ui::new();
+    u.commit(json!([["create", 1, "Window", {"title": "W"}],
+        ["style", 1, {"size": {"width": 200}, "flexDirection": "row", "flexWrap": "wrap"}],
+        ["style", 2, {"size": {"width": 150, "height": 40}}],
+        ["create", 2, "Box", {"style": 1, "focusRow": true, "focusEnter": true}],
+        ["create", 3, "Pressable", {"style": 2, "onPress": true}], ["create", 4, "Pressable", {"style": 2, "onPress": true}],
+        ["create", 5, "Pressable", {"style": 2, "onPress": true}],
+        ["insert", 2, 3, 0], ["insert", 2, 4, 0], ["insert", 1, 2, 0], ["insert", 1, 5, 0],
+        ["mount", 1, "window", {"focus": true}]]));
+    u.tick(&Input::default());
+    let top = |u: &Ui, id: u32| u.core.hit((1, id)).unwrap().rect[1];
+    assert!(top(&u, 4) > top(&u, 3), "the row wraps");
+    let mut go = |nav: u32| {
+        u.tick(&Input { nav, ..Input::default() });
+        u.core.focused().1.map(|k| k.1)
+    };
+    assert_eq!(go(0), Some(3));
+    assert_eq!(go(navb::DOWN), Some(5), "Down: past the row");
+    assert_eq!(go(navb::UP), Some(3), "Up: the row, at its first");
+    go(navb::CONFIRM);
+    assert_eq!(go(navb::DOWN), Some(4), "entered, Down: its second");
+    assert_eq!(go(navb::DOWN), Some(4), "and not out of it");
+    go(navb::BACK);
+    assert_eq!(go(navb::DOWN), Some(5), "left at its second, Down: past the row");
+}
+
+/// Back in a window closes that window, whatever row is entered in another one.
+#[test]
+fn a_row_entered_in_one_window_takes_no_back_from_another() {
+    let mut u = Ui::new();
+    u.commit(json!([["style", 2, {"size": {"width": 150, "height": 40}}],
+        ["create", 10, "Window", {"title": "Other", "x": 900, "y": 100, "width": 300, "onClose": true}],
+        ["create", 11, "Pressable", {"style": 2, "onPress": true}], ["insert", 10, 11, 0], ["mount", 10, "window", null],
+        ["create", 1, "Window", {"title": "W", "x": 100, "y": 100, "width": 600, "onClose": true}],
+        ["create", 2, "Box", {"focusRow": true, "focusEnter": true}],
+        ["create", 3, "Pressable", {"style": 2, "onPress": true}], ["create", 4, "Pressable", {"style": 2, "onPress": true}],
+        ["insert", 2, 3, 0], ["insert", 2, 4, 0], ["insert", 1, 2, 0], ["mount", 1, "window", {"focus": true}]]));
+    u.tick(&Input::default());
+    u.tick(&Input { nav: navb::CONFIRM, ..Input::default() });
+    let other = u.core.window_frame((1, 10)).unwrap();
+    let title = [other[0] + 60.0, other[1] + 10.0];
+    let at = Input { pointer: title, flags: flag::POINTER_IN, ..Input::default() };
+    u.tick(&Input { pressed: button::LEFT, buttons: button::LEFT, ..at.clone() });
+    u.tick(&Input { released: button::LEFT, ..at });
+    assert_eq!(u.core.focused().0, Some((1, 10)), "the other window has the input");
+    u.core.take_events();
+    u.tick(&Input { nav: navb::BACK, ..Input::default() });
+    let closed: Vec<u32> = u.core.take_events().iter().filter(|e| e.kind == Ev::Close).map(|e| e.node).collect();
+    assert_eq!(closed, [10], "the first Back closes it");
+}
+
+/// In an entered row a control that the directions alone work keeps them: Left and Right step a Slider, Up and Down walk
+/// a List's items. The other two directions go between the controls, and Down past a List's last item too.
+#[test]
+fn an_entered_rows_slider_and_list_keep_the_directions_that_change_them() {
+    let mut u = Ui::new();
+    u.commit(json!([["create", 1, "Window", {"title": "W", "width": 900}],
+        ["style", 1, {"flexDirection": "row", "gap": 8}], ["style", 2, {"size": {"width": 200, "height": 80}}],
+        ["create", 2, "Box", {"style": 1, "focusRow": true, "focusEnter": true}],
+        ["create", 3, "Slider", {"style": 2, "min": 0, "max": 10, "step": 1, "value": 5, "onChange": true}],
+        ["create", 4, "List", {"style": 2, "count": 2, "itemSize": 40, "selected": 0, "onChange": true}],
+        ["create", 5, "Pressable", {"style": 2, "onPress": true}],
+        ["insert", 2, 3, 0], ["insert", 2, 4, 0], ["insert", 2, 5, 0], ["insert", 1, 2, 0],
+        ["mount", 1, "window", {"focus": true}]]));
+    u.tick(&Input::default());
+    let mut go = |nav: u32| {
+        u.tick(&Input { nav, ..Input::default() });
+        let changed = u.core.take_events().into_iter().find(|e| e.kind == Ev::Change).map(|e| e.payload);
+        (u.core.focused().1.map(|k| k.1), changed)
+    };
+    assert_eq!(go(navb::RIGHT), (Some(3), None), "not entered: the Slider keeps its value");
+    assert_eq!(go(navb::CONFIRM), (Some(3), None));
+    assert_eq!(go(navb::RIGHT), (Some(3), Some(Payload::Number(6.0))), "Right steps the Slider");
+    assert_eq!(go(navb::DOWN), (Some(4), None), "Down: the List");
+    assert_eq!(go(navb::DOWN), (Some(4), Some(Payload::Number(1.0))), "Down: its second item");
+    assert_eq!(go(navb::DOWN), (Some(5), None), "past its last: the button");
+    assert_eq!(go(navb::LEFT), (Some(4), None), "Left: back to the List");
+    assert_eq!(go(navb::LEFT), (Some(3), None), "Left: on to the Slider");
+}
+
+/// A `focusEnter` row whose first control is a List is passed in one step too, its item unchanged, until Confirm enters it.
+#[test]
+fn a_focus_enter_row_that_starts_with_a_list_is_passed_in_one_step() {
+    let mut u = Ui::new();
+    u.commit(json!([["create", 1, "Window", {"title": "W", "width": 900}],
+        ["style", 1, {"flexDirection": "row", "gap": 8}], ["style", 2, {"size": {"width": 200, "height": 80}}],
+        ["create", 2, "Pressable", {"style": 2, "onPress": true}],
+        ["create", 3, "Box", {"style": 1, "focusRow": true, "focusEnter": true}],
+        ["create", 4, "List", {"style": 2, "count": 3, "itemSize": 40, "selected": 1, "onChange": true}],
+        ["create", 5, "Pressable", {"style": 2, "onPress": true}], ["create", 6, "Pressable", {"style": 2, "onPress": true}],
+        ["insert", 3, 4, 0], ["insert", 3, 5, 0], ["insert", 1, 2, 0], ["insert", 1, 3, 0], ["insert", 1, 6, 0],
+        ["mount", 1, "window", {"focus": true}]]));
+    u.tick(&Input::default());
+    let mut go = |nav: u32| {
+        u.tick(&Input { nav, ..Input::default() });
+        let changed = u.core.take_events().into_iter().find(|e| e.kind == Ev::Change).map(|e| e.payload);
+        (u.core.focused().1.map(|k| k.1), changed)
+    };
+    assert_eq!(go(navb::DOWN), (Some(4), None), "the row, at its List");
+    assert_eq!(go(navb::DOWN), (Some(6), None), "Down: past the row, the List's item kept");
+    assert_eq!(go(navb::UP), (Some(4), None));
+    assert_eq!(go(navb::UP), (Some(2), None), "Up: past the row, the List's item kept");
+    go(navb::DOWN);
+    go(navb::CONFIRM);
+    assert_eq!(go(navb::DOWN), (Some(4), Some(Payload::Number(2.0))), "entered, Down: the List's next item");
+}
+
+/// Left and Right on an entered row's Tabs stay on them past either end, on a page whose banner has a menu too: the tab
+/// bar's way to that menu is not the row's, which Back alone leaves.
+#[test]
+fn an_entered_rows_tabs_do_not_go_to_the_banners_menu() {
+    let mut u = Ui::new();
+    u.commit(json!([["create", 1, "Window", {"title": "W", "width": 900}],
+        ["style", 1, {"flexDirection": "row", "gap": 8}], ["style", 2, {"size": {"width": 300, "height": 80}}],
+        ["create", 2, "Choice", {"options": ["Save", "Quit"], "value": -1, "banner": true, "name": "power", "onChange": true}],
+        ["create", 3, "Box", {"style": 1, "focusRow": true, "focusEnter": true}],
+        ["create", 4, "Pressable", {"style": 2, "onPress": true}],
+        ["create", 5, "Tabs", {"style": 2, "titles": ["A", "B"], "selected": 1, "onChange": true}],
+        ["insert", 3, 4, 0], ["insert", 3, 5, 0], ["insert", 1, 2, 0], ["insert", 1, 3, 0],
+        ["mount", 1, "window", {"focus": true}]]));
+    u.tick(&Input::default());
+    u.core.set_focus(Some((1, 4)));
+    // (the tab asked for is set, as a page does)
+    let mut go = |nav: u32| {
+        u.tick(&Input { nav, ..Input::default() });
+        let tab = u.core.take_events().into_iter().find(|e| e.node == 5 && e.kind == Ev::Change).map(|e| e.payload);
+        if let Some(Payload::Number(n)) = tab {
+            u.commit(json!([["set", 5, {"selected": u32::from(n > 0.0)}]]));
+            u.tick(&Input::default());
+        }
+        (u.core.focused().1.map(|k| k.1), u.core.entered.is_some(), tab)
+    };
+    let to = |n: f64| Some(Payload::Number(n));
+    assert_eq!(go(navb::CONFIRM), (Some(4), true, None), "the row entered");
+    assert_eq!(go(navb::RIGHT), (Some(5), true, None), "its Tabs");
+    assert_eq!(go(navb::RIGHT), (Some(5), true, to(0.0)), "Right on the last tab: round to the first");
+    assert_eq!(go(navb::LEFT), (Some(5), true, to(1.0)), "Left on the first tab: round to the last");
+    assert_eq!(go(navb::LEFT), (Some(5), true, to(0.0)));
+    assert_eq!(go(navb::BACK), (Some(5), false, None), "Back leaves the row");
+}
+
 #[test]
 fn a_click_presses_and_a_click_outside_gives_the_input_back() {
     let mut u = Ui::new();

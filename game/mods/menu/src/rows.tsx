@@ -282,7 +282,8 @@ function ChoiceRow({ d, s, style, focus }: RowProps) {
 /** A binding's row on the Keyboard or the Controller page (`bind`): its name, then in the one control width its two
  *  keys (Keybinds: a press listens for the next key or mouse button, Delete there clears it; Delete on a key not
  *  listening puts its default back) or its gamepad's two inputs (choices
- *  of the renderer's inputs), and Reset (its defaults back, asked first), off while they are its defaults; a binding
+ *  of the renderer's inputs; the row is one stop: Confirm enters it, the directions go between the two, Confirm again
+ *  opens the one's list, Back leaves it), and Reset (its defaults back, asked first), off while they are its defaults; a binding
  *  with a toggle has it as a checkbox row under it. An input another control uses is asked first (Rebind or Cancel). */
 function BindingRow({ d, s, go, bind, focus }: RowProps) {
   const b = host.binding(d.key);
@@ -301,7 +302,7 @@ function BindingRow({ d, s, go, bind, focus }: RowProps) {
   const reset = () => press(d, go);
   const inputs = bind === "pad"
     ? (b.pad ? BIND.pad.map((slot, k) => (
-      <Choice key={`pad${slot}`} style={st.bindInput} label={d.label} focusKey={`${d.key}:pad${slot}`}
+      <Choice key={`pad${slot}`} style={st.bindInput} label={d.label} focusKey={`${d.key}:pad${slot}`} arrows={false}
         autoFocus={k === 0 ? focus : undefined}
         disabled={disabled} options={names} value={Math.max(names.indexOf(b.pad?.[k] ?? ""), 0)} onReset={reset}
         onChange={(i) => { const x = b.inputs[i]; if (x) set(slot, x.code); }} />
@@ -316,11 +317,11 @@ function BindingRow({ d, s, go, bind, focus }: RowProps) {
     return null;
   return (
     <>
-      <Field label={d.label}>
+      <Field label={d.label} enter={bind === "pad"}>
         <Row gap="$space.2">
           {inputs}
-          {/* (beside the keys, Reset; beside the gamepad's choices none: their Left and Right change them, so a button
-              there is reached by the pointer alone. Delete on an input resets the control, as the page's hint says) */}
+          {/* (beside the keys, Reset; beside the gamepad's choices none. Delete on an input resets the control, as the
+              page's hint says) */}
           {bind === "pad" ? null : (
             <Button label={d.label} focusKey={`${d.key}:reset`} disabled={b.isDefault} onPress={reset}>
               {d.verb || t("Reset")}
@@ -329,13 +330,10 @@ function BindingRow({ d, s, go, bind, focus }: RowProps) {
         </Row>
       </Field>
       {b.toggle !== null ? (
-        // (its box alone the control, under the inputs' end: Up from it reaches the gamepad's second input, which
-        //  Left and Right cannot (they change it); a click on the label still checks it, the engine's label click)
-        <Field label={`${d.label}: ${t("Toggle")}`} compact>
-          <Checkbox label={`${d.label}: ${t("Toggle")}`} labelled={false} focusKey={`${d.key}:toggle`} disabled={disabled}
-            value={b.toggle === onText} help={TOGGLE_HELP[d.key] ? t(TOGGLE_HELP[d.key]) : undefined}
-            onChange={(on) => set(BIND.toggle, on ? 1 : 0)} />
-        </Field>
+        // (the whole row the control, as every checkbox's: Down reaches it from any of the inputs over it)
+        <Checkbox label={`${d.label}: ${t("Toggle")}`} focusKey={`${d.key}:toggle`} disabled={disabled}
+          value={b.toggle === onText} help={TOGGLE_HELP[d.key] ? t(TOGGLE_HELP[d.key]) : undefined}
+          onChange={(on) => set(BIND.toggle, on ? 1 : 0)} />
       ) : null}
     </>
   );

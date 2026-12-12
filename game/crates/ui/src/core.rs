@@ -330,6 +330,9 @@ pub struct Core {
     bar_in: f32,
     /// The row the focus lights (keys and pad mode), as last painted: its mod's serial and id.
     lit_row: Option<Key>,
+    /// The `focusEnter` row the player entered with Confirm, the focus in it; `None` while the focus is on no such row or
+    /// on one as a whole.
+    entered: Option<Key>,
     /// Where on a Slider's thumb the drag grabbed it (target px from its centre).
     slider_grab: f32,
     /// Where it eases to.
@@ -578,6 +581,7 @@ impl Core {
             tab_focus: None,
             bar_in: 0.0,
             lit_row: None,
+            entered: None,
             slider_grab: 0.0,
             bar_to: 0.0,
             canvas_over: None,
@@ -1346,6 +1350,12 @@ impl Core {
     #[must_use]
     pub fn focused(&self) -> (Option<Key>, Option<Key>) {
         (self.window_focus, self.focus)
+    }
+
+    /// The `focusEnter` row the focus is in, entered by Confirm, for `mod test`.
+    #[must_use]
+    pub fn entered(&self) -> Option<Key> {
+        self.entered
     }
 
     /// The control under the pointer (its hover state), for `mod test`.
@@ -2946,8 +2956,11 @@ impl Core {
         if focus.is_some() {
             self.lit_row = focus_row.map(|r| (k.0, r));
         }
-        // (a row of more than one control (a binding's two keys): the row lit, the focused control's ring too)
-        let row_multi = focus_row.is_some_and(|row| {
+        // (a row of more than one control (a binding's two keys): the row lit, the focused control's ring too; a focusEnter
+        //  one's only once it is entered)
+        let whole =
+            |row: u32| doc.nodes.get(&row).is_some_and(|n| n.props.focus_enter) && self.entered != Some((k.0, row));
+        let row_multi = focus_row.filter(|row| !whole(*row)).is_some_and(|row| {
             let mut n = 0;
             let mut at = vec![row];
             while let Some(id) = at.pop() {
@@ -3416,6 +3429,9 @@ impl Core {
             self.dirty_root_of(was);
         }
         self.focus = to;
+        if self.entered.is_some() && to.and_then(|k| self.enter_row(k)) != self.entered {
+            self.entered = None;
+        }
         if let Some(now) = to {
             self.post_if(now, want::FOCUS, Ev::Focus, Payload::None);
             self.dirty_root_of(now);
@@ -4488,6 +4504,15 @@ impl Core {
     /// The controller's and the keys' navigation in window `w`: Back, the control with the focus, Tabs, the focus moved.
     fn nav_input(&mut self, w: Key, inp: &Input) {
         let hits = self.hits_of(w);
+        let cur = self.focus.and_then(|f| hits.iter().find(|h| (h.serial, h.id) == f)).cloned();
+        // (this window's focus in the row entered: one entered in another window leaves Back to this one)
+        if inp.nav & navb::BACK != 0
+            && self.entered.is_some()
+            && cur.as_ref().and_then(|h| self.enter_row((h.serial, h.id))) == self.entered
+        {
+            self.enter(None);
+            return;
+        }
         if inp.nav & navb::BACK != 0 {
             if self.hosted.is_some_and(|h| h.0 == w) {
                 // (the hosted page: its "@back" or "@no" control pressed, else the host goes back)
@@ -4506,12 +4531,11 @@ impl Core {
             self.close_box(w);
             return;
         }
-        let cur = self.focus.and_then(|f| hits.iter().find(|h| (h.serial, h.id) == f)).cloned();
         if self.page_keys(&hits, cur.as_ref(), inp) {
             return;
         }
         if let Some(h) = &cur
-            && self.nav_control(w, inp, h, h.rtl)
+            && (self.nav_entered(w, &hits, h, inp) || self.nav_control(w, inp, h, h.rtl))
         {
             return;
         }
@@ -4653,6 +4677,97 @@ impl Core {
         true
     }
 
+    /// The `focusEnter` row a control is in (the nearest up its tree).
+    fn enter_row(&self, k: Key) -> Option<Key> {
+        let nodes = &self.mods.get(&k.0)?.nodes;
+        let mut id = nodes.get(&k.1)?.parent;
+        for _ in 0..crate::caps::DEPTH {
+            let n = nodes.get(&id)?;
+            if n.props.focus_enter {
+                return Some((k.0, id));
+            }
+            id = n.parent;
+        }
+        None
+    }
+
+    /// The controls of a `focusEnter` row that take the focus, in reading order: line by line, when it wraps.
+    fn entered_controls<'h>(&self, hits: &'h [Hit], row: Key) -> Vec<&'h Hit> {
+        let mut left: Vec<&Hit> =
+            hits.iter().filter(|h| h.takes_focus() && self.enter_row((h.serial, h.id)) == Some(row)).collect();
+        let middle = |h: &Hit| (h.rect[1] + h.rect[3]) * 0.5;
+        left.sort_by(|a, b| middle(a).total_cmp(&middle(b)));
+        let mut out = Vec::with_capacity(left.len());
+        while let Some(first) = left.first() {
+            // (a line: the controls whose middles are over the foot of its highest one)
+            let foot = first.rect[3];
+            let n = left.iter().take_while(|h| middle(h) < foot).count().max(1);
+            let mut line: Vec<&Hit> = left.drain(..n).collect();
+            line.sort_by(|a, b| a.rect[0].total_cmp(&b.rect[0]));
+            if line.first().is_some_and(|h| h.rtl) {
+                line.reverse();
+            }
+            out.append(&mut line);
+        }
+        out
+    }
+
+    /// A `focusEnter` row entered, or left (`None`): the focus's highlight drawn again.
+    fn enter(&mut self, row: Option<Key>) {
+        if self.entered != row {
+            self.entered = row;
+            if let Some(f) = self.focus {
+                self.dirty_root_of(f);
+            }
+        }
+    }
+
+    /// The navigation of a `focusEnter` row, the focus on its control `h`: Confirm enters it, and once entered the
+    /// directions go between its controls (Left and Up to the one before, Right and Down to the one after) and not out
+    /// of it, which Back does. A control that only the directions work keeps its own two: a Slider, a Compare and a Tabs
+    /// Left and Right, a List Up and Down until its ends. Before, Left and Right change nothing, and Up and Down go past
+    /// the row. True when it took it.
+    fn nav_entered(&mut self, w: Key, hits: &[Hit], h: &Hit, inp: &Input) -> bool {
+        let across = inp.nav & (navb::LEFT | navb::RIGHT) != 0;
+        let along = inp.nav & (navb::UP | navb::DOWN) != 0;
+        // (first: every tick comes here, and the row is looked for up the tree)
+        if !across && !along && inp.nav & navb::CONFIRM == 0 {
+            return false;
+        }
+        let k = (h.serial, h.id);
+        let Some(row) = self.enter_row(k) else { return false };
+        if self.entered != Some(row) {
+            if inp.nav & navb::CONFIRM != 0 {
+                self.enter(Some(row));
+                return true;
+            }
+            // (Up and Down pass the row, whichever control stands for it: a List would step its items)
+            if !across && let Some(dir) = nav_dir(inp.nav) {
+                self.move_focus(hits, Some(h), dir);
+            }
+            return true;
+        }
+        if !across && !along {
+            return false;
+        }
+        let own = match h.kind {
+            Kind::Slider | Kind::Compare | Kind::Tabs => across,
+            Kind::List => along,
+            _ => false,
+        };
+        if own && self.nav_control(w, inp, h, h.rtl) {
+            return true;
+        }
+        let controls = self.entered_controls(hits, row);
+        let at = controls.iter().position(|c| (c.serial, c.id) == k);
+        let on = if across { (inp.nav & navb::RIGHT != 0) != h.rtl } else { inp.nav & navb::DOWN != 0 };
+        let to = at.and_then(|i| if on { i.checked_add(1) } else { i.checked_sub(1) });
+        if let Some(to) = to.and_then(|i| controls.get(i)).map(|c| (c.serial, c.id)) {
+            self.set_focus(Some(to));
+        }
+        true
+    }
+
     /// The navigation of the control with the focus (`h`): a value stepped, a confirm or a reset. True when it took it.
     fn nav_control(&mut self, w: Key, inp: &Input, h: &Hit, rtl: bool) -> bool {
         let s = self.scale_of((h.serial, h.id));
@@ -4697,8 +4812,10 @@ impl Core {
             Kind::Tabs if horiz != 0 => {
                 let t = self.widgets.tab_of(k, &p);
                 let n = u32::try_from(p.options.len()).unwrap_or(1).max(1);
-                // (Right past the last tab or Left before the first: the banner's menu, when the page has one)
+                // (Right past the last tab or Left before the first: the banner's menu, when the page has one; not from
+                //  a focusEnter row, which Back alone leaves)
                 if (horiz > 0 && t + 1 >= n || horiz < 0 && t == 0)
+                    && self.enter_row(k).is_none()
                     && let Some(b) = self.hits_of(w).into_iter().find(|x| x.kind == Kind::Choice && x.props.banner)
                 {
                     self.set_focus(Some((b.serial, b.id)));
@@ -4774,11 +4891,8 @@ impl Core {
         //  rows reach its field, not the button beside it (its focus key's ":keys"): Right reaches that)
         let into_search = matches!(dir, Dir::Up | Dir::Down) && !cur.is_some_and(Hit::is_search);
         let side = |h: &Hit| h.is_search() && h.props.focus_key.as_deref().is_some_and(|k| k.ends_with(":keys"));
-        let focusable: Vec<&Hit> = hits
-            .iter()
-            .filter(|h| (h.kind.focusable() && !h.props.disabled || h.kind == Kind::List) && !h.props.banner)
-            .filter(|h| !(into_search && side(h)))
-            .collect();
+        let focusable: Vec<&Hit> =
+            hits.iter().filter(|h| h.takes_focus() && !h.props.banner).filter(|h| !(into_search && side(h))).collect();
         let items: Vec<Item> = focusable
             .iter()
             // (a control scrolled out of its Scroll's view is reached too, and the focus reveals it, so Down walks
@@ -4801,10 +4915,33 @@ impl Core {
                 Item { rect, shown: shows || in_scroll }
             })
             .collect();
-        let at = cur.and_then(|c| focusable.iter().position(|h| (h.serial, h.id) == (c.serial, c.id)));
-        if let Some(to) = nav::nav_focus(&items, at, dir).and_then(|i| focusable.get(i)) {
-            let k = (to.serial, to.id);
-            self.set_focus(Some(k));
+        // (the stops: a control, or a focusEnter row as one, its box its controls' together: gone to at its first, left
+        //  from whichever has the focus)
+        let mut stops: Vec<(Item, Key, Option<Key>)> = Vec::with_capacity(items.len());
+        let mut at = None;
+        for (h, item) in focusable.iter().zip(items) {
+            let k = (h.serial, h.id);
+            let row = self.enter_row(k);
+            let i = match stops.iter().position(|s| row.is_some() && s.2 == row) {
+                Some(i) => {
+                    let (a, b) = (&mut stops[i].0, item.rect);
+                    a.rect = [a.rect[0].min(b[0]), a.rect[1].min(b[1]), a.rect[2].max(b[2]), a.rect[3].max(b[3])];
+                    a.shown |= item.shown;
+                    i
+                }
+                None => {
+                    stops.push((item, k, row));
+                    stops.len() - 1
+                }
+            };
+            if cur.is_some_and(|c| (c.serial, c.id) == k) {
+                at = Some(i);
+            }
+        }
+        let items: Vec<Item> = stops.iter().map(|s| s.0).collect();
+        if let Some((_, k, row)) = nav::nav_focus(&items, at, dir).and_then(|i| stops.get(i)) {
+            let first = row.and_then(|r| self.entered_controls(hits, r).first().map(|h| (h.serial, h.id)));
+            self.set_focus(first.or(Some(*k)));
         }
     }
 
@@ -4861,7 +4998,7 @@ impl Core {
     /// Every mod's mounted trees as plain data, for `mod test` (`game.ui.tree()`): `[{mod, root, surface, node}]`,
     /// each node `{id, kind, text?, value?, props?, children}`: `value` a Keybind's or a TextInput's text, a Slider's,
     /// a Choice's or a Compare's number; `props` what a test finds a control by and reads, those given (focusKey,
-    /// label, help, title, options, selected, disabled, autoFocus, name, of, unit, dock, passInput, a handle's part).
+    /// label, help, title, options, selected, disabled, autoFocus, focusEnter, name, of, unit, dock, passInput, a handle's part).
     #[must_use]
     pub fn tree(&self) -> serde_json::Value {
         fn node(d: &ModDoc, id: u32, depth: usize, laid: Option<&RootLayout>) -> serde_json::Value {
@@ -4912,6 +5049,7 @@ impl Core {
                 ("autoFocus", p.auto_focus),
                 ("passInput", p.pass_input),
                 ("banner", p.banner),
+                ("focusEnter", p.focus_enter),
             ] {
                 if on {
                     props.insert(k.into(), true.into());
