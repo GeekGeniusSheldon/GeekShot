@@ -1425,7 +1425,12 @@ impl Step<'_, '_, '_> {
             let out = match sarc::put(&base, &list, PART_MAX) {
                 Ok(out) => out,
                 Err(e) => {
-                    let line = format!("{pack} cannot be read as an archive ({e}): its members are not put in");
+                    // (only Unreadable is the read's: TooLarge and HashClash are the archive written again)
+                    let line = if e == sarc::SarcError::Unreadable {
+                        format!("{pack} cannot be read as an archive ({e}): its members are not put in")
+                    } else {
+                        format!("{pack} cannot be written again ({e}): its members are not put in")
+                    };
                     self.say(&line);
                     continue;
                 }

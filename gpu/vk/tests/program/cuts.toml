@@ -171,3 +171,26 @@ replace = [["where = record_form(p.string());", "where = record_form(folder);"]]
 [[progcache_store_record.mutant]]
 name = "a recorded lookup waited for on the startup thread"
 replace = [["probe = probe_recorded_with_deadline(rec, default_store);", "probe = probe_recorded(rec, default_store);"]]
+
+# (pc_io's parts again, for program_cache_load alone: its mutants are what that check catches, a program kept or made twice;
+# program_cache_record reads the same code and checks the records' format, not their repeats)
+[pc_io_kept]
+source = "gpu/vk/vk_progcache.cpp"
+parts = [{between = ["void put_bytes(", "void program_cache_save("]}, {block = "void program_cache_save("},
+         {block = "bool program_cache_payload("}, {block = "void program_cache_read("}]
+
+[[pc_io_kept.mutant]]
+name = "a program the cache has already kept again"
+replace = [["    if (!kept_id_add(id)) return;   // (in the cache already: kept_ids)\n", ""]]
+
+[[pc_io_kept.mutant]]
+name = "a record of a program read already made again"
+replace = [["if (record_repeats(r, n, *p, variants)) {", "if (false) {"]]
+
+[[pc_io_kept.mutant]]
+name = "a stage translated this run keeps no code hash"
+replace = [["        st.code_hash_a = h.a, st.code_hash_b = h.b;   // (a record of it read later in this run is passed over: record_repeats)\n", ""]]
+
+[[pc_io_kept.mutant]]
+name = "a record told apart by its first stage alone"
+replace = [["for (size_t k = 0; all && k < code.size(); k++) {", "for (size_t k = 0; all && k < 1; k++) {"]]

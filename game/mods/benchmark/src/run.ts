@@ -16,7 +16,7 @@ import stats from "longshot/stats";
 import storage from "longshot/storage";
 import { after, every, now } from "longshot/time";
 import world from "longshot/world";
-import { STALL_MS, areaResult, areaRows, missingFrames, routeFailure, routeFrames, settledSince, stalled, totalResult, coversSteps, sceneTries } from "./measure.ts";
+import { STALL_MS, buildResults, missingFrames, routeFailure, routeFrames, settledSince, stalled, coversSteps, sceneTries } from "./measure.ts";
 import type { RouteMark, RouteOutcome } from "./measure.ts";
 import type { AreaFrames } from "./measure.ts";
 import { showBadge } from "./results.tsx";
@@ -372,8 +372,7 @@ export async function drive(run: Run): Promise<void> {
     const missing = missingFrames(counts, AREAS.map((a) => a.name));
     if (missing)
       throw new Stopped(missing);
-    const results = areas.flatMap((a) => areaRows(a, (m) => MAP_NAMES[m] ?? m)).map(areaResult);
-    const total = totalResult(areas);
+    const { areas: results, total } = await buildResults(areas, (m) => MAP_NAMES[m] ?? m, () => sleep(0));
     const result = { ...about(run), areas: results, total };
     keep(result, Date.now(), run.from === "menu");
     log.info(`benchmark: done, ${total.frames} frames measured`);

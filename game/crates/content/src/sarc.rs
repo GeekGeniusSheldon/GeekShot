@@ -442,8 +442,8 @@ fn ext_of(name: &[u8]) -> &[u8] {
 
 /// Members put into the archive `base` by their path (a mod's `romfs/<archive>/<member>` files and the members its
 /// typed patches change): each [`Put`]'s [`PutStatus`] says what was done. The archive is at most `limit` bytes, nor
-/// larger than `base` and the puts together (with each member's padding to its alignment, and an added member's table
-/// entry and name).
+/// larger than `base` and the puts together (with each member's padding to its alignment, the data's start rounded up
+/// to the largest of them, and an added member's table entry and name).
 pub fn put(base: &[u8], puts: &[Put<'_>], limit: usize) -> Result<PutOutput, SarcError> {
     put_read(Archive::read(base).ok_or(SarcError::Unreadable)?, puts, limit)
 }
@@ -499,6 +499,9 @@ pub fn put_read(base: Archive<'_>, puts: &[Put<'_>], limit: usize) -> Result<Put
     let mut out: Vec<Node<'_>> = b.v;
     out.extend(added);
     inputs += out.iter().map(|n| u64::from(n.align) - 1).sum::<u64>();
+    // (and the data's start, which arc_write rounds up to the largest alignment: an offset can give a member up to
+    // ALIGN_MAX by chance, which moves the start further than the base's own)
+    inputs += out.iter().map(|n| u64::from(n.align)).max().unwrap_or(1) - 1;
     let archive = arc_write(&mut out, b.key, b.version, (limit as u64).min(inputs))?;
     Ok(PutOutput { archive: Some(archive), status })
 }
@@ -702,6 +705,32 @@ mod tests {
         let nothing = put(&a, &[Put { name: "Msg/b.msbt", data: b"same", only_replace: false }], 1 << 20).unwrap();
         assert_eq!(nothing.archive, None);
         assert_eq!(put(&a, &puts, 16), Err(SarcError::TooLarge));
+    }
+
+    #[test]
+    fn put_allows_for_the_data_start_moving_to_the_largest_alignment() {
+        // (the data starts at 0x88; m2.bin lies at 0x2000 from it, so it is read as 0x2000-aligned, and the archive
+        // written again starts its data at 0x2000: more than the members' own padding gives room for)
+        let a = build(&[
+            ("m0.bin", &[0u8; 8184]),
+            ("m1.bin", b"11111111"),
+            ("m2.bin", b"22222222"),
+            ("m3.bin", b"33333333"),
+        ])
+        .unwrap();
+        assert_eq!((a.len(), u32_at(&a, 12).unwrap()), (8344, 0x88));
+        assert_eq!(member_at(&a, b"m2.bin").0, ALIGN_MAX);
+        // (the same size, another 8 bytes)
+        let puts = [Put { name: "m1.bin", data: b"one one!", only_replace: true }];
+        let out = put(&a, &puts, 256 << 20).unwrap();
+        assert_eq!(out.status, [PutStatus::Replaced]);
+        let made = out.archive.unwrap();
+        assert_eq!(find(&made, b"m1.bin").unwrap(), [&b"one one!"[..]]);
+        assert_eq!(find(&made, b"m2.bin").unwrap(), [&b"22222222"[..]]);
+        assert_eq!(member_at(&made, b"m2.bin").1 % ALIGN_MAX, 0, "m2.bin keeps its alignment");
+        // (the limit still holds to the byte)
+        assert_eq!(put(&a, &puts, made.len()).unwrap().archive, Some(made.clone()));
+        assert_eq!(put(&a, &puts, made.len() - 1), Err(SarcError::TooLarge));
     }
 
     #[test]

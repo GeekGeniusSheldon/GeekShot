@@ -293,3 +293,25 @@ replace = [
   ["if (!non_wiping || st.gen_tag == 0 || st.samp_gen != samp_gen) {", "if (!non_wiping || st.gen_tag == 0 || ((void)samp_gen, false)) {"],
   ["st.reg_gen != reg_gen || st.samp_gen != samp_gen) {", "st.reg_gen != reg_gen || ((void)samp_gen, false)) {"],
 ]
+
+[bank_cache]
+source = "gpu/vk/vk_draw.cpp"
+between = ["struct BankCache {", "TLS_OBJECT(bank_cache,"]
+
+[bank_cache_range]
+source = "gpu/vk/vk_draw.cpp"
+between = ["        const bool grid_same = st.nvn_stage", "\n    }\n    if (index == 1) {\n        FINE_SCOPE(FT_C1);"]
+
+[bank_texture_fill]
+source = "gpu/vk/vk_bank.cpp"
+between = ["void driver_bank_fill(", "    if (bank != 0) return;"]
+
+[[bank_cache_range.mutant]]
+name = "keep_unchecked_bank_tail"
+replace = [["            c.size = n;", ""]]
+output = "the wider range returned a stale texture handle"
+
+[[bank_cache_range.mutant]]
+name = "skip_wider_bank_comparison"
+replace = [["c.bytes.size() >= n", "c.size >= n && c.bytes.size() >= n"]]
+output = "the wider read uploaded identical bytes again"

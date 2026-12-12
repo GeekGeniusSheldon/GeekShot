@@ -15,3 +15,4 @@ ls_test(sampler_admission SOURCES sampler_admission.cpp NO_DOCTEST CUTS sampler_
         NEEDS vulkan_headers INCLUDES "${REPO}/gpu/vk" WARN FLAGS -Wno-missing-field-initializers TIMEOUT 300)
 ls_test(tex_desc_memo SOURCES tex_desc_memo.cpp CUTS tdm_bank hb_handle_of tdm_memo INCLUDES "${CMAKE_CURRENT_LIST_DIR}/tdm_stubs"
         FLAGS -O2 -Wno-missing-field-initializers WARN)
+ls_test(descriptors_bank_range SOURCES bank_range.cpp CUTS bank_cache bank_cache_range bank_texture_fill WARN)

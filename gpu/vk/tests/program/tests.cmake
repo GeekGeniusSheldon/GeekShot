@@ -7,7 +7,7 @@ endforeach()
 ls_test(program_load_wait SOURCES program_load_wait.cpp CUTS program_load_types program_load_notes program_load_functions
         DEFINES _CRT_SECURE_NO_WARNINGS WARN)
 ls_test(program_cache_load SOURCES cache_load.cpp NO_DOCTEST CUTS pc_stage pc_program pc_disk_record pc_answers pc_idx_put
-        pc_reader pc_io pc_light_load FLAGS -Wno-unused-function -Wno-unused-variable -Wno-unused-parameter DEFINES _CRT_SECURE_NO_WARNINGS)
+        pc_reader pc_io_kept pc_light_load FLAGS -Wno-unused-function -Wno-unused-variable -Wno-unused-parameter DEFINES _CRT_SECURE_NO_WARNINGS)
 ls_test(program_cache_record OPTIMIZE SOURCES cache_record.cpp CUTS pc_stage pc_program pc_disk_record pc_answers pc_idx_put pc_reader pc_io
         FLAGS -Wno-unused-function -Wno-unused-variable -Wno-unused-parameter DEFINES _CRT_SECURE_NO_WARNINGS)
 ls_test(program_stamp_knobs OPTIMIZE SOURCES stamp_knobs.cpp)

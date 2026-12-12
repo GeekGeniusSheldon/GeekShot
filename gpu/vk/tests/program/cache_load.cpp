@@ -25,7 +25,7 @@ VkShaderModule gated_module(const std::vector<uint32_t>& spirv, uint64_t program
 #define fread counted_fread
 #define make_module gated_module
 #define env_on(name) (whole_variants && !std::strcmp(name, "RX_VK_LOAD_ALL_VARIANTS"))
-#include "cut/pc_io.inc"
+#include "cut/pc_io_kept.inc"
 #include "cut/pc_light_load.inc"
 #undef env_on
 #undef make_module
@@ -173,27 +173,87 @@ static int one_variant() {
     return 0;
 }
 
-static void save_graphics(uint64_t key, bool empty_second = false, int bad_answer = 0) {
-    Program p;
+// (the program saved, as a translation leaves it: in this run's memory, not ready yet)
+static std::unique_ptr<Program> save_graphics(uint64_t key, bool empty_second = false, int bad_answer = 0, uint8_t answer = 1,
+                                              uint32_t word = 0x07230203, uint32_t second = 0) {
+    auto made = std::make_unique<Program>();
+    Program& p = *made;
     p.key = key;
     p.stages.resize(2);
     p.stages[0].nvn_stage = 0, p.stages[0].vk_stage = VK_SHADER_STAGE_VERTEX_BIT;
     p.stages[0].c1.assign(300, 0x5a);   // (past 256 bytes: the zstd path compresses the record)
     p.stages[1].nvn_stage = 1, p.stages[1].vk_stage = VK_SHADER_STAGE_FRAGMENT_BIT;
     p.stages[1].info.handle_programs = {{1, 2}}, p.stages[1].info.texture_descriptors = {{1}};
-    p.answers.push_back({1, 0, 1, false});
+    p.answers.push_back({1, 0, answer, false});
     if (bad_answer == 1) p.answers.push_back({7, 0, 1, false});   // (a stage the program lacks)
     if (bad_answer == 2) p.answers.push_back({1, 3, 1, false});   // (a slot it lacks)
-    std::vector<std::vector<uint32_t>> code{{0x07230203}, {0x07230203}};
+    std::vector<std::vector<uint32_t>> code{{word}, {second ? second : word}};
     if (empty_second) code[1].clear();
     program_cache_save(p, code);
     NEED(disk_records.at(key).size() > 0);
+    return made;
+}
+static void release(std::vector<std::unique_ptr<Program>>& programs) {
+    for (auto& p : programs)
+        for (auto& st : p->stages) vkDestroyShaderModule(dev.device, st.module, nullptr);
+    programs.clear();
+}
+// A program kept once, and made once from a cache that has it more often: every shader preparation translated a few hundred
+// state list records into variants the cache had already, and kept them again; a start that loads every listed program
+// made each copy (one PC's cache: 40,614 of 97,518 records, up to 408 of one program, past 28 GB before the first pipeline)
+static int repeated() {
+    save_graphics(7);
+    save_graphics(7);   // (the same program again in one run: not kept twice)
+    NEED(disk_records.at(7).size() == 1);
+    for (int run = 0; run < 3; run++) kept_ids.clear(), save_graphics(7);   // (a later run knows none of it: the files of before)
+    kept_ids.clear();
+    save_graphics(7, false, 0, 2);   // (another variant: other answers)
+    save_graphics(9);                // (another program)
+    NEED(disk_records.at(7).size() == 5 && disk_records.at(9).size() == 1);
+    kept_ids.clear();
+    std::vector<std::unique_ptr<Program>> made;
+    program_cache_load(7, made, true);   // (borrowed: the records stay listed)
+    NEED(made.size() == 2 && created == 4 && st_cache_hits == 2 && st_cache_repeats == 3);
+    NEED(made[0]->answers[0].type == 1 && made[1]->answers[0].type == 2);   // (the first of each, in the file's order)
+    save_graphics(7);   // (read in this run: not kept again, as a preparation after the read)
+    NEED(disk_records.at(7).size() == 5);
+    program_cache_load(7, made);   // (into a list that has both already: nothing is made)
+    NEED(made.size() == 2 && created == 4 && st_cache_repeats == 8);
+    program_cache_load(9, made);   // (another key's program of the same answers and code is its own)
+    NEED(made.size() == 3 && created == 6);
+    release(made);
+    // (the same answers with other code, in the record or in the store: both kept, both made)
+    save_graphics(11), save_graphics(11, false, 0, 1, 0x07230204);
+    kept_ids.clear();
+    program_cache_load(11, made);
+    NEED(disk_taken.at(11).size() == 2 && made.size() == 2);
+    release(made);
+    // (the same key, answers and first stage, another fragment stage (translated against other bound buffers): both kept,
+    // both made; only the second stage tells them apart)
+    save_graphics(13), save_graphics(13, false, 0, 1, 0x07230203, 0x07230206);
+    kept_ids.clear();
+    program_cache_load(13, made);
+    NEED(disk_taken.at(13).size() == 2 && made.size() == 2);
+    release(made);
+    // (a variant translated in this run, its record read later in the same run: passed over, not made a second time. The save
+    // keeps each stage's code hash on the program for that)
+    made.push_back(save_graphics(15));
+    made.back()->variant = answers_hash(*made.back());
+    made.back()->ready.store(true);
+    const unsigned before_made = created;
+    const int64_t before_repeats = st_cache_repeats;
+    program_cache_load(15, made);
+    NEED(made.size() == 1 && created == before_made && st_cache_repeats == before_repeats + 1);
+    made.clear();   // (its stages have no modules: it was never made into any here)
+    NEED(active_modules == 0);
+    return 0;
 }
 static int cleanup(const std::string& c) {   // a record failing part way lets go of every module it made, once
     save_graphics(7, c == "empty", c == "answer_stage" ? 1 : c == "answer_desc" ? 2 : 0);
     fail_at = c == "first" ? 1 : c == "second" || c == "mixed" ? 2 : 0;
     if (c == "truncated") --disk_records.at(7).back().size;
-    if (c == "mixed") save_graphics(7), save_graphics(9);   // (a good variant after the bad one, and another key)
+    if (c == "mixed") save_graphics(7, false, 0, 2), save_graphics(9);   // (a good variant after the bad one, and another key;
+                                                                          // another answer: the same program is kept once)
     std::vector<std::unique_ptr<Program>> programs;
     program_cache_load(7, programs);
     const unsigned accepted = c == "valid" || c == "mixed" || c == "compressed";
@@ -228,7 +288,7 @@ static int run_case(const char* name) {   // "<case>" or "<case>+store"
     }
     disk_in = disk_out = std::tmpfile();
     NEED(disk_in);
-    return c == "whole" || c == "light" ? one_variant() : cleanup(c);
+    return c == "whole" || c == "light" ? one_variant() : c == "repeated" ? repeated() : cleanup(c);
 }
 
 TEST_CASE("a record that fails part way lets go of its modules") {
@@ -238,6 +298,13 @@ TEST_CASE("a record that fails part way lets go of its modules") {
             CAPTURE(store);
             CHECK(run_self(std::string(c) + store).status == 0);
         }
+}
+
+TEST_CASE("a program is kept once and made once") {
+    for (const char* store : {"", "+store"}) {
+        CAPTURE(store);
+        CHECK(run_self(std::string("repeated") + store).status == 0);
+    }
 }
 
 TEST_CASE("each way takes the same variants") {

@@ -3461,6 +3461,8 @@ void state_list_prepare(void (*progress)(size_t done, size_t total), bool open_s
     total = want.size() + variant_of.size();
     if (progress) progress(done, total);
     std::atomic<size_t> variants_made{0};
+    std::atomic<size_t> variants_missed{0};   // (program variants whose records' answers make one of another hash here: translated at
+                                              // every preparation; one for each key and variant, however many records name it)
     std::vector<const Program*> made_plain(variant_of.size());   // (each worker writes its own records' only)
     next = 0;
     const auto variant_worker = [&] {
@@ -3480,6 +3482,7 @@ void state_list_prepare(void (*progress)(size_t done, size_t total), bool open_s
                                   (r.answers[k] >> 8 & 1) != 0};
                 p = seed_variant_of(r.code, r.mesh != 0, r.vattr, r.color_types, questions, answers);
                 if (p && portable_variant(*p) == r.variant) variants_made++;
+                else if (p) variants_missed++;
             }
             if (p) ensure_layout(const_cast<Program&>(*p));
             report_done();
@@ -3528,6 +3531,8 @@ void state_list_prepare(void (*progress)(size_t done, size_t total), bool open_s
          "%zu by nothing bound), %zu whose program variant was not made, in %.1f s", recs.size(), shipped, shipped_version, want.size(),
          made.load(), missing.load(), variant_of.size() - plain_wanted, variants_made.load(), plain_wanted, plain_of.size(), noted_n,
          noted_mesh, noted_fallback, noted_plain, no_variant, std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+    if (variants_missed)
+        logf("vk: state list: %zu program variants did not match the variant their records name; translated again", variants_missed.load());
     // (longshot, ported from Hookshot 0824d761, NotRexed) Only new notes take the marker that every note's pipeline is in the
     // pipeline cache (precompile_covers_notes): they are added here without their pipelines, and precompile_run builds them. It
     // was removed at every call, and the preparation after every build calls this: each update, even one that changed no shader,
@@ -5292,9 +5297,9 @@ VkDescriptorBufferInfo uniform_range(const NvnState& s, const Stage& st, uint32_
                     logf("vk: bank c%u stage %d word %#x: fill %#x, word path %#x", index, st.nvn_stage, off,
                          *(const uint32_t*)(tmp.data() + off), w);
             }
-        if (c.at != UINT64_MAX && c.size >= n && c.bytes.size() >= n && !std::memcmp(c.bytes.data(), tmp.data(), n) &&
-            c.prog != nullptr) {
+        if (c.at != UINT64_MAX && c.bytes.size() >= n && !std::memcmp(c.bytes.data(), tmp.data(), n) && c.prog != nullptr) {
             c.bind_gen = gen;
+            c.size = n;   // Only the compared prefix belongs to this generation.
             std::memcpy(c.grid, s.grid, sizeof c.grid);
             FINE_N(FC_BANK_SAME, 1);
             return {c.buf, c.at, n};

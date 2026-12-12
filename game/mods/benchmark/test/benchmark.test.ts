@@ -3,7 +3,7 @@
 // no window without results.
 
 import type { Tests } from "longshot/testing";
-import { HITCH_MS, STALL_MS, areaResult, areaRows, metrics, missingFrames, routeFailure, routeFrames, settledSince, stalled, totalResult, coversSteps, sceneTries } from "../src/measure.ts";
+import { HITCH_MS, STALL_MS, areaResult, areaRows, metrics, missingFrames, routeFailure, routeFrames, settledSince, stalled, totalResult, coversSteps, sceneTries, buildResults } from "../src/measure.ts";
 import type { RouteMark } from "../src/measure.ts";
 import { asText, badgeText, details, showStopped, shown } from "../src/results.tsx";
 import { keepStopped, takeStopped } from "../src/run.ts";
@@ -145,6 +145,53 @@ export default {
     assert.equal(t.idle.fps, 100);
     assert.equal(t.moving.fps, 50);
     assert.ok(!("name" in t), "no name: the row is All");
+  },
+
+  "the results are built one row per callback, never all in one": async (_game, assert) => {
+    // (the game faults a callback past 50 ms of CPU: a run's rows and total, sorted at once, went past it)
+    const frames = (n: number, base: number) => ({ ms: Array.from({ length: n }, (_, i) => base + (i * 7919) % 13), moving: Array.from({ length: n }, (_, i) => i % 3 === 0) });
+    // (a pause the test lets through one step at a time; each array notes at which step it is read)
+    let released = 0;
+    let waiting: (() => void) | null = null;
+    const pause = () => new Promise<void>((done) => { waiting = done; });
+    const reads = new Map<string, number[]>();
+    const watched = (label: string, ms: number[]): number[] => new Proxy(ms, {
+      get(target, key, receiver) {
+        const at = reads.get(label) ?? [];
+        if (!at.includes(released))
+          at.push(released);
+        reads.set(label, at);
+        return Reflect.get(target, key, receiver);
+      },
+    });
+    const flush = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
+    const market = frames(6000, 5);
+    const field = { a: frames(3000, 6), b: frames(3000, 7) };
+    const zora = frames(12000, 4);
+    const areas = [
+      { name: "Market", ms: watched("Market", market.ms), moving: market.moving },
+      { name: "Field", ms: watched("Field", [...field.a.ms, ...field.b.ms]), moving: [...field.a.moving, ...field.b.moving],
+        byMap: new Map([["a", { ms: watched("a", field.a.ms), moving: field.a.moving }], ["b", { ms: watched("b", field.b.ms), moving: field.b.moving }]]) },
+      { name: "Zora's Domain", ms: watched("Zora", zora.ms), moving: zora.moving },
+    ];
+    let done = false;
+    const run = buildResults(areas, (m) => m.toUpperCase(), pause).then((r) => { done = true; return r; });
+    for (let step = 1; step <= 5; step++) {
+      await flush();
+      assert.ok(!done, `not done before the pause ${step} is let through`);
+      released = step;
+      waiting!();
+    }
+    const got = await run;
+    // (each row's samples read after its own pause; the total, after the last, reads the areas' own arrays, so a
+    // route's per-map arrays only in their rows)
+    assert.deepEqual(reads.get("Market"), [1, 5], "Market's row after the first pause");
+    assert.deepEqual(reads.get("a"), [2], "the first map's row after the second");
+    assert.deepEqual(reads.get("b"), [3], "the second map's row after the third");
+    assert.deepEqual(reads.get("Zora"), [4, 5], "Zora's Domain after the fourth");
+    assert.deepEqual(reads.get("Field"), [5], "the Field's own arrays only in the total");
+    assert.deepEqual(got.areas.map((r) => r.name), ["Market", "A", "B", "Zora's Domain"]);
+    assert.equal(got.total.frames, 24000);
   },
 
   "the script": (_game, assert) => {
