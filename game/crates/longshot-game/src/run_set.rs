@@ -184,9 +184,9 @@ const NOT_STANDARD: [&str; 10] = [
     "fill_title_screen",
 ];
 
-/// The tabs a benchmark preset holds at their defaults: the Graphics tab and the Display tab (HDR, the CRT filter,
-/// frame generation, Reflex: what it draws and how fast).
-const STANDARD_TABS: [&str; 2] = ["graphics", "display"];
+/// Benchmark presets hold Display, Graphics and View Distance & Vegetation at their defaults,
+/// except that the distance preset is pinned to Original. Include the fog cap independently of area profiles.
+const STANDARD_TABS: [&str; 3] = ["graphics", "display", "sim_turf_settings"];
 
 /// A benchmark preset's run (#2501: `LONGSHOT_BENCHMARK` and a `LONGSHOT_BENCHMARK_PRESET`): every setting on the
 /// Graphics and Display tabs at its default (native and script system mods'), so two PCs' runs of one preset draw the
@@ -233,7 +233,7 @@ fn standard_values(id: &str, decls: &[api::settings::decl::SettingDecl]) -> BTre
     let mut set = BTreeMap::new();
     for d in decls {
         let key = d.key.as_ref();
-        if !STANDARD_TABS.contains(&d.section.tab.as_ref())
+        if (!STANDARD_TABS.contains(&d.section.tab.as_ref()) && key != "fog_resolution_limit")
             || d.native.hidden
             || NOT_STANDARD.contains(&key)
             || key.starts_with("hud_")
@@ -242,6 +242,7 @@ fn standard_values(id: &str, decls: &[api::settings::decl::SettingDecl]) -> BTre
             continue;
         }
         let value = match &d.default {
+            _ if key == "view_distance_preset" => "2".to_owned(),
             _ if key == "quality_preset" => "0".to_owned(),
             SettingValue::Bool(b) => u8::from(*b).to_string(),
             SettingValue::Int(n) => n.to_string(),
@@ -442,7 +443,10 @@ mod tests {
         let get = |id: &str, key: &str| set.get(&(id.to_owned(), key.to_owned())).cloned();
         assert_eq!(get("system/graphics", "quality_preset").as_deref(), Some("0"));
         assert!(get("system/graphics", "anisotropic_filtering").is_some());
-        assert!(get("system/grass", "grass_distance").is_some());
+        assert_eq!(get("system/grass", "grass_distance").as_deref(), Some("4"));
+        for key in ["view_distance_preset", "fog_resolution_limit", "bloom_resolution"] {
+            assert_eq!(get("system/detail", key).as_deref(), Some("2"), "{key} must use Original");
+        }
         assert!(get("system/shadows", "shadow_resolution").is_some());
         assert!(get("system/graphics", "fullscreen").is_none(), "the player's screen");
         assert!(get("system/widescreen", "hud_health_x").is_none(), "the HUD's placement");

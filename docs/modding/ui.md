@@ -756,6 +756,23 @@ A HUD root hides while the game hides its own HUD (a cutscene, a movie) and show
 with `hideWithGame: false` (a speedrun timer). A mod's own `hideGameHud()` does not hide the mods' HUD. World roots
 hide with it too; windows do not.
 
+### Gameplay HUD elements
+
+Use `setHudVisibility` from `longshot/ui` with the `ui.hud` permission. The first supported element is
+`"minimap"`. Pass `true` to show it during play or `false` to hide it. The full pause map is separate.
+The game controls visibility during loads, conversations and menus. Hiding the whole HUD takes precedence.
+
+```ts
+import { setHudVisibility } from "longshot/ui";
+
+const hide = setHudVisibility("minimap", false);
+// When the activity ends, give the minimap back.
+hide.release();
+```
+
+The newest active request wins. Releasing a handle twice is safe. Unloading a mod releases its requests.
+With no request, the player's saved choice applies. Script requests never change the profile.
+
 ### The game's action ring: showActionPrompt
 
 The ring of face buttons the game shows near the bottom of the picture ("Check", "Talk", "Finish") is the game's own

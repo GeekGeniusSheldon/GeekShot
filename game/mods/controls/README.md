@@ -16,3 +16,9 @@ continue with (`"choicesFrom"`), how its line is written (`"codec"`, `"first"`) 
 
 A Rust system mod with no code and no permission. Its settings' effects are the renderer's and the host's, which read
 the generated snapshot (`game/settings_abi.h`, made by `schema-gen` from the area mods' `mod.toml`).
+
+## Minimap shortcut
+
+The native part in `src/lib.rs` reads mapped D-pad down before Toggle. A hold of 350 ms updates the profile choice once.
+A tap reaches the boots action on release. Losing input cancels queued taps. The shared HUD service applies visibility
+on the game thread. A script's temporary `setHudVisibility` request takes precedence without changing the profile.

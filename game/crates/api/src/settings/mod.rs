@@ -14,6 +14,7 @@ pub mod run_entries;
 #[cfg(feature = "runtime")]
 pub mod service;
 pub mod sim_turf;
+pub mod view_distance;
 pub mod when;
 
 #[cfg(all(test, feature = "runtime"))]

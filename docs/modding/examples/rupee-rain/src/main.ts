@@ -14,9 +14,8 @@ import log from "longshot/log";
 const SWITCH = "example.rupee-rain";
 const STEP = 5;          // rupees a drop
 const EVERY = 0.5;       // seconds between drops
-// player.set refuses a count above 999 (the flag's bound); the wallet the player has may hold less, so the drop stops
-// at player.state().maxRupees too
-const MOST = 999;
+// player.set refuses a count above the wallet's size (200, 500 or the Giant's Wallet's 1000), so the drop stops at
+// player.state().maxRupees; until that is known the rain waits, as a write would be told "not now"
 
 let wait = 0;            // seconds to the next drop
 let raining = false;
@@ -38,13 +37,16 @@ update.on(() => {
     log.info(on ? "rupee rain: on" : "rupee rain: off");
   }
   const p = player.state();
-  if (!on || wait > 0 || !p || p.rupees === null)
+  if (!on || wait > 0 || !p || p.rupees === null || p.maxRupees === null || p.maxRupees <= 0)
     return;
-  wait = EVERY;
-  const most = p.maxRupees !== null && p.maxRupees > 0 ? Math.min(p.maxRupees, MOST) : MOST;
+  const most = p.maxRupees;
   const next = Math.min(p.rupees + STEP, most);
-  if (next > p.rupees)
-    player.set({ rupees: next });    // never past `most`: a value outside the range throws ArgumentError
+  if (next > p.rupees) {
+    // never past `most`: a value outside the range throws ArgumentError; false is "not now", tried again next time
+    if (!player.set({ rupees: next }))
+      return;
+  }
+  wait = EVERY;
   if (next >= most) {
     log.info(`rupee rain: the wallet is full (${next}), switching off`);
     flags.set(SWITCH, 0);            // a switch: 0 or 1

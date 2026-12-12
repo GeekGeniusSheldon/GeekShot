@@ -1,5 +1,5 @@
-// draw()'s 8-bit index path (vk_draw.cpp, cut from the 8-bit skip to the end of the quads path) on a device without
-// VK_EXT_index_type_uint8: quads' indices are read on the CPU and bound as 32-bit, so they are drawn; triangles skipped.
+// draw()'s 8-bit index path (vk_draw.cpp, cut from the 8-bit widening decision to the end of the quads path) on a device without
+// VK_EXT_index_type_uint8: quads' indices are read on the CPU and bound as 32-bit, so they are drawn; triangles select 16-bit indices.
 #include "check.h"
 #include "std_all.h"
 enum VkIndexType { VK_INDEX_TYPE_UINT16 = 0, VK_INDEX_TYPE_UINT32 = 1, VK_INDEX_TYPE_UINT8_EXT = 1000265000 };
@@ -32,15 +32,22 @@ struct DrawArgs {
     int itype = 0, prim = NVN_DRAW_PRIMITIVE_QUADS, count = 0, first = 0, instances = 1, base_vertex = 0, base_instance = 0;
     uint64_t ibuf = 0x1000;
 };
+using VkPrimitiveTopology = int;
+enum { VK_PRIMITIVE_TOPOLOGY_POINT_LIST, VK_PRIMITIVE_TOPOLOGY_LINE_LIST,
+       VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, VK_PRIMITIVE_TOPOLOGY_PATCH_LIST };
+#include "cut/u8_restart.inc"
 void draw(const DrawArgs& d) {
     VkCommandBuffer cmd = 0;
+    struct { bool restart = false; } s;
+    const auto topo = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
 #include "cut/uint8_quads.inc"
         return;
     }
+    bound_type = itype;
 }
 void reset() { skipped = draws = binds = drawn_count = drawn_instances = 0, bound_type = -1; std::memset(mapped, 0xCD, sizeof mapped); }
 
-TEST_CASE("8-bit quads are drawn without uint8 index support; 8-bit triangles are still skipped") {
+TEST_CASE("8-bit quads are drawn without uint8 index support; 8-bit triangles select the widened type") {
     reset();
     game = {0x00, 0x80, 0xFF, 0x01, 0x7F, 0x80, 0xFE, 0xFF};
     DrawArgs quads;
@@ -55,5 +62,9 @@ TEST_CASE("8-bit quads are drawn without uint8 index support; 8-bit triangles ar
     DrawArgs tris;
     tris.prim = NVN_DRAW_PRIMITIVE_TRIANGLES, tris.count = 3;
     draw(tris);
-    CHECK((skipped == 1 && !draws && !binds));
+    CHECK((!skipped && !draws && !binds && bound_type == VK_INDEX_TYPE_UINT16));
+    dev.index_uint8 = true;
+    draw(tris);
+    CHECK((!skipped && bound_type == VK_INDEX_TYPE_UINT8_EXT));
+    dev.index_uint8 = false;
 }

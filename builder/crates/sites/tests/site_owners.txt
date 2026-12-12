@@ -112,6 +112,7 @@ frame.wholeScarecrowPlay	core
 frame.wholeScarecrowRecord	core
 frame.wholeScarecrowLast	core
 frame.wholeFloorWeb	core
+player.heartAlert	system/heart-alert
 camera.followYaw	system/camera-centering
 physics.floorCarry	core
 physics.floorCarryOther	core
@@ -183,6 +184,13 @@ shadow.cascadeSize	system/shadows
 shadow.fitBasis	system/shadows
 shadow.fitBox	system/shadows
 shadow.fitSplits	system/shadows
+lod.modelStartCoefDocked	system/detail
+lod.modelStartCoefHandheld	system/detail
+foliage.lodDistances	system/detail
+foliage.undergrowthDistances	system/detail
+foliage.groundDetail	system/detail
+bloom.resolutionScale	system/detail
+volumeFog.resScale	system/detail
 jitter.viewRows	core
 jitter.viewRowX	core
 jitter.viewRowY	core

@@ -44,7 +44,7 @@ replace = [["if (b.regions.empty()) return;\n    full_barrier(cmd);", "if (b.reg
 
 [ub_gpu_write_guard]
 source = "gpu/vk/vk_memory.cpp"
-parts = [{between = ["struct GpuWrite {", "void memory_stamp_gpu(uint64_t guest, uint64_t size) {"]},
+parts = [{between = ["struct GpuWrite {", "// (longshot, a card without 8-bit index buffers:"]},
          {block = "void memory_recording_value(uint64_t value, uint64_t completed) {"}]
 replace = [["static const bool on = uniform_snapshot_on();", "const bool on = uniform_snapshot_on();"]]   # (the check turns it off and on)
 

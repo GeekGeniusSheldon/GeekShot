@@ -237,7 +237,7 @@ doc = """What `player.set` changes: each field given is written, each left out i
 instead. A field this version does not have is an ArgumentError."""
 fields = [
   { name = "life", type = "QuarterHearts", doc = "Link's health, 0 to his heart containers (`maxLife`)." },
-  { name = "rupees", type = "int", doc = "The rupees he carries, 0 to 999 (not his wallet's size: `player.state().maxRupees` says it)." },
+  { name = "rupees", type = "int", doc = "The rupees he carries, 0 to his wallet's size (`maxRupees`)." },
 ]
 
 # ---- the game's moments (docs/modding/game-events.md; where each comes from in the game: docs/dev/reference/game-events.md) ----

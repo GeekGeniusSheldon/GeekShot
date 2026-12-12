@@ -312,3 +312,30 @@ TEST_CASE("TexGetMemo: 64x2 LRU, destroy_gen, raw keys") {
     EXPECT(memo.lookup(same_set[2], dgen) == &t3);
     EXPECT(memo.lookup(same_set[1], dgen) == nullptr);
 }
+
+template<class History>
+static void check_upload_ranges() {
+    History h;
+    using Runs = std::vector<std::pair<uint64_t, uint64_t>>;
+    auto ranges = [&](uint64_t since) {
+        Runs out;
+        h.changed_ranges(100, 200, since, out);
+        return out;
+    };
+    h.watch(1, 100, 200);
+    h.record(120, 130, 1);
+    h.drew(1, 100, 200, 2);
+    h.record(90, 105, 3);
+    h.record(105, 110, 4);
+    h.record(190, 220, 5);
+    h.complete(4);
+    CHECK(h.newest(100, 200, 1) == 3);
+    CHECK(ranges(0) == Runs({{0, 10}, {20, 30}}));
+    CHECK(ranges(4).empty());
+    h.complete(5);
+    CHECK(ranges(4) == Runs({{90, 100}}));
+}
+TEST_CASE("GPU upload ranges clip and coalesce only completed writes") {
+    check_upload_ranges<GpuWriteHistory>();
+    check_upload_ranges<GpuWriteHistoryBTree>();
+}

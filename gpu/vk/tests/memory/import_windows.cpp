@@ -14,7 +14,8 @@ static const auto& settings_start() {   // (the game's RX_VK_IMPORT_CHUNK_MB: th
     return fixture_settings;
 }
 #define NEED(x) do { if (!(x)) { std::fprintf(stderr, "FAIL:%d %s\n", __LINE__, #x); std::exit(1); } } while (0)
-struct Pool { uint64_t lo = 0, hi = 0, range_lo = 0, range_hi = 0, address = 0; bool prefetched = false, gpu_only = false,
+struct Pool { void u8_inherit(const Pool&) {}
+ uint64_t lo = 0, hi = 0, range_lo = 0, range_hi = 0, address = 0; bool prefetched = false, gpu_only = false,
               gpu_written = false; uint8_t trims = 0; uint64_t trim_epoch = 0; };
 #include "cut/import_log_guest_pool.inc"
 ;

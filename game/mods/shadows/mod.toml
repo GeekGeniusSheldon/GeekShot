@@ -88,3 +88,20 @@ help = "A depth bias <units>,<slope> added to the sun's shadow cascades (square,
 store = "run"
 presetExempt = true
 place = { tab = "graphics", section = "detail", after = "character_shadow_bias", order = 50 }
+
+[[settings]]
+id = "shadow_distance"
+textWhen = [
+  { when = "value == 0 && (view.tier == 0)", text = "Auto (75%)" },
+  { when = "value == 0 && (view.tier == 1 || view.tier == 2)", text = "Auto (100%)" },
+  { when = "value == 0 && (view.tier == 3)", text = "Auto (125%)" },
+  { when = "value == 0 && (view.tier == 4 || view.tier == 5)", text = "Auto (150%)" },
+]
+type = "choice"
+options = ["Auto", "75%", "100%", "125%", "150%"]
+default = 0
+label = "Sun shadow distance"
+help = "How far sun shadow maps reach. Extending them can soften distant shadows."
+store = "options"
+presetExempt = true
+place = { tab = "sim_turf_settings", section = "sun", order = 20 }

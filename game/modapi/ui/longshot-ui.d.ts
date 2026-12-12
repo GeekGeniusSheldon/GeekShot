@@ -523,6 +523,9 @@ declare module "longshot/ui" {
    *  characters, three of a mod's at once and five in all, the oldest making way. A mod's go when it stops. */
   export function notify(text: string, options?: NotifyOptions): void;
   export function hideGameHud(): Handle;
+
+  /** Override a gameplay HUD element until release or unload. The newest request wins. Requires ui.hud. */
+  export function setHudVisibility(element: "minimap", visible: boolean): Handle;
   /** The Switch's buttons the action ring has a place for: the controls put each where its pad input is. */
   export type ActionButton = "A" | "B" | "X" | "Y";
   /** Shows `command` on the game's action ring, on the Switch button `button`, in place of what the game shows there,
@@ -681,7 +684,7 @@ declare module "longshot/ui/kit" {
   }): UiNode;
   /** One of `options` by its index `value` (-1: none): with the keys and the pad Left and Right step through them and A
    *  opens the list; click an arrow to step or the value to open the list. */
-  export function Choice(props: InputProps & { options: readonly string[]; value: number;
+  export function Choice(props: InputProps & { options: readonly string[]; value: number; valueText?: string;
     onChange?: (index: number) => void }): UiNode;
   /** A number along a track: its value shown at its end as its own text of the step (options) or the number and its
    *  unit; displayScale shows the number times it. commitOnRelease: onChange once, as a drag ends. */

@@ -1,0 +1,18 @@
+[package]
+name = "sysmod-controls"
+description = "Native controller shortcuts for the Controls system mod"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+api.workspace = true
+game-core.workspace = true
+
+[dev-dependencies]
+game-core = { workspace = true, features = ["fake"] }
+
+[lints]
+workspace = true

@@ -5,7 +5,7 @@
 //! hands to the renderer and the host.
 
 /// The fields' hash (`LS_SETTINGS_LAYOUT`): a snapshot of another layout is refused.
-pub const LAYOUT: u64 = 0x3445f70404fc919a;
+pub const LAYOUT: u64 = 0x5e61a249c95068e3;
 /// The bytes of a device's id field, its NUL included.
 pub const ID_BYTES: usize = 512;
 
@@ -83,6 +83,8 @@ pub struct LsSettings {
     pub bind_left: i32,
     pub bind_right: i32,
     pub bind_sprint: i32,
+    pub minimap_button: i32,
+    pub minimap: i32,
     pub autosave: i32,
     pub skip_cinematics: i32,
     pub frame_pacing: i32,
@@ -339,7 +341,7 @@ pub struct LsSettings {
 }
 
 /// Each setting the snapshot holds: (its key, its codec, its readers, restart).
-pub static SETTINGS: [(&str, &str, &[&str], bool); 313] = [
+pub static SETTINGS: [(&str, &str, &[&str], bool); 315] = [
     ("output_device", "device", &["host"], false),
     ("audio_output", "int", &["host"], true),
     ("microphone", "mic", &["host"], false),
@@ -403,6 +405,8 @@ pub static SETTINGS: [(&str, &str, &[&str], bool); 313] = [
     ("bind_left", "binding", &["host"], false),
     ("bind_right", "binding", &["host"], false),
     ("bind_sprint", "binding", &["host"], false),
+    ("minimap_button", "int", &["host"], false),
+    ("minimap", "int", &["host"], false),
     ("autosave:", "int", &["renderer", "host"], false),
     ("skip_cinematics", "int", &["host"], false),
     ("frame_pacing", "int", &["renderer"], false),
@@ -729,6 +733,8 @@ impl LsSettings {
             bind_left: 0,
             bind_right: 0,
             bind_sprint: 0,
+            minimap_button: 0,
+            minimap: 0,
             autosave: 0,
             skip_cinematics: 0,
             frame_pacing: 0,
@@ -1052,6 +1058,8 @@ impl LsSettings {
             "bind_left" => self.bind_left = v,
             "bind_right" => self.bind_right = v,
             "bind_sprint" => self.bind_sprint = v,
+            "minimap_button" => self.minimap_button = v,
+            "minimap" => self.minimap = v,
             "autosave:" => self.autosave = v,
             "skip_cinematics" => self.skip_cinematics = v,
             "frame_pacing" => self.frame_pacing = v,
@@ -1373,6 +1381,8 @@ impl LsSettings {
             "bind_left" => self.bind_left,
             "bind_right" => self.bind_right,
             "bind_sprint" => self.bind_sprint,
+            "minimap_button" => self.minimap_button,
+            "minimap" => self.minimap,
             "autosave:" => self.autosave,
             "skip_cinematics" => self.skip_cinematics,
             "frame_pacing" => self.frame_pacing,

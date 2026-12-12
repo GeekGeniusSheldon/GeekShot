@@ -16,15 +16,32 @@ pub type Values = [i64; 3];
 /// The values with none set: the Default preset's.
 pub const DEFAULTS: Values = [55, 41, 0];
 /// The presets by the preset row's values: Off (`None` Reach and Fade start: kept as they are), Low, Default, High, Max.
-pub const PRESETS: [(&str, [Option<i64>; 3]); 5] = [
+pub const PRESETS: [(&str, [Option<i64>; 3]); 8] = [
     ("Off", [Some(0), None, None]),
     ("Low", [Some(30), Some(20), Some(0)]),
-    ("Default", [Some(55), Some(41), Some(0)]),
-    ("High", [Some(150), Some(50), Some(20)]),
-    ("Max", [Some(150), Some(100), Some(43)]),
+    ("Balanced", [Some(55), Some(41), Some(0)]),
+    ("High", [Some(90), Some(50), Some(15)]),
+    ("Extreme", [Some(150), Some(100), Some(43)]),
+    ("Custom", [None, None, None]),
+    ("Very High", [Some(120), Some(65), Some(25)]),
+    ("Ultra", [Some(150), Some(80), Some(35)]),
 ];
 /// The preset row's Custom: the rows match no preset (shown, never picked: `notPickable`).
 pub const CUSTOM: i64 = 5;
+/// Auto comes after the original persisted choices and the new quality levels.
+pub const AUTO: i64 = 8;
+/// Recommended simulated grass, when the player enables Longshot.
+#[must_use]
+pub fn recommended(tier: usize) -> Values {
+    preset_values(
+        match tier {
+            0 => 1,
+            4 | 5 => 3,
+            _ => 2,
+        },
+        &DEFAULTS,
+    )
+}
 
 /// The rows' values now, each by `get` (a row with no value: its default).
 pub fn values(get: impl Fn(&str) -> Option<i64>) -> Values {
@@ -52,7 +69,7 @@ pub fn preset_values(p: usize, now: &Values) -> Values {
 /// The preset row's value for the rows `v`: the first preset they match, else [`CUSTOM`].
 #[must_use]
 pub fn preset_of(v: &Values) -> i64 {
-    (0..PRESETS.len()).find(|&p| preset_values(p, v) == *v).map_or(CUSTOM, |p| p as i64)
+    (0..PRESETS.len()).find(|&p| p != 5 && preset_values(p, v) == *v).map_or(CUSTOM, |p| p as i64)
 }
 
 /// What follows from a change of `key` (its new value already in `get`): the lines to put, as `(key, text)`. Empty for a
@@ -61,7 +78,10 @@ pub fn after(key: &str, get: impl Fn(&str) -> Option<i64>) -> Vec<(&'static str,
     let now = values(&get);
     if key == PRESET {
         let p = get(PRESET).unwrap_or(2);
-        let Some(p) = usize::try_from(p).ok().filter(|&p| p < PRESETS.len()) else {
+        if p == AUTO {
+            return ROWS.into_iter().zip(DEFAULTS).map(|(k, v)| (k, v.to_string())).collect();
+        }
+        let Some(p) = usize::try_from(p).ok().filter(|&p| p != 5 && p < PRESETS.len()) else {
             return vec![(PRESET, preset_of(&now).to_string())];
         };
         let set = preset_values(p, &now);
@@ -99,7 +119,7 @@ mod tests {
         for (key, d) in ROWS.iter().zip(DEFAULTS) {
             assert_eq!(get(key)["default"].as_i64(), Some(d), "{key}'s default");
         }
-        let names: Vec<_> = PRESETS.iter().map(|p| p.0).chain(["Custom"]).collect();
+        let names: Vec<_> = PRESETS.iter().map(|p| p.0).chain(["Auto"]).collect();
         let options: Vec<_> = get(PRESET)["options"]
             .as_array()
             .unwrap()
@@ -107,7 +127,7 @@ mod tests {
             .map(|o| o.as_str().unwrap_or_else(|| o["label"].as_str().unwrap()))
             .collect();
         assert_eq!(options, names);
-        assert_eq!(get(PRESET)["default"].as_i64(), Some(2));
+        assert_eq!(get(PRESET)["default"].as_i64(), Some(AUTO));
         // (the ends sim_turf_population.h holds the rows to: max_blades_per_patch, max_reach, max_fade_start)
         let ends = |key: &str| (get(key)["min"].as_i64().unwrap(), get(key)["max"].as_i64().unwrap());
         assert_eq!([ends(ROWS[0]), ends(ROWS[1]), ends(ROWS[2])], [(0, 150), (1, 100), (0, 43)]);
@@ -117,11 +137,11 @@ mod tests {
     fn a_preset_sets_its_rows_and_a_row_moved_shows_the_preset_it_matches() {
         let mut l = BTreeMap::new();
         change(&mut l, PRESET, 3);
-        assert_eq!((l[ROWS[0]], l[ROWS[1]], l[ROWS[2]], l[PRESET]), (150, 50, 20, 3), "High");
+        assert_eq!((l[ROWS[0]], l[ROWS[1]], l[ROWS[2]], l[PRESET]), (90, 50, 15, 3), "High");
         change(&mut l, ROWS[1], 60);
         assert_eq!(l[PRESET], CUSTOM, "a row moved off every preset: Custom");
         change(&mut l, PRESET, 0);
-        assert_eq!((l[ROWS[0]], l[ROWS[1]], l[ROWS[2]], l[PRESET]), (0, 60, 20, 0), "Off sets Density alone");
+        assert_eq!((l[ROWS[0]], l[ROWS[1]], l[ROWS[2]], l[PRESET]), (0, 60, 15, 0), "Off sets Density alone");
         change(&mut l, ROWS[0], 30);
         change(&mut l, ROWS[1], 20);
         change(&mut l, ROWS[2], 0);

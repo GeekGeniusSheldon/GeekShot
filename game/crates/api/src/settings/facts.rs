@@ -63,7 +63,21 @@ pub const COMPUTED: &[(&str, &[&str])] = &[
     // (why DLSS 5's preset waits: no Custom set kept; "" not)
     ("dlss5.noCustom", &["dlss5_*", "dlss5_custom"]),
     // (the turf's preset by its rows, sim_turf::CUSTOM for none)
-    ("simTurf.preset", &["sim_turf_*"]),
+    ("view.tier", &["quality_preset", "memory_budget", "view_distance_preset"]),
+    (
+        "view.custom",
+        &["lod_distance", "foliage_distance", "ground_detail_distance", "grass_distance", "shadow_distance"],
+    ),
+    ("simTurf.preset", &["sim_turf_*", "sim_turf_actor_preset"]),
+    (
+        "turf.density",
+        &["sim_turf_*", "sim_turf_actor_preset", "quality_preset", "memory_budget", "view_distance_preset"],
+    ),
+    (
+        "turf.distance",
+        &["sim_turf_*", "sim_turf_actor_preset", "quality_preset", "memory_budget", "view_distance_preset"],
+    ),
+    ("turf.fade", &["sim_turf_*", "sim_turf_actor_preset", "quality_preset", "memory_budget", "view_distance_preset"]),
     // (the Ray tracing preset by its rows, ray_tracing::CUSTOM for none)
     ("rayTracing.preset", &["rt_*"]),
     // (the 3D's width and height at Render resolution value `value` under the Upscaler now, at the picture shown:
@@ -268,7 +282,29 @@ impl Ctx<'_> {
                 let custom = (self.setting_text)(dlss5::CUSTOM).unwrap_or_default();
                 Val::Str(dlss5::no_custom(&dlss5::values(get), &custom).unwrap_or("").to_owned())
             }
-            "simTurf.preset" => Val::Int(sim_turf::preset_of(&sim_turf::values(get))),
+            "view.tier" => Val::Int(i64::try_from(super::view_distance::tier(get)).unwrap_or(1)),
+            "view.custom" => {
+                Val::Int(i64::from(super::view_distance::ROWS.iter().any(|&(k, a)| get(k).is_some_and(|v| v != a))))
+            }
+            "simTurf.preset" => Val::Int(if get(sim_turf::PRESET) == Some(sim_turf::AUTO) {
+                sim_turf::AUTO
+            } else {
+                sim_turf::preset_of(&sim_turf::values(get))
+            }),
+            "turf.density" | "turf.distance" | "turf.fade" => {
+                let v = if get(sim_turf::PRESET) == Some(sim_turf::AUTO) {
+                    sim_turf::recommended(super::view_distance::tier(get))
+                } else {
+                    sim_turf::values(get)
+                };
+                Val::Int(
+                    v[match name {
+                        "turf.density" => 0,
+                        "turf.distance" => 1,
+                        _ => 2,
+                    }],
+                )
+            }
             "rayTracing.preset" => Val::Int(ray_tracing::preset_of(&ray_tracing::values(get))),
             "render.w" | "render.h" => {
                 let axis = usize::from(name == "render.h");

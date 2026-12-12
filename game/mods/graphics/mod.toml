@@ -1170,15 +1170,21 @@ place = { tab = "dlss5_settings", order = 120 }
 [[settings]]
 id = "sim_turf_actor_renderer"
 type = "choice"
-options = ["Game's", "Longshot"]
-default = 0
-label = "Turf renderer"
-help = "Game's uses the original simulated turf. Longshot adds adjustable density, reach and fade. Changes apply live. The first switch may need to prepare shaders."
+options = ["Original", "Longshot", "Off", "Auto"]
+shownOrder = [3, 0, 1, 2]
+default = 3
+lockedWhen = [{ when = "caps && !caps.simTurf", text = "Longshot and Off are unavailable on this setup. Original grass is shown. Your saved choice is kept." }]
+textWhen = [
+  { when = "caps && !caps.simTurf", text = "Original" },
+  { when = "value == 0", text = "Original" },
+  { when = "value == 3", text = "Auto (Original)" },
+]
+label = "Grass renderer"
+help = "Original uses the game's simulated grass. Longshot adds adjustable density, reach and fade. Changes apply live. The first switch may need to prepare shaders."
 store = "options"
 presetExempt = true
-needs = "simTurf"
 abi = ["renderer"]
-place = { tab = "sim_turf_settings", order = 0 }
+place = { tab = "sim_turf_settings", section = "simulated", order = 10 }
 
 [[settings]]
 id = "sim_turf_actor_preset"
@@ -1186,31 +1192,32 @@ valueFrom = "simTurf.preset"
 textWhen = [
   { when = "value == 0", text = "Off" },
   { when = "value == 1", text = "Low" },
-  { when = "value == 2", text = "Default" },
+  { when = "value == 2", text = "Balanced" },
   { when = "value == 3", text = "High" },
-  { when = "value == 4", text = "Max" },
+  { when = "value == 4", text = "Extreme" },
+  { when = "value == 6", text = "Very High" },
+  { when = "value == 7", text = "Ultra" },
+  { when = "value == 8 && view.tier == 0", text = "Auto (Low)" },
+  { when = "value == 8 && view.tier >= 4", text = "Auto (High)" },
+  { when = "value == 8", text = "Auto (Balanced)" },
   { text = "Custom" },
 ]
 type = "choice"
-options = [
-  { label = "Off" },
-  { label = "Low" },
-  { label = "Default" },
-  { label = "High" },
-  { label = "Max" },
-  { label = "Custom", hidden = true },
-]
-default = 2
-label = "Turf preset"
-help = "Sets Density, Reach and Fade start. Off only sets Density to zero."
+options = ["Off", "Low", "Balanced", "High", "Extreme", "Custom", "Very High", "Ultra", "Auto"]
+notPickable = [0, 5]
+shownOrder = [8, 1, 2, 3, 6, 7, 4, 0, 5]
+default = 8
+label = "Grass quality"
+help = "Sets density, distance and fade together."
 store = "options"
 presetExempt = true
 needs = "simTurf"
-shownIf = "sim_turf_actor_renderer"
-place = { tab = "sim_turf_settings", order = 1 }
+hideWhen = "sim_turf_actor_renderer != 1"
+place = { tab = "sim_turf_settings", section = "simulated", order = 11 }
 
 [[settings]]
 id = "sim_turf_actor_blades"
+valueFrom = "turf.density"
 type = "slider"
 min = 0
 max = 150
@@ -1220,40 +1227,42 @@ help = "Maximum blades for a full-size patch. Set to 0 to disable simulated turf
 store = "options"
 presetExempt = true
 needs = "simTurf"
-shownIf = "sim_turf_actor_renderer"
+hideWhen = "sim_turf_actor_renderer != 1"
 abi = ["renderer"]
-place = { tab = "sim_turf_settings", order = 2 }
+place = { tab = "sim_turf_settings", section = "simulated", order = 12 }
 
 [[settings]]
 id = "sim_turf_actor_reach"
+valueFrom = "turf.distance"
 type = "slider"
 min = 1
 max = 100
 default = 41
-label = "Reach"
-help = "Maximum distance from Link for simulated turf."
+label = "Distance"
+help = "How far simulated grass extends around your character."
 store = "options"
 presetExempt = true
 needs = "simTurf"
-shownIf = "sim_turf_actor_renderer"
+hideWhen = "sim_turf_actor_renderer != 1"
 abi = ["renderer"]
-place = { tab = "sim_turf_settings", order = 3 }
+place = { tab = "sim_turf_settings", section = "simulated", order = 13 }
 
 [[settings]]
 id = "sim_turf_actor_fade_start"
+valueFrom = "turf.fade"
 type = "slider"
 min = 0
 max = 43
 default = 0
 unit = "%"
 label = "Fade start"
-help = "Percentage of Reach where grass starts thinning. It fades out completely at Reach."
+help = "Where simulated grass starts thinning, as a percentage of its distance."
 store = "options"
 presetExempt = true
 needs = "simTurf"
-shownIf = "sim_turf_actor_renderer"
+hideWhen = "sim_turf_actor_renderer != 1"
 abi = ["renderer"]
-place = { tab = "sim_turf_settings", order = 4 }
+place = { tab = "sim_turf_settings", section = "simulated", order = 14 }
 
 # (the renderer's texture and memory rules over this PC's defaults, each a switch before: hidden, set for a run with LONGSHOT_SET)
 [[settings]]

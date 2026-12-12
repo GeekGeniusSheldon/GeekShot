@@ -2651,7 +2651,14 @@
    *  The host gives `native.showActionPrompt(button, command)` (a function that gives the ring back,
    *  api::services::camera: the newest prompt held, of all mods, shows) */
   function showActionPrompt(button, command) {
-    let clear = native.showActionPrompt(button, command);   // (throws PermissionError without ui.hud: the host's check)
+    return hudHandle(native.showActionPrompt(button, command));
+  }
+
+  function setHudVisibility(element, visible) {
+    return hudHandle(native.setHudVisibility(element, visible));
+  }
+
+  function hudHandle(clear) {
     const handle = {
       release() {
         if (clear) {
@@ -2780,7 +2787,7 @@
     useCanvas, createCanvas, Box: E.Box, Text: E.Text, Image: E.Image, Icon: E.Icon, Pressable: E.Pressable, List: VirtualList,
     SliderBase: E.Slider, ChoiceBase: E.Choice, KeybindBase: E.Keybind, TextInputBase: E.TextInput, Scroll: E.Scroll,
     Canvas, ButtonPrompt: E.ButtonPrompt, Window: E.Window, TabsBase: Tabs, World, Slot: NextSlot, ModPage: NextModPage, Compare: E.Compare,
-    hideGameHud, showActionPrompt, project, screen, notify,
+    hideGameHud, setHudVisibility, showActionPrompt, project, screen, notify,
   };
   for (const k of keysOf(ui))
     freeze(ui[k]);

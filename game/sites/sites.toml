@@ -4272,3 +4272,10 @@ builds.e0f3ccfa = { fn = "f_80bc7880" }
 [[location]]
 name = "saves.request"            # (an autosave asked of the save manager: (manager, reason, 0))
 builds.e0f3ccfa = { fn = "f_80bc7730" }
+
+[[location]]
+name = "minimap.find"  # Screen manager lookup by name hash
+builds.e0f3ccfa = { fn = "f_80b45cd0" }
+[[location]]
+name = "minimap.class" # UIMapMenuScreen vtable
+builds.e0f3ccfa = { data = 0x84c08300 }

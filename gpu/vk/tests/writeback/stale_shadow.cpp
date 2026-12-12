@@ -29,6 +29,19 @@ struct Host {   // (GPU addresses under 1 TB are guest addresses; the 8 pages fr
 bool diff_on = true;
 bool wb_diff_on() { return diff_on; }
 void guest_cpu_wrote(uint64_t gpu, uint64_t n);
+#include "gpu/vk/u8_replay.h"
+static struct { bool index_uint8 = false; } dev;
+static U8Replay u8_replay;
+static std::mutex pools_mu;
+static U8Replay* u8_overlay(uint64_t) { return &u8_replay; }
+static std::unordered_map<uint32_t, uint64_t> u8_replay_pages;   // (memory_u8_read's: the replay's own writes)
+static U8Replay u8_live_writes;
+constexpr size_t kU8ReplayPages = 1u << 12;
+static std::atomic<uint64_t> u8_replay_write_seq{0};
+static std::unordered_map<uint32_t, uint64_t> u8_replay_written;
+static uint64_t u8_replay_floor = 0;
+constexpr size_t kU8ReplayWritten = 1u << 16;
+static uint64_t page_gen(uint64_t) { return 1; }
 #include "cut/wb_stale_reports.inc"
 
 int64_t filled = 0, written = 0;
@@ -73,6 +86,29 @@ static void run_case() {
     reset();   // (across a page's end: both pages told)
     const uint32_t two[2] = {1, 1};
     CHECK(guest_cpu_write(kLo + 3 * 4096 - 4, two, 8) == 1);
+    uint32_t captured[] = {9, 9, 9};
+    u8_replay.apply(kLo + 3 * 4096 - 8, captured, 8);
+    u8_replay.apply(kLo + 3 * 4096, captured + 2, 4);
+    CHECK((captured[0] == 9 && captured[1] == 1 && captured[2] == 1));
+    u8_replay = {};   // capture retired
+    U8Missing missing;
+    std::vector<uint32_t> dirty(65537);
+    for (uint32_t i = 0; i < dirty.size(); ++i) dirty[i] = i + 1;
+    missing.update(dirty, {});
+    CHECK(missing.contains(65536ull * 4096 + 4095, 2));
+    missing.update({}, {});
+    CHECK(missing.contains(4096, 1));
+    missing.update(dirty, dirty);
+    CHECK(missing.empty());
+    missing.update({1, 2, 3}, {1, 3});
+    CHECK((!missing.contains(4096, 4096) && missing.contains(8191, 2)));
+    missing.update({3}, {3});
+    CHECK(missing.contains(8192, 1));
+    missing.update({2}, {2});
+    CHECK(missing.empty());
+    captured[2] = 9;
+    u8_replay.apply(kLo + 3 * 4096, captured + 2, 4);
+    CHECK(captured[2] == 9);
     write_back(2 * 4096, 2 * 4096);
     CHECK((guest[3 * 1024 - 1] == 0 && guest[3 * 1024] == 0 && filled == 2));
     review(4 * 1024 + 1, [&] { guest[4 * 1024 + 1] = 1, shadow_written(&page4, 1); });   // (the game's, in a capture)

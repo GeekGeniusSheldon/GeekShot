@@ -69,10 +69,13 @@ members = [
     # beside them are no crates)
     "game/mods/cheats",
     "game/mods/hdr",
+    "game/mods/detail",
+    "game/mods/heart-alert",
     "game/mods/grass",
     "game/mods/scene",
     "game/mods/shadows",
     "game/mods/prompts",
+    "game/mods/controls",
     "game/mods/sprint-walk",
     "game/mods/camera-centering",
     "game/mods/save-slots",
@@ -155,10 +158,13 @@ game-ui = { path = "game/crates/ui" }
 sysmod-camera-centering = { path = "game/mods/camera-centering" }
 sysmod-cheats = { path = "game/mods/cheats" }
 sysmod-hdr = { path = "game/mods/hdr" }
+sysmod-detail = { path = "game/mods/detail" }
+sysmod-heart-alert = { path = "game/mods/heart-alert" }
 sysmod-grass = { path = "game/mods/grass" }
 sysmod-scene = { path = "game/mods/scene" }
 sysmod-shadows = { path = "game/mods/shadows" }
 sysmod-prompts = { path = "game/mods/prompts" }
+sysmod-controls = { path = "game/mods/controls" }
 sysmod-sprint-walk = { path = "game/mods/sprint-walk" }
 sysmod-save-slots = { path = "game/mods/save-slots" }
 sysmod-voice-language = { path = "game/mods/voice-language" }

@@ -1753,13 +1753,18 @@ static void npad_states(Ctx *c) {
         hos_hid_buttons = buttons;   /* (cheats.c: the cheats' button conditions) */
         stick_witness(buttons, stick);
         const int menu_open = hos_input_held();
+        const int minimap = HOS_SETTING(minimap_button, 0);
+        /* The shortcut owns Down before the latch. A tap must never become a latched hold. */
         const uint64_t enabled = hos_hold_toggles(game_settings()) &
-                                 ~((1ULL << B_PLUS) | (1ULL << B_MINUS));
+                                 ~((1ULL << B_PLUS) | (1ULL << B_MINUS) | (minimap ? 1ULL << B_DOWN : 0));
         const int pads_behind = pads_in_background(getenv("HOS_INPUT_BACKGROUND"), PADS_IN_BACKGROUND_SETTING);
         const int reset = InterlockedExchange(&toggle_reset, 0) || menu_open || (enabled && !(sprint_excluded ? game_in_front() : input_in_front) &&
                           !pads_behind);
         /* Pause/map must release shield/aim before the game's menu reads input. */
         const uint64_t pause = buttons & ~toggles.previous & ((1ULL << B_PLUS) | (1ULL << B_MINUS));
+        /* A change of source cancels a pending Down even when background pads are enabled and the keyboard drops. */
+        const int source = menu_open ? 0 : sprint_excluded ? 3 : input_in_front ? 1 : pads_behind ? 2 : 0;
+        buttons = game_minimap_input(buttons, minimap, HOS_SETTING(minimap, 0), source);
         buttons = hold_toggle_apply(&toggles, buttons, enabled, reset || pause) | taps;
         /* (the item carousel's presses, by the L and R the game is given: a Toggle's second press closes the row in this
            report, with no press in it. After the toggles, so none latches them) */

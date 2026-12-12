@@ -20,7 +20,7 @@ and range, and a short deny list covers flags a mod must not write blind") and 1
 | Function | Writes | Values |
 |---|---|---|
 | `flags.set(name, value)` (`longshot/game`) | any flag that is a switch or a counter, by its name, except the [deny list](#flags-no-mod-writes) | a switch 0 or 1; a counter a 32-bit whole number; a flag with a [range](#ranges) within it |
-| `player.set({ life?, rupees? })` (`longshot/player`) | Link's health (`PlayerStatus.Life`, quarter hearts) and the rupees he carries (`PlayerStatus.CurrentRupee`): the fields given, all of them or none | life 0 to his heart containers (`player.state().maxLife`); rupees 0 to 999 |
+| `player.set({ life?, rupees? })` (`longshot/player`) | Link's health (`PlayerStatus.Life`, quarter hearts) and the rupees he carries (`PlayerStatus.CurrentRupee`): the fields given, all of them or none | life 0 to his heart containers (`player.state().maxLife`); rupees 0 to his wallet's size (`player.state().maxRupees`) |
 | `player.setPosition(position)` (`longshot/player`) | where Link stands in his map: his character controller is asked to go there at his next update, as the Debug tab's Mark and Return move him | metres, finite, within 1,000 km of the origin |
 | `player.resetAirPeak()` (`longshot/player`) | the highest point of Link's jump (`player.state().airPeakY`), set to his y now, as the game sets it while he stands: a jump after it peaks from here, and a fall (his fall damage too) is measured from here. For a practice tool that measures each try from the same start | none |
 | `player.setSpeedRate(rate)`, `player.clearSpeedRate()` (`longshot/player`) | Link's movement speed while the player steers him (walk, run, swim), held at `rate` times his own until cleared or the mod stops, as the Cheats mod's Movement speed scales it and multiplied with it (the two together 0.25 to 4 times his own). One mod holds it at once. `setSpeedRate` is taken in play only (`false` outside it, whoever holds the rate); in play, another mod's `setSpeedRate` throws `ArgumentError` naming the holder. `clearSpeedRate` ends the mod's own hold at any time, a load too (`true` when it held one) | 0.25 to 4 |
@@ -105,7 +105,7 @@ and the table below is the flags' and `player.set`'s.
 `flag`, not `name`: an error's `name` is its class's.)
 
 A value outside the range is **refused, not clamped**: the mod learns it asked for too much, and nothing changes.
-Clamp it yourself (`Math.min(p.rupees + 5, 999)`). The error's message says which rule refused it.
+Clamp it yourself (`Math.min(p.rupees + 5, p.maxRupees)` (from `player.state()`)). The error's message says which rule refused it.
 
 ## Flags no mod writes
 
@@ -130,7 +130,7 @@ saved", and why a mod that changes progression should say so in its description.
 | Flag | Values | Why |
 |---|---|---|
 | `PlayerStatus.Life` | 0 to `PlayerStatus.MaxLife` now | quarter hearts, never more than the hearts Link has |
-| `PlayerStatus.CurrentRupee` | 0 to 999 | not the wallet's size: `player.state().maxRupees` reads that, and a count above it is the game's to handle (whether it clamps it is not checked yet) |
+| `PlayerStatus.CurrentRupee` | 0 to `maxRupees` now | the wallet's size (200, 500 or 1000 rupees), the same `player.state().maxRupees` reads |
 
 Every switch is 0 or 1, and every counter fits 32 bits (−2,147,483,648 to 2,147,483,647), as the game keeps them.
 
@@ -216,7 +216,7 @@ run must confirm is in [the reference](../dev/reference/world.md#the-worlds-stat
 |---|---|
 | Link's position as a flag | Not a flag: `player.setPosition` moves him through his character controller's own method, as the Debug tab's Mark and Return do, within his map (a change of map is the game's own event's) |
 | Link's velocity | Read (`player.state().velocity`, his controller's), not written |
-| The wallet | Read (`player.state().maxRupees`), not written; the rupee range stays 999 |
+| The wallet | Read (`player.state().maxRupees`), not written; it bounds the rupee range |
 | Heart containers | Progress the game gives with its items; [items](items.md) leaves hearts out for now |
 | Options, floats, texts and other kinds of flag | Their meanings are not known well enough to check a value; refused with `WriteRefusedError` (`reason` `"kind"`) |
 

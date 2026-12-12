@@ -1439,7 +1439,10 @@ impl Services {
         }
         let value = int_of(&j["value"]).map_or(0, i64::from);
         self.with_facts_in(rows, index, value, j["hint"].clone(), missing, status, caps, gyro, |ctx| {
-            if let Some(v) = n.value_from.as_deref().and_then(|f| ctx.get(f)) {
+            // The row already carries its run-only value. Auto still applies to the other grass sliders.
+            let forced_turf = crate::settings::sim_turf::ROWS.contains(&r.key.as_str())
+                && r.locked == crate::settings::options::SET_BY_RUN;
+            if !forced_turf && let Some(v) = n.value_from.as_deref().and_then(|f| ctx.get(f)) {
                 let v = match v {
                     Val::Int(i) => i,
                     Val::Str(_) => 0,
@@ -1982,7 +1985,7 @@ impl SettingsHostApi for Services {
             // (the Controls page's Reset to defaults: the game owns the bindings)
             self.binds_moved();
             promise.resolve(Value::Bool(true));
-        } else if self.hosts().at_start.is_some_and(|a| a.reset_fog_layer(key)) {
+        } else if self.hosts().at_start.is_some_and(|a| a.reset_view_distance(key) || a.reset_fog_layer(key)) {
             self.refresh_menu_settings();
             promise.resolve(Value::Bool(true));
         } else if let Some((row, button)) = self

@@ -129,6 +129,8 @@ function wantKeys(page: string): string[] {
   for (const e of panelOf(bind ? "controls_page" : page).entries) {
     if (page === "controls_page" && isBind(e))
       continue;
+    if (page === "sim_turf_settings" && typeof e === "string" && e.startsWith("sim_turf_actor_") && e !== "sim_turf_actor_renderer")
+      continue; // Auto uses Original on the fake GPU.
     if (e === "save" || e === "restart" || e === "quit")
       continue;   // (the banner's power menu's)
     if (bind && (!isBind(e) || typeof e !== "string")) {
@@ -415,8 +417,8 @@ const PLACED: Record<string, readonly string[]> = {
     "# global", "quality_preset", "handheld_profile", "frame_rate_cap", "frame_rate_cap_custom", "fps_counter",
     "> fps_details", "# resolution", "dlss", "dlss_model", "fsr4_model", "dlss_pre_bloom", "game_aa",
     "dynamic_resolution", "drs_target_fps", "drs_min_scale", "resolution", "sharpness", "# neural", "dlss5", "> dlss5_settings", "# detail",
-    "ray_tracing_preset", "> ray_tracing_settings", "anisotropic_filtering", "shadow_resolution", "shadow_steady_fit",
-    "character_shadow_bias", "sun_shadow_bias", "grass_distance", "> sim_turf_settings", "> fog_settings",
+    "ray_tracing_preset", "> ray_tracing_settings", "anisotropic_filtering", "bloom_resolution", "shadow_resolution", "shadow_steady_fit",
+    "character_shadow_bias", "sun_shadow_bias", "> sim_turf_settings", "> fog_settings",
     "tree_shadow_smoothing", "tree_shadow_radius", "# more", "gpu_device", "headset",
     "# benchmark", "benchmark_preset", "run_benchmark", "last_benchmark",
   ],
@@ -428,7 +430,7 @@ const PLACED: Record<string, readonly string[]> = {
   gameplay: [
     "# hud", "hud_layout", "> hud_custom", "ultrawide_menus", "fill_title_screen", "# interface",
     "menu_size", "compact_menu", "menu_theme", "game_language", "menu_language", "# general", "game_speed",
-    "pause_in_background", "field_of_view", "text_speed", "text_size", "skip_title_screen", "save_autosaves", "area_name_banner", "skip_opening", "> discord_settings", "bug_report", "save",
+    "pause_in_background", "field_of_view", "text_speed", "text_size", "skip_title_screen", "save_autosaves", "disable_low_health_warning", "area_name_banner", "skip_opening", "> discord_settings", "bug_report", "save",
     "restart", "quit", "# progress", "progress_open", "progress_corner", "progress_marks", "progress_marks_distance",
   ],
   hud_custom: [
@@ -440,7 +442,7 @@ const PLACED: Record<string, readonly string[]> = {
     "controller_in_background", "stick_dead_zone_percent", "stick_range", "invert_camera_x", "invert_camera_y", "invert_aim_x",
     "invert_aim_y", "ocarina_controls", "vibration",
     "rumble_strength", "test_vibration", "dualsense_hd_haptics", "dualsense_hd_triggers", "dualsense_light_bar", "touchpad_map_pause", "hookshot_deep_fire", "hookshot_cancel", "> motion", "dualsense_crisp_notes", "rumble_low_boost", "xbox_rumble_direct", "xbox_rumble_detail", "xbox_rumble_accents", "xbox_trigger_mix",
-    "controller_menu_button",
+    "minimap_button", "controller_menu_button",
     "# keyboard_mouse", "keyboard", "mouse_camera", "mouse_sensitivity", "mouse_aim_sensitivity",
     "invert_mouse_vertical",
     "invert_mouse_horizontal", "mouse_item_choice", "walk_mode", "walk_speed", "menu_shortcut", "compact_menu_key", "command_palette_key",
@@ -522,11 +524,12 @@ const PLACED: Record<string, readonly string[]> = {
     "stop_playback", "last_recording", "= no_recordings",
   ],
   sim_turf_settings: [
-    "sim_turf_actor_renderer", "sim_turf_actor_preset", "sim_turf_actor_blades", "sim_turf_actor_reach",
-    "sim_turf_actor_fade_start",
+    "# world", "view_distance_preset", "lod_distance", "# vegetation", "foliage_distance", "ground_detail_distance", "grass_distance",
+    "# simulated", "sim_turf_actor_renderer", "sim_turf_actor_preset", "sim_turf_actor_blades", "sim_turf_actor_reach",
+    "sim_turf_actor_fade_start", "# sun", "shadow_distance", "view_reset_auto", "view_reset_original",
   ],
   fog_settings: [
-    "fog_volumetric_off", "fog_preset", "fog_use_global_settings", "# fog_ground",
+    "fog_volumetric_off", "fog_resolution_limit", "fog_preset", "fog_use_global_settings", "# fog_ground",
     "fog_ground_enabled", "fog_ground_near_density", "fog_ground_far_density", "fog_ground_noise",
     "fog_ground_scattering_percent", "fog_ground_absorption", "fog_ground_emission_percent", "fog_reset_ground", "# fog_sky",
     "fog_sky_enabled", "fog_sky_near_density", "fog_sky_far_density", "fog_sky_noise",
@@ -714,6 +717,12 @@ export default {
         const rows = under.filter((x): x is string => typeof x === "string");
         // (Neural Rendering: DLSS 5 and its page's link alone, on purpose: the whole section, title too, only where
         //  DLSS 5 runs (pageLines draws a heading only over a row shown))
+        if (p.key === "sim_turf_settings" && e.heading === "simulated") {
+          assert.equal(rows[0], "sim_turf_actor_renderer");
+          assert.ok(always(rows[0]!), "the renderer explains the fallback even without turf pools");
+          assert.ok(rows.length > 1 && rows.slice(1).every(k => decls.get(k)?.needs === "simTurf"),
+            "only the renderer-specific controls require turf pools");
+        }
         if (p.key === "graphics" && e.heading === "neural") {
           assert.deepEqual(rows, ["dlss5"], "Neural Rendering: DLSS 5 alone");
           return;
@@ -735,9 +744,9 @@ export default {
       fixed: false, text: "", hint: "", locked: "",
     })).map((line) => "heading" in line ? `# ${line.heading.key}` : line.row.key);
 
-    for (const key of PLACED.fog_settings.slice(2).filter((key) => !key.startsWith("#")))
+    for (const key of PLACED.fog_settings.slice(3).filter((key) => !key.startsWith("#")))
       assert.equal(declOf(key)?.shownIf, "fog_preset", `${key} is conditional on the fog preset`);
-    assert.deepEqual(visible(false), ["fog_volumetric_off", "fog_preset"]);
+    assert.deepEqual(visible(false), ["fog_volumetric_off", "fog_resolution_limit", "fog_preset"]);
     assert.deepEqual(visible(true), PLACED.fog_settings);
   },
 
@@ -1304,10 +1313,16 @@ export default {
     await started(game, menuDecls(game));
     await showTabOf(game, "graphics");
     assert.ok(inOrder(drawnKeys(game), ["quality_preset", "handheld_profile", "dlss", "anisotropic_filtering",
-      "shadow_resolution", "grass_distance", "sim_turf_settings", "fog_settings", "tree_shadow_smoothing"]),
+      "shadow_resolution", "sim_turf_settings", "fog_settings", "tree_shadow_smoothing"]),
       `the preset and Profile, Upscaling, then Detail: ${drawnKeys(game)}`);
     await press(game, "sim_turf_settings");
     assert.ok(drawnKeys(game).includes("sim_turf_actor_renderer"), "a page of the tab");
+    game.menu.setRow("view_distance_preset", { value: 0 });
+    game.menu.setRow("grass_distance", { value: 1 });
+    await reread(game);
+    const choices = input(game, "view_distance_preset").props.options as string[];
+    assert.equal(choices[0], "Auto", "the dropdown still names the preset under Custom");
+    assert.equal(choices[2], "Original");
     await press(game, "@back");
     assert.ok(drawnKeys(game).includes("anisotropic_filtering"), "Back: the Graphics tab");
   },

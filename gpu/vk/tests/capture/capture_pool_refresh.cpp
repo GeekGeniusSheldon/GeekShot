@@ -10,6 +10,7 @@ using Range = std::pair<uint64_t, uint64_t>;
 static uint64_t captures_made, pool_cap_built, cap_ranges_ver = 1, expiry;
 static uint32_t pool_cap_gen, generation = 1;
 static unsigned scans;
+static struct { bool index_uint8 = true; } dev;
 static std::vector<Range> pool_cap_ranges;
 static std::unordered_map<uint64_t, uint64_t> pool_first_seen;
 static std::vector<Range> pools = {{0x2000, 0x1000}};
@@ -26,7 +27,17 @@ struct Host {
 } instance, *host = &instance;
 #include "cut/refresh_pool_ranges.inc"
 static int run_case(const char* ls_case) {
-    (void)ls_case;
+    if (std::string(ls_case) == "widen") {
+        dev.index_uint8 = false;
+        expiry = 64;
+        pools = {{0x2000, 128ull << 20}};
+        refresh_pool_ranges_locked();
+        captures_made = 128;
+        ++generation;
+        refresh_pool_ranges_locked();
+        assert(pool_cap_ranges.size() == 1 && pool_cap_ranges[0].second == 0x2000 + (128ull << 20));
+        return 0;
+    }
     expiry = std::string(ls_case) == "expiry" ? 64 : 0;
     refresh_pool_ranges_locked();
     assert(pool_cap_ranges.size() == 1);
@@ -59,6 +70,11 @@ TEST_CASE("capture pools enumerated again only when their maps change") {
 }
 TEST_CASE("capture pools' ranges expire with eager captures") {
     const SelfRun r = run_self("expiry");
+    CAPTURE(r.out);
+    CHECK(r.status == 0);
+}
+TEST_CASE("widening keeps large unmirrored pools in the submit capture") {
+    const SelfRun r = run_self("widen");
     CAPTURE(r.out);
     CHECK(r.status == 0);
 }

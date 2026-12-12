@@ -38,8 +38,22 @@ ls_test(draw_overhead_lean SOURCES draw_overhead_lean.cpp CUTS dol_header dol_pu
         -Wno-unused-but-set-variable -Wno-unused-function WARN)
 # (batch 23-24: the table tracker's limit; the file's thread_locals light)
 ls_test(tls_objects OPTIMIZE SOURCES tls_objects.cpp)
-ls_test(uint8_quads SOURCES uint8_quads.cpp CUTS uint8_quads FLAGS -Wno-unused-variable)
+ls_test(uint8_quads SOURCES uint8_quads.cpp CUTS uint8_quads u8_restart FLAGS -Wno-unused-variable)
 # (RX_VK_CLEAR_LOAD_OP: full-rect clears wait for their pass and go out as its LOAD_OP_CLEAR)
 ls_test(clear_load_op SOURCES clear_load_op.cpp CUTS clo_pending clo_pass_open clo_match clo_begin clo_pending_clears
         clo_after_draws clo_hazards clo_color clo_depth clo_end clo_flush clo_depth_loop clo_reader NEEDS vulkan_headers
         DEFINES VK_NO_PROTOTYPES FLAGS -Wno-unused-function -Wno-missing-field-initializers WARN)
+
+foreach(mode IN ITEMS rebase bind)
+  if(mode STREQUAL "bind")
+    set(rebase_value 0)
+  else()
+    set(rebase_value 1)
+  endif()
+  ls_test(u8_draw_${mode} SOURCES u8_draw.cpp NO_DOCTEST CUTS u8_tail u8_helpers ARGS ${mode} ENV RX_VK_INDEX_REBASE=${rebase_value}
+          FLAGS -Wno-unused-function -Wno-unused-variable -Wno-unused-parameter -Wno-unused-but-set-variable)
+endforeach()
+ls_test(u8_notes SOURCES u8_notes.cpp NO_DOCTEST CUTS u8_notes)
+ls_test(u8_gpu_write SOURCES u8_gpu_write.cpp NO_DOCTEST CUTS u8_gpu_write)
+ls_test(u8_live SOURCES u8_live.cpp NO_DOCTEST CUTS u8_live INCLUDES "${REPO}/gpu/vk"
+        FLAGS -Wno-unused-function -Wno-unused-variable)

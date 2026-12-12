@@ -150,3 +150,25 @@ pub const FOCUS_SCREEN_REG: usize = 0;
 pub const FOCUS_PANE_REG: usize = 1;
 /// menu.update (entry): the screen.
 pub const UPDATE_SCREEN_REG: usize = 0;
+
+/// MapMenu_00 in its small form during play, shared with the full pause map.
+pub mod minimap {
+    use crate::mem::Field;
+
+    /// Screen manager index.
+    pub const INDEX: Field<u64> = Field::new(0x48);
+    /// A pending open (positive) or close (negative).
+    pub const REQUEST: Field<i8> = Field::new(0x1a5);
+    /// Closed, opening, open or closing.
+    pub const STATE: Field<u8> = Field::new(0x1a6);
+    /// Whether the screen draws.
+    pub const VISIBLE: Field<u8> = Field::new(0x1a8);
+    /// Small form when set.
+    pub const MINI: Field<u8> = Field::new(0x2350);
+    /// Direct opening flag.
+    pub const DIRECT: Field<u8> = Field::new(0x2354);
+    /// Open and close entries on the screen class.
+    pub const OPEN: Field<u64> = Field::new(0x28);
+    /// Close entry on the screen class.
+    pub const CLOSE: Field<u64> = Field::new(0x30);
+}

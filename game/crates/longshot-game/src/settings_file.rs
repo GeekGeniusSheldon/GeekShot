@@ -254,6 +254,10 @@ pub fn decode(d: &SettingDecl, v: &Value) -> Result<String, String> {
             }
             Ok(format!("{w}x{h}"))
         }
+        // The picker now uses the same labels as the selected row. Keep old profile spellings.
+        Value::String(s) if d.key == "sim_turf_actor_renderer" && name_of(s) == name_of("Game's") => Ok("0".into()),
+        Value::String(s) if d.key == "sim_turf_actor_preset" && name_of(s) == "default" => Ok("2".into()),
+        Value::String(s) if d.key == "sim_turf_actor_preset" && name_of(s) == "max" => Ok("4".into()),
         Value::String(s) if d.key == "layout_preset" && name_of(s) == name_of("Nintendo (Def)") => Ok("0".to_owned()),
         Value::String(s) => match choice_names(d) {
             Some(names) => names
@@ -384,7 +388,11 @@ pub(crate) fn write_preserving(
         }
         let (table, value) = match schema.owner(key) {
             Some(Owner { mod_id, decl: Some(d) }) => {
-                if is_default(key, d, text) {
+                // Keep Auto explicit beside a saved slider. Otherwise legacy migration would infer a manual
+                // preset from the value underneath a run-only override on the next launch.
+                let keep_auto = key == api::settings::sim_turf::PRESET
+                    && api::settings::sim_turf::ROWS.iter().any(|row| doc.value_text(row).is_some());
+                if !keep_auto && is_default(key, d, text) {
                     continue;
                 }
                 (mod_id.clone(), encode(d, text))

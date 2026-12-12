@@ -540,3 +540,7 @@ parts = [{block = "void update_blocked() {"}, {between = ["std::atomic<int> gpu_
 [swe_signal]
 source = "gpu/vk/vk_replay.cpp"
 block = "void event_signal_queued(uint64_t gpu, uint32_t value) {"
+
+[[wo_fill.mutant]]
+name = "small clear missing from timeline"
+replace = [["if (in_stream) u8_writes_note_gpu(at, k);", "if (in_stream) {}"]]

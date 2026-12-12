@@ -43,6 +43,7 @@ static std::unordered_map<uint64_t, uint64_t> direct_bytes_by_pool;
 static uint64_t g_pool_of_calls = 0;
 static uint64_t g_note_in_place = 0;
 static void texture_gpu_wrote(uint64_t, uint64_t) {}
+static struct { bool index_uint8 = true; } dev;
 static bool wb_leave_out(uint64_t, uint64_t, std::vector<std::pair<uint64_t, uint64_t>>&) { return false; }
 static bool wb_skips_log() { return false; }
 static void wb_skip_note(uint64_t, uint64_t) {}

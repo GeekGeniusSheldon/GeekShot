@@ -140,6 +140,8 @@ static int guest_cpu_write(uint64_t gpu, const void* src, uint64_t n) {
 }
 static void memory_stamp_gpu(uint64_t guest_addr, uint64_t size) { stamps.push_back({guest_addr, size}); }
 #include "cut/wo_pool_piece.inc"
+std::vector<Range> u8_clear_writes;
+void u8_writes_note_gpu(uint64_t gpu, uint64_t size, const uint8_t* = nullptr) { u8_clear_writes.push_back({gpu, size}); }
 #include "cut/inline_write.inc"
 #include "cut/wo_fill.inc"
 #include "cut/occ_payload.inc"
@@ -267,7 +269,9 @@ TEST_CASE("NOP_CLEAR_BUF keeps command order; small clears also on the CPU, in s
         reset();
         stream_full = c.full;
         if (c.read) draw_reads(c.at, c.n);
+        u8_clear_writes.clear();
         clear_buf(kCb, c.at, c.n, c.value);
+        if (c.n <= 256 && c.fills > 0) CHECK(covers(u8_clear_writes, c.at, c.n));
         submit();
         if (c.read) CHECK(read_old(c.at));
         CHECK(holds(c.at, cleared(c.n, c.value)));

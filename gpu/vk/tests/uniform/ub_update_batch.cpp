@@ -98,6 +98,7 @@ GprofGlue::~GprofGlue() {}
 namespace mkwvk {
 void full_barrier(VkCommandBuffer cmd, const char* why = "barrier (other)");
 #include "cut/inline_full_barrier.inc"
+void u8_writes_note_gpu(uint64_t, uint64_t, const uint8_t* = nullptr) {}
 #include "cut/ub_batch.inc"
 
 uint8_t seed;

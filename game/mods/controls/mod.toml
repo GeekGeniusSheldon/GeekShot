@@ -900,3 +900,27 @@ help = "Puts every binding on this page back to its default."
 confirm = "Put every binding back to its default?"
 verb = "Reset"
 place = { tab = "controls_page", section = "bindings", order = 330 }
+
+[[settings]]
+id = "minimap_button"
+type = "choice"
+options = [{ label = "Off" }, { label = "D-pad down" }]
+default = 0
+label = "Minimap button"
+help = "Hold D-pad down for 0.35 s to show or hide the minimap during gameplay. Tap to change boots. This overrides D-pad down Toggle. Off follows the game's interface setting."
+store = "options"
+presetExempt = true
+abi = ["host"]
+place = { tab = "controls", section = "controller", order = 107 }
+
+[[settings]]
+id = "minimap"
+type = "choice"
+options = [{ label = "Game" }, { label = "Shown" }, { label = "Hidden" }]
+default = 0
+label = "Minimap visibility"
+help = "The last choice made with the minimap button."
+hidden = true
+store = "options"
+presetExempt = true
+abi = ["host"]

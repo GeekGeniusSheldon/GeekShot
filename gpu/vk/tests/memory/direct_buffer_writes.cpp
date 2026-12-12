@@ -35,6 +35,7 @@ static void require(bool condition, const char* message) {
 }
 static void texture_gpu_wrote(uint64_t, uint64_t) { ++texture_writes; }
 // (gpu/vk/wb_learn.h's table: every write-back queued here; gpu/vk/tests/writeback/wb_learn.cpp runs its rules)
+static struct { bool index_uint8 = true; } dev;
 static bool wb_leave_out(uint64_t, uint64_t, std::vector<std::pair<uint64_t, uint64_t>>&) { return false; }
 static bool wb_skips_log() { return false; }
 static void wb_skip_note(uint64_t, uint64_t) {}

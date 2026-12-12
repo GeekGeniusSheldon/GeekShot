@@ -74,7 +74,7 @@ parts = [{block = "void shadow_forget(Pool& p, uint64_t at, uint64_t len) {"}, {
          {block = "void shadow_written_to(std::vector<uint32_t>& list, const uint32_t* pages, int64_t n) {"},
          {block = "void shadow_written(const uint32_t* pages, int64_t n) {"},
          {block = "void shadow_written_collected(const uint32_t* pages, int64_t n) {"},
-         {block = "int guest_cpu_write(uint64_t gpu, const void* src, uint64_t n) {"}, {block = "void guest_cpu_wrote(uint64_t gpu, uint64_t n) {"}]
+         {block = "void memory_u8_patch("}, {block = "int guest_cpu_write(uint64_t gpu, const void* src, uint64_t n) {"}, {block = "void guest_cpu_wrote(uint64_t gpu, uint64_t n) {"}]
 
 [[wb_stale_reports.mutant]]
 name = "the replay's own write is not told to the shadows"
@@ -143,3 +143,7 @@ block = "struct WbPages {"
 [wb_spans_code]
 source = "gpu/vk/vk_memory.cpp"
 parts = [{between = ["std::mutex wb_pages_mu;", "uint64_t memory_writeback_value("]}, {block = "uint64_t memory_writeback_value("}]
+
+[[wb_stale_reports.mutant]]
+name = "CPU write hidden by the capture"
+replace = [["if (ok) memory_u8_patch(gpu, src, n);", ""]]

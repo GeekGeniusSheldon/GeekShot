@@ -32,6 +32,7 @@
 
 BEGIN_PUSH_CONSTANTS
 UNIFORM(0) uvec3 origin;
+UNIFORM(9) uint band_rows;
 UNIFORM(1) ivec3 destination;
 UNIFORM(2) uint bytes_per_block_log2;
 UNIFORM(3) uint layer_stride;
@@ -110,6 +111,8 @@ uvec4 ReadTexel(uint offset) {
 }
 
 void main() {
+    // The final workgroup can extend into a clean band inside the image.
+    if (gl_GlobalInvocationID.y >= band_rows) return;
     uvec3 pos = gl_GlobalInvocationID + origin;
     pos.x <<= bytes_per_block_log2;
 

@@ -1,0 +1,26 @@
+[package]
+name = "sysmod-detail"
+description = "View distance and vegetation"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lib]
+name = "sysmod_detail"
+
+[dependencies]
+api.workspace = true
+game-core.workspace = true
+game-sites.workspace = true
+guest.workspace = true
+
+[dev-dependencies]
+game-core = { workspace = true, features = ["fake"] }
+game-sites = { workspace = true, features = ["fake"] }
+host-sys = { workspace = true, features = ["fake"] }
+guest = { workspace = true, features = ["fake"] }
+
+[lints]
+workspace = true

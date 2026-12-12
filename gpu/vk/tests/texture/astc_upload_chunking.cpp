@@ -430,13 +430,17 @@ static int run_case(const char* name) {
         if (mode == "failure") {
             dev.props.limits.minStorageBufferOffsetAlignment = 1024;
             fail_staging_at = 2;
-            if (upload_astc_gpu(tex, 0, nullptr)) fail("late staging failure was accepted");
+            uint64_t payload = 0;
+            if (upload_astc_gpu(tex, tex.L.layer_size * tex.layers, nullptr, &payload)) fail("late staging failure was accepted");
+            if (payload) fail("abandoned staging counted as an upload");
             if (events != std::vector<char>{'B', 'D', 'D', 'B'} || decoded_layers != std::vector<uint32_t>{0, 1})
                 fail("wrong dispatch or barrier sequence before staging failure");
             fail_staging_at = 0;
             Texture next = make_tex(32, 64, 64, 7, 1, true);
             active_tex = &next;
-            if (!upload_astc_gpu(next, 0, nullptr)) fail("next texture failed");
+            const uint64_t bytes = next.L.layer_size * next.layers;
+            if (!upload_astc_gpu(next, bytes, nullptr, &payload)) fail("next texture failed");
+            if (payload != bytes) fail("payload includes alignment gaps");
             if (events.size() < 5 || events[4] != 'D' || decoded_layers.size() < 3 || decoded_layers[2] != 0)
                 fail("scratch was reused without ordering after failure");
         } else if (mode == "levels_split") {

@@ -30,6 +30,7 @@ pub mod bridge;
 pub mod camera;
 pub mod debug;
 pub mod heart_protection;
+pub mod hud;
 pub mod invincible;
 pub mod items;
 pub mod layouts;

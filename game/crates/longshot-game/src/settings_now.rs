@@ -128,6 +128,7 @@ impl DocOptions {
         overrides: &[(String, String)],
     ) -> Self {
         let mut doc = OptionsDoc::parse(text);
+        Self::legacy_turf(&mut doc);
         let fog_replaced = fog_profiles::discard_replaced(&mut doc);
         let legacy_moved = options_store::migrate_legacy_choices(&mut doc, &decls);
         let mut values = options_store::read_values(&doc, &decls);
@@ -185,10 +186,19 @@ impl DocOptions {
         // (the lines as the renderer and the host read them: always of the current version, and a file there is no
         // first start)
         doc.set("options_version", &OPTIONS_VERSION.to_string());
+        Self::legacy_turf(&mut doc);
         let fog_replaced = fog_profiles::discard_replaced(&mut doc);
         let mut this = Self::with_doc(doc, path, decls, overrides, repaired || fog_replaced, owners);
         this.inactive = inactive;
         this
+    }
+
+    // Older profiles could carry just the sliders. Preserve those choices across Auto's introduction.
+    fn legacy_turf(doc: &mut OptionsDoc) {
+        if doc.value_text(sim_turf::PRESET).is_none() && sim_turf::ROWS.iter().any(|k| doc.value_text(k).is_some()) {
+            let values = sim_turf::values(|k| doc.value_text(k).map(options_store::atoi));
+            doc.set(sim_turf::PRESET, &sim_turf::preset_of(&values).to_string());
+        }
     }
 
     fn with_doc(
@@ -383,6 +393,19 @@ impl DocOptions {
         for (k, t) in overrides.iter() {
             fog_profiles::discard_previous(&mut doc, "", k);
             doc.set(k, t);
+        }
+        if doc.value_text(sim_turf::PRESET).is_none_or(|v| v == "8") {
+            let tier = api::settings::view_distance::tier(|k| doc.value_text(k).map(options_store::atoi));
+            for (k, v) in sim_turf::ROWS.into_iter().zip(sim_turf::recommended(tier)) {
+                if !overrides.contains_key(k) {
+                    doc.set(k, &v.to_string());
+                }
+            }
+        }
+        // Off reuses the zero-density path, leaving the saved Longshot sliders intact.
+        if doc.value_text(sim_turf::RENDERER) == Some("2") {
+            doc.set(sim_turf::RENDERER, "1");
+            doc.set(sim_turf::ROWS[0], "0");
         }
         let mut values = options_store::read_values(&doc, &self.decls);
         // (an optional mod switched off: its settings at their declared defaults, its feature off)
@@ -940,10 +963,20 @@ impl DocOptions {
             }
             return;
         }
-        // (the simulated turf's preset and the rows it sets, #2772: api::settings::sim_turf)
+        // Only a distance preset clears the individual distance overrides.
+        if key == api::settings::view_distance::PRESET {
+            for (row, auto) in api::settings::view_distance::ROWS {
+                if !self.set_by_run(row) {
+                    self.put(row, &auto.to_string());
+                }
+            }
+            return;
+        }
         if key == sim_turf::PRESET || sim_turf::ROWS.contains(&key) {
             for (k, v) in sim_turf::after(key, |k| self.line(k).map(|t| options_store::atoi(&t))) {
-                self.put(k, &v);
+                if !self.set_by_run(k) {
+                    self.put(k, &v);
+                }
             }
             return;
         }
@@ -999,6 +1032,7 @@ impl DocOptions {
     fn publish_host(&self) -> &'static LsSettings {
         let mut held = lock(&RING);
         let now = self.snapshot();
+        api::settings::view_distance::publish(|k| self.line(k).map(|s| options_store::atoi(&s)));
         let same = |b: &LsSettings| LsSettings { generation: now.generation, ..b.clone() } == now;
         let at = if let Some(b) = held.iter().find(|b| same(b)) {
             core::ptr::from_ref::<LsSettings>(b)
@@ -1060,7 +1094,15 @@ impl OptionsFile for DocOptions {
     }
 
     fn set_line(&self, key: &str, text: &str) {
-        if self.put(key, text) {
+        if sim_turf::ROWS.contains(&key) && self.line(sim_turf::PRESET).is_none_or(|v| v == "8") {
+            let tier = api::settings::view_distance::tier(|k| self.line(k).map(|s| options_store::atoi(&s)));
+            for (k, v) in sim_turf::ROWS.into_iter().zip(sim_turf::recommended(tier)) {
+                if k != key && !self.set_by_run(k) {
+                    self.put(k, &v.to_string());
+                }
+            }
+        }
+        if self.put(key, text) || key == api::settings::view_distance::PRESET || sim_turf::ROWS.contains(&key) {
             self.rules_after(key);
             self.changed();
         }
@@ -1487,6 +1529,31 @@ impl api::services::host::SettingsAtStart for AtStart {
         opened().is_some_and(|doc| doc.reset_fog_layer(key))
     }
 
+    fn reset_view_distance(&self, key: &str) -> bool {
+        let original = match key {
+            "view_reset_original" => true,
+            "view_reset_auto" => false,
+            _ => return false,
+        };
+        let Some(doc) = opened() else { return false };
+        let set = |k: &str, v: i64| {
+            if !doc.set_by_run(k) {
+                doc.put(k, &v.to_string());
+            }
+        };
+        set(api::settings::view_distance::PRESET, if original { 2 } else { 0 });
+        for (k, v) in api::settings::view_distance::ROWS {
+            set(k, v);
+        }
+        set(sim_turf::RENDERER, if original { 0 } else { 3 });
+        set(sim_turf::PRESET, if original { 2 } else { sim_turf::AUTO });
+        for (k, v) in sim_turf::ROWS.into_iter().zip(sim_turf::DEFAULTS) {
+            set(k, v);
+        }
+        doc.changed();
+        true
+    }
+
     fn preview_held(&self) -> bool {
         let handheld = started_handheld();
         let env = opened().is_some_and(|d| lock(&d.overrides).contains_key("output_res"));
@@ -1676,6 +1743,22 @@ fullscreen = true
         assert_eq!(confirm(&reopened), pad::SOUTH);
         assert!(reopened.layout_is_auto());
         assert!(reopened.with_binds(|t| t.is_default(control::A, false, true)));
+    }
+
+    #[test]
+    fn minimap_choice_survives_disabling_the_button_and_restarting() {
+        let _one = lock(&FAKE_LINK);
+        let d = doc("", &[]);
+        assert_eq!(d.snapshot().minimap_button, 0);
+        assert_eq!(d.snapshot().minimap, 0);
+        d.set_line("minimap_button", "1");
+        d.set_line("minimap", "2");
+        let again = next_start(&d);
+        assert_eq!(again.snapshot().minimap_button, 1);
+        assert_eq!(again.snapshot().minimap, 2);
+        again.set_line("minimap_button", "0");
+        let off = next_start(&again).snapshot();
+        assert_eq!((off.minimap_button, off.minimap), (0, 2));
     }
 
     #[test]
@@ -2454,6 +2537,63 @@ fog_sky_scattering_percent = 150
         assert_eq!(d.snapshot().dlss5_detail, 164, "the renderer given it");
         d.set_line("dlss5_preset", "1");
         assert_eq!(d.snapshot().dlss5_detail, 100, "Custom gives the set back");
+    }
+
+    #[test]
+    fn legacy_grass_picker_labels_keep_their_indices() {
+        let schema = settings_file::Schema::native();
+        for (key, label, index) in
+            [(sim_turf::RENDERER, "Game's", "0"), (sim_turf::PRESET, "default", "2"), (sim_turf::PRESET, "max", "4")]
+        {
+            let decl = schema.owner(key).unwrap().decl.as_ref().unwrap();
+            let text = toml::Value::String(settings_file::name_of(label));
+            assert_eq!(settings_file::decode(decl, &text).unwrap(), index);
+        }
+    }
+
+    #[test]
+    fn auto_grass_resolves_around_overrides_and_survives_restart() {
+        let d = doc(
+            "view_distance_preset=5\nsim_turf_actor_renderer=1\nsim_turf_actor_blades=73\n",
+            &[(sim_turf::ROWS[0].to_owned(), "80".to_owned())],
+        );
+        d.set_line(sim_turf::PRESET, "8");
+        let now = d.snapshot();
+        assert_eq!([now.sim_turf_actor_blades, now.sim_turf_actor_reach, now.sim_turf_actor_fade_start], [80, 50, 15]);
+        let restarted = next_start(&d);
+        assert_eq!(restarted.line(sim_turf::PRESET).as_deref(), Some("8"));
+        assert_eq!(restarted.line(sim_turf::ROWS[0]).as_deref(), Some("73"));
+        assert_eq!(next_start(&restarted).line(sim_turf::ROWS[0]).as_deref(), Some("73"));
+        let now = restarted.snapshot();
+        assert_eq!([now.sim_turf_actor_blades, now.sim_turf_actor_reach, now.sim_turf_actor_fade_start], [90, 50, 15]);
+    }
+
+    #[test]
+    fn changing_grass_quality_keeps_a_run_only_density_override() {
+        let d = doc("", &[(sim_turf::ROWS[0].to_owned(), "73".to_owned())]);
+        d.set_line(sim_turf::PRESET, "3");
+        assert!(d.set_by_run(sim_turf::ROWS[0]));
+        assert_eq!(d.snapshot().sim_turf_actor_blades, 73);
+        assert_eq!(d.snapshot().sim_turf_actor_reach, 50);
+    }
+
+    #[test]
+    fn view_distance_preserves_explicit_original_and_turf_values() {
+        let d = doc("quality_preset=5\n", &[]);
+        d.set_line("grass_distance", "0");
+        d.set_line("quality_preset", "4");
+        assert_eq!(d.line("grass_distance").as_deref(), Some("0"));
+        let d = next_start(&d);
+        assert_eq!(d.line("grass_distance").as_deref(), Some("0"));
+        d.set_line("sim_turf_actor_renderer", "1");
+        d.set_line("sim_turf_actor_blades", "73");
+        d.set_line("sim_turf_actor_renderer", "2");
+        assert_eq!(d.snapshot().sim_turf_actor_blades, 0);
+        d.set_line("sim_turf_actor_renderer", "1");
+        d.set_line("view_distance_preset", "3");
+        assert_eq!(d.line("grass_distance").as_deref(), Some("4"));
+        assert_eq!(next_start(&d).snapshot().sim_turf_actor_blades, 73);
+        assert_eq!(d.line("quality_preset").as_deref(), Some("4"));
     }
 
     #[test]

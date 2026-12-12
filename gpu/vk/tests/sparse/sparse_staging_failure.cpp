@@ -5,7 +5,7 @@
 
 TEST_CASE("every return false after the first staging call flushes the sparse binds queued before it") {
     const std::string tex = read_repo_file("gpu/vk/vk_texture.cpp");
-    const size_t at = src_at(tex, "bool upload_inner(Texture& tex, const Ranges* dirty) {");
+    const size_t at = src_at(tex, "bool upload_inner(Texture& tex, const Ranges* dirty, uint64_t* moved) {");
     const std::string body = tex.substr(at, tex.find("\n}\n", at) - at);
     const size_t queued = src_at(body, "texture_resident_queue(&tex");
     const size_t from = src_at(body, "const Staging st = staging(");

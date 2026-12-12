@@ -103,7 +103,7 @@ block = "bool overlaps("
 
 [tex_upload_astc_gpu]
 source = "gpu/vk/vk_texture.cpp"
-block = "bool upload_astc_gpu(Texture& tex, uint64_t total, const Ranges* dirty) {"
+block = "bool upload_astc_gpu(Texture& tex, uint64_t total, const Ranges* dirty, uint64_t* moved = nullptr) {"
 
 [tex_copy_into_bc]
 source = "gpu/vk/vk_texture.cpp"
@@ -385,7 +385,7 @@ replace = [["void flush_mapped_range(VmaAllocation allocation, uint64_t offset, 
 
 [tsp_astc_gather]
 source = "gpu/vk/vk_texture.cpp"
-parts = [{between = ["thread_local const char* astc_fail =", ";"]}, {between = ["bool upload_astc_gpu(Texture& tex, uint64_t total, const Ranges* dirty) {", "    const uint64_t limit ="]}]
+parts = [{between = ["thread_local const char* astc_fail =", ";"]}, {between = ["bool upload_astc_gpu(Texture& tex, uint64_t total, const Ranges* dirty, uint64_t* moved = nullptr) {", "    const uint64_t limit ="]}]
 replace = [["bool upload_astc_gpu(", ";\nbool upload_astc_gpu("]]
 
 [tsp_cpu_slice]
@@ -459,3 +459,28 @@ parts = [{block = "VkImageSubresourceLayers layers("}, {block = "VkOffset3D offs
 [tex_widen]
 source = "gpu/vk/vk_texture.cpp"
 parts = [{block = "uint32_t widen_alpha(VkFormat f) {"}, {block = "void widen_rows("}]
+
+[gpu_upload_rows]
+source = "gpu/vk/vk_texture.cpp"
+parts = [{between = ["struct LevelGeo {", "LevelGeo level_geo("]}, {between = ["bool can_upload_part(", "/// The view of one level the ASTC decoder"]},
+         {between = ["struct UnswizzlePush {", "VkDescriptorSetLayout unsw_set"]}]
+
+[[gpu_upload_rows.mutant]]
+name = "ignore CPU dirt beside a GPU write"
+replace = [["into.insert(into.end(), more.begin(), more.end());", "(void)more;"]]
+
+[gpu_upload_limit]
+source = "gpu/vk/host_shaders/block_linear_unswizzle_2d.comp"
+between = ["    if (gl_GlobalInvocationID.y >= band_rows)", "    uvec3 pos ="]
+
+[[gpu_upload_limit.mutant]]
+name = "round the last band into the clean rows"
+replace = [["gl_GlobalInvocationID.y >= band_rows", "gl_GlobalInvocationID.y > band_rows"]]
+
+[[gpu_upload_rows.mutant]]
+name = "whole uploads read at the level height"
+replace = [["pc.origin[1] = first;", "pc.origin[1] = rows;"]]
+
+[[gpu_upload_rows.mutant]]
+name = "retry forgot remapped pages"
+replace = [[" && !tex.retry_frame;", ";"]]

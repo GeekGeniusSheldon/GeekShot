@@ -3337,8 +3337,11 @@ dependencies = [
  "serde_json",
  "sysmod-camera-centering",
  "sysmod-cheats",
+ "sysmod-controls",
+ "sysmod-detail",
  "sysmod-grass",
  "sysmod-hdr",
+ "sysmod-heart-alert",
  "sysmod-prompts",
  "sysmod-save-slots",
  "sysmod-scene",
@@ -6588,6 +6591,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "sysmod-controls"
+version = "0.1.0"
+dependencies = [
+ "api",
+ "game-core",
+]
+
+[[package]]
+name = "sysmod-detail"
+version = "0.1.0"
+dependencies = [
+ "api",
+ "game-core",
+ "game-sites",
+ "guest",
+ "host-sys",
+]
+
+[[package]]
 name = "sysmod-grass"
 version = "0.1.0"
 dependencies = [
@@ -6603,6 +6625,16 @@ version = "0.1.0"
 dependencies = [
  "api",
  "game-core",
+ "host-sys",
+]
+
+[[package]]
+name = "sysmod-heart-alert"
+version = "0.1.0"
+dependencies = [
+ "api",
+ "game-core",
+ "game-sites",
  "host-sys",
 ]
 

@@ -92,6 +92,8 @@ void cap_view_bump() {}
 void shadow_written_collected(const uint32_t*, int64_t) {}
 uint32_t early_check_collect_begin() { return 0; }   // (RX_VK_LOG_EARLY_CHECK off)
 void early_check_cpu_pages(const uint32_t*, int64_t, bool, uint32_t) {}
+struct { bool index_uint8 = false; } dev;
+std::vector<std::pair<uint64_t, std::vector<uint32_t>>> scanned_unqueued;   // (memory_u8_read's: a scan's pages)
 #include "cut/late_rangewalk.inc"
 ;
 #include "cut/collect_window.inc"
@@ -131,6 +133,32 @@ void run(Enter e, const char* when) {
     EXPECT(std::find(got.begin(), got.end(), 20u) == got.end());   // (outside the captured ranges)
     EXPECT(stamped[20] == gen_now && gen_now == 2);                // (the collection's own page, stamped)
     EXPECT(!marks[20] && stamped[9] == 0);
+}
+
+TEST_CASE("a capture's scan leaves its pages where a widening's read finds them, under the lock it took the marks under") {
+    std::fill(std::begin(marks), std::end(marks), 0);
+    marks[9] = marks[11] = 1;
+    scanned_unqueued.clear();
+    uint32_t* pages = nullptr;
+    CHECK(capture_scan(captured, &pages, 5) == 2);
+    host_free_pages(pages);
+    REQUIRE(scanned_unqueued.size() == 1);
+    CHECK((scanned_unqueued[0].first == 5 && scanned_unqueued[0].second == std::vector<uint32_t>{9, 11}));
+    // (the capture taken, back in the spares, and made again by the game's thread before the replay's thread lets the first
+    // one's pages go: the second scan's pages stay, under its own number)
+    marks[12] = 1;
+    CHECK(capture_scan(captured, &pages, 6) == 1);
+    host_free_pages(pages);
+    scanned_queued(5);
+    REQUIRE(scanned_unqueued.size() == 1);
+    CHECK((scanned_unqueued[0].first == 6 && scanned_unqueued[0].second == std::vector<uint32_t>{12}));
+    scanned_queued(6);
+    CHECK(scanned_unqueued.empty());
+    marks[9] = 1, dev.index_uint8 = true;   // (a card with 8-bit index buffers widens nothing)
+    CHECK(capture_scan(captured, &pages, 7) == 1);
+    host_free_pages(pages);
+    CHECK(scanned_unqueued.empty());
+    dev.index_uint8 = false;
 }
 
 TEST_CASE("the capture holds the page the collection was marking again, at both ends of the window") {

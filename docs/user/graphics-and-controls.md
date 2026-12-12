@@ -118,12 +118,12 @@ preset.
 | | Ray tracing | Off, Low, Medium, High (experimental): sets the rows of the Ray tracing settings page (at once; Custom when they were set by hand). Shown only on a GPU with ray tracing (from NVIDIA, an RTX card) | Off |
 | | Ray tracing settings | A page of its own (shown only on a GPU with ray tracing, like the Ray tracing row): Ray-traced ambient occlusion (Off, Low, Medium, High, Ultra), Ray-traced sun shadows, lamp shadows, global illumination, lantern lights (needs global illumination) and reflections (each Off, On), Reflections: max roughness (Low, Medium, High, Max; Medium by default); all at once | Off |
 | | Anisotropic filtering | Game's, 2x, 4x, 8x, 16x | 16x |
+| | Bloom resolution | 50%, 75%, Original | Original |
 | | Shadow resolution | Auto (for the card's memory), Game's (1600), High (2200), Highest (3072 at 16:9, the game's own highest; on a picture wider than 16:9 larger, 4512 at 21:9 and 5120 at 32:9): the sun's shadow maps, applies at once; Highest also keeps the nearest shadows from shimmering as much | Auto |
 | | Steady sun shadows | Off, With Highest, Always: keeps the nearest sun shadows from shimmering as you turn, by fitting them on whole texels independent of the camera; below Highest the steady square is coarser standing still, so the default keeps it to Highest | With Highest |
 | | Character shadow bias | A depth bias `<units>,<slope>` on the characters' own shadow maps, so characters and ferns do not shadow themselves black in the shade; units 0 or less: the game's own (for this run only) | `250000,0` |
 | | Sun shadow bias | A depth bias `<units>,<slope>` on the sun's shadow cascades; empty: 3,4 past 4096 texels, none below; `0,0`: the game's own (for this run only) | Empty |
-| | Grass distance | Game's, 2x, 3x, 4x: how far the short grass blades reach | Game's |
-| | Simulated turf | Game's uses the original simulated turf. Select Longshot to show its presets and live controls. Renderer changes apply live. | Game's |
+| | View Distance & Vegetation | Scenery, decorative grass, simulated grass and sun shadows | Auto |
 | | Volumetric Fog | Opens volumetric-fog presets: Game's; Less close Fog; Clear Ground; Clear Sky; Fully clear; Custom. Custom reveals the Ground and Sky controls and can use one global profile or separate profiles for each area. | Game's |
 | | Tree shadow smoothing | 0 to 95%, in steps of 5: evens the tree and grass shadows out over frames, so thin streaks near leaves settle (for this run only; experimental: with it on, the GPU hung once) | 0% (off) |
 | | Tree shadow bound | 0 to 4: keeps the smoothed tree shadows within a (2r+1) x (2r+1) square of this frame's; 0 not bounded (for this run only) | 0 |
@@ -148,6 +148,7 @@ preset.
 | | Text size | Original, 110%, 125%, 150%, 175% (dialogue, the fairy companion's hints and signs) | Original |
 | | Skip title screen | Off, On (after a restart) | Off |
 | | Autosaves to keep | 1 to 40: how many autosaves are kept before the oldest is replaced; manual saves have no limit (after a restart; [Saves](saves.md)) | 6 |
+| | Disable low health warning | Off, On (stops the beep and Link's red flash at low health. The hearts still glow.) | Off |
 | | Area name banner | Off, On (the place's name at the top of the screen for a few seconds as you enter a new area) | Off |
 | | Skip opening | Off, On (skips the new-game opening: the story movie and the fairy waking your character; later cutscenes and the title screen stay) | Off |
 | | Discord status | Opens the Discord status page ([Discord status](#discord-status)): Status text, Picture, Picture's text, Discord application id, Let mods set my Discord status (Off, On) | |
@@ -208,6 +209,7 @@ preset.
 | | Xbox direct: detail on main motor | 0% to 100%, in steps of 5 (shown while Xbox direct rumble is On) | 50% |
 | | Xbox direct: hit accents | 0% to 100%, in steps of 5 (shown while Xbox direct rumble is On) | 50% |
 | | Xbox direct: trigger rumble | 0% to 100%, in steps of 5 (shown while Xbox direct rumble is On) | 20% |
+| | Minimap button | Off, D-pad down. Hold for 0.35 s during gameplay to show or hide the minimap. This takes precedence over D-pad down Toggle. A tap changes boots on release. The profile remembers the choice. Off follows the in-game interface setting. | Off |
 | | Controller menu button | None, Home, Back left (GL), Back right (GR), Touchpad | Home |
 | | Keyboard | Auto (ignores the keyboard while a controller is connected), On, Off (ignores it too, except in the menu with no controller connected); F1 and the enabled Insert shortcut always open the menu. A Steam Deck played in Desktop Mode outside Steam wants Auto: Steam Input's Desktop layout sends its stick and buttons to the game as the arrow keys, Enter, Esc and Tab | On |
 | | Mouse camera | As the stick, Native, Off | Native |
@@ -325,16 +327,30 @@ results.json` to keep them as JSON). It exits with 0 when the run finished.
   preset does not choose, so one that asks for 100% gives them 92%. A DLAA or native AA already chosen stays at full size
   on the presets other than **Auto (this PC)**, which picks the Upscaler itself.
   Changing most other rows yourself sets it to Custom.
-- **Simulated turf** defaults to the **Game's** renderer, which uses the original turf shaders and buffers.
-  Select **Longshot** to show the **Turf preset**, **Density**, **Reach**, and **Fade start** controls. Both renderers can
-  be selected during play. The first switch may pause briefly as the turf shaders are prepared.
-  **Density** sets how many blades a full-size patch can hold. Low uses Density 30, Reach 20, and Fade start 0%.
-  Default uses 55, 41, and 0%. High uses 150, 50, and 20%. Max uses 150, 100, and 43%. Off sets Density to 0 and keeps
-  Reach and Fade start. Selecting Game's keeps your Longshot settings for later.
-  **Reach** sets how far from your character the turf extends. **Fade start** sets where turf begins to thin, from 0% to 43% of Reach.
-  The taper reaches zero at Reach.
-  The fade can steepen by itself where the GPU would otherwise run out of room. **Grass distance** controls the short
-  decorative blades separately.
+- **View Distance & Vegetation** opens the distance controls. Auto follows the graphics quality tier. Minimum uses
+  Performance, Low and Balanced use Original, High uses High and Ultra uses Ultra. Extreme is manual only.
+  Choosing a distance preset clears individual distance overrides. Changing overall quality keeps them.
+  **Object detail distance** controls model detail, including terrain. **Tree and bush distance** affects trees and
+  undergrowth. **Ground detail distance** extends pebbles and small flowers. **Sun shadow distance** changes coverage
+  independently of resolution. Farther shadows can look softer.
+  The table shows the distances each preset applies to rows that still follow Auto.
+
+  | Preset | Object detail | Trees and bushes | Ground detail | Decorative grass | Sun shadows |
+  |---|---:|---:|---:|---:|---:|
+  | Performance | 75% | 75% | 100% | 1× | 75% |
+  | Original | 100% | 100% | 100% | 1× | 100% |
+  | High | 125% | 125% | 200% | 2× | 100% |
+  | Very High | 150% | 150% | 300% | 2× | 125% |
+  | Ultra | 200% | 150% | 400% | 3× | 150% |
+  | Extreme | 200% | 150% | 400% | 4× | 150% |
+
+- **Grass renderer** controls the simulated grass around your character. Auto currently uses Original. Off hides
+  simulated grass and remembers the Longshot settings. Switching to Longshot may pause briefly to prepare shaders.
+  **Grass quality** sets density, distance and fade start together. Density limits blades per full patch. Distance
+  sets the radius around your character. Fade start sets where grass begins thinning as a percentage of that radius.
+  The fade can steepen automatically to stay within GPU capacity.
+- **Reset to recommended** restores Auto on this page. **Restore original game settings** restores the game's
+  distances and grass renderer. Reset to recommended follows the quality tier. Restore original also resets the hidden Longshot sliders to Balanced.
 - **Auto (this PC)** chooses for the PC it runs on: the memory tier from the card's video memory (Minimum on an
   integrated GPU, a Steam Deck or a card without mesh shaders), DLSS on an NVIDIA RTX card or FSR 4 on an AMD RDNA 4 card (RX 9000)
   where the build has them. Each tier carries its own **Render resolution** with it, on the game's own upscaler: Minimum
@@ -431,6 +447,12 @@ results.json` to keep them as JSON). It exits with 0 when the run finished.
   On Windows, if the game stays SDR, the HDR row's help says why ([HDR stays SDR](common-issues.md#windows-hdr-is-on-but-the-game-stays-sdr)).
 - **CRT filter** adds scanlines and a phosphor mask to the finished SDR picture, HUD included; **CRT lines** is its
   virtual line count. Native HDR leaves it out.
+- If the renderer cannot provide simulated grass pools or push descriptors, the Grass renderer row is locked.
+  The game displays Original grass and keeps your saved choice, including Off, for the next supported run.
+- **Bloom resolution** scales the image used for glow around bright lights. At 50% or 75% the glow stays on.
+  **Fog resolution limit** on the Volumetric Fog page caps each dimension of the fog volume at 50% or 75%.
+  Areas already below the limit keep their own resolution. Both settings start at Original and stay independent
+  of distance presets and fog density profiles.
 - **Anisotropic filtering** keeps the ground sharp at a slant; 16x costs little on most cards, and Game's is the
   console's own. **Shadow resolution** sets the sun's shadow maps: Auto picks by the card's memory (the game's 1600 up
   to 6 GB, High at 8 GB, Highest from 12 GB). Highest is 3072 pixels a side at 16:9, the game's own
@@ -438,12 +460,12 @@ results.json` to keep them as JSON). It exits with 0 when the run finished.
   5120 at 32:9) to keep the shadows as sharp as at 16:9. On Highest the nearest shadows shimmer less while the camera turns or
   you walk: the shadow map near your character stays put in the world instead of following the view. The steady fit is
   a little coarser than the game's own fit standing still, so below Highest the game's fit is kept.
-- **Grass distance** sets how far the short grass blades reach: the starting forest's tufts and the moss on its stones. The game
+- **Decorative grass distance** sets how far the short grass blades reach: the starting forest's tufts and the moss on its stones. The game
   picks patches within 22 m of your character (30 m in the water region) and thins blades by distance from the camera, from 12 m to about
-  20 m. 2x, 3x and 4x extend their radius and fades by that factor. Game's, the default, keeps the console's reach. The
+  20 m. 2x, 3x and 4x extend their radius and fades by that factor. Game's keeps the console's reach. Auto follows the view distance preset. The
   change applies at once.
-  This row does not change the large-scale turf controlled by **Simulated turf**.
-- **Volumetric Fog**, under **Graphics → Detail** below **Simulated turf**, controls the two environment-palette volumetric layers. **Game's** changes nothing. **Less close Fog** sets
+  This row does not change the large-scale turf controlled by **Grass renderer**.
+- **Volumetric Fog**, under **Graphics → Detail** below **View Distance & Vegetation**, controls the two environment-palette volumetric layers. **Game's** changes nothing. **Less close Fog** sets
   Ground scattering to 300% of each area's original value. **Clear Ground** and **Clear Sky** disable one complete layer, while
   **Fully clear** disables both. These named presets apply globally. **Custom** reveals the manual Ground and Sky
   sections and a **Use global settings** switch. With it on, one Custom profile applies everywhere; with it off, each

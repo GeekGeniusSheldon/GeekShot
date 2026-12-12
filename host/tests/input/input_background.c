@@ -246,6 +246,9 @@ int hos_pad_r2_pull(void) { return 0; }
 static int32_t pad_aim[2];
 static void pads_stick_in(int32_t stick[4], const int32_t ps[4]);
 static void aim_invert(uint64_t buttons, int32_t stick[4]) { (void)buttons, (void)stick; }
+uint64_t game_minimap_input(uint64_t buttons, int enabled, int mode, int blocked) {
+    (void)enabled; (void)mode; (void)blocked; return buttons;
+}
 uint64_t game_hookshot_input(uint64_t buttons, int pull, int deep_fire, int cancel, int blocked) {
     (void)pull, (void)deep_fire, (void)cancel, (void)blocked;
     return buttons;

@@ -1,0 +1,23 @@
+[package]
+name = "sysmod-heart-alert"
+description = "Optional suppression of the low-health beep and flash"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lib]
+name = "sysmod_heart_alert"
+
+[dependencies]
+api.workspace = true
+game-sites.workspace = true
+
+[dev-dependencies]
+game-core = { workspace = true, features = ["fake"] }
+game-sites = { workspace = true, features = ["fake"] }
+host-sys = { workspace = true, features = ["fake"] }
+
+[lints]
+workspace = true

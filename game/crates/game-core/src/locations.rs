@@ -64,6 +64,10 @@ locations! {
     items_pickUpWindow = "items.pickUpWindow",
     /// The manager's look-up of one of its screens by its key (the manager, the key).
     items_uiScreen = "items.uiScreen",
+    /// Screen manager lookup by the screen name hash.
+    minimap_find = "minimap.find",
+    /// The map screen vtable shared by the minimap and the pause map.
+    minimap_class = "minimap.class",
     /// Gets the native array of usable-item or equipment candidate groups.
     items_shortcutGroups = "items.shortcutGroups",
     /// Resolves a candidate group in the native list for the current player.

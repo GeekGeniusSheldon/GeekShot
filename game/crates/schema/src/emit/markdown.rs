@@ -398,7 +398,8 @@ pub fn reference(s: &Schema) -> String {
             (Some(mf), field) => {
                 format!("{} to `{mf}` (`{}`) now, at most {}", r.min, field.as_deref().unwrap_or("None"), r.max)
             }
-            (None, _) => format!("{} to {}", r.min, r.max),
+            (None, Some(field)) => format!("{} to `{field}` now, at most {}", r.min, r.max),
+            (None, None) => format!("{} to {}", r.min, r.max),
         };
         let field = r.field.as_ref().map_or_else(String::new, |f| format!("`{f}`"));
         o += &format!("| `{}` | {field} | {bound} | {} | {} |\n", r.flag, r.since, squash(&r.doc));

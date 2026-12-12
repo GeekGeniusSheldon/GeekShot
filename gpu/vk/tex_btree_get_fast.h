@@ -450,7 +450,12 @@ public:
         if (bi > 0) pending.erase(pending.begin(), pending.begin() + static_cast<std::ptrdiff_t>(bi));
     }
 
-    uint64_t newest(uint64_t lo, uint64_t hi, uint32_t drawn_id = 0) const {
+    void changed_ranges(uint64_t lo, uint64_t hi, uint64_t since, UploadRanges& out) const {
+        if (finished_floor <= since) newest(lo, hi, 0, since, &out);
+    }
+
+    uint64_t newest(uint64_t lo, uint64_t hi, uint32_t drawn_id = 0,
+                    uint64_t since = 0, UploadRanges* out = nullptr) const {
         if (lo >= hi) return 0;
         if (drawn_id) {
             const auto& ranges = images[size_class(hi - lo)].ranges;
@@ -480,7 +485,10 @@ public:
             for (uint16_t j = idx; j < lf.count; ++j) {
                 const FinishedSpan& s = lf.items[j];
                 if (s.lo >= hi) return res;
-                if (lo < s.end) res = std::max(res, s.value);
+                if (lo < s.end) {
+                    res = std::max(res, s.value);
+                    if (out && s.value > since) append_upload_range(*out, lo, hi, s.lo, s.end);
+                }
             }
         }
         return res;

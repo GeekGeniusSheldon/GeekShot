@@ -67,6 +67,7 @@ pub fn hook_options(w: &ProgramWord, factor: f64) -> serde_json::Value {
 /// The mod: the Grass distance hooks (none at Game's).
 #[derive(Debug, Default)]
 pub struct Grass {
+    revision: usize,
     hooks: Vec<Handle>,
     reach: f64,
 }
@@ -78,7 +79,12 @@ fn int(cx: &mut ModCx<'_>, key: &str) -> i64 {
 impl Grass {
     /// The hooks made to follow the reach: released at Game's, made at the first other, their factor set after.
     fn follow_reach(&mut self, cx: &mut ModCx<'_>) {
-        let reach = reach(int(cx, GRASS_DISTANCE));
+        self.revision = api::settings::view_distance::revision();
+        let reach = reach(api::settings::view_distance::resolve(
+            3,
+            int(cx, GRASS_DISTANCE),
+            api::settings::view_distance::current(),
+        ));
         if reach == self.reach && (reach == 1.0 || !self.hooks.is_empty()) {
             return;
         }
@@ -115,6 +121,11 @@ impl Mod for Grass {
         Ok(())
     }
 
+    fn frame(&mut self, cx: &mut ModCx<'_>) {
+        if self.revision != api::settings::view_distance::revision() {
+            self.follow_reach(cx);
+        }
+    }
     fn setting_changed(&mut self, cx: &mut ModCx<'_>, key: &str) {
         if key == GRASS_DISTANCE {
             self.follow_reach(cx);

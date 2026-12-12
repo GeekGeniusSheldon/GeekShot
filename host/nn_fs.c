@@ -688,7 +688,10 @@ static SaveOp *save_op(SavePlan *p, char kind, const char *rel) {
     p->last = o;
     return o;
 }
-/* (flat staging stays on C's drive and works before a new parent exists, or when a file becomes a folder) */
+/* (a staging name left by an earlier run that died before its cleanup is no one's once save_publish has replayed any
+   journal, one left by a Commit that failed after its journal included: only its directory entry is removed, never
+   written through, as it can be a hard link to another save file, and a fresh file is created in its place)
+   (flat staging stays on C's drive and works before a new parent exists, or when a file becomes a folder) */
 static int save_stage_path(char *out, Save *s, unsigned index) {
     char name[64];
     snprintf(name, sizeof name, "%u.longshot-new", index);
@@ -777,7 +780,11 @@ static int save_plan_path(SavePlan *p, const char *rel, int tree) {
     for (SaveOp *o = p->first; o; o = o->next) if (o->kind == 'R' && !strcmp(o->path, rel)) return 1;
     SaveOp *o = save_op(p, 'R', rel);
     char stage[HOS_FS_PATH];
-    if (!o || !save_stage_path(stage, s, o->index) || !save_copy(w, stage, 0, 1)) return 0;
+    if (!o || !save_stage_path(stage, s, o->index)) return 0;
+    DWORD sa;
+    if (!save_attr(stage, &sa)) return 0;
+    if (sa != INVALID_FILE_ATTRIBUTES && !((sa & FILE_ATTRIBUTE_DIRECTORY) ? RemoveDirectoryA(stage) : DeleteFileA(stage))) return 0;   /* (a folder only when empty: never delete what it holds) */
+    if (!save_copy(w, stage, 0, 1)) return 0;
     o->staged = 1;
     p->files++;
     return 1;
@@ -957,8 +964,8 @@ static int save_publish(Save *s) {
     /* (once J exists, only replay may consume staging; before that C still has its old entries) */
     DWORD ja;
     if (!ok && save_attr(s->journal, &ja) && ja == INVALID_FILE_ATTRIBUTES) {
-        /* Only files created by this attempt are known to be ours.  An orphan
-           after a crash is left alone; CREATE_NEW will refuse a collision. */
+        /* Only files created by this attempt are removed here; a stale staging name of an earlier run is replaced
+           by the next Commit's staging (save_plan_path), after save_publish's replay has cleared any journal. */
         for (SaveOp *o = p.first; o; o = o->next) if (o->staged) {
             char stage[HOS_FS_PATH];
             if (!save_stage_path(stage, s, o->index) || !save_remove(stage))

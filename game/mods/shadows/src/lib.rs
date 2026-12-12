@@ -296,6 +296,7 @@ impl Default for Shared {
 /// Shadows.
 #[derive(Debug)]
 pub struct Shadows {
+    revision: usize,
     shared: Arc<Shared>,
     /// The renderer's hooks made for the settings ([`draw::requests`]).
     hooks: Vec<Handle>,
@@ -305,7 +306,7 @@ impl Shadows {
     /// The mod, not started.
     #[must_use]
     pub fn new() -> Self {
-        Self { shared: Arc::new(Shared::new()), hooks: Vec::new() }
+        Self { revision: 0, shared: Arc::new(Shared::new()), hooks: Vec::new() }
     }
 
     fn draw_settings(cx: &mut ModCx<'_>) -> ApiResult<draw::DrawSettings> {
@@ -374,6 +375,7 @@ impl Shadows {
         };
         let res = resolution_with(int(cx.settings().get(RESOLUTION)?), memory_tier(), recipe_level());
         let mode = fit_mode(int(cx.settings().get(STEADY)?));
+        lock(&self.shared.splits).distance = int(cx.settings().get("shadow_distance")?);
         self.shared.set(res, mode);
         Ok(())
     }
@@ -417,13 +419,20 @@ impl Mod for Shadows {
     }
 
     fn frame(&mut self, cx: &mut ModCx<'_>) {
+        let revision = api::settings::view_distance::revision();
+        if self.revision != revision
+            && let Ok(SettingValue::Int(choice)) = cx.settings().get("shadow_distance")
+        {
+            lock(&self.shared.splits).distance = choice;
+            self.revision = revision;
+        }
         for line in self.shared.take_notes() {
             cx.api.log(api::services::LogLevel::Info, &line);
         }
     }
 
     fn setting_changed(&mut self, cx: &mut ModCx<'_>, key: &str) {
-        if key == RESOLUTION || key == STEADY {
+        if key == RESOLUTION || key == STEADY || key == "shadow_distance" {
             // (a setting that cannot be read keeps the values before)
             let _ = self.read_settings(cx);
         } else if DRAW_KEYS.contains(&key) {
@@ -433,7 +442,7 @@ impl Mod for Shadows {
     }
 }
 
-api::native_mod!(Shadows::new(), keys: [RESOLUTION, STEADY, MASK_BLEND, MASK_RADIUS, CHARACTER_BIAS, SUN_BIAS]);
+api::native_mod!(Shadows::new(), keys: [RESOLUTION, STEADY, MASK_BLEND, MASK_RADIUS, CHARACTER_BIAS, SUN_BIAS,"shadow_distance"]);
 
 #[cfg(test)]
 mod tests {
@@ -565,7 +574,7 @@ mod tests {
         assert_eq!(s[1].key, STEADY);
         // (the two rows the player keeps in the options file; the bias and smoothing knobs are the run's, never saved)
         assert!(s[..2].iter().all(|d| d.store == Store::Options));
-        assert!(s[2..].iter().all(|d| d.store == Store::Run), "the tuning knobs are kept for the run alone");
+        assert!(s[2..6].iter().all(|d| d.store == Store::Run), "the tuning knobs are kept for the run alone");
         for site in SITES {
             let id = SiteId::by_name(site).expect("in the site tables");
             assert!(!id.is_outcome(), "{site}: a mod may handle it");

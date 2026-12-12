@@ -564,7 +564,17 @@ fn dlss5s_rows_hide_lock_and_show_their_preset_from_the_data() {
     a.settings.insert("sim_turf_actor_fade_start", 43);
     let p = a.ctx(0, |c| c.get("simTurf.preset"));
     assert_eq!(p, Some(Val::Int(4)));
-    assert_eq!(a.ctx(4, |c| Rule::first(&d["sim_turf_actor_preset"].text_when, c)), Some(t("Max")));
+    assert_eq!(a.ctx(4, |c| Rule::first(&d["sim_turf_actor_preset"].text_when, c)), Some(t("Extreme")));
+}
+
+#[test]
+fn unavailable_turf_shows_the_original_fallback_and_locks_the_choice() {
+    let d = declared();
+    let row = &d["sim_turf_actor_renderer"];
+    let mut a = At::new();
+    a.caps = Some(LsCapabilities::default());
+    assert_eq!(a.ctx(2, |c| Rule::first(&row.text_when, c)), Some(t("Original")));
+    assert!(a.ctx(2, |c| Rule::first(&row.locked_when, c)).is_some());
 }
 
 /// Texts of the rows' data no strings file has yet (English until translated): every other sentence the data says is

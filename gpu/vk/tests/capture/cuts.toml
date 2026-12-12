@@ -222,3 +222,7 @@ parts = [
   { block = "void memory_read_as_submitted_many(" },
   { block = "uint64_t memory_page_stamp(" },
 ]
+
+[[refresh_pool_ranges.mutant]]
+name = "large pools left out of widening"
+replace = [["dev.index_uint8 ? capture_pool_max() : UINT64_MAX", "capture_pool_max()"]]

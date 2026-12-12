@@ -491,7 +491,7 @@ replace = [
 [uint8_quads]
 source = "gpu/vk/vk_draw.cpp"
 between = [
-  "    const VkIndexType itype = d.itype == 0 ? VK_INDEX_TYPE_UINT8_EXT",
+  "    const bool widen_u8 = d.indexed",
   "\n        return;\n    }\n",
 ]
 end_first = true
@@ -629,3 +629,96 @@ block = "void clear_load_op_begin_recording("
 [[clo_reader.mutant]]
 name = "the switch's reader inverted"
 replace = [["g_clear_load_op = v != 0;", "g_clear_load_op = v == 0;"]]
+
+[u8_tail]
+source = "gpu/vk/vk_draw.cpp"
+between = ["    if (!vertex_complete) occ.drop(kOccVertexInput);", "\n}\n\n/// A dispatch over 2 ms"]
+
+[u8_restart]
+source = "gpu/vk/vk_draw.cpp"
+block = "bool restart_in_use("
+
+[u8_helpers]
+source = "gpu/vk/vk_draw.cpp"
+parts = [{block = "bool restart_in_use("}, {between = ["bool u8_gpu_written(", "/// (longshot, a diagnostic for the temporal upscaler's motion:"]}]
+
+[u8_notes]
+source = "gpu/vk/vk_memory.cpp"
+between = ["struct U8Write {", "void memory_stamp_gpu("]
+
+# (u8_live: the widening's reads of pages no kept capture holds, BeanBot's F2 on #3614)
+[u8_live]
+source = "gpu/vk/vk_memory.cpp"
+parts = [{block = "void memory_u8_patch("}, {block = "bool memory_u8_read("}]
+
+[[u8_live.mutant]]
+name = "a page the game wrote after the submit read live"
+replace = [["if (host->page_written(pg.first) != 0) return u8_changed_left_out();", "(void)pg;"]]
+
+[[u8_live.mutant]]
+name = "a capture made and not taken not looked in"
+replace = [["if (std::binary_search(c->pages.begin(), c->pages.end(), (uint32_t)pg.first)) return u8_changed_left_out();", "(void)c, (void)pg;"]]
+
+[[u8_live.mutant]]
+name = "a capture scanned and not queued not looked in"
+replace = [["if (std::binary_search(e.second.begin(), e.second.end(), (uint32_t)pg.first)) return u8_changed_left_out();", "(void)e, (void)pg;"]]
+
+[[u8_live.mutant]]
+name = "a page stamped during the checks read"
+replace = [["if (page_gen(pg.first) != pg.second) return u8_changed_left_out();", "(void)pg;"]]
+
+[[u8_live.mutant]]
+name = "a capture being taken not waited out"
+replace = [["if (captures_taking) return u8_changed_left_out();", ""]]
+
+[[u8_live.mutant]]
+name = "the replay's bytes from before a restamp kept"
+replace = [["r->second = gen, u8_live_writes.forget(page);", "r->second = gen;"]]
+
+[[u8_live.mutant]]
+name = "at capacity, the restamped pages' bytes kept"
+replace = [["if (s->second != page_gen(s->first)) u8_live_writes.forget(s->first), s = u8_replay_pages.erase(s);", "if (s->second != page_gen(s->first)) s = u8_replay_pages.erase(s);"]]
+
+[[u8_live.mutant]]
+name = "at capacity, all let go but the bytes"
+replace = [["u8_replay_pages.clear(), u8_live_writes = {};", "u8_replay_pages.clear();"]]
+
+[[u8_live.mutant]]
+name = "at capacity, all let go at once"
+replace = [["if (u8_replay_pages.size() > kU8ReplayPages * 3 / 4)", "if (true)"]]
+
+[[u8_live.mutant]]
+name = "the replay's writes not numbered"
+replace = [["u8_replay_written[page] = seq;", ""]]
+
+[[u8_live.mutant]]
+name = "no floor past the room"
+replace = [["u8_replay_written.clear(), u8_replay_floor = seq;", "u8_replay_written.clear();"]]
+
+[[u8_live.mutant]]
+name = "the number not advanced"
+replace = [["u8_replay_write_seq.store(seq, std::memory_order_release);", ""]]
+
+[[u8_live.mutant]]
+name = "a replay write vouches for the whole page"
+replace = [["if (replay_wrote(page) && u8_live_writes.covers(spans[i].first, spans[i].second - spans[i].first)) continue;", "if (replay_wrote(page)) continue;"]]
+
+[[u8_live.mutant]]
+name = "the replay's bytes not read as it wrote them"
+replace = [["else if (replay_wrote(guest >> 12)) u8_live_writes.apply(", "else if (false) u8_live_writes.apply("]]
+
+[[u8_live.mutant]]
+name = "the replay's own write refused"
+replace = [["return r != u8_replay_pages.end() && r->second == page_gen(page);", "return false;"]]
+
+[u8_gpu_write]
+source = "gpu/vk/vk_replay.cpp"
+parts = [{block = "void u8_writes_note_gpu("}, {block = "void gpu_write("}]
+
+[[u8_helpers.mutant]]
+name = "failed count binding consumes stream space"
+replace = [["if (!w.cnt) return {};", "if (!w.cnt) { stream_alloc(4, 4); return {}; }"]]
+
+[[u8_gpu_write.mutant]]
+name = "event lost after GPU completion"
+replace = [["if (data) memory_u8_patch(gpu, data, k);", ""]]

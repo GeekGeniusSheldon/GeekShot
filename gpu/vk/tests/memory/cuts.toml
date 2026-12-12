@@ -103,7 +103,7 @@ block = "struct SpanMemoTable {"
 
 [dw_span_fns]
 source = "gpu/vk/vk_memory.cpp"
-parts = [{block = "void span_memo_flush("}, {block = "bool span_memo_hit("}, {block = "void span_memo_store("}, {block = "void note_direct_write("}, {block = "void shadow_forget(Pool& p, uint64_t at, uint64_t len) {"}]
+parts = [{between = ["struct U8BigDirect {", "uint32_t generation = ~0u;"]}, {block = "void span_memo_flush("}, {block = "bool span_memo_hit("}, {block = "void span_memo_store("}, {block = "void note_direct_write("}, {block = "void shadow_forget(Pool& p, uint64_t at, uint64_t len) {"}]
 
 [dw_sparse]
 source = "gpu/vk/vk_memory.cpp"
@@ -580,7 +580,15 @@ replace = [["(page + (page >> 5) * 13)", "(page >> 1)"]]
 # (test_vk_collect_window: the collection and the capture's scan)
 [collect_window]
 source = "gpu/vk/vk_memory.cpp"
-parts = [{block = "void memory_collect_written() {"}, {block = "int64_t capture_scan("}]
+parts = [{block = "void memory_collect_written() {"}, {block = "int64_t capture_scan("}, {block = "void scanned_queued("}]
+
+[[collect_window.mutant]]
+name = "a scan's pages not left for the widening's reads"
+replace = [["if (made && n > 0 && !dev.index_uint8) scanned_unqueued", "if (false) scanned_unqueued"]]
+
+[[collect_window.mutant]]
+name = "a queued capture lets every scan's pages go"
+replace = [["[made](const auto& e) { return e.first == made; }", "[made](const auto&) { return made != 0; }"]]
 
 # (test_vk_desc_span_fast: ub_overlay's empty exit, update_ubo_descriptors' skip; the span cache is the dw_* cuts')
 [ds_ub_update]
@@ -698,3 +706,56 @@ replace = [["if (kept) kept += std::min(sst.blockBytes, sst.allocationBytes);", 
 [[textures_pool_usage.mutant]]
 name = "the small pool's blocks taken as reserved: kept_only on before the large pool is down to its kept blocks"
 replace = [["*reserved_bytes = texture_pool_kept;", "*reserved_bytes = kept;"]]
+
+[[import_pool_struct.mutant]]
+name = "dirty page releases adjacent mirror-only indices"
+replace = [["u8_reveal(at + start, at + i);", "u8_reveal(at, at + 4096);"]]
+
+# (u8_baseline: take_capture's comparison of a page with its previous copy, which lets go of mirror-only index bytes)
+[u8_baseline_holds]
+source = "gpu/vk/vk_memory.cpp"
+parts = [{block = "bool u8_baseline_holds_writebacks("}, {block = "void note_direct_write("}]
+
+[[u8_baseline_holds.mutant]]
+name = "a write-back done by the copy exactly not in it"
+replace = [["return wb_pages.get(page) <= done ||", "return wb_pages.get(page) < done ||"]]
+
+[[u8_baseline_holds.mutant]]
+name = "the part's landing not asked"
+replace = [["|| late_landed_by_part(page, done, reached);", ";"]]
+
+[[u8_baseline_holds.mutant]]
+name = "big in-place GPU writes not asked"
+replace = [["if (w.value > done && page >= w.lo >> 12", "if (false && page >= w.lo >> 12"]]
+
+[[u8_baseline_holds.mutant]]
+name = "a big write's last page past its end"
+replace = [["page <= (w.hi - 1) >> 12", "page <= w.hi >> 12"]]
+
+[[u8_baseline_holds.mutant]]
+name = "the big writes' floor not asked"
+replace = [["if (u8_big_direct_floor > done) return false;", ""]]
+
+[[u8_baseline_holds.mutant]]
+name = "the replay's writes not asked"
+replace = [["r != u8_replay_written.end() && r->second > replay_seq", "false"]]
+
+[[u8_baseline_holds.mutant]]
+name = "the replay's floor not asked"
+replace = [["if (replay_seq < u8_replay_floor) return false;", ""]]
+
+[u8_baseline_compare]
+source = "gpu/vk/vk_memory.cpp"
+between = ["        // Compare while the previous generation is still identifiable.", "        for (uint32_t p : c->pages) stamp_page(p, g);"]
+
+[[u8_baseline_compare.mutant]]
+name = "a write-back after the previous copy not asked"
+replace = [["!u8_baseline_holds_writebacks(*it, prev->second.late_done, prev->second.late_reached, prev->second.replay_seq))", "false)"]]
+
+[[u8_baseline_compare.mutant]]
+name = "the new copy's write-backs asked instead"
+replace = [["prev->second.late_done, prev->second.late_reached, prev->second.replay_seq", "UINT64_MAX, 0, UINT64_MAX"]]
+
+[[u8_baseline_holds.mutant]]
+name = "completed writes dropped before older captures retire"
+replace = [["if (u8_big_direct.size() >= 64) {", "std::erase_if(u8_big_direct, [](const U8BigDirect& w) { return w.value <= vk_timeline_completed(); }); if (u8_big_direct.size() >= 64) {"]]

@@ -67,6 +67,7 @@ const JS_MEMBERS: &[(&str, &[(&str, &str)])] = &[
             ("notify", "ui.hud"),
             ("project", "state.read"),
             ("showActionPrompt", "ui.hud"),
+            ("setHudVisibility", "ui.hud"),
             ("useGame", "state.read"),
         ],
     ),

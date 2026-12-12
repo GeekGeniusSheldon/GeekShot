@@ -19,7 +19,7 @@ static void need(bool ok, const char* what) {
 }
 using VmaAllocation = void*;
 constexpr uint64_t GiB = 1ull << 30, MiB = 1ull << 20, base = 0x1000000000ull, chunk_bytes = 16 * MiB;
-struct { VkDevice device{}; bool external_memory_host = true; } dev;
+struct { VkDevice device{}; bool external_memory_host = true, index_uint8 = false; } dev;
 struct Host { uint8_t* (*gpu_ptr)(uint64_t, uint64_t*); uint64_t (*gpu_guest)(uint64_t); };
 static uint8_t* gpu_ptr(uint64_t, uint64_t*) { return nullptr; }
 static uint64_t gpu_guest(uint64_t gpu) { return gpu; }
@@ -75,6 +75,7 @@ static std::deque<std::pair<uint64_t, uint64_t>> bg_queue;
 static std::map<uint64_t, uint64_t> bg_inflight;
 struct DeadImport { uint64_t lo, bytes; };
 static std::deque<DeadImport> dead_imports;
+static void memory_u8_writes_note(uint64_t, uint64_t) {}
 static void memory_gpu_writes_note(uint64_t, uint64_t) {}
 [[maybe_unused]] static int ec_kind;
 static void early_in_place_write(uint64_t, uint64_t, uint64_t) {}
@@ -165,7 +166,46 @@ static int run_case(const char* only) {
     } else if (c == "note") {
         Pool* a = large_over_small();
         need(!a->gpu_only, "fixture: A starts with no GPU-only data");
-        memory_note_gpu_write(base + 3 * GiB, 4096);
+        const uint64_t at = base + 3 * GiB;
+        a->mstate = Pool::MIRROR_ON;
+        memory_note_gpu_write(at, 4096);
+        // The transient timeline guard is stubbed out, as after completion.
+        need(a->u8_overlap(at + 128, at + 132), "a completed mirror-only write still hides guest bytes");
+        need(!a->u8_overlap(at - 4, at) && !a->u8_overlap(at + 4096, at + 4100), "unrelated indices remain readable");
+        Pool part;
+        part.lo = at + 128, part.hi = at + 256;
+        part.u8_omitted(at + 128, at + 256, {{at + 160, at + 192}});
+        need(part.u8_overlap(at + 128, at + 160) && !part.u8_overlap(at + 160, at + 192) &&
+             part.u8_overlap(at + 192, at + 256), "only omitted bytes stay hidden");
+        part.u8_inherit(*a);
+        need(part.u8_reveal(at + 160, at + 192), "a CPU overwrite releases its bytes");
+        need(!part.u8_overlap(at + 160, at + 192) && part.u8_overlap(at + 159, at + 160) &&
+             part.u8_overlap(at + 192, at + 193), "a partial sync preserves both neighboring hazards");
+        need(!part.u8_reveal(at + 160, at + 192), "no second release");
+        need(part.u8_reveal(at + 159, at + 193), "one write-back can span two hazards");
+        need(part.u8_overlap(at + 128, at + 129) && !part.u8_overlap(at + 256, at + 257), "trim clips inherited writes");
+        Pool replacement;
+        replacement.lo = at, replacement.hi = at + 8192;
+        replacement.u8_inherit(*a);
+        replacement.u8_hide(at + 12, at + 16);
+        replacement.u8_written_back(*a, at, at + 32);
+        need(!replacement.u8_overlap(at, at + 12) && replacement.u8_overlap(at + 12, at + 16) &&
+             !replacement.u8_overlap(at + 16, at + 32) && replacement.u8_overlap(at + 32, at + 33),
+             "retired write-back releases only inherited bytes");
+        uint8_t before[4096]{}, after[4096]{};
+        after[12] = 1;
+        after[13] = 2;
+        after[4095] = 3;
+        replacement.u8_captured(at, 2, true, before, after);
+        need(replacement.u8_overlap(at, at + 4096), "protected mirror survives a capture");
+        replacement.u8_captured(at, 2, false);
+        need(replacement.u8_overlap(at + 32, at + 36), "a dirty page alone cannot release untouched indices");
+
+        replacement.u8_captured(at, 2, false, before, after);
+        need(!replacement.u8_overlap(at + 12, at + 14) && !replacement.u8_overlap(at + 4095, at + 4096),
+             "changed bytes need no mirror bind");
+        need(replacement.u8_overlap(at + 14, at + 16) && replacement.u8_overlap(at + 32, at + 36),
+             "indices next to a CPU write remain hidden");
         need(a->gpu_only, "memory_note_gpu_write missed a live import above 1 GiB");
     } else if (c == "drain") {
         large_over_small();

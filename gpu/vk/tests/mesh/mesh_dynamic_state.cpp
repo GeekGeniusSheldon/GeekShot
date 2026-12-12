@@ -8,6 +8,8 @@ struct DynState { uint32_t topo, restart; };
 struct CmdBound { DynState dyn{}; bool dyn_valid = false; } cb;
 enum { VK_PRIMITIVE_TOPOLOGY_MAX_ENUM = 0x7fffffff, VK_PRIMITIVE_TOPOLOGY_POINT_LIST = 0, VK_PRIMITIVE_TOPOLOGY_LINE_LIST = 1,
        VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST = 3, VK_PRIMITIVE_TOPOLOGY_PATCH_LIST = 10 };
+using VkPrimitiveTopology = uint32_t;
+#include "cut/u8_restart.inc"
 int topology_calls = 0, restart_calls = 0;
 uint32_t actual_topology = 999, actual_restart = 999;
 void vkCmdSetPrimitiveTopology(int, uint32_t v) { topology_calls++, actual_topology = v; }

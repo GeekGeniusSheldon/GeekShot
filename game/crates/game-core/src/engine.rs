@@ -633,6 +633,7 @@ mod tests {
 pub const MOD_OUTCOME_SITES: &[&str] = &[
     "options.voiceWritten",
     "camera.followYaw",
+    "player.heartAlert",
     "save.captionMgrSize",
     "save.captionMgrMade",
     "save.captionHeap",

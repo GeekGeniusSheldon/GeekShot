@@ -868,7 +868,11 @@ pub trait SettingsAtStart: Send + Sync {
     fn fog_area_loaded(&self) -> bool {
         false
     }
-    /// A fog layer's Reset pressed. True if this is a fog reset button the game owns.
+    /// Restore Auto or Original on the view distance page.
+    fn reset_view_distance(&self, _key: &str) -> bool {
+        false
+    }
+    /// Reset one layer of the fog page.
     fn reset_fog_layer(&self, _key: &str) -> bool {
         false
     }

@@ -85,6 +85,7 @@ std::vector<VkBufferImageCopy> copies;
 std::atomic<int64_t> step_ns[8];
 int64_t step_now() { return 0; }
 #include "cut/tsp_astc_gather.inc"
+    if (moved) *moved = payload;
     consume(cmd);
     return true;
 }
@@ -105,7 +106,11 @@ int run(const std::string& test, bool is_coherent) {
     dev.props.limits.minStorageBufferOffsetAlignment = 256;
     if (test == "cpu") { cpu(37, 0x5b); cpu(513, 0xa7); require(flushes == 2, "one flush per completed slice"); }
     else if (test == "astc") {
-        cpu(37, 0x3c); require(upload_astc_gpu(tex, tex.L.layer_size * tex.layers, nullptr), "ASTC gathered layers published");
+        dev.props.limits.minStorageBufferOffsetAlignment = 1024;
+        uint64_t payload = 0;
+        cpu(37, 0x3c);
+        require(upload_astc_gpu(tex, tex.L.layer_size * tex.layers, nullptr, &payload), "ASTC gathered layers published");
+        require(payload == 3072 && st_bytes == 3584, "two layers exclude the alignment gap from payload");
         Ranges dirty{{tex.L.layer_size, tex.L.layer_size * 2}};
         require(upload_astc_gpu(tex, tex.L.layer_size * tex.layers, &dirty), "dirty layer published");
         require(flushes == 3, "ASTC flushes each gathered allocation slice");
@@ -157,7 +162,7 @@ TEST_CASE("staging slices reach the device before they are read") {
       CHECK_MESSAGE(r.status == 0, c, " ", cache, ": ", r.out);
     }
   // (the CPU slice is published after the conversion workers joined and before its copy is recorded)
-  const std::string cpu = src_block(read_repo_file("gpu/vk/vk_texture.cpp"), "bool upload_inner(Texture& tex, const Ranges* dirty) {");
+  const std::string cpu = src_block(read_repo_file("gpu/vk/vk_texture.cpp"), "bool upload_inner(Texture& tex, const Ranges* dirty, uint64_t* moved) {");
   const size_t at = src_at(cpu, "                    if (!some) continue;");
   CHECK(src_at(cpu, "fork_join(\"texture unswizzle\"") < at);
   CHECK(at < src_at(cpu, "vkCmdCopyBufferToImage(upload_cmd(), buffer, tex.image", at));

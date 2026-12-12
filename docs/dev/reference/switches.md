@@ -149,7 +149,12 @@ Keys whose numbers are not obvious from the row:
 
 | Key | Values |
 |---|---|
-| `grass_distance` | The short decorative blades' reach: 0 Game's (default; radius 22 m, 30 m in Zora's Domain, blades thinned from 12 m to about 20 m), 1 2x, 2 3x, 3 4x. The radius (in both programs that read it: the patch picker and, where that doesn't run, the game's GPU culling) and both fades extend by that factor at once. The grass system mod's setting (`game/mods/grass`, through `gfx.programs.scaleConstant`); `LONGSHOT_SET=system/grass:grass_distance=<0 to 3>` sets it for one run. It does not change the large-scale simulated turf, whose **Simulated turf** page is the same mod's (each area's preset in `sim_turf_settings.ini`) |
+| `view_distance_preset` | system/detail. Auto (0), Performance (1), Original (2), High (3), Very High (4), Ultra (5), Extreme (6). The game resolves inherited choices when publishing settings. |
+| `lod_distance`, `foliage_distance` | system/detail. Model detail 75%, 88%, original, 125%, 150%, 200%, Auto (0–6). Trees and bushes 60%, 75%, original, 125%, 150%, Auto (0–5). |
+| `ground_detail_distance` | system/detail. Auto (0), 100% through 400% by 50% (1–7). Scales the ground decoration fade end and its squared distance. |
+| `grass_distance` | system/grass. Original (0), 2×, 3×, 4× (1–3), Auto (4). Scales decorative blade selection and both fades. |
+| `sim_turf_actor_renderer` | system/graphics. Original (0), Longshot (1), Off (2), Auto (3). Off uses zero density in the renderer snapshot and keeps the saved slider values. |
+| `shadow_distance` | system/shadows. Auto (0), 75%, 100%, 125%, 150% (1–4). Sun cascade far plane only. |
 | `hud_layout` | HUD layout. 0 Screen's edges (default), 1 Middle 16:9, 2 Custom. The widescreen system mod's setting (`game/mods/widescreen`) |
 | `hud_health_x/y/scale`, `hud_buttons_x/y/scale`, `hud_minimap_x/y/scale` | Custom HUD placement, with horizontal and vertical offsets in percent of the picture and scale in percent of the usual size |
 | `key_toggle_hud`, `pad_toggle_hud` | Session HUD shortcut, unbound by default. Uses the Controls page's normal binding format |
@@ -184,6 +189,8 @@ Upscaler switches are in [upscalers](upscalers.md#switches).
 |---|---|
 | `HOS_HEADLESS=1` | No window: the renderer draws offscreen |
 | `HOS_WINDOW_SIZE=<w>x<h>` | Window size (1280x720) |
+| `RX_VK_GPU_WRITE_WHOLE=1` | Restore whole uploads after GPU buffer writes. Sparse textures keep their usual written-page rule. |
+| `RX_VK_GPU_WRITE_LOG=1` | Log each GPU-triggered upload's payload, requested bytes and storage size. Payload counts dispatched texels or staged blocks, not memory-bus traffic. |
 | `HOS_WINDOW_NOACTIVATE=1` | The window opens behind the others without taking focus (Windows) |
 | `LONGSHOT_BUILD_NAME=<text>` | Shown under the version at the menu's top right (F1) and on the start-up screen, so a screenshot says which change it was. `dev.py queue run --desc` sets it for a game run (default: the job's name) |
 | `HOS_AUDIO=0` | Open no sound device (the mixer still runs). `HOS_AUDIO_MUTE=1` opens it and feeds it silence, as every game-test run does: the device's volume is left alone (Windows keeps a program's waveOut volume for its next launches), and `HOS_AUDIO_DUMP` and the log's loudest sample still hold what the game sent |
@@ -494,6 +501,7 @@ the vibration's stream (`hos_pad_speaker_fill`); otherwise the speaker opens its
 | `RX_VK_SKIP_PROG=<prefix>,...` | Leave out draws of these programs (`-`: none) |
 | `RX_VK_SKIP_CODE=<prefix>,...` | Leave out draws of programs with a stage whose native code key (the log's "its code:") starts with a prefix. For a task + mesh program, its models go with it: to get past a hang in a culling task shader, `RX_VK_MESH_NOCULL` ([below](#mesh-shaders)) keeps them |
 | `RX_VK_NAN_GUARD=0` | No NaN guard on float colour outputs |
+| `RX_VK_INDEX_UINT8=0` | 8-bit index buffers are not asked of the driver, as on a card that lacks them (RADV on GFX6 and GFX7, GCN 1 and 2: Hawaii's R9 290 and 390, for one; a family's name says nothing, as R9 285 and 380 are GCN 3). The draws' 8-bit indices are then widened to 16 bits on the CPU (`u8_indices_widened` in `gpu/vk/vk_draw.cpp`; the log says `vk: 8-bit indices are widened`), as they are on those cards by default, so any GPU can test that path. An indirect draw runs copies of the records the widening read. A draw whose indices or indirect records the GPU writes before it is left out there (`vk: a draw with 8-bit indices left out`), as is one whose indices or records are outside the game's pools |
 
 ### Shaders and pipelines
 

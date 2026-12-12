@@ -139,9 +139,10 @@ fn startup_rows() -> Arc<Vec<MenuRow>> {
         let decls = crate::registry::NATIVE_MODS.iter().flat_map(|m| m.manifest().settings.iter());
         let mut shown_if = Vec::with_capacity(rows.len());
         for (r, d) in rows.iter_mut().zip(decls) {
-            let full = d.shown_if.as_deref().map(|other| {
-                if other.contains(':') { other.to_owned() } else { format!("{}:{other}", r.mod_id) }
-            });
+            let full = d
+                .shown_if
+                .as_deref()
+                .map(|other| if other.contains(':') { other.to_owned() } else { format!("{}:{other}", r.mod_id) });
             if let Some(full) = &full {
                 r.shown = on.iter().find(|(k, _)| k == full).is_none_or(|(_, v)| *v);
             }

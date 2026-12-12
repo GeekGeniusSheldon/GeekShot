@@ -76,9 +76,9 @@ export const TABS: readonly Panel[] = [
     { link: "ray_tracing_settings", opens: "ray_tracing_settings", label: "Ray tracing settings", after: "ray_tracing_preset",
       shownWith: "ray_tracing_preset", whateverValue: true,
       help: "[EXPERIMENTAL] Opens the Ray tracing settings page: ambient occlusion, sun and lamp shadows, global illumination, lantern lights and reflections, each set on its own." },
-    { link: "sim_turf_settings", opens: "sim_turf_settings", label: "Simulated turf", after: "grass_distance",
-      value: "sim_turf_actor_preset",
-      help: "Opens the Simulated turf page: the grass drawn around Link, its renderer, preset, density, reach and where it fades." },
+    { link: "sim_turf_settings", opens: "sim_turf_settings", label: "View Distance & Vegetation", after: "sun_shadow_bias",
+      value: "view_distance_preset",
+      help: "Adjust scenery, vegetation, grass and sun shadow distances." },
     { link: "fog_settings", opens: "fog_settings", label: "Volumetric Fog", after: "sim_turf_settings",
       help: "Opens the Volumetric Fog settings." },
     // (the graphics card and the headset)
@@ -138,7 +138,12 @@ export const PAGES: readonly Panel[] = [
   { key: "recordings", label: "Play recording", entries: [
     { own: "no_recordings", after: "last_recording" },
   ] },
-  { key: "sim_turf_settings", label: "Simulated turf", entries: [] },
+  { key: "sim_turf_settings", label: "View Distance & Vegetation", entries: [
+    { heading: "world", label: "World" },
+    { heading: "vegetation", label: "Vegetation" },
+    { heading: "simulated", label: "Simulated grass" },
+    { heading: "sun", label: "Shadows" },
+  ] },
   { key: "hdr_custom", label: "Customize HDR", entries: [] },
   { key: "hud_custom", label: "Customize HUD Placement", entries: [] },
   { key: "developer", label: "Developer", from: { tab: "debug", section: "developer" }, entries: [] },

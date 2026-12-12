@@ -113,8 +113,8 @@ Writing the examples found these gaps; each arrives with a later namespace ([the
   built but Preview, not yet run in the game ([what a run must show](../dev/reference/game-events.md#textshown)).
 - **A non-finite number argument.** The writes take whole numbers (`int`) only, so a mod cannot pass `NaN` or an
   infinity to a `number` parameter: misbehaving shows that check on the fake game's own `setPlayer` and `setState`.
-- **Hearts and the wallet.** rupee-rain fills to 999 rather than the wallet's size (the rupees' range stays 999:
-  `player.state().maxRupees` says the wallet), and heart containers are denied until `items.grant`
+- **Hearts and the wallet.** rupee-rain fills to the wallet's size (the rupees' range is the wallet's size, up to the Giant's Wallet's 1000:
+  `player.state().maxRupees` says it, and it waits until that is known), and heart containers are denied until `items.grant`
   ([Writes](writes.md#not-written-and-why)). Link is moved with `player.setPosition`, within his map.
 - **A Promise from `items.grant`.** It answers at once, `queued` or `known`, and the mod hears its grant arrive through
   `items.granted`, with its `mod` and `key`.

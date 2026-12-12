@@ -616,10 +616,11 @@ export function Checkbox(p: {
 /** One of `options`, by its index `value` (-1: none); onChange(index) as the player picks. With the keys and the pad
  *  Left and Right step through them (round at the ends) and A opens the list; click an arrow to step or the value to open the list. Its
  *  look is the kit's, over longshot/ui's ChoiceBase (its behaviour and its list over everything) */
-export function Choice(p: InputProps & { options: readonly string[]; value: number;
+export function Choice(p: InputProps & { options: readonly string[]; value: number; valueText?: string;
   onChange?: (index: number) => void }): UiNode {
+  const { valueText, ...input } = p;
   return (
-    <ChoiceBase {...p} style={withStyle(s.choice, p.style)}><ChoiceFace text={p.options[p.value] ?? ""} /></ChoiceBase>
+    <ChoiceBase {...input} style={withStyle(s.choice, p.style)}><ChoiceFace text={valueText ?? p.options[p.value] ?? ""} /></ChoiceBase>
   );
 }
 

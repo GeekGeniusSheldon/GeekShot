@@ -5,7 +5,7 @@ ls_test(mesh_conv SOURCES mesh_conv.cpp CUTS mesh_pass_ops INCLUDES "${REPO}/gpu
         "a slot the ring came round onto used" "the draws after a scan's stop converted before the op is recorded"
         "each op answered as the op after it" "an op past the table answered Pass")
 ls_test(mesh_conv_real SOURCES mesh_conv_real.cpp CUTS mesh_conv_real FLAGS -Wno-missing-field-initializers WARN)
-ls_test(mesh_dynamic_state SOURCES mesh_dynamic_state.cpp CUTS mesh_dyn_macro mesh_dyn_state mesh_dyn_commands mesh_dyn_snapshot FLAGS -O2)
+ls_test(mesh_dynamic_state SOURCES mesh_dynamic_state.cpp CUTS u8_restart mesh_dyn_macro mesh_dyn_state mesh_dyn_commands mesh_dyn_snapshot FLAGS -O2)
 ls_test(mesh_log_counters SOURCES mesh_log_counters.cpp CUTS mesh_log_stages mesh_log_args
         FLAGS -Wno-unused-function -Wno-unused-parameter WARN)
 ls_test(mesh_mode SOURCES mesh_mode.cpp INCLUDES "${REPO}/gpu/vk" WARN)
