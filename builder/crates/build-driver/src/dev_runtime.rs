@@ -1096,7 +1096,9 @@ mod tests {
         let vk = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../gpu/vk");
         let mut named = BTreeSet::new();
         for rel in fsx::files_under(&vk).unwrap() {
-            if !rel.extension().is_some_and(|e| e == "cpp" || e == "h" || e == "c") {
+            // (the renderer's own sources: its checks under tests/ name no file of a runtime's, and CI's rust job takes
+            // a change there for none of this crate's, scripts/ci_rust_affected.py)
+            if rel.starts_with("tests") || !rel.extension().is_some_and(|e| e == "cpp" || e == "h" || e == "c") {
                 continue;
             }
             let text = fs::read_to_string(vk.join(&rel)).unwrap_or_default();

@@ -25,6 +25,10 @@ PACKAGES = {
     "cloth": ("game/crates/cloth", [], True), "longshot-game": ("game/crates/longshot-game", ["api", "cloth"], True),
     "renhdrum": ("game/crates/renhdrum", [], False),   # (a path dependency, not a member)
     "nested": ("game/crates/api/nested", [], True),    # (a package inside another's folder)
+    "build-core": ("builder/crates/build-core", [], True), "build-compile": ("builder/crates/build-compile", ["build-core"], True),
+    "build-driver": ("builder/crates/build-driver", ["build-compile"], True), "game-sites": ("game/crates/game-sites", [], True),
+    "build-assets": ("builder/crates/build-assets", [], True), "game-files": ("builder/crates/game-files", [], True),
+    "crash": ("builder/crates/crash", [], True),
 }
 MEMBERS = {n for n, (_, _, m) in PACKAGES.items() if m}
 
@@ -57,6 +61,23 @@ class Affected(unittest.TestCase):
         self.write("builder/crates/a64/src/client.rs", '#[path = "../../../../game/crates/cloth/src/simd.rs"]\nmod simd;\n')
         self.write("builder/crates/release/src/gen.rs",
                    'include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../game/crates/guest/src/table.rs"));\n')
+        # (build-core's build script reads the switch table, as the real one does)
+        self.write("builder/crates/build-core/build.rs",
+                   'let path = manifest.join("../../../gpu/vk/switches.def");\nprintln!("cargo:rerun-if-changed={}", path.display());\n')
+        # (game-files' tests compile the host's romfs C by path, short names among them, as the real ones do)
+        self.write("builder/crates/game-files/src/romfs.rs",
+                   'let srcs = &["builder/crates/game-files/testdata/romfs_test.c", "host/zs.c", "host/romfs.c",\n'
+                   '             "host/romfs_index.c"];\nlet u = "https://example.org/a//b"; let q = \'"\';\n')
+        self.write("builder/crates/game-files/src/modules.rs",
+                   'let host = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../host/hos_svc.c"));\n')
+        # (a C/C++ check that Rust names only in comments, in the forms the real ones do: no package reads it)
+        self.write("builder/crates/build-core/src/crash_block.rs",
+                   "    /// read from outside (host/hos_crash_record.c's own code: host/tests/crash/record.cpp builds\n"
+                   "    /// it)\nfn f<'a>(x: &'a str) -> &'a str { x } /* see host/tests/crash/record.cpp /* nested */ */\n")
+        (self.root / "builder/crates/crash/examples").mkdir(parents=True, exist_ok=True)
+        self.write("builder/crates/crash/examples/record_child.rs",
+                   "//! host/tests/crash/record.cpp, whose child is host/hos_crash_record.c in a tiny program.\n"
+                   'let s = "// not a comment"; // record.cpp\n')
         self.ws = ra.Workspace(metadata(self.root), self.root)
 
     def write(self, rel, text):
@@ -90,9 +111,59 @@ class Affected(unittest.TestCase):
                   ".forgejo/workflows/ci.yml", "scripts/ci_rust_affected.py", "scripts/linux/ci_setup.sh",
                   ".config/nextest.toml"):
             self.assertEqual(self.pick("game/crates/cloth/src/lib.rs", f), (True, MEMBERS), f)
-        for f in ("gpu/vk/vk_main.c", "host/posix/main.c", "assets/longshot.png", "third_party/zstd/lib.c", "game/game.h"):
-            self.assertTrue(self.pick(f)[0], f)   # (in no package, outside the soft places)
+        for f in ("assets/longshot.png", "third_party/zstd/lib.c", "game/game.h", "builder/rt/a64_rt.c", "longshot.txt"):
+            self.assertEqual(self.pick(f), (True, MEMBERS), f)   # (in no package, outside the soft places: unknown)
         self.assertTrue(self.pick()[0])   # (no files known)
+
+    def test_the_checks_and_the_docs_select_none(self):
+        # (C/C++ checks, their cuts and CMake, the Python tests, docs: no package reads them)
+        for f in ("gpu/vk/tests/prepare/prepare_stall_watchdog.cpp", "host/tests/fs/cuts.toml", "host/tests/fs/tests.cmake",
+                  "host/tests/crash/record.cpp", "tests/CMakeLists.txt", "tests/support/check.h", "tests/py/test_x.py",
+                  "docs/dev/reference/ci.md", "docs/modding/api.md", "CONTRIBUTING.md", "gpu/PROVENANCE.md"):
+            self.assertEqual(self.pick(f), (False, set()), f)
+
+    def test_the_switch_table_selects_its_readers(self):
+        # (named by build-core's build script, and in gpu/vk, which build-compile, build-driver and game-sites walk)
+        self.assertEqual(self.pick("gpu/vk/switches.def"), (False, {"build-core", "build-compile", "build-driver"}))
+
+    def test_the_walked_folders_select_their_walkers(self):
+        for f, want in [
+            ("gpu/vk/vk_draw.cpp", {"build-compile", "build-driver", "game-sites"}),
+            ("gpu/vk/settings/upscaler.h", {"build-compile", "build-driver"}),
+            ("host/hos_main.c", {"build-compile", "build-driver", "game-sites"}),   # (build-driver: build-compile's user)
+            ("tests/support/oracles/prompts_base.h", {"build-assets"}),
+        ]:
+            self.assertEqual(self.pick(f), (False, want), f)
+
+    def test_the_compiled_host_sources_select_game_files(self):
+        # (game-files' romfs and nx tests compile these, and read hos_svc.c; zs.c's name is too short to match alone)
+        for f in ("host/zs.c", "host/romfs.c", "host/romfs_index.c", "host/hos_svc.c", "host/romfs.h", "host/posix/unistd.h"):
+            self.assertIn("game-files", self.pick(f)[1], f)
+        self.assertEqual(self.pick("host/zs.c"), (False, {"game-files", "build-compile", "build-driver", "game-sites"}))
+
+    def test_names_in_comments_are_not_reads(self):
+        self.assertEqual(self.pick("host/tests/crash/record.cpp"), (False, set()))
+        text = ra.without_comments('let a = "x // y"; // gone\n/// gone\n//! gone\n/* gone /* gone */ gone */ let c = \'"\';'
+                                   ' fn f<\'a>() {} let r = r#"kept "// kept"#; let e = \'\\\'\'; let g = "kept";')
+        self.assertNotIn("gone", text)
+        self.assertEqual(text.count("kept"), 3, text)
+        # (a raw C string with a quote and // in it: what follows on the line is still code)
+        text = ra.without_comments('let c = cr#"a " // b"#; let p = "host/zs.c"; // gone')
+        self.assertIn('"host/zs.c"', text)
+        self.assertNotIn("gone", text)
+
+    def test_no_deps_metadata(self):
+        # (cargo metadata --no-deps: no resolve, the members' path dependencies give who uses whom)
+        meta = metadata(self.root)
+        by_name = {p["name"]: p for p in meta["packages"]}
+        for n, (_, deps, _) in PACKAGES.items():
+            by_name[n]["dependencies"] = [{"name": d, "path": str(self.root / PACKAGES[d][0])} for d in deps]
+        del meta["resolve"]
+        meta["packages"] = [p for p in meta["packages"] if p["name"] in MEMBERS]
+        ws = ra.Workspace(meta, self.root)
+        self.assertEqual(ra.affected(ws, ["game/crates/guest/src/lib.rs"])[:2],
+                         (False, {"guest", "api", "modtool", "longshot-game"}))
+        self.assertTrue(ra.affected(ws, ["game/crates/renhdrum/src/lib.rs"])[0])   # (no member's folder: whole)
 
     def test_the_outputs(self):
         self.assertEqual(ra.outputs(False, {"modtool", "api", "cloth"}),
@@ -134,9 +205,11 @@ class Workflow(unittest.TestCase):
         for st in writes:
             # (main's, or a pull request's own on a runner that had none of main's: success() either way)
             if "github.event_name == 'pull_request'" in st:
-                self.assertIn("if: ${{ success() && github.event_name == 'pull_request' && steps.cargo-cache.outputs.cache-matched-key == '' }}", st, st[:200])
+                self.assertIn("if: ${{ success() && github.event_name == 'pull_request' && matrix.part == 1 && steps.cargo-cache.outputs.cache-matched-key == '' }}", st, st[:200])
             else:
                 self.assertIn("if: ${{ success() && needs.plan.outputs.save == 'true'", st, st[:200])
+            if "matrix" in job("rust") and st in job("rust"):   # (the rust job's two parts: part 1 alone writes)
+                self.assertIn("matrix.part == 1 && ", st, st[:200])
 
     def test_the_rust_job(self):
         rust, quick = job("rust"), job("quick")
@@ -148,6 +221,22 @@ class Workflow(unittest.TestCase):
             self.assertIn(n, rust)
         self.assertNotIn("cargo nextest run --profile ci -p ", rust.replace("cargo nextest run --profile ci -p modtool", ""))
         self.assertNotIn("cargo clippy", rust)   # (the workspace is checked once a push, by quick)
+        # (two parts: the workspace's tests and the single checks in part 1, modtool's in part 2)
+        self.assertIn("      matrix:\n        part: [1, 2]\n", rust)
+        self.assertIn('if [ "$PART" = 2 ]; then', rust)
+        for step in ("The generated files", "Doc tests", "The content library without its runtime",
+                     "The cloth kernels at x86-64-v2 and x86-64", "The synthetic game, end to end"):
+            st = re.search(r"- name: %s\n        if: (.*)" % re.escape(step), rust).group(1)
+            self.assertIn("matrix.part == 1", st, step)
+        self.assertIn("name: rust-${{ matrix.part }}-logs-", rust)
+        # (part 2 learns whether modtool is affected before any setup, and sets up nothing when it is not)
+        idle = rust.index("- name: Whether part 2 has anything to do")
+        self.assertIn("python3 -I scripts/ci_rust_affected.py --no-deps --files-from", rust[idle:idle + 2000])
+        for step in ("The shared build cache", "Restore the workspace's cargo cache", "The generated shaders",
+                     "The packages to test"):
+            at = rust.index("- name: %s\n" % step)
+            self.assertLess(idle, at, step)
+            self.assertIn("steps.idle.outputs.idle != 'true'", rust[at:rust.index("\n      - ", at + 1)], step)
         self.assertNotIn("cargo check", quick)
         self.assertIn("cargo clippy --workspace --exclude modtool --all-targets --locked -- -D warnings", quick)
         self.assertIn("cargo clippy -p modtool --all-targets --locked -- -D warnings", quick)

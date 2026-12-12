@@ -1454,9 +1454,19 @@ fn examples() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../docs/modding/examples")
 }
 
-/// Every example mod's own tests, on the fake game: each must pass.
-#[test]
-fn every_example_passes_its_tests() {
+/// The tests the examples' own tests and the other system mods' are split into, by the mod (the `k`th of the sorted
+/// folders in shard `k % n`): one game runs at a time in a process, so the mods of one test ran one after another, and
+/// that test was the slowest of all.
+const EXAMPLE_SHARDS: usize = 6;
+const SYSTEM_MOD_SHARDS: usize = 6;
+
+/// Of `dirs`, shard `i`'s of `n` (the `k`th in shard `k % n`).
+fn shard_of(dirs: Vec<PathBuf>, i: usize, n: usize) -> Vec<PathBuf> {
+    dirs.into_iter().enumerate().filter(|(k, _)| k % n == i).map(|(_, d)| d).collect()
+}
+
+/// Every example mod's own tests, on the fake game, shard `i` of [`EXAMPLE_SHARDS`] of them: each must pass.
+fn every_example_passes_its_tests(i: usize) {
     let mut dirs: Vec<PathBuf> = std::fs::read_dir(examples())
         .expect("the examples")
         .flatten()
@@ -1465,6 +1475,7 @@ fn every_example_passes_its_tests() {
         .collect();
     dirs.sort();
     assert!(dirs.len() >= 30, "the examples: {dirs:?}");
+    let dirs = shard_of(dirs, i, EXAMPLE_SHARDS);
     // (beside the other tests: an example's tests that time their script CPU are TIMED's, run alone by
     // every_example_passes_its_timed_tests; a read of cpuScale here fails: each example's thread refuses it. The examples
     // run side by side, a thread each, as every_system_mod_passes_its_tests runs the system mods: a run's state is its
@@ -1633,7 +1644,7 @@ fn system_mod_timed_tests_pass(name: &str) {
 /// not by count: a slow test dealt into a shard with its share of the others made that shard the slowest test of all.
 /// A test missing here only unbalances the shards, it never drops out of them.
 const SHARD_COST: [(&str, &str, u32); 14] = [
-    ("menu", "search: finds mods and what they hold", 13_000),
+    ("menu", "search: finds mods and what they hold", 2_500),
     ("menu", "every tab and page: the keys light a labelled row whole", 6_000),
     ("menu", "a section's title clicked toggles it", 3_300),
     ("menu", "compact: the card is a quarter of the screen wide", 3_300),
@@ -1730,10 +1741,9 @@ fn the_shards_by_cost_cover_each_test_once() {
     assert!(of[1..].iter().all(|&s| s != of[0]), "{of:?}");
 }
 
-/// Every other system mod's own tests (`game/mods/<mod>/test/`), on the fake game, side by side: each must pass (tests
-/// that need the real game are skipped).
-#[test]
-fn every_system_mod_passes_its_tests() {
+/// Every other system mod's own tests (`game/mods/<mod>/test/`), on the fake game, side by side, shard `i` of
+/// [`SYSTEM_MOD_SHARDS`] of them: each must pass (tests that need the real game are skipped).
+fn every_system_mod_passes_its_tests(i: usize) {
     let mut dirs: Vec<PathBuf> = std::fs::read_dir(system_mods())
         .expect("game/mods")
         .flatten()
@@ -1747,6 +1757,7 @@ fn every_system_mod_passes_its_tests() {
         assert!(dirs.iter().any(|d| d.ends_with(name)), "{name}: no game/mods/{name}/test (COST_TIMED)");
     }
     dirs.retain(|d| !COST_TIMED.iter().any(|(n, _)| d.ends_with(n)));
+    let dirs = shard_of(dirs, i, SYSTEM_MOD_SHARDS);
     let failed: Vec<String> = std::thread::scope(|scope| {
         let handles: Vec<_> = dirs
             .iter()
@@ -1825,6 +1836,31 @@ shards! {
     the_progress_passes_its_tests_0: "progress", 0;
 }
 
+/// The examples' and the other system mods' shards, a test each.
+macro_rules! mod_shards {
+    ($($test:ident: $f:ident, $i:literal;)*) => {$(
+        #[test]
+        fn $test() {
+            $f($i);
+        }
+    )*};
+}
+
+mod_shards! {
+    every_example_passes_its_tests_0: every_example_passes_its_tests, 0;
+    every_example_passes_its_tests_1: every_example_passes_its_tests, 1;
+    every_example_passes_its_tests_2: every_example_passes_its_tests, 2;
+    every_example_passes_its_tests_3: every_example_passes_its_tests, 3;
+    every_example_passes_its_tests_4: every_example_passes_its_tests, 4;
+    every_example_passes_its_tests_5: every_example_passes_its_tests, 5;
+    every_system_mod_passes_its_tests_0: every_system_mod_passes_its_tests, 0;
+    every_system_mod_passes_its_tests_1: every_system_mod_passes_its_tests, 1;
+    every_system_mod_passes_its_tests_2: every_system_mod_passes_its_tests, 2;
+    every_system_mod_passes_its_tests_3: every_system_mod_passes_its_tests, 3;
+    every_system_mod_passes_its_tests_4: every_system_mod_passes_its_tests, 4;
+    every_system_mod_passes_its_tests_5: every_system_mod_passes_its_tests, 5;
+}
+
 /// Every shard of COST_TIMED is a test above: a mod's shards can't grow unseen past its tests.
 #[test]
 fn every_shard_is_a_test() {
@@ -1832,6 +1868,17 @@ fn every_shard_is_a_test() {
     for (name, n) in COST_TIMED {
         let ours = src.matches(&format!(": \"{name}\", ")).count();
         assert_eq!(ours, n, "{name}: {n} shards in COST_TIMED, {ours} in shards!");
+    }
+    for (f, n) in
+        [("every_example_passes_its_tests", EXAMPLE_SHARDS), ("every_system_mod_passes_its_tests", SYSTEM_MOD_SHARDS)]
+    {
+        // (each of the shards 0..n registered once: a shard missing or twice drops its mods' tests unseen)
+        let ours = src.matches(&format!(": {f}, ")).count();
+        assert_eq!(ours, n, "{f}: {n} shards, {ours} in mod_shards!");
+        for i in 0..n {
+            let at = src.matches(&format!(": {f}, {i};")).count();
+            assert_eq!(at, 1, "{f}: shard {i} {at} times in mod_shards!");
+        }
     }
 }
 

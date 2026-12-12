@@ -1474,7 +1474,7 @@ export default {
     const type = async (text: string) => {
       // (from whichever tab is shown: its page's search)
       game.ui.change(input(game, "@search"), text);
-      for (let i = 0; i < 400 && (shows(game, "Searching…") || i < 120); i++)
+      for (let i = 0; i < 400 && (i < 120 || shows(game, "Searching…")); i++)
         await game.frames(1);
       await drawn(game);
     };

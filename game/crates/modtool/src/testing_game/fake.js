@@ -382,7 +382,46 @@
     const info = call("info");
     // (UI's helpers: a target is a node (as tree() and find() give it), a node id or a text shown; each acts as the
     //  player at a present of its own)
+    // (the UI tree, parsed once per change: ui.tree's text is compared with the last one's, and only a different text
+    //  is parsed again, once a helper needs it (tree() parses its own copy alone), so a read after any frame, input,
+    //  reload or start sees the tree as it is now. The parsed tree and the nodes walked from it are frozen and shared
+    //  between queries; tree() and nodes() hand out copies, as before)
+    let treeText = null, treeRoots = null, treeWalks = new Map();
+    const freeze = (x) => {
+      if (x && typeof x === "object" && !Object.isFrozen(x)) {
+        for (const v of Object.values(x))
+          freeze(v);
+        Object.freeze(x);
+      }
+      return x;
+    };
+    const uiTreeText = () => {
+      const t = native.fake("ui.tree", "null");
+      if (t.charCodeAt(0) === 33)
+        throw new Error(t.slice(1));
+      if (t !== treeText) {
+        treeRoots = null;
+        treeText = t;
+        treeWalks = new Map();
+      }
+      return t;
+    };
+    const uiRoots = () => {
+      const t = uiTreeText();
+      if (treeRoots === null)
+        treeRoots = freeze(JSON.parse(t));
+      return treeRoots;
+    };
     const uiNodes = (surface) => {
+      const roots = uiRoots();
+      let walked = treeWalks.get(surface);
+      if (!walked) {
+        walked = freeze(uiWalk(roots, surface));
+        treeWalks.set(surface, walked);
+      }
+      return walked.map((n) => ({ ...n }));
+    };
+    const uiWalk = (roots, surface) => {
       const out = [];
       const walk = (n, r, parent) => {
         if (!n || n.hidden)   // (a tab's panel not shown, a Box of display "none": what is in it)
@@ -392,7 +431,7 @@
         for (const c of n.children ?? [])
           walk(c, r, n.id);
       };
-      for (const r of call("ui.tree"))
+      for (const r of roots)
         if (!r.closed && (surface === undefined || r.surface === surface))
           walk(r.node, r, 0);
       return out;
@@ -538,7 +577,7 @@
     };
     let debugKey = null;   // (the Open debug page key the test set, game.ui.setDebugKey)
     const uiDebug = (mod) => {
-      const r = call("ui.tree").find((x) => x.surface === "debug" && (mod === undefined ? true : x.modId === mod));
+      const r = uiRoots().find((x) => x.surface === "debug" && (mod === undefined ? true : x.modId === mod));
       if (!r)
         return null;
       const h = call("ui.hosted");
@@ -546,7 +585,7 @@
         open: h !== null && h.mod === r.mod && h.root === r.root };
     };
     const ui = Object.freeze({
-      tree: () => call("ui.tree"),
+      tree: () => JSON.parse(uiTreeText()),
       /** Every node of the roots shown (a surface's alone, when given), depth first, each with its mod, root, surface and
        *  parent's id. */
       nodes: (surface) => uiNodes(surface),

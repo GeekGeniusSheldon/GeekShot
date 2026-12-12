@@ -24,6 +24,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -37,8 +38,12 @@ CTEST_LISTED = r"^\s*\d+ - (\S+) \(([^)]*)\)"
 TOOL_TEXT = {"encoding": "utf-8", "errors": "replace"}
 
 
+SAY_LOCK = threading.Lock()   # (the parts run side by side: one's block of lines at a time)
+
+
 def say(*a):
-    print(*a, flush=True)
+    with SAY_LOCK:
+        print(*a, flush=True)
 
 
 def which(*names):
@@ -585,20 +590,32 @@ def run_rust(a, results):
         codes.append(subprocess.run([cargo, "llvm-cov", "report", "--html", "--output-dir", str(out)], cwd=ROOT).returncode)
         return result("Rust cov", "FAIL" if any(codes) else "ok", str(out / "html" / "index.html"))
     nextest = which("cargo-nextest")
-    run = [cargo, "nextest" if nextest else "test", *(["run"] if nextest else []), "--locked", "--no-fail-fast"]
+    # (nextest's profile fast, .config/nextest.toml: a debug build's, the timed tests beside the rest)
+    run = [cargo, *(["nextest", "run", "--profile", "fast"] if nextest else ["test"]), "--locked", "--no-fail-fast"]
     # (a filter that matches none of a group's tests is no failure: --no-tests=warn; the count says whether any ran)
     filt = (["--no-tests=warn", "-E", "test(/%s/)" % a.R] if nextest else ["--", a.R]) if a.R else []
     cmds = [run + g + filt for g in groups]
+    # (crash's redaction timing check, a wall-clock bound: the other cargo runs' processes beside it would load the
+    # machine, so it is left out of the workspace's run and runs in the suite's alone phase, once every part has ended:
+    # timed_alone below. nextest's -E filters add up, so one expression)
+    alone = []
+    if nextest and "crash" in rest:
+        timing = "package(crash) & test(=redact::tests::a_hundred_thousand_lines_a_second_are_cheap)"
+        mine = "test(/%s/)" % a.R if a.R else "all()"
+        cmds[0] = run + groups[0] + ["--no-tests=warn", "-E", "(%s) & not (%s)" % (mine, timing)]
+        alone = [run + ["-p", spec["crash"], "--no-tests=warn", "-E", "(%s) & (%s)" % (mine, timing)]]
     # (nextest runs no doc tests; only the crates that may hold one: rustdoc on every crate took longer than the tests)
     docs = [x for p in members if p["name"] in rest and has_doc_tests_in(p) for x in ("-p", spec[p["name"]])]
     if docs:
         cmds.append([cargo, "test", "--doc", "--locked", "--no-fail-fast"] + docs + (["--", a.R] if a.R else []))
     bad, ran = [], 0
-    for c in cmds:
-        code, n = cargo_run(c)
-        ran += n
-        if code:
-            bad.append(" ".join(c[1:]))
+    # (side by side: the workspace's tests, modtool's and the doc tests each leave cores idle at their ends, and a warm
+    # build takes cargo's lock for moments only)
+    with concurrent.futures.ThreadPoolExecutor(len(cmds) or 1) as pool:
+        for c, (code, n) in zip(cmds, pool.map(lambda c: cargo_run(c, together=len(cmds) > 1), cmds)):
+            ran += n
+            if code:
+                bad.append(" ".join(c[1:]))
     # (longshot-game's build script uses `content` with default-features = false: the formats alone, no host-sys. A
     # module always built may not name one behind `runtime` (layers, merge, restbl, texts): #3762 did, and every build
     # from source stopped in that build script (#3769). The tests above build it with `runtime`; this builds it without.)
@@ -615,21 +632,43 @@ def run_rust(a, results):
     else:
         result("Rust", "ok", "%d tests in %d cargo runs" % (ran, len(cmds)))
 
+    def timed_alone():   # (main's alone phase: nothing else runs now)
+        t1, bad1, n1 = time.time(), [], 0
+        for c in alone:
+            code, n = cargo_run(c)
+            n1 += n
+            if code:
+                bad1.append(" ".join(c[1:]))
+        # (none when -R left it out: a strict run that selects no test still fails)
+        status = "FAIL" if bad1 else "ok" if n1 else "none"
+        results.append(("Rust alone", status, time.time() - t1,
+                        "failed: " + "; ".join(bad1) if bad1 else "%d test, the crash timing check" % n1 if n1
+                        else "no test selected"))
+    return timed_alone if alone else None
 
-def cargo_run(cmd):
-    """Run a cargo test or nextest command, its output shown as it comes: (exit status, the tests it ran)"""
+
+def cargo_run(cmd, together=False):
+    """Run a cargo test or nextest command: (exit status, the tests it ran). Its output is shown as it comes, or, run
+    together with others (together), whole once it ends, so two runs' lines don't mix"""
     p = subprocess.Popen(cmd, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **TOOL_TEXT)
-    ran = 0
+    ran, kept = 0, []
     for line in p.stdout:
-        sys.stdout.write(line)
+        if together:
+            kept.append(line)
+        else:
+            sys.stdout.write(line)
         m = re.search(r"Summary \[.*?\]\s+(\d+) tests? run", line)   # (nextest's)
         if m:
             ran += int(m.group(1))
         m = re.search(r"test result: \w+\. (\d+) passed; (\d+) failed", line)   # (cargo test's, per binary)
         if m:
             ran += int(m.group(1)) + int(m.group(2))
+    code = p.wait()
+    if together:
+        with SAY_LOCK:
+            sys.stdout.write("---- %s ----\n%s" % (" ".join(cmd[1:]), "".join(kept)))
     sys.stdout.flush()
-    return p.wait(), ran
+    return code, ran
 
 
 RUST_FENCE_WORDS = {"rust", "ignore", "should_panic", "no_run", "compile_fail", "test_harness", "standalone_crate",
@@ -740,7 +779,7 @@ def main():
             later = [f.result() for f in [pool.submit(part) for part in parts]]
         for finish in filter(callable, later):   # (the alone checks: nothing else runs now)
             finish()
-        order = ["C/C++ build", "C/C++", "coverage", "Python", "Rust", "Rust cov"]
+        order = ["C/C++ build", "C/C++", "coverage", "Python", "Rust", "Rust alone", "Rust cov"]
         results.sort(key=lambda r: order.index(r[0]) if r[0] in order else len(order))
     left = sorted(untracked() - before) if before is not None else []
     if left:   # (a check wrote into the checkout: it must use TempDir or the build folder)

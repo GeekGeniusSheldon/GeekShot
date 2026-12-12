@@ -5,6 +5,7 @@
 #include "source_text.h"
 #include "gpu/vk/pcache_stamp.h"
 #include "gpu/vk/pipeline_cache_file.h"
+#include <chrono>
 #include <regex>
 static std::string own_file(const char* source) {
     std::smatch m;
@@ -31,6 +32,10 @@ TEST_CASE("a new translator drops its files and keeps FSR 4's; cut-short saves a
     CHECK(there(dir + own));
     for (const std::string& name : {own, own_file("gpu/vk/vk_xess.cpp")}) {
         put(dir + name + ".tmp-123-4");
+        // (an hour old: the sweep takes a file whose time is not after its now, and a file's time, from the file
+        // system's coarse clock, can be a second ahead of that now at a second's turn)
+        std::filesystem::last_write_time(dir + name + ".tmp-123-4",
+                                         std::filesystem::file_time_type::clock::now() - std::chrono::hours(1));
         mkwvk::PipelineCacheFile::cleanup_temporaries(dir, 0);
         CHECK(!there(dir + name + ".tmp-123-4"));
     }

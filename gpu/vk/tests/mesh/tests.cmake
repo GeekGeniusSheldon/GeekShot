@@ -18,7 +18,7 @@ ls_test(rdna2_mesh_only_linux SOURCES rdna2_mesh_only.cpp CUTS mesh_uses_fallbac
 # (batch 22: actor turf's private lists: made larger by the IR pass, kept at the game's size, within the group limits)
 ls_test(sim_turf_pools SOURCES sim_turf_pools.cpp NO_DOCTEST CUTS sim_turf_pools LIBS ls_recompiler_ir
         INCLUDES "${REPO}/gpu/vk/compat" "${REPO}/gpu/compat" "${REPO}/gpu/vk/eden"
-        DEFINES MKWVK_INCLUDES=2 _CRT_SECURE_NO_WARNINGS)
+        DEFINES MKWVK_INCLUDES=2 _CRT_SECURE_NO_WARNINGS NEEDS spirv_headers)
 ls_test(sim_turf_floor SOURCES sim_turf_floor.cpp CUTS turf_private_types turf_growth INCLUDES "${REPO}/gpu/vk")
 ls_test(sim_turf_group_limit SOURCES sim_turf_group_limit.cpp CUTS turf_group_limit turf_mesh_query INCLUDES "${REPO}/gpu/vk"
         FLAGS -Wall -Wextra)

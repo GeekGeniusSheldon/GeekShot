@@ -4,10 +4,10 @@
 #     third-party parts and the guide screenshots; the website's build and checks, whose dist/ is the pull request's
 #     preview (MagicBeanAdmin/Release's longshot-website-preview.yml); quick (rustfmt, clippy, the Python tools' tests)
 #   Full (a pull request that is not WIP; main): build (the generated shaders, longshot-builder, crash's record_child and
-#     the tests' libraries, built once, kept as the artifact build-<commit>), then rust (the generated files, cargo
-#     nextest), windows-compile (the host's C and the renderer's for Windows, with llvm-mingw, compile only), the
+#     the tests' libraries, built once, kept as the artifact build-<commit>), then rust (two parts at once: the
+#     generated files and cargo nextest of the workspace, and modtool's), windows-compile (the host's C and the renderer's for Windows, with llvm-mingw, compile only), the
 #     renderer built alone for Linux (compile --only renderer), and the game-free checks (tests/test.py: every C/C++
-#     check and the Python tools' tests, one job). A pull request's Full runs the Rust packages its files are in and the
+#     check in tests-cpp, the Python tools' tests in tests-py, at once). A pull request's Full runs the Rust packages its files are in and the
 #     ones that depend on them (scripts/ci_rust_affected.py); main runs all
 #   Main (a push to main, or a run by hand that asks for it): Full, and the renderer for Windows and with AMD FSR 4 on
 #     both, every check's must-fail variants (tests/test.py --mutants), the builder end to end on a synthetic game, the
@@ -377,9 +377,9 @@ jobs:
         if: ${{ !cancelled() }}
         run: scripts/ci_cache.sh stats
       # (the Python tools' tests: seconds, so every push runs them, each module in a process of its own as test.py
-      # runs them. All but the lifter semantics check, which needs a built longshot-builder: Full's tests job runs it
+      # runs them. All but the lifter semantics check, which needs a built longshot-builder: Full's tests-py job runs it
       # (and every module again) with the builder it builds and its own cache of compiled modules. The C/C++ checks
-      # are the tests job's too)
+      # are the tests-cpp job's)
       - name: The Python tools' tests
         if: ${{ !cancelled() }}
         run: |
@@ -535,10 +535,18 @@ jobs:
   # data, from the tests' own build. The tests again in release are main's job rust-release. build-compile's compile_link test compiles and links with clang and ld.lld, a64's
   # llvm_mc test compares the decoder with llvm-mc: both fail when their tool is missing (LONGSHOT_NO_CLANG=1 skips
   # them, never here); the image has the distribution's clang, lld and llvm-mc)
+  # (two runners at once: part 1 the workspace but modtool (its tests, doc tests and the single checks below), part 2
+  # modtool alone (its own invocation, as quick's clippy: a build of its own features). Each compiles only its own
+  # tests' crates, from the same caches; main's cargo caches are saved by part 1 alone, which builds modtool's tests
+  # too for them, so two saves never race; both write the shared build cache)
   rust:
-    name: Rust (cargo nextest, end to end on main)
+    name: Rust ${{ matrix.part }}/2 (cargo nextest, ${{ matrix.part == 1 && 'the workspace, end to end on main' || 'modtool' }})
     needs: plan
     if: needs.plan.outputs.tier != 'fast' && needs.plan.outputs.passthrough != 'true' && needs.plan.outputs.code == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
     runs-on: ci
     enable-openid-connect: true   # (Forgejo's job token: what writes the shared build cache)
     env:
@@ -575,18 +583,40 @@ jobs:
       - name: The tools (no CI image for this commit yet)
         if: needs.plan.outputs.checks_ready != 'true'
         run: scripts/linux/ci_setup.sh --github-env --image checks
+      # (part 2 runs modtool's tests alone: whether a ready pull request affects modtool, learnt first from cargo's
+      # metadata of the workspace's members (--no-deps: nothing downloaded, no cache needed; as much as the full
+      # metadata selects, or more). Not affected: the job has nothing to do, and no cache, build cache or shaders are
+      # set up for it. Part 1, main, a run by hand, a merge base not found: never idle)
+      - name: Whether part 2 has anything to do
+        id: idle
+        if: ${{ matrix.part == 2 && github.event_name == 'pull_request' && needs.plan.outputs.tier == 'full' }}
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          ORIGIN: ${{ github.server_url }}/${{ github.repository }}
+        run: |
+          set -euo pipefail
+          files="$RUNNER_TEMP/changed-files-part2"
+          if ! merge_base=$(scripts/ci_merge_base.sh "$ORIGIN" "$BASE"); then exit 0; fi
+          git diff --name-only --no-renames -z "$merge_base" HEAD > "$files"
+          modtool=$(env -u GITHUB_OUTPUT python3 -I scripts/ci_rust_affected.py --no-deps --files-from "$files" | sed -n 's/^modtool=//p')
+          if [ "$modtool" = false ]; then
+            echo "modtool is not affected: nothing to do in part 2"
+            echo "idle=true" >> "$GITHUB_OUTPUT"
+          fi
       # (the shared build cache, ci-cache.magicbean.dev: a push to main writes it with the job's OIDC token, fetched
       # here, right before the compiles; every other run reads it with its runner's token: scripts/ci_cache.sh)
       - name: The shared build cache
+        if: ${{ steps.idle.outputs.idle != 'true' }}
         env:
           CI_CACHE_WRITE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         run: scripts/ci_cache.sh setup sccache
       # (the workspace's dev builds, its own crates too, dated back as in quick: the tests', and on main the build job's
       # (longshot-builder, record_child), so that its next runs find them. Written by every push to main, an entry per
       # commit; a run restores main's newest for the same lock, else for the same Rust. The build, windows-compile and
-      # tests jobs read it)
+      # tests-cpp and tests-py jobs read it)
       - name: Restore the workspace's cargo cache
         id: cargo-cache
+        if: ${{ !(github.event_name == 'push' && env.CI_CACHE_SCCACHE_WRITES == 'true') && steps.idle.outputs.idle != 'true' }}
         uses: https://github.com/actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -599,10 +629,28 @@ jobs:
             cargo-dev-${{ needs.plan.outputs.rust }}-
             cargo-dev-pr${{ github.event.pull_request.number }}-${{ needs.plan.outputs.rust }}-
       - name: The cached build's unchanged files dated back
+        if: ${{ !(github.event_name == 'push' && env.CI_CACHE_SCCACHE_WRITES == 'true') && steps.idle.outputs.idle != 'true' }}
         run: python3 -I scripts/ci_source_times.py apply target
+      # (main's run, when it writes the shared build cache, compiles every crate, each a hit or a write there: a crate
+      # cargo finds already built in this runner's target never reaches that cache, and a pull request on another
+      # runner then misses it. So no target is restored (the two steps above skipped), only cargo's downloads, an entry
+      # of their own per lock; the target saved below is whole, for the jobs that read it. Without the cache written
+      # (sccache not set up, no job token) the target is restored as on any run)
+      - name: On main, every compile through the shared build cache (cargo's downloads alone)
+        id: cargo-registry
+        if: ${{ github.event_name == 'push' && env.CI_CACHE_SCCACHE_WRITES == 'true' }}
+        uses: https://github.com/actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            /opt/cargo/registry/index
+            /opt/cargo/registry/cache
+          key: cargo-registry-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            cargo-registry-
       # (Longshot's own shaders compiled into gen/shaders/ with the pinned glslang: nothing compiled is checked in,
       # builder/crates/gen-shaders)
       - name: The generated shaders
+        if: ${{ steps.idle.outputs.idle != 'true' }}
         run: |
           scripts/ci_shaders.sh
           python3 -I scripts/ci_source_times.py apply target
@@ -612,6 +660,7 @@ jobs:
       # not found: the whole workspace)
       - name: The packages to test
         id: affected
+        if: ${{ steps.idle.outputs.idle != 'true' }}
         env:
           AFFECTED: ${{ github.event_name == 'pull_request' && needs.plan.outputs.tier == 'full' }}
           BASE: ${{ github.event.pull_request.base.sha }}
@@ -629,12 +678,12 @@ jobs:
       # from the mod API's schema (docs/modding/api-schema.md), ffi-gen's game/game.h and host-sys's ffi.rs
       # (docs/dev/reference/ffi.md))
       - name: The generated files
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part == 1 }}
         run: |
           cargo run -q -p schema-gen --locked -- --check
           cargo run -q -p ffi-gen --locked -- --check
       # (each test in a process of its own, the crates' tests at once; nextest runs no doc test, so cargo test --doc
-      # does. modtool apart, as quick's clippy. A pull request's packages are a filterset over the whole workspace's
+      # does. modtool apart, as quick's clippy: part 2's. A pull request's packages are a filterset over the whole workspace's
       # build, not `-p`: the build is the one main cached (the same features unified over the same packages), so the
       # packages it does not test are no compile, and nothing is built with features main never tested)
       - name: cargo nextest
@@ -643,38 +692,40 @@ jobs:
           WHOLE: ${{ steps.affected.outputs.whole }}
           FILTER: ${{ steps.affected.outputs.filter }}
           MODTOOL: ${{ steps.affected.outputs.modtool }}
+          PART: ${{ matrix.part }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/logs"
           exec > >(tee "$RUNNER_TEMP/logs/nextest.log") 2>&1
-          # (the workspace's JUnit report kept before modtool's run writes over it, failed or not)
-          # (none from a cached build's last run: a run that writes none leaves none)
-          keep() { mv target/nextest/ci/junit.xml "$RUNNER_TEMP/logs/junit-$1.xml" 2>/dev/null || true; }
+          # (the part's JUnit report kept, failed or not; none from a cached build's last run: a run that writes none
+          # leaves none)
+          name=$([ "$PART" = 1 ] && echo workspace || echo modtool)
           rm -f target/nextest/ci/junit.xml
-          trap 'keep last' EXIT
-          if [ "$WHOLE" = true ]; then
+          trap 'mv target/nextest/ci/junit.xml "$RUNNER_TEMP/logs/junit-$name.xml" 2>/dev/null || true' EXIT
+          if [ "$PART" = 2 ]; then
+            if [ "$MODTOOL" = true ]; then cargo nextest run --profile ci -p modtool --locked --no-fail-fast
+            else echo "modtool is not affected"; fi
+          elif [ "$WHOLE" = true ]; then
             cargo nextest run --profile ci --workspace --exclude modtool --locked --no-fail-fast
           elif [ -n "$FILTER" ]; then
             cargo nextest run --profile ci --workspace --exclude modtool --locked --no-fail-fast --no-tests=warn -E "$FILTER"
           else
             echo "no package but modtool's to test"
           fi
-          keep workspace
-          if [ "$MODTOOL" = true ]; then cargo nextest run --profile ci -p modtool --locked --no-fail-fast; fi
       # (the whole workspace's, when any package is tested: 34 doc tests, a few seconds once the libraries are built,
       # and `-p` would unify the features anew and compile again what main's cache has)
       - name: Doc tests
-        if: ${{ !cancelled() && steps.affected.outcome == 'success' && (steps.affected.outputs.whole == 'true' || steps.affected.outputs.filter != '') }}
+        if: ${{ !cancelled() && matrix.part == 1 && steps.affected.outcome == 'success' && (steps.affected.outputs.whole == 'true' || steps.affected.outputs.filter != '') }}
         run: cargo test --doc --workspace --exclude modtool --locked
       # (the content library alone, as longshot-game's build script uses it: no runtime feature, so a runtime-only
       # import in it fails here, #3762 / #3769; tests/test.py's Rust part runs the same)
       - name: The content library without its runtime
-        if: ${{ !cancelled() && steps.affected.outcome == 'success' && (steps.affected.outputs.whole == 'true' || steps.affected.outputs.filter != '') }}
+        if: ${{ !cancelled() && matrix.part == 1 && steps.affected.outcome == 'success' && (steps.affected.outputs.whole == 'true' || steps.affected.outputs.filter != '') }}
         run: cargo check -p content --no-default-features --lib --locked
       # (the cloth's kernels at the levels a build from source compiles them for on a CPU without x86-64-v3: their
       # SSE4.1 forms without FMA and AVX2 (an Ivy Bridge's x86-64-v2), and their SSE2 forms (x86-64), #3439)
       - name: The cloth kernels at x86-64-v2 and x86-64
-        if: ${{ !cancelled() && steps.affected.outputs.cloth == 'true' }}
+        if: ${{ !cancelled() && matrix.part == 1 && steps.affected.outputs.cloth == 'true' }}
         run: |
           LONGSHOT_CLOTH_CPU=x86-64-v2 cargo test -p cloth --locked
           LONGSHOT_CLOTH_CPU=x86-64 cargo test -p cloth --locked
@@ -682,25 +733,22 @@ jobs:
       # tools/ in this job: build-driver's tools/mod.rs takes the PATH's), which targets AArch64, with the image's lld;
       # LONGSHOT_E2E=1 makes a missing one a failure, not a skip)
       - name: The synthetic game, end to end
-        if: ${{ !cancelled() && needs.plan.outputs.tier == 'main' }}
+        if: ${{ !cancelled() && matrix.part == 1 && needs.plan.outputs.tier == 'main' }}
         env:
           LONGSHOT_E2E: '1'
         run: cargo nextest run --workspace --exclude modtool --locked --test end_to_end --run-ignored only --no-capture
-      - name: The shared build cache's statistics (sccache)
-        if: ${{ !cancelled() }}
-        run: scripts/ci_cache.sh stats
       # (where the job's time went: the 25 slowest tests, from nextest's report)
       - name: The slowest tests
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.idle.outputs.idle != 'true' }}
         run: |
           mkdir -p "$RUNNER_TEMP/logs"
           python3 -I scripts/ci_slowest_tests.py "$RUNNER_TEMP"/logs/junit*.xml | tee "$RUNNER_TEMP/logs/slowest.txt" || true
       # (the job's output, its slowest tests and its JUnit reports, kept on every run: the forge's API gives no job log)
       - name: The logs
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.idle.outputs.idle != 'true' }}
         uses: https://data.forgejo.org/forgejo/upload-artifact@16871d9e8cfcf27ff31822cac382bbb5450f1e1e   # v4 (as website's)
         with:
-          name: rust-logs-${{ github.sha }}
+          name: rust-${{ matrix.part }}-logs-${{ github.sha }}
           path: |
             ${{ runner.temp }}/logs
           retention-days: 7
@@ -709,15 +757,23 @@ jobs:
       # the workspace's tests, so they are outputs of their own. After the tests, in this job's time, so neither job
       # builds the workspace's dependencies twice from a cold cache; a no-op once warm)
       - name: The build and tests jobs' builds, for the cache
-        if: ${{ success() && needs.plan.outputs.save == 'true' && steps.cargo-cache.outputs.cache-hit != 'true' }}
+        if: ${{ success() && needs.plan.outputs.save == 'true' && matrix.part == 1 && steps.cargo-cache.outputs.cache-hit != 'true' }}
         run: scripts/ci_test_programs.sh
+      # (part 2's tests, built for the cache it does not save: modtool's own build, its crates the shared cache's hits)
+      - name: modtool's tests' build, for the cache
+        if: ${{ success() && needs.plan.outputs.save == 'true' && matrix.part == 1 && steps.cargo-cache.outputs.cache-hit != 'true' }}
+        run: cargo nextest run --profile ci -p modtool --locked --no-run
+      # (after the cache's builds, so main's report counts them too)
+      - name: The shared build cache's statistics (sccache)
+        if: ${{ !cancelled() && steps.idle.outputs.idle != 'true' }}
+        run: scripts/ci_cache.sh stats
       - name: The cargo cache, made smaller
-        if: ${{ success() && needs.plan.outputs.save == 'true' && steps.cargo-cache.outputs.cache-hit != 'true' }}
+        if: ${{ success() && needs.plan.outputs.save == 'true' && matrix.part == 1 && steps.cargo-cache.outputs.cache-hit != 'true' }}
         run: |
           python3 -I scripts/ci_source_times.py record target
           python3 -I scripts/ci_cargo_prune.py target
       - name: Save the workspace's cargo cache
-        if: ${{ success() && needs.plan.outputs.save == 'true' && steps.cargo-cache.outputs.cache-hit != 'true' }}
+        if: ${{ success() && needs.plan.outputs.save == 'true' && matrix.part == 1 && steps.cargo-cache.outputs.cache-hit != 'true' }}
         uses: https://github.com/actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -725,16 +781,24 @@ jobs:
             /opt/cargo/registry/cache
             target
           key: cargo-dev-${{ needs.plan.outputs.rust }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+      - name: Save cargo's downloads
+        if: ${{ success() && needs.plan.outputs.save == 'true' && matrix.part == 1 && steps.cargo-registry.outcome == 'success' && steps.cargo-registry.outputs.cache-hit != 'true' }}
+        uses: https://github.com/actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            /opt/cargo/registry/index
+            /opt/cargo/registry/cache
+          key: cargo-registry-${{ hashFiles('Cargo.lock') }}
       # (each runner keeps its own caches: a pull request's run on a runner that had none of main's builds (nothing
       # restored) saves its own, under its own name, which main never restores and only this pull request's later
       # runs, on that runner, do; made smaller first, as main's)
       - name: This pull request's cargo cache, on a runner that had none
-        if: ${{ success() && github.event_name == 'pull_request' && steps.cargo-cache.outputs.cache-matched-key == '' }}
+        if: ${{ success() && github.event_name == 'pull_request' && matrix.part == 1 && steps.cargo-cache.outputs.cache-matched-key == '' }}
         run: |
           python3 -I scripts/ci_source_times.py record target
           python3 -I scripts/ci_cargo_prune.py target
       - name: Save this pull request's cargo cache
-        if: ${{ success() && github.event_name == 'pull_request' && steps.cargo-cache.outputs.cache-matched-key == '' }}
+        if: ${{ success() && github.event_name == 'pull_request' && matrix.part == 1 && steps.cargo-cache.outputs.cache-matched-key == '' }}
         uses: https://github.com/actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -1162,8 +1226,11 @@ jobs:
   # preprocessor) are built here from this commit, once, before them, on the rust job's cargo cache (main's rust job
   # builds them for the cache), and the shaders generated as the rust job does. The must-fail variants and coverage are
   # tests-extra's (main only). The Rust and mod tests are the rust job's)
-  tests:
-    name: Game-free checks (tests/test.py)
+  # (the game-free checks in two jobs at once, beside build: tests-cpp the C/C++ checks (CMake, Ninja through ccache,
+  # ctest) and the repo-wide rules, tests-py the Python tools' tests, the lifter semantics check among them. Each builds
+  # only the programs its own checks run, scripts/ci_test_programs.sh cpp|py)
+  tests-cpp:
+    name: Game-free checks, C/C++ (tests/test.py cpp)
     needs: plan
     if: needs.plan.outputs.tier != 'fast' && needs.plan.outputs.passthrough != 'true'
     runs-on: ci
@@ -1222,10 +1289,10 @@ jobs:
         run: |
           scripts/ci_shaders.sh
           python3 -I scripts/ci_source_times.py apply target
-      # (what the checks would each build with cargo, built here once, before them, from this checkout, so the Python
-      # modules running at once wait on no cargo lock; each finds its program by a variable: scripts/ci_test_programs.sh)
-      - name: The checks' programs (longshot-builder, record_child, build-core's examples, the ReShade preprocessor)
-        run: scripts/ci_test_programs.sh --github-env
+      # (what the C/C++ checks would build with cargo, built here once, before them: record_child, which the crash check
+      # runs; found by its variable: scripts/ci_test_programs.sh)
+      - name: The checks' programs (record_child)
+        run: scripts/ci_test_programs.sh --github-env cpp
       # (keyed by the compilers' versions and the ISO week: written by a push to main when that week's entry is missing,
       # the nearest older entry restored. main saves one a day; a pull request saves its own, at most one a day, restored
       # before main's, so its next push compiles only what it changed since)
@@ -1257,30 +1324,14 @@ jobs:
           restore-keys: |
             ${{ steps.ccache.outputs.prefix }}
             ${{ steps.ccache.outputs.main }}
-      # (test_lifter_semantics's compiled modules, build/tests/lifter-semantics: each kept under the hash of what it is
-      # made from (its .ll, flags and compiler), so an older entry restored is never wrong, only missing what changed.
-      # Keyed by the lifter's sources and the check; written by a push to main, as the compiler cache)
       # (the counts this run's own: a restored cache carries the last run's)
       - name: The compiler cache's counts from zero
         run: ccache -z
-      - name: The lifter semantics check's cache key
-        id: lifter-sem
-        run: |
-          compilers=$(clang++ --version | sha256sum | cut -c1-16)
-          echo "prefix=lifter-semantics-$compilers-" >> "$GITHUB_OUTPUT"
-          echo "key=lifter-semantics-$compilers-${{ hashFiles('builder/crates/**', 'tests/py/test_lifter_semantics.py', 'Cargo.lock') }}" >> "$GITHUB_OUTPUT"
-      - name: Restore the lifter semantics check's compiled modules
-        id: lifter-sem-restore
-        uses: https://github.com/actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: build/tests/lifter-semantics
-          key: ${{ steps.lifter-sem.outputs.key }}
-          restore-keys: ${{ steps.lifter-sem.outputs.prefix }}
       - name: Every check
         run: |
           set -o pipefail
           mkdir -p "$RUNNER_TEMP/logs"
-          python3 -I -B tests/test.py cpp py --strict --junit "$RUNNER_TEMP/junit.xml" 2>&1 | tee "$RUNNER_TEMP/logs/test.log"
+          python3 -I -B tests/test.py cpp --strict --junit "$RUNNER_TEMP/junit.xml" 2>&1 | tee "$RUNNER_TEMP/logs/test.log"
       # (the repo-wide rules (doc anchors, switches, third party) read the whole checkout, docs too: they run on every
       # ready pull request here, whatever it changed, since the rust job's code gate and affected filter skip a change
       # of docs alone. A small crate: serde, toml and regex)
@@ -1321,7 +1372,7 @@ jobs:
         if: ${{ !cancelled() }}
         uses: https://data.forgejo.org/forgejo/upload-artifact@16871d9e8cfcf27ff31822cac382bbb5450f1e1e   # v4 (as website's)
         with:
-          name: tests-logs-${{ github.sha }}
+          name: tests-cpp-logs-${{ github.sha }}
           path: |
             ${{ runner.temp }}/logs
             ${{ runner.temp }}/junit.xml
@@ -1334,6 +1385,105 @@ jobs:
         with:
           path: ${{ runner.temp }}/ccache
           key: ${{ steps.ccache.outputs.key }}
+
+  tests-py:
+    name: Game-free checks, Python (tests/test.py py)
+    needs: plan
+    if: needs.plan.outputs.tier != 'fast' && needs.plan.outputs.passthrough != 'true'
+    runs-on: ci
+    enable-openid-connect: true   # (Forgejo's job token: what writes the shared build cache)
+    container:
+      image: ${{ needs.plan.outputs.checks }}
+    timeout-minutes: 60
+    steps:
+      - name: Restore main's tree (git-base)
+        uses: https://github.com/actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/git-base
+          key: git-base
+      - name: Seed the checkout
+        env:
+          SEED: ${{ runner.temp }}/git-base/ci_git_base.sh
+          ORIGIN: ${{ github.server_url }}/${{ github.repository }}
+        run: if [ -f "$SEED" ]; then bash "$SEED" seed || rm -rf .git; fi
+      - name: Check out source
+        uses: https://github.com/actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The checkout's own objects
+        run: scripts/ci_git_base.sh dissociate
+      # (cargo keys a workspace crate's build on its absolute path, and runners check out at different ones: the
+      # checkout moved to one path, a link left where it was, so a cargo cache from any runner fits every other; where the
+      # folder can't be moved (a mount), it stays and cargo builds the workspace's crates again)
+      - name: The checkout at one path on every runner
+        run: scripts/ci_fixed_path.sh
+      - name: The tools (no CI image for this commit yet)
+        if: needs.plan.outputs.checks_ready != 'true'
+        run: scripts/linux/ci_setup.sh --github-env --image checks
+      # (the shared build cache, ci-cache.magicbean.dev: a push to main writes it with the job's OIDC token, fetched
+      # here, right before the compiles; every other run reads it with its runner's token: scripts/ci_cache.sh)
+      - name: The shared build cache
+        env:
+          CI_CACHE_WRITE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        run: scripts/ci_cache.sh setup sccache
+      # (the rust job's cargo cache, read only, as the build job's: the checks' programs below take main's build of the
+      # workspace and compile only what changed, not the workspace from nothing)
+      - name: Restore the workspace's cargo cache
+        uses: https://github.com/actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            /opt/cargo/registry/index
+            /opt/cargo/registry/cache
+            target
+          key: cargo-dev-${{ needs.plan.outputs.rust }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            cargo-dev-${{ needs.plan.outputs.rust }}-${{ hashFiles('Cargo.lock') }}-
+            cargo-dev-${{ needs.plan.outputs.rust }}-
+            cargo-dev-pr${{ github.event.pull_request.number }}-${{ needs.plan.outputs.rust }}-
+      - name: The cached build's unchanged files dated back
+        run: python3 -I scripts/ci_source_times.py apply target
+      - name: The generated shaders
+        run: |
+          scripts/ci_shaders.sh
+          python3 -I scripts/ci_source_times.py apply target
+      # (what the Python checks would each build with cargo, built here once, before them, from this checkout, so the
+      # modules running at once wait on no cargo lock; each finds its program by a variable: scripts/ci_test_programs.sh)
+      - name: The checks' programs (longshot-builder, build-core's examples, the ReShade preprocessor)
+        run: scripts/ci_test_programs.sh --github-env py
+      # (test_lifter_semantics's compiled modules, build/tests/lifter-semantics: each kept under the hash of what it is
+      # made from (its .ll, flags and compiler), so an older entry restored is never wrong, only missing what changed.
+      # Keyed by the lifter's sources and the check; written by a push to main, as tests-cpp's compiler cache)
+      - name: The lifter semantics check's cache key
+        id: lifter-sem
+        run: |
+          compilers=$(clang++ --version | sha256sum | cut -c1-16)
+          echo "prefix=lifter-semantics-$compilers-" >> "$GITHUB_OUTPUT"
+          echo "key=lifter-semantics-$compilers-${{ hashFiles('builder/crates/**', 'tests/py/test_lifter_semantics.py', 'Cargo.lock') }}" >> "$GITHUB_OUTPUT"
+      - name: Restore the lifter semantics check's compiled modules
+        id: lifter-sem-restore
+        uses: https://github.com/actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/tests/lifter-semantics
+          key: ${{ steps.lifter-sem.outputs.key }}
+          restore-keys: ${{ steps.lifter-sem.outputs.prefix }}
+      - name: Every check
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/logs"
+          python3 -I -B tests/test.py py --strict 2>&1 | tee "$RUNNER_TEMP/logs/test.log"
+      - name: The shared build cache's statistics (sccache)
+        if: ${{ !cancelled() }}
+        run: scripts/ci_cache.sh stats
+      # (the job's output and the cache's hits, kept as an artifact on every run: the forge's API gives no job log, and
+      # this does)
+      - name: The logs
+        if: ${{ !cancelled() }}
+        uses: https://data.forgejo.org/forgejo/upload-artifact@16871d9e8cfcf27ff31822cac382bbb5450f1e1e   # v4 (as website's)
+        with:
+          name: tests-py-logs-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/logs
+          retention-days: 7
       - name: Save the lifter semantics check's compiled modules
         if: ${{ !cancelled() && needs.plan.outputs.save == 'true' && steps.lifter-sem-restore.outputs.cache-hit != 'true' }}
         uses: https://github.com/actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -1341,8 +1491,8 @@ jobs:
           path: build/tests/lifter-semantics
           key: ${{ steps.lifter-sem.outputs.key }}
 
-  # (main only, off the tests job's path so it stays fast: every check's must-fail variants (--mutants) and the C/C++
-  # coverage report, kept as the artifact coverage-<commit>. Reads the tests job's compiler cache, never writes it)
+  # (main only, off the tests jobs' path so they stay fast: every check's must-fail variants (--mutants) and the C/C++
+  # coverage report, kept as the artifact coverage-<commit>. Reads the tests-cpp job's compiler cache, never writes it)
   tests-extra:
     name: Must-fail variants and coverage (main)
     needs: [plan, build]
@@ -1390,7 +1540,7 @@ jobs:
           path: ${{ runner.temp }}/build-artifact
       - name: The build's programs and generated shaders
         run: scripts/ci_build_artifact.sh unpack "$RUNNER_TEMP/build-artifact/build.tar"
-      # (the tests job's compiler cache, read only)
+      # (the tests-cpp job's compiler cache, read only)
       - name: Compiler cache
         id: ccache
         run: |
@@ -1471,7 +1621,7 @@ jobs:
   # and passed saves that marker, its own (docs/dev/reference/ci.md, Caches))
   full:
     name: Full
-    needs: [plan, fast, build, rust, rust-release, windows-compile, renderer, tests, tests-extra]
+    needs: [plan, fast, build, rust, rust-release, windows-compile, renderer, tests-cpp, tests-py, tests-extra]
     if: always() && (needs.plan.result != 'success' || needs.plan.outputs.tier != 'fast')
     runs-on: ci
     timeout-minutes: 5
@@ -1483,7 +1633,7 @@ jobs:
           PASSED: ${{ needs.plan.outputs.passed_in }}
           # (each job's result, and whether the plan wanted it)
           RESULTS: >-
-            build=${{ needs.build.result }}=true tests=${{ needs.tests.result }}=true
+            build=${{ needs.build.result }}=true tests-cpp=${{ needs.tests-cpp.result }}=true tests-py=${{ needs.tests-py.result }}=true
             tests-extra=${{ needs.tests-extra.result }}=${{ needs.plan.outputs.tier == 'main' }}
             rust=${{ needs.rust.result }}=${{ needs.plan.outputs.code }}
             rust-release=${{ needs.rust-release.result }}=${{ needs.plan.outputs.tier == 'main' && needs.plan.outputs.code == 'true' }}

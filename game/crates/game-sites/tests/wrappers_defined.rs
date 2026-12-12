@@ -14,7 +14,9 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
     for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let p = e.path();
         if p.is_dir() {
-            if e.file_name() != "target" {
+            // (a check's own definitions under tests/ are no wrapper the game has; and CI's rust job takes a change
+            // there for none of this crate's, scripts/ci_rust_affected.py)
+            if e.file_name() != "target" && e.file_name() != "tests" {
                 walk(&p, out);
             }
         } else {

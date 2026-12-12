@@ -1809,10 +1809,10 @@ mod tests {
         }
         let _one = serial();
         let d = scratch("rsyncable");
-        // (several times zstd's least block: words of a small alphabet in a pseudo-random order, so it compresses and
-        // its content cuts it)
+        // (several times zstd's least block (eight of RSYNCABLE_ZSTD's 256 KB blocks; each MB is some 0.2 s of zstd -19 a
+        // pack): words of a small alphabet in a pseudo-random order, so it compresses and its content cuts it)
         let mut x = 0x2545_F491u32;
-        let library: Vec<u8> = (0..6 << 20)
+        let library: Vec<u8> = (0..2 << 20)
             .map(|_| {
                 x ^= x << 13;
                 x ^= x >> 17;

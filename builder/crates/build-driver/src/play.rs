@@ -964,6 +964,11 @@ pub trait Host {
     /// Said to the player: the game asked for a build more than [`MAX_RESTARTS`] times in a row, and is not started
     /// again.
     fn too_many_restarts(&mut self);
+    /// How long a start waits for the profile's saves (the launcher's save lock) before [`Played::SavesBusy`]:
+    /// [`build_core::lock::SAVE_WAIT`] (a test's host waits less).
+    fn save_wait(&self) -> std::time::Duration {
+        build_core::lock::SAVE_WAIT
+    }
 }
 
 /// The profile's folders the game writes in, made when missing and tried for writing: the profile itself (its
@@ -1033,7 +1038,7 @@ fn saves_busy(profile: &Path) -> String {
 /// game keeps its saves in `<profile>/saves` and its settings in `<profile>/settings/settings.toml`; the player's earlier saves
 /// copied in first, [`carry_saves`]);
 /// each game's run with the profile's saves held ([`SaveLock`], the launcher's save lock, waited for at most
-/// [`build_core::lock::SAVE_WAIT`]: [`Played::SavesBusy`] when it stays held);
+/// [`Host::save_wait`], [`build_core::lock::SAVE_WAIT`]: [`Played::SavesBusy`] when it stays held);
 /// after the game asked to be started again (`restart`) and exited normally (0), the game again with the same
 /// arguments, through the fast check as any start, and built first when it asked for a build (at most
 /// [`MAX_RESTARTS`] builds in a row). `get`: the environment, for the shaders' key and the earlier saves. `checked`: told
@@ -1097,7 +1102,7 @@ pub fn play(
         // (the saves held while the game runs, the launcher's save lock: no save transfer of the launcher replaces a
         // save under it, even a game started without the launcher. Taken after the update, not across it, so a build
         // keeps no edit out; waited for, as the launcher lets its own go once this builder runs)
-        let held = match SaveLock::take_within(&profile, build_core::lock::SAVE_WAIT) {
+        let held = match SaveLock::take_within(&profile, host.save_wait()) {
             Ok(Some(held)) => held,
             Ok(None) => return Played::SavesBusy(saves_busy(&profile)),
             Err(e) => return Played::ProfileUnusable(e.to_string()),
@@ -2015,6 +2020,8 @@ mod tests {
         saves_held: Vec<bool>,
         fail_update: bool,
         too_many: bool,
+        /// How long a start waits for the saves: the product's ([`build_core::lock::SAVE_WAIT`]) when None.
+        save_wait: Option<std::time::Duration>,
     }
 
     impl Host for Fake {
@@ -2043,6 +2050,9 @@ mod tests {
         }
         fn too_many_restarts(&mut self) {
             self.too_many = true;
+        }
+        fn save_wait(&self) -> std::time::Duration {
+            self.save_wait.unwrap_or(build_core::lock::SAVE_WAIT)
         }
     }
 
@@ -2075,9 +2085,10 @@ mod tests {
         let r = play(&d, &prof, &p, "b1", &[], &no_prepare, &mut h, &mut |_, _| {});
         let_go.join().unwrap();
         assert_eq!((r, h.saves_held.as_slice()), (Played::Exited(0), &[true][..]));
-        // (an edit that never lets go: the game is not started, and the player is told why)
+        // (an edit that never lets go: the game is not started, and the player is told why. Waited out in less than
+        // the product's wait)
         let edit = SaveLock::take(&prof).unwrap().expect("free");
-        let mut h = fake(&[]);
+        let mut h = Fake { save_wait: Some(std::time::Duration::from_millis(500)), ..fake(&[]) };
         let r = play(&d, &prof, &p, "b1", &[], &no_prepare, &mut h, &mut |_, _| {});
         assert_eq!((r, h.starts.len()), (Played::SavesBusy(saves_busy(&prof)), 0));
         drop(edit);

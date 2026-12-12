@@ -106,6 +106,8 @@ setup() {
     env "${s[@]}" "$dir/bin/sccache" --stop-server > /dev/null 2>&1
     if $ok; then
       env+=("${s[@]}" "RUSTC_WRAPPER=$dir/bin/sccache")
+      # (for the workflow's conditions: sccache set up and writing, a push to main's, which then compiles every crate)
+      [[ $mode == rw ]] && env+=("CI_CACHE_SCCACHE_WRITES=true")
       echo "shared build cache: sccache $SCCACHE_VERSION, https://$HOST/main/sccache"
     else
       notice "sccache $SCCACHE_VERSION not installed or its server not started: cargo without it"

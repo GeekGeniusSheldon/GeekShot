@@ -65,7 +65,8 @@ every run: about 5 s warm, 8 s with the modules to compile (12 threads), plus a 
 is not current (the Rust tests build it too; none with LONGSHOT_BUILDER_RELEASE, which names a builder to use). Where the time goes: the words are lifted and compiled
 in chunks of about 2000 functions at once (each word's function stands alone; the lifter's helpers are internal to
 each module), each object kept in the build folder (LS_BUILD, which test.py gives; --cache) under the hash of its .ll,
-the flags and the compiler, so an unchanged lifter compiles nothing; and the runs go in batches to a worker process a
+the flags and the compiler, and each lift's output under its input and the builder's file, so an unchanged lifter
+lifts and compiles nothing; and the runs go in batches to a worker process a
 CPU (forked, each with its own Unicorn), each batch drawing its states from a generator of its own seed, so a --seed
 gives the same states however many run (LS_LIFTER_SEM_JOBS sets how many; LS_LIFTER_SEM_TIMES=1 prints each phase's
 seconds).
@@ -252,32 +253,42 @@ def nan_lanes_only(ours, theirs, bits, fz):
     return True
 
 
-def fp_lane(rng, bits):
-    """a float of `bits` bits worth testing: the special values, subnormals, the edges, small numbers, anything"""
+def _fp_format(bits):
     frac = {16: 10, 32: 23, 64: 52}[bits]
     exp_bits = bits - 1 - frac
-    sign = rng.getrandbits(1) << (bits - 1)
     exp_all = ((1 << exp_bits) - 1) << frac
-    bias = (1 << (exp_bits - 1)) - 1
+    return (frac, exp_bits, bits - 1, exp_all, (1 << (exp_bits - 1)) - 1, exp_all | 1 << (frac - 1),
+            [1 << frac, exp_all - (1 << frac) | ((1 << frac) - 1), ((1 << frac) - 1)])
+
+
+# (each format's constants, worked out once: fp_lane draws millions of lanes a run)
+FP_FORMATS = {bits: _fp_format(bits) for bits in (16, 32, 64)}
+
+
+def fp_lane(rng, bits):
+    """a float of `bits` bits worth testing: the special values, subnormals, the edges, small numbers, anything"""
+    frac, exp_bits, sign_at, exp_all, bias, quiet, edges = FP_FORMATS[bits]
+    getrandbits = rng.getrandbits
+    sign = getrandbits(1) << sign_at
     r = rng.random()
     if r < 0.08:
         return sign                                           # zero
     if r < 0.14:
         return sign | exp_all                                 # infinity
     if r < 0.20:
-        return sign | exp_all | 1 << (frac - 1) | rng.getrandbits(frac - 1)      # quiet NaN
+        return sign | quiet | getrandbits(frac - 1)           # quiet NaN
     if r < 0.25:
-        return sign | exp_all | (rng.getrandbits(frac - 1) or 1)                  # signalling NaN
+        return sign | exp_all | (getrandbits(frac - 1) or 1)  # signalling NaN
     if r < 0.33:
-        return sign | rng.getrandbits(frac)                   # subnormal (or zero)
+        return sign | getrandbits(frac)                       # subnormal (or zero)
     if r < 0.37:
-        return sign | rng.choice([1 << frac, exp_all - (1 << frac) | ((1 << frac) - 1), ((1 << frac) - 1)])
+        return sign | rng.choice(edges)
     if r < 0.55:
         e = bias + rng.randrange(-4, 34)                      # small numbers, integers among them
-        return sign | e << frac | (rng.getrandbits(frac) & ~((1 << max(0, frac - rng.randrange(0, 12))) - 1))
+        return sign | e << frac | (getrandbits(frac) & ~((1 << max(0, frac - rng.randrange(0, 12))) - 1))
     if r < 0.75:
-        return sign | rng.randrange(1, (1 << exp_bits) - 1) << frac | rng.getrandbits(frac)
-    return rng.getrandbits(bits)
+        return sign | rng.randrange(1, (1 << exp_bits) - 1) << frac | getrandbits(frac)
+    return getrandbits(bits)
 
 
 def vreg_value(rng):
@@ -288,7 +299,10 @@ def vreg_value(rng):
     if r < 0.35:
         return sum(reg_value(rng) % (1 << 64) << 64 * k for k in range(2))
     bits = rng.choice([32, 32, 64, 16])
-    return sum(fp_lane(rng, bits) << (bits * k) for k in range(128 // bits))
+    v = 0
+    for k in range(0, 128, bits):   # (the lanes drawn in the same order as before: the same states for a seed)
+        v |= fp_lane(rng, bits) << k
+    return v
 
 
 def fpcr_value(rng):
@@ -503,16 +517,26 @@ def compile_flags(a):
     return flags + (["-march=" + a.march] if a.march else [])
 
 
-_T0 = [None]
+_T0 = [None, 0.0]
+
+
+def _cpu():
+    """This process's CPU seconds and its waited children's"""
+    import resource
+    return sum(getattr(resource.getrusage(w), f) for w in (resource.RUSAGE_SELF, resource.RUSAGE_CHILDREN)
+               for f in ("ru_utime", "ru_stime"))
 
 
 def phase(what):
-    """With LS_LIFTER_SEM_TIMES=1: the seconds since the last phase (where the check's time goes)"""
+    """With LS_LIFTER_SEM_TIMES=1: the seconds since the last phase, and the CPU seconds (where the check's time goes)"""
     import time
     now = time.monotonic()
-    if _T0[0] is not None and os.environ.get("LS_LIFTER_SEM_TIMES") == "1":
-        print("test_lifter_semantics: [time] %s %.2f s" % (what, now - _T0[0]), flush=True)
-    _T0[0] = now
+    if os.environ.get("LS_LIFTER_SEM_TIMES") != "1":
+        return
+    cpu = _cpu()
+    if _T0[0] is not None:
+        print("test_lifter_semantics: [time] %s %.2f s (CPU %.1f s)" % (what, now - _T0[0], cpu - _T0[1]), flush=True)
+    _T0[0], _T0[1] = now, cpu
 
 
 def jobs():
@@ -607,10 +631,65 @@ def prune_cache(cache, days=7):
     for name in os.listdir(cache):
         path = os.path.join(cache, name)
         try:
-            if name.endswith((".o", ".so", ".part")) and os.stat(path).st_mtime < old:
+            if name.endswith((".o", ".so", ".part", ".lift0", ".lift1", ".liftout")) and os.stat(path).st_mtime < old:
                 os.remove(path)
         except OSError:
             pass
+
+
+BUILDER_IDS = {}
+BUILDER_IDS_LOCK = threading.Lock()
+
+
+def builder_id(exe):
+    """What names the lifting builder in a cache key: the hash of its executable's bytes (two builds of the same
+    sources give the same; a path, size and time could match two different builds). Hashed once a run"""
+    with BUILDER_IDS_LOCK:
+        if exe not in BUILDER_IDS:
+            # (a builder named by its name alone is found as the shell would: PATH)
+            BUILDER_IDS[exe] = file_hash(shutil.which(exe) or exe)
+        return BUILDER_IDS[exe]
+
+
+def cached_lift(a, tmp, cmd, inputs, outputs):
+    """Runs `dev words` (`cmd`, whose `outputs` it writes) and gives its stdout, or the same from the cache when this
+    builder already lifted the same input files with the same arguments: the dev build's lift costs more CPU than the
+    compile it feeds, and its output is the builder's alone (keyed by builder_id, as cached_compile by compiler_id)"""
+    cache = cache_dir(a, tmp)
+    if cache == tmp:
+        return subprocess.run(cmd, check=True, stdout=subprocess.PIPE, text=True).stdout
+    key = [builder_id(cmd[0])]
+    for arg in cmd[1:]:
+        if arg in inputs:
+            key.append("@" + file_hash(arg))
+        elif arg in outputs:
+            key.append("@OUT%d@" % outputs.index(arg))   # (where it goes is not what it is)
+        else:
+            key.append(arg)
+    h = hashlib.sha256("\0".join(key).encode()).hexdigest()[:32]
+    kept = [os.path.join(cache, "%s.lift%d" % (h, k)) for k in range(len(outputs))]
+    out_file = os.path.join(cache, h + ".liftout")
+    # (the whole entry read, or a miss: another run's prune_cache may drop it between any two of these reads, even
+    # after some outputs are copied; the lift below then writes every output again)
+    try:
+        with open(out_file) as f:
+            out = f.read()
+        for src, dst in zip(kept, outputs):
+            shutil.copyfile(src, dst)
+        for path in kept + [out_file]:
+            os.utime(path)   # (used: prune_cache keeps it)
+        return out
+    except OSError:   # (FileNotFoundError among them)
+        pass
+    out = subprocess.run(cmd, check=True, stdout=subprocess.PIPE, text=True).stdout
+    part = ".%d.%d.part" % (os.getpid(), threading.get_ident())
+    for src, dst in zip(outputs, kept):
+        shutil.copyfile(src, dst + part)
+        os.replace(dst + part, dst)
+    with open(out_file + part, "w") as f:
+        f.write(out)
+    os.replace(out_file + part, out_file)   # (last: its presence says the outputs are whole)
+    return out
 
 
 def lift_chunk(a, tmp, name, word_list, pc, seq_lines, flags):
@@ -622,9 +701,9 @@ def lift_chunk(a, tmp, name, word_list, pc, seq_lines, flags):
     with open(seq_in, "w") as f:
         f.write("".join(seq_lines))
     hot = ["--hot-split"] if a.hot_split else []
-    out = subprocess.run([exe, "dev", "words", "--in", words_in, "--pc", "%x" % pc, "--out", ll, "--list", listing,
-                          "--seq", seq_in, "--count-checks"] + list(flags) + hot, check=True, stdout=subprocess.PIPE,
-                         text=True).stdout
+    out = cached_lift(a, tmp, [exe, "dev", "words", "--in", words_in, "--pc", "%x" % pc, "--out", ll, "--list",
+                               listing, "--seq", seq_in, "--count-checks"] + list(flags) + hot,
+                      [words_in, seq_in], [ll, listing])
     counts = {}
     for line in out.splitlines():
         for key in ("fp nan mid: ", "fp native: "):
@@ -695,8 +774,8 @@ def lift_listing(a, tmp, pool, word_list):
         words_in, ll, listing = (os.path.join(tmp, "listing.%d%s" % (c, x)) for x in (".txt", ".ll", ".list.txt"))
         with open(words_in, "w") as f:
             f.write("".join("%08x\n" % w for w in word_list[c * step:(c + 1) * step]))
-        subprocess.run([exe, "dev", "words", "--in", words_in, "--pc", "%x" % (CODE + 4 * c * step), "--out", ll,
-                        "--list", listing], check=True, stdout=subprocess.DEVNULL)
+        cached_lift(a, tmp, [exe, "dev", "words", "--in", words_in, "--pc", "%x" % (CODE + 4 * c * step), "--out", ll,
+                             "--list", listing], [words_in], [ll, listing])
         rows = []
         with open(listing) as f:
             for line in f:

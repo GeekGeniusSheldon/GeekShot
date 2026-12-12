@@ -5,16 +5,22 @@
 # run in shards beside the rest, where a read of cpuScale fails. A CI runner's other jobs share its host all the same
 # (main's run 65521: cpuScale 2.42), and a burst of theirs can land on one frame after cpuScale's read: one try more,
 # which a real slowdown of the mod fails too (nextest names it FLAKY).
+#
+# In the default profile, so a plain `cargo nextest run --release -p modtool` keeps it. Only a release build needs it:
+# in a debug build cpuScale reads as cpu_ref::DEBUG_SCALE, so no ceiling can fail there, and the debug runs (tests/test.py's
+# `--profile fast`, CI's rust job's `--profile ci`) let these tests run beside the rest like any other, below. (nextest
+# has a custom profile inherit the default's overrides and match its own first: for a setting, the first override that
+# matches a test and sets it wins, so a profile's own override of the same tests takes the isolation back.)
 [[profile.default.overrides]]
 filter = 'package(modtool) & test(/^testing_game::tests::(the_[a-z_]+|every_example)_passes_its_timed_tests$/)'
 threads-required = "num-cpus"
 retries = 1
 priority = 100
 
-# (the longest tests first, so none of them starts last: the timed ones, which wait for the machine to themselves, and
-# the shards of the menu's tests that walk every page)
+# (the longest tests first, so none of them starts last: the timed ones, and the shards of the menu's tests that walk
+# every page)
 [[profile.default.overrides]]
-filter = 'package(modtool) & test(/^testing_game::tests::the_(menu|fps_counter|mod_inspector)_passes_its_tests_[0-9]+$|^testing_game::tests::every_(example|system_mod)_passes_its_tests$/)'
+filter = 'package(modtool) & test(/^testing_game::tests::(the_[a-z_]+|every_example)_passes_its_timed_tests$|^testing_game::tests::the_(menu|fps_counter|mod_inspector)_passes_its_tests_[0-9]+$|^testing_game::tests::every_(example|system_mod)_passes_its_tests_[0-9]+$/)'
 priority = 50
 
 # (a wall-clock bound in a debug build: beside the other tests on a loaded runner it took 5.5 s of its 5; alone it is
@@ -30,3 +36,17 @@ fail-fast = false
 
 [profile.ci.junit]
 path = "junit.xml"
+
+# The CI's debug build: the timed tests beside the rest (above)
+[[profile.ci.overrides]]
+filter = 'package(modtool) & test(/^testing_game::tests::(the_[a-z_]+|every_example)_passes_its_timed_tests$/)'
+threads-required = 1
+retries = 0
+
+# tests/test.py's (a debug build): the default's, the timed tests beside the rest (above)
+[profile.fast]
+
+[[profile.fast.overrides]]
+filter = 'package(modtool) & test(/^testing_game::tests::(the_[a-z_]+|every_example)_passes_its_timed_tests$/)'
+threads-required = 1
+retries = 0

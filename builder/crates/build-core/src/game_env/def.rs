@@ -47,11 +47,21 @@ enum Arg {
 struct Cursor<'a> {
     s: &'a [u8],
     at: usize,
+    /// (the last line() asked: its position and line, counted onward from there; from the start each time, the parse
+    /// was quadratic)
+    counted: std::cell::Cell<(usize, usize)>,
 }
 
 impl Cursor<'_> {
     fn line(&self) -> usize {
-        1 + self.s[..self.at.min(self.s.len())].iter().filter(|&&c| c == b'\n').count()
+        let at = self.at.min(self.s.len());
+        let (mut from, mut line) = self.counted.get();
+        if at < from {
+            (from, line) = (0, 1);
+        }
+        line += self.s[from..at].iter().filter(|&&c| c == b'\n').count();
+        self.counted.set((at, line));
+        line
     }
 
     fn peek(&self) -> Option<u8> {
@@ -166,7 +176,7 @@ fn is_name(s: &str) -> bool {
 
 /// The rows of `def`, in order; the first thing that is none of a row, said with its line.
 pub fn parse(def: &str) -> Result<Vec<Entry>, String> {
-    let mut c = Cursor { s: def.as_bytes(), at: 0 };
+    let mut c = Cursor { s: def.as_bytes(), at: 0, counted: std::cell::Cell::new((0, 1)) };
     let mut out = Vec::new();
     loop {
         c.skip()?;
