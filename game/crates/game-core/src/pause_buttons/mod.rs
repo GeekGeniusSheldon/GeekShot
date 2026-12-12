@@ -707,7 +707,7 @@ fn relabel_page(c: &mut impl Caller) -> Result<(), GameCallError> {
             }
             // (given: a replaced button shows now, if it is still the page's)
             let mut s = state();
-            if s.page.keys[slot] == button.key {
+            if s.page.fresh[slot] && s.page.keys[slot] == button.key {
                 // (a press made while it was hidden is not its: counted as read, before it shows)
                 s.taken[slot] = host_sys::input::pad_menu_presses(slot as i32 + 1);
                 s.page.fresh[slot] = false;
@@ -889,6 +889,25 @@ mod tests {
         assert!(frame(false).is_empty());
         state().page.fresh[0] = false;
         assert!(shown(&state(), 9));
+    }
+
+    #[test]
+    fn relabelling_a_visible_button_keeps_its_pending_press() {
+        let _one = two_on_a_page();
+        let memory = 0x90_0000;
+        host_sys::fake::map(memory, SLOT_BYTES as usize * SLOTS);
+        host_sys::fake::add_function(PART_LAYOUT.0, |_| host_sys::call::CallResult::default());
+        state().memory = memory;
+        note(0x10, true);
+        assert!(host_sys::fake::press_menu_button());
+        relabel(5, "Cinq");
+
+        let mut regs = guest::Ctx::zeroed();
+        on_update(&mut GuestCtx::new(&mut regs), 7);
+
+        assert!(!state().page.relabel, "the label update completed");
+        assert_eq!(frame(false), [5]);
+        assert!(frame(false).is_empty());
     }
 
     #[test]
